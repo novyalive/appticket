@@ -51,6 +51,20 @@ pub type Transport = AsyncSmtpTransport<Tokio1Executor>;
 /// Builds the SMTP transport from `smtps://user:password@host[:port]` (TLS from the start, port
 /// 465 by default), `smtp://…?tls=required` (STARTTLS, port 587 by default) or plain `smtp://…`
 /// (port 25 by default, only for a server on this machine). `ca_file` adds trusted authorities.
+/// Where the outbox records what it does: the server, never the credentials.
+pub fn tracker(raw: &str) -> anyhow::Result<crate::mail_status::Tracker> {
+    let url = url::Url::parse(raw).context("HD_SMTP_URL is not a valid URL")?;
+    let host = url.host_str().context("HD_SMTP_URL has no host")?;
+    let server = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    };
+    let password = percent_encoding::percent_decode_str(url.password().unwrap_or_default())
+        .decode_utf8_lossy()
+        .into_owned();
+    Ok(crate::mail_status::Tracker::new(server, vec![password]))
+}
+
 pub fn transport(raw: &str, ca_file: Option<&PathBuf>) -> anyhow::Result<Transport> {
     let url = url::Url::parse(raw).context("HD_SMTP_URL is not a valid URL")?;
     let host = url
@@ -99,12 +113,23 @@ pub fn transport(raw: &str, ca_file: Option<&PathBuf>) -> anyhow::Result<Transpo
 }
 
 /// Sends what is due in the outbox every `interval`, forever.
-pub async fn deliver(db: PgPool, transport: Transport, interval: Duration) {
+pub async fn deliver(
+    db: PgPool,
+    transport: Transport,
+    interval: Duration,
+    status: crate::mail_status::Tracker,
+) {
     loop {
-        match deliver_due(&db, &transport).await {
+        match deliver_due_tracked(&db, &transport, Some(&status)).await {
             Ok(0) => {}
-            Ok(n) => tracing::info!(messages = n, "sent mail"),
-            Err(error) => tracing::warn!(error = format!("{error:#}"), "sending mail failed"),
+            Ok(n) => {
+                tracing::info!(messages = n, "sent mail");
+                status.succeeded();
+            }
+            Err(error) => {
+                tracing::warn!(error = format!("{error:#}"), "sending mail failed");
+                status.failed(&error);
+            }
         }
         tokio::time::sleep(interval).await;
     }
@@ -126,7 +151,17 @@ struct Queued {
 
 /// Sends every due message, one transaction each, so that several cores can share the outbox.
 /// Returns how many were sent.
+#[cfg(test)]
 pub async fn deliver_due(db: &PgPool, transport: &Transport) -> anyhow::Result<usize> {
+    deliver_due_tracked(db, transport, None).await
+}
+
+/// Like [`deliver_due`], recording each message that could not be sent in `status`.
+async fn deliver_due_tracked(
+    db: &PgPool,
+    transport: &Transport,
+    status: Option<&crate::mail_status::Tracker>,
+) -> anyhow::Result<usize> {
     let mut sent = 0;
     loop {
         let mut tx = db.begin().await?;
@@ -169,6 +204,9 @@ pub async fn deliver_due(db: &PgPool, transport: &Transport) -> anyhow::Result<u
             Err(error) => {
                 let attempts = queued.send_attempts + 1;
                 tracing::warn!(message = %queued.id, attempts, error = format!("{error:#}"), "could not send a message");
+                if let Some(status) = status {
+                    status.failed(&error);
+                }
                 sqlx::query(
                     "UPDATE messages SET send_attempts = $2, last_error = $3,
                             next_attempt_at = now() + make_interval(secs => $4)
@@ -312,7 +350,17 @@ mod tests {
         .unwrap();
         // Nothing listens on port 9 of this machine.
         let broken = transport("smtp://127.0.0.1:9", None).unwrap();
-        assert_eq!(deliver_due(&db, &broken).await.unwrap(), 0);
+        let status = tracker("smtp://127.0.0.1:9").unwrap();
+        assert_eq!(
+            deliver_due_tracked(&db, &broken, Some(&status))
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(
+            status.snapshot().last_error.is_some(),
+            "the failure is recorded"
+        );
         let (attempts, error, later): (i32, Option<String>, bool) = sqlx::query_as(
             "SELECT send_attempts, last_error, next_attempt_at > now() FROM messages
              WHERE direction = 'outbound' AND sent_at IS NULL",
