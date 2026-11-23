@@ -187,7 +187,8 @@ impl Client {
         self.get("/whoami", &[]).await
     }
 
-    /// Customers that can get tickets, with their mail domains. Scope `directory:read`.
+    /// Customers that can get tickets, with their mail domains and external references. Scope
+    /// `directory:read`.
     pub async fn customers(&self) -> Result<Vec<Customer>, Error> {
         self.get("/customers", &[]).await
     }
@@ -204,7 +205,8 @@ impl Client {
             .await
     }
 
-    /// Tickets that are not closed whose requester has this address, most recent first.
+    /// Tickets that are not closed whose requester has this address among theirs, most recent
+    /// first.
     /// Scope `tickets:read`.
     pub async fn open_tickets_of_requester(
         &self,

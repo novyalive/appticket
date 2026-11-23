@@ -209,8 +209,12 @@ pub async fn submit(
                     if body.trim().is_empty() {
                         return rule("a draft reply cannot be empty");
                     }
+                    // Without a requester, a reply goes to the customer's key requesters.
+                    // A proposal sends nothing, so the key requesters are read, not locked.
                     if !has_requester {
-                        return rule("the ticket has no requester to reply to");
+                        crate::key_requesters::someone_to_reply_to(
+                            crate::key_requesters::of_customer(&mut *tx, customer).await?,
+                        )?;
                     }
                 }
                 Content::Priority { .. } | Content::Triage(_) => {}
@@ -303,10 +307,14 @@ async fn views(db: &PgPool, rows: Vec<Row>) -> Result<Vec<ProposalView>> {
         };
         let assets = match &content {
             Content::Assets { asset_ids } => {
-                sqlx::query_as("SELECT id, kind, name FROM assets WHERE id = ANY($1) ORDER BY name")
-                    .bind(asset_ids)
-                    .fetch_all(db)
-                    .await?
+                sqlx::query_as(
+                    "SELECT a.id, k.name AS kind, a.name FROM assets a
+                     JOIN asset_kinds k ON k.id = a.kind_id
+                     WHERE a.id = ANY($1) ORDER BY a.name",
+                )
+                .bind(asset_ids)
+                .fetch_all(db)
+                .await?
             }
             _ => Vec::new(),
         };
@@ -662,6 +670,32 @@ mod tests {
         assert_eq!(draft.mode, crate::drafts::DraftMode::Reply);
     }
 
+    /// A draft reply is proposed on a ticket without a requester when its customer has key
+    /// requesters, who would get the reply; with neither there is nobody to reply to.
+    #[sqlx::test]
+    async fn a_draft_reply_without_a_requester_needs_key_requesters(db: PgPool) {
+        assistant(&db).await;
+        let brightfield = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
+        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        let ours = testing::ticket(&db, brightfield, None, "b@monitor.test").await;
+        let theirs = testing::ticket(&db, harbor, None, "h@monitor.test").await;
+        let draft = || Content::Reply {
+            body: "Buongiorno,".into(),
+        };
+
+        submit(&db, "assistant", Target::Ticket(ours), &draft(), &en(""))
+            .await
+            .unwrap();
+        let Err(Error::Rule(why)) =
+            submit(&db, "assistant", Target::Ticket(theirs), &draft(), &en("")).await
+        else {
+            panic!("a draft reply to nobody");
+        };
+        assert!(why.contains("key requesters"), "{why}");
+    }
+
     #[sqlx::test]
     async fn ticket_proposals_are_checked_and_applied(db: PgPool) {
         assistant(&db).await;
@@ -670,12 +704,8 @@ mod tests {
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let n = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
-        let pc = crate::catalog::create_asset(&db, brightfield, "computer", "PC-0042")
-            .await
-            .unwrap();
-        let other = crate::catalog::create_asset(&db, harbor, "printer", "P2")
-            .await
-            .unwrap();
+        let pc = testing::asset(&db, brightfield, "computer", "PC-0042").await;
+        let other = testing::asset(&db, harbor, "printer", "P2").await;
         let t = Target::Ticket(n);
 
         assert!(matches!(

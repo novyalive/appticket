@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/api/addon/customers": {
@@ -15,7 +15,7 @@
         "tags": [
           "add-ons"
         ],
-        "summary": "Customers that can get tickets, with their mail domains. Scope `directory:read`.",
+        "summary": "Customers that can get tickets, with their mail domains and external references. Scope\n`directory:read`.",
         "operationId": "customers",
         "responses": {
           "200": {
@@ -77,7 +77,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Asset"
+                    "$ref": "#/components/schemas/AddonAsset"
                   }
                 }
               }
@@ -234,7 +234,7 @@
           {
             "name": "requester_email",
             "in": "query",
-            "description": "Tickets of this requester's address.",
+            "description": "Tickets of the requester this address belongs to (any of their addresses).",
             "required": false,
             "schema": {
               "type": "string"
@@ -290,7 +290,7 @@
         "tags": [
           "add-ons"
         ],
-        "summary": "A ticket with its messages and links, without internal notes. Scope `tickets:read`.",
+        "summary": "A ticket with its messages and links, without internal notes, announcements and its customer's\nkey requesters. Scope `tickets:read`.",
         "operationId": "ticket",
         "parameters": [
           {
@@ -570,6 +570,76 @@
         }
       }
     },
+    "/api/admin/agents/{id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Changes an agent's e-mail and name; refused for an agent linked to the identity provider,\nwhich they come from.",
+        "operationId": "edit_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/agents/{id}/deactivate": {
       "post": {
         "tags": [
@@ -599,6 +669,66 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/agents/{id}/identity": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Unlinks the agent's identity and ends the sessions opened through the identity provider; at\ntheir next sign-in there, they are linked again by verified e-mail. Refused for an agent\nwithout a local password, and for one's own.",
+        "operationId": "unlink_identity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -686,6 +816,64 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Removes the agent's local password and ends the sessions opened with it; refused unless they\nhave signed in through the identity provider configured now, and for one's own.",
+        "operationId": "remove_password",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -807,6 +995,44 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/identity-provider": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whether an identity provider is configured and what signing in through it last did since the\ncore started, with whether local sign-in is on. Shown with the state of the mail; the settings\nlive in the server's configuration.",
+        "operationId": "identity_provider_state",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProviderState"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1204,12 +1430,151 @@
         }
       }
     },
+    "/api/asset-kinds": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Every asset kind the help desk manages, by name.",
+        "operationId": "list_asset_kinds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetKind"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Adds an asset kind; no two kinds have names that differ only in case.",
+        "operationId": "create_asset_kind",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetKindFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/asset-kinds/{id}": {
+      "put": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Renames an asset kind or changes whether its assets move with their holder.",
+        "operationId": "update_asset_kind",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset kind",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetKindFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assets/{id}": {
       "put": {
         "tags": [
           "catalog"
         ],
-        "summary": "Changes an asset's kind and name.",
+        "summary": "Changes an asset's kind, name, serial number, site and holder; those left out are cleared. The\nsite and the holder belong to the asset's customer; the site is not retired, the holder has not\ndeparted, and a retired asset has no holder.",
         "operationId": "update_asset",
         "parameters": [
           {
@@ -1479,8 +1844,8 @@
         "tags": [
           "customers"
         ],
-        "summary": "Renames a customer.",
-        "operationId": "rename",
+        "summary": "Corrects a customer's name and details: a legal name, a tax identifier with its country, an\naddress, a phone number, a website and internal notes. A detail left out or blank is cleared.",
+        "operationId": "update_customer",
         "parameters": [
           {
             "name": "id",
@@ -1497,7 +1862,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Rename"
+                "$ref": "#/components/schemas/CustomerDetails"
               }
             }
           },
@@ -1582,7 +1947,7 @@
         "tags": [
           "catalog"
         ],
-        "summary": "Adds an asset the customer owns.",
+        "summary": "Adds an asset the customer owns, with its serial number, site and holder if given.",
         "operationId": "create_asset",
         "parameters": [
           {
@@ -1616,6 +1981,57 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/bring-back": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Brings an offboarded customer back, with its history, requesters and assets: its mail opens\ntickets again. Messages that waited in the inbox meanwhile stay there to be sorted.",
+        "operationId": "bring_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -1758,6 +2174,75 @@
         }
       }
     },
+    "/api/customers/{id}/external-references": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Gives the customer an external reference: a name another system uses for it. A name names\nexactly one customer within its system, ignoring case: one already in use is refused.",
+        "operationId": "add_external_reference",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewExternalReference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedExternalReference"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/customers/{id}/offboard": {
       "post": {
         "tags": [
@@ -1814,7 +2299,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Registers a requester with the customer.",
+        "summary": "Registers a requester with the customer. An address of a requester who departed from another\ncustomer passes to the new requester.",
         "operationId": "add_requester",
         "parameters": [
           {
@@ -1922,6 +2407,158 @@
         }
       }
     },
+    "/api/customers/{id}/sites": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Adds a site to the customer; the customer's active sites have different names.",
+        "operationId": "add_site",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedSite"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/external-references/systems": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "The systems external references are in, across all customers: one spelling per system,\nignoring case, offered so that a system is spelled alike everywhere.",
+        "operationId": "external_systems",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/external-references/{id}": {
+      "delete": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Takes an external reference from its customer; its name is free again in its system.",
+        "operationId": "remove_external_reference",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The external reference",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1948,6 +2585,122 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/imports": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Imports the files: the rows that break no rule are created or update what exists, checked\nagain against the help desk's data as it is now; the rows left out come back as a CSV file,\nwith their reason, to correct and import again. A file with an unknown or missing column\nstops the whole import.",
+        "operationId": "apply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {}
+        }
+      }
+    },
+    "/api/imports/preview": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "What importing the files would create, update and leave out, with the reason of each row\nleft out; nothing changes.",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {}
         }
       }
     },
@@ -2263,6 +3016,638 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "A requester's page: their customer, addresses and details. Their tickets are in the ticket\nlist, by `requester`.",
+        "operationId": "get_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequesterDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Corrects a requester's name, phone numbers, job title, internal notes and site.",
+        "operationId": "update_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequesterDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/addresses": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Gives a requester one more e-mail address; mail from it identifies them too. An address that\nalready belongs to a requester is refused.",
+        "operationId": "add_address",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/addresses/{address}": {
+      "delete": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Takes an e-mail address from a requester, who keeps at least one.",
+        "operationId": "remove_address",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "address",
+            "in": "path",
+            "description": "The e-mail address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/bring-back": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Brings a departed requester back to their customer; they need an e-mail address of their own.",
+        "operationId": "bring_back_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/depart": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Marks a requester departed: they left their customer. Their history stays, no ticket is\nopened for them and their messages wait in the inbox.",
+        "operationId": "depart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/key": {
+      "put": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Makes the requester a key requester of their customer, written to at their contact address;\nfor a key requester, it changes the contact address. A departed requester cannot be one.",
+        "operationId": "mark_key_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyRequesterMark"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Makes a key requester a plain requester of their customer again.",
+        "operationId": "unmark_key_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/merge": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Merges another requester of the same customer, who is the same person, into this one, which\nremains. A merge cannot be undone; requesters of different customers are never merged, nor\ndeparted ones.",
+        "operationId": "merge_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester that remains",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergedRequester"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/move": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Moves a requester identified with the wrong customer to the right one, under the rule for\nmoving tickets: all their tickets move with them, closed ones included, and linked assets and\nservices that do not fit the new customer are unlinked. They leave their site, and the assets\nthey hold stay with the old customer without a holder.",
+        "operationId": "move_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequesterMoveTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moved"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/move-preview": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "What moving the requester to another customer would do: how many tickets move with them, and\nthe links of those tickets that do not fit the new customer and would be removed.",
+        "operationId": "preview_requester_move",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "customer_id",
+            "in": "query",
+            "description": "The customer the requester is moved to.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2767,6 +4152,7 @@
           "session"
         ],
         "summary": "Signs an agent in and sets the session cookie.",
+        "description": "Repeated failures for the e-mail or from the same address are slowed, then refused for a\nwhile (`Retry-After` says how long) without the password being checked. While local sign-in is\noff every attempt is refused before anything is checked, the same way for every account.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {
@@ -2788,6 +4174,35 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Local sign-in is off: `code` is `local_sign_in_off`, the same for every account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until attempts are accepted again"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -2802,12 +4217,117 @@
         }
       }
     },
+    "/api/session/identity-provider": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Sends the browser to the identity provider to sign in; it comes back to the callback.",
+        "operationId": "begin",
+        "responses": {
+          "303": {
+            "description": "To the identity provider, or back to the sign-in page with `sign_in_error=failed` when it cannot be reached"
+          },
+          "404": {
+            "description": "No identity provider is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ins under way from the client's address; `Retry-After` says when one ends",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/identity-provider/callback": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Where the identity provider sends the browser back: opens the product's session and goes to\nthe help desk, or back to the sign-in page with `sign_in_error` saying why not:\n`not_in_authorized_group`, `no_email`, `email_of_another_agent`, `email_not_verified`,\n`not_an_agent`, `deactivated` or `failed`. Someone in the authorized group who is not an agent\nyet becomes one.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "The provider's refusal, such as `access_denied`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the help desk, signed in, or to the sign-in page with the reason"
+          },
+          "404": {
+            "description": "No identity provider is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/options": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "How agents can sign in; asked before anyone is signed in.",
+        "operationId": "sign_in_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/session/password": {
       "put": {
         "tags": [
           "session"
         ],
-        "summary": "Changes the signed-in agent's password; their other sessions end.",
+        "summary": "Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent\nwithout a local password.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -2831,6 +4351,118 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sites/{id}": {
+      "put": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Corrects a site's name and address; a retired site too.",
+        "operationId": "update_site",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The site",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sites/{id}/retire": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Retires a site: it stays visible but gets no new requesters or assets, and the requesters and\nassets at it are left without a site. Sites are never deleted.",
+        "operationId": "retire_site",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The site",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2887,9 +4519,27 @@
             }
           },
           {
+            "name": "requester",
+            "in": "query",
+            "description": "A requester's id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "site",
+            "in": "query",
+            "description": "A site's id, retired ones included: the tickets at that site.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
-            "description": "Text found in the title, the requester's address or the customer's name; `#12` or `12`\nalso finds ticket 12.",
+            "description": "Text found in the title, any of the requester's addresses or the customer's name; `#12` or\n`12` also finds ticket 12.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3024,6 +4674,75 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/{number}/announcements": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Sends an announcement from this parent ticket, which is not closed, to the key requesters of\nits children's customers and of the customers that use the services it links, one message to\neach person. No ticket changes state.",
+        "operationId": "announce",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The parent ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAnnouncement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3629,7 +5348,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Queues a reply to the ticket's requester. It is sent by e-mail shortly after.",
+        "summary": "Queues a reply to the ticket's requester or, on a ticket without one, to each key requester of\nits customer at their contact address, in a message of their own; a ticket with neither cannot\nbe replied to. It is sent by e-mail shortly after.",
         "operationId": "reply",
         "parameters": [
           {
@@ -3690,7 +5409,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Resolves every open or waiting child of this parent ticket, replying to each requester.",
+        "summary": "Resolves every open or waiting child of this parent ticket, writing to each child's requester\nand to the key requesters of each child's customer, one message to each person.",
         "operationId": "resolve_children",
         "parameters": [
           {
@@ -3961,7 +5680,7 @@
       },
       "Activity": {
         "type": "object",
-        "description": "The last outcome of reading or sending mail.",
+        "description": "The last outcome of reading or sending mail, or of signing in through the identity provider.",
         "required": [
           "server"
         ],
@@ -3986,11 +5705,11 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Reading: the last read that worked. Sending: the last message sent."
+            "description": "Reading: the last read that worked. Sending: the last message sent. Identity provider:\nthe last sign-in it confirmed."
           },
           "server": {
             "type": "string",
-            "description": "The server's host and port; never the credentials."
+            "description": "The server's host and port, or the identity provider's issuer; never the credentials."
           }
         }
       },
@@ -4011,13 +5730,81 @@
           }
         }
       },
+      "AddonAsset": {
+        "type": "object",
+        "description": "An asset as add-ons read it: what an add-on can be the source of, with its own site, but not\nits holder, who is a person, nor the site it is at through them.",
+        "required": [
+          "id",
+          "customer_id",
+          "customer_name",
+          "kind_id",
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customer_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "The name of its asset kind: laptop, printer, application, licence…"
+          },
+          "kind_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteRef",
+                "description": "Its own site, one of its customer's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_addon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The add-on it came from, when an add-on supplies it."
+          }
+        }
+      },
       "AddonCustomer": {
         "type": "object",
         "required": [
           "id",
           "name",
           "is_help_desk",
-          "domains"
+          "domains",
+          "external_references"
         ],
         "properties": {
           "domains": {
@@ -4026,6 +5813,13 @@
               "type": "string"
             },
             "description": "Mail domains that identify the customer's requesters."
+          },
+          "external_references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NameInSystem"
+            },
+            "description": "The names other systems use for the customer, by system and name. A name names exactly\none customer within its system; systems and names are compared ignoring case."
           },
           "id": {
             "type": "string",
@@ -4146,7 +5940,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The address a reply goes to: the one the requester last wrote from on the ticket, else the\none an agent last picked there, else the first they registered."
           },
           "state": {
             "$ref": "#/components/schemas/TicketState"
@@ -4166,6 +5961,7 @@
           "id",
           "email",
           "name",
+          "has_local_password",
           "role_name",
           "administrator",
           "permissions"
@@ -4177,6 +5973,10 @@
           },
           "email": {
             "type": "string"
+          },
+          "has_local_password": {
+            "type": "boolean",
+            "description": "Whether the agent has a local password to sign in and change; agents created by signing\nin through the identity provider have none."
           },
           "id": {
             "type": "string",
@@ -4206,7 +6006,9 @@
           "name",
           "role_id",
           "role_name",
-          "administrator"
+          "administrator",
+          "has_local_password",
+          "has_linked_identity"
         ],
         "properties": {
           "administrator": {
@@ -4224,9 +6026,25 @@
           "email": {
             "type": "string"
           },
+          "has_linked_identity": {
+            "type": "boolean",
+            "description": "Whether the agent has an identity of an identity provider linked to them."
+          },
+          "has_local_password": {
+            "type": "boolean",
+            "description": "Whether the agent has a local password."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "last_signed_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the agent last signed in, with a local password or through the identity provider;\nempty if they never did."
           },
           "name": {
             "type": "string"
@@ -4236,6 +6054,21 @@
             "format": "uuid"
           },
           "role_name": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentDetails": {
+        "type": "object",
+        "required": [
+          "email",
+          "name"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -4260,16 +6093,59 @@
           }
         }
       },
-      "Asset": {
+      "Announcement": {
         "type": "object",
+        "description": "An announcement sent from a parent ticket, with when it was sent and to whom.",
         "required": [
           "id",
-          "customer_id",
-          "customer_name",
-          "kind",
-          "name"
+          "author_name",
+          "subject",
+          "body",
+          "created_at",
+          "recipients"
         ],
         "properties": {
+          "author_name": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementRecipient"
+            },
+            "description": "Who it went to, as they were when it was sent, by customer and address."
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "AnnouncementRecipient": {
+        "type": "object",
+        "description": "A key requester an announcement went to, each in a message of their own.",
+        "required": [
+          "requester_id",
+          "address",
+          "customer_id",
+          "customer_name",
+          "gave_up"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Their contact address when it was sent."
+          },
           "customer_id": {
             "type": "string",
             "format": "uuid"
@@ -4277,13 +6153,86 @@
           "customer_name": {
             "type": "string"
           },
+          "gave_up": {
+            "type": "boolean",
+            "description": "The outbox stopped trying: their message will not be sent."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requester_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When their message left; empty while it waits in the outbox."
+          }
+        }
+      },
+      "Asset": {
+        "type": "object",
+        "required": [
+          "id",
+          "customer_id",
+          "customer_name",
+          "kind_id",
+          "kind",
+          "moves_with_holder",
+          "name"
+        ],
+        "properties": {
+          "at_site": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteRef",
+                "description": "Where it is: its holder's site while it has a holder, when its kind moves with its holder;\nits own site otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customer_name": {
+            "type": "string"
+          },
+          "holder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Holder",
+                "description": "The requester it has been given to, of its customer and not departed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "kind": {
             "type": "string",
-            "description": "What sort of thing it is: computer, printer, application, licence…"
+            "description": "The name of its asset kind: laptop, printer, application, licence…"
+          },
+          "kind_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moves_with_holder": {
+            "type": "boolean",
+            "description": "Whether its kind moves with its holder; otherwise it stays at its own site."
           },
           "name": {
             "type": "string"
@@ -4294,6 +6243,23 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteRef",
+                "description": "Its own site, one of its customer's."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_addon": {
             "type": [
@@ -4306,14 +6272,76 @@
       },
       "AssetFields": {
         "type": "object",
+        "description": "What agents who manage the catalog set on an asset.",
         "required": [
-          "kind",
+          "kind_id",
           "name"
         ],
         "properties": {
-          "kind": {
+          "holder_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A requester of the asset's customer who has not departed."
+          },
+          "kind_id": {
             "type": "string",
-            "description": "What sort of thing it is: computer, printer, application, licence…"
+            "format": "uuid",
+            "description": "Its asset kind, one of the list the help desk manages."
+          },
+          "name": {
+            "type": "string"
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty or left out for none."
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the asset's customer's sites that is not retired."
+          }
+        }
+      },
+      "AssetKind": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "moves_with_holder"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moves_with_holder": {
+            "type": "boolean",
+            "description": "Whether its assets move with their holder; otherwise they stay at their site."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AssetKindFields": {
+        "type": "object",
+        "required": [
+          "name",
+          "moves_with_holder"
+        ],
+        "properties": {
+          "moves_with_holder": {
+            "type": "boolean",
+            "description": "Whether its assets move with their holder; otherwise they stay at their site."
           },
           "name": {
             "type": "string"
@@ -4491,7 +6519,31 @@
           }
         }
       },
+      "CreatedExternalReference": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CreatedRequester": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CreatedSite": {
         "type": "object",
         "required": [
           "id"
@@ -4528,18 +6580,135 @@
           {
             "type": "object",
             "required": [
-              "requester_list"
+              "notes",
+              "requester_list",
+              "sites",
+              "external_references"
             ],
             "properties": {
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The customer's postal address; it can span several lines."
+              },
+              "external_references": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ExternalReference"
+                },
+                "description": "The names other systems use for the customer, by system and name."
+              },
+              "legal_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "notes": {
+                "type": "string",
+                "description": "Internal notes, seen only by agents."
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "requester_list": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/RequesterEntry"
                 }
+              },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Site"
+                },
+                "description": "The customer's sites, active ones first."
+              },
+              "tax_country": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The country that issued the tax identifier, an ISO 3166-1 alpha-2 code such as `IT`."
+              },
+              "tax_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The tax identifier, such as a VAT number; it always comes with its country."
+              },
+              "website": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "An `http` or `https` address."
               }
             }
           }
         ]
+      },
+      "CustomerDetails": {
+        "type": "object",
+        "description": "What agents who manage customers correct on a customer: its name, and the details beside it,\neach optional. A blank detail is no detail.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The customer's postal address; it can span several lines."
+          },
+          "legal_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Internal notes, seen only by agents."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The country that issued the tax identifier, an ISO 3166-1 alpha-2 code such as `IT`."
+          },
+          "tax_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tax identifier, such as a VAT number; it always comes with its country."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An `http` or `https` address; one without a scheme gets `https://`."
+          }
+        }
       },
       "CustomerEntry": {
         "type": "object",
@@ -4694,6 +6863,29 @@
           "note"
         ]
       },
+      "ExternalReference": {
+        "type": "object",
+        "description": "A name another system uses for a customer, such as a group in a monitoring tool.",
+        "required": [
+          "id",
+          "system",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name the system uses for the customer; it names no other customer in that system."
+          },
+          "system": {
+            "type": "string",
+            "description": "The other system, such as a monitoring tool."
+          }
+        }
+      },
       "FailingReply": {
         "type": "object",
         "description": "A reply the outbox has not managed to send yet.",
@@ -4765,6 +6957,201 @@
           }
         }
       },
+      "Holder": {
+        "type": "object",
+        "description": "The requester an asset has been given to.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first of their addresses."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IdentityProviderButton": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "What the button names: \"Sign in with <label>\"."
+          }
+        }
+      },
+      "IdentityProviderState": {
+        "type": "object",
+        "required": [
+          "local_sign_in"
+        ],
+        "properties": {
+          "local_sign_in": {
+            "type": "boolean",
+            "description": "Whether agents can sign in with a local password."
+          },
+          "openid_connect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderState",
+                "description": "The OpenID Connect identity provider; null when none is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ImportFile": {
+        "type": "object",
+        "required": [
+          "kind",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The file's text: CSV with a header of fixed column names, comma or semicolon separated."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportKind"
+          }
+        }
+      },
+      "ImportFileReport": {
+        "type": "object",
+        "required": [
+          "kind",
+          "rows"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ImportKind"
+          },
+          "left_out": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rows left out, as a CSV file with the same columns, separator and byte order mark as\nthis one and their reason in an `error` column, ready to correct and import again; none\nwhen no row is left out."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            },
+            "description": "Every row of the file, in its order."
+          }
+        }
+      },
+      "ImportKind": {
+        "type": "string",
+        "description": "What a file of an import holds, one kind per file. Files are taken in this order, so that a\nrow can refer to something an earlier file creates.",
+        "enum": [
+          "customers",
+          "sites",
+          "requesters",
+          "assets"
+        ]
+      },
+      "ImportOutcome": {
+        "type": "string",
+        "enum": [
+          "create",
+          "update",
+          "unchanged",
+          "left_out"
+        ]
+      },
+      "ImportReport": {
+        "type": "object",
+        "description": "What an import does, or would do, file by file.",
+        "required": [
+          "applied",
+          "files"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "Whether the import was applied; a preview changes nothing."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportFileReport"
+            }
+          }
+        }
+      },
+      "ImportRequest": {
+        "type": "object",
+        "description": "CSV files to import, at most one of each kind; they are taken customers first, then sites,\nthen requesters, then assets. Importing needs managing customers, and managing the catalog\ntoo for an assets file.",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportFile"
+            }
+          }
+        }
+      },
+      "ImportRow": {
+        "type": "object",
+        "required": [
+          "line",
+          "outcome",
+          "label",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The columns whose values a row that updates changes."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the row is about: a customer's name, a site's customer and name, a requester's\ncustomer, name and first address, or an asset's customer, name and serial number."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The line of the file the row starts on; the header is line 1.",
+            "minimum": 0
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the row is left out."
+          }
+        }
+      },
       "InboxMessage": {
         "type": "object",
         "required": [
@@ -4777,6 +7164,13 @@
         "properties": {
           "body_text": {
             "type": "string"
+          },
+          "departed_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the sender is a departed requester, the customer they left: their messages wait here\nand no ticket is opened for them there."
           },
           "from_address": {
             "type": "string"
@@ -4811,6 +7205,42 @@
           }
         }
       },
+      "KeyRequester": {
+        "type": "object",
+        "description": "A requester who speaks for their customer.",
+        "required": [
+          "id",
+          "contact_address"
+        ],
+        "properties": {
+          "contact_address": {
+            "type": "string",
+            "description": "The address the messages for key requesters go to, one of the requester's."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "KeyRequesterMark": {
+        "type": "object",
+        "properties": {
+          "contact_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the requester's addresses, where the messages for key requesters go. It can be\nleft out for a requester with one address, and for a key requester, who keeps theirs."
+          }
+        }
+      },
       "LinkedAsset": {
         "type": "object",
         "required": [
@@ -4824,7 +7254,8 @@
             "format": "uuid"
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "description": "The name of its asset kind."
           },
           "name": {
             "type": "string"
@@ -4884,6 +7315,19 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "MergedRequester": {
+        "type": "object",
+        "required": [
+          "requester_id"
+        ],
+        "properties": {
+          "requester_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The requester merged into this one: their addresses and tickets pass to this one, and they\nare removed."
           }
         }
       },
@@ -4959,6 +7403,60 @@
           }
         }
       },
+      "MovePreview": {
+        "type": "object",
+        "description": "What moving a requester to another customer would do, for the agent to see before confirming.",
+        "required": [
+          "tickets",
+          "key_requester",
+          "assets",
+          "services",
+          "held_assets"
+        ],
+        "properties": {
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedAsset"
+            },
+            "description": "The assets linked to their tickets: they belong to the old customer, so they are unlinked."
+          },
+          "held_assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            },
+            "description": "The assets they hold: these stay with the old customer, without a holder."
+          },
+          "key_requester": {
+            "type": "boolean",
+            "description": "The requester is a key requester of the old customer, which they would stop being."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedService"
+            },
+            "description": "The services linked to their tickets that the new customer does not use: unlinked too."
+          },
+          "site": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteRef",
+                "description": "The site the requester is at, which they would leave: it is one of the old customer's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many tickets would move with the requester, closed ones included."
+          }
+        }
+      },
       "Moved": {
         "type": "object",
         "description": "What a move did.",
@@ -4976,6 +7474,33 @@
             "type": "integer",
             "format": "int64",
             "description": "How many asset and service links were removed because they did not fit the new customer."
+          }
+        }
+      },
+      "NameInSystem": {
+        "type": "object",
+        "description": "An external reference as add-ons read it: a name in a system, without the core's id.",
+        "required": [
+          "system",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string"
+          }
+        }
+      },
+      "NewAddress": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
           }
         }
       },
@@ -4999,6 +7524,18 @@
             ],
             "format": "uuid",
             "description": "The role; omitted, the default role."
+          }
+        }
+      },
+      "NewAnnouncement": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Sent to each key requester of the customers the failure affects, each person once."
           }
         }
       },
@@ -5028,6 +7565,23 @@
         "properties": {
           "domain": {
             "type": "string"
+          }
+        }
+      },
+      "NewExternalReference": {
+        "type": "object",
+        "required": [
+          "system",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name that system uses for the customer."
+          },
+          "system": {
+            "type": "string",
+            "description": "The other system, such as a monitoring tool."
           }
         }
       },
@@ -5092,6 +7646,13 @@
                 "type": "null"
               }
             ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the requester's addresses, picked by the agent on a ticket the requester has not\nwritten on; needed then when they have several. Where they last wrote from on the ticket,\nthe reply goes there, and any other address is refused. On a ticket without a requester\nnone is picked."
           }
         }
       },
@@ -5149,7 +7710,7 @@
               "string",
               "null"
             ],
-            "description": "The requester's address; a new one is registered with the customer. Omit it for planned\nwork without a requester."
+            "description": "The requester's address; a new one is registered with the customer, and one of a requester\nwho departed from another customer passes to a new requester. A departed requester of\nthis customer is refused. Omit it for planned work without a requester."
           },
           "title": {
             "type": "string"
@@ -5324,10 +7885,28 @@
           "error"
         ],
         "properties": {
+          "code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProblemCode",
+                "description": "What went wrong, for the UI to tell apart from other refusals with the same status; only\non the answers that need it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "error": {
             "type": "string"
           }
         }
+      },
+      "ProblemCode": {
+        "type": "string",
+        "description": "A refusal the UI recognises, whatever the wording of `error`.",
+        "enum": [
+          "local_sign_in_off"
+        ]
       },
       "ProposalCreated": {
         "type": "object",
@@ -5432,6 +8011,23 @@
           }
         }
       },
+      "ProviderState": {
+        "type": "object",
+        "required": [
+          "label",
+          "activity"
+        ],
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/Activity",
+            "description": "Signing in through it since the core started: the issuer as the server, the last sign-in\nit confirmed as the last success, and the last failure in reaching it or in what it\nanswered, without the client's secret."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the sign-in button names."
+          }
+        }
+      },
       "RationaleInput": {
         "oneOf": [
           {
@@ -5469,37 +8065,54 @@
           }
         }
       },
-      "Rename": {
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "Requester": {
         "type": "object",
         "required": [
           "id",
           "email",
-          "ticket_count"
+          "addresses",
+          "ticket_count",
+          "departed"
         ],
         "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All the requester's addresses, the first registered first."
+          },
+          "departed": {
+            "type": "boolean",
+            "description": "The requester has left their customer: their messages wait in the inbox."
+          },
           "email": {
-            "type": "string"
+            "type": "string",
+            "description": "The address that stands for the requester on this ticket, where a reply goes: the one they\nlast wrote from on it, else the one an agent last picked there, else the first they\nregistered. Empty for a departed requester whose addresses have all passed to others."
           },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "last_picked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a ticket the requester has not written on, the address an agent picked for the last\nreply there: the next reply goes there too unless the agent picks another."
           },
           "name": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "reply_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the requester last wrote from on this ticket, where a reply goes. Empty when\nthey have not written on it: a reply then goes to the address the agent picks."
           },
           "ticket_count": {
             "type": "integer",
@@ -5508,16 +8121,166 @@
           }
         }
       },
+      "RequesterCustomer": {
+        "type": "object",
+        "description": "A requester's customer, as their page shows it.",
+        "required": [
+          "id",
+          "name",
+          "offboarded"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offboarded": {
+            "type": "boolean",
+            "description": "An offboarded customer's requesters do not change."
+          }
+        }
+      },
+      "RequesterDetail": {
+        "type": "object",
+        "description": "Everything a requester's page shows but their tickets.",
+        "required": [
+          "id",
+          "customer",
+          "addresses",
+          "phone_numbers",
+          "notes",
+          "held_assets"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The requester's addresses, the first registered first."
+          },
+          "customer": {
+            "$ref": "#/components/schemas/RequesterCustomer"
+          },
+          "departed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the requester left their customer; empty while they have not. A departed requester\ngets no tickets and their messages wait in the inbox."
+          },
+          "held_assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            },
+            "description": "The assets they hold, by kind."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "description": "Internal notes, seen only by agents."
+          },
+          "phone_numbers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "site": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RequesterDetails": {
+        "type": "object",
+        "description": "What agents who manage customers correct on a requester.",
+        "properties": {
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty for a requester whose name is not known."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Internal notes, seen only by agents."
+          },
+          "phone_numbers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the customer's sites that is not retired."
+          }
+        }
+      },
       "RequesterEntry": {
         "type": "object",
         "required": [
           "id",
-          "email",
-          "tickets"
+          "addresses",
+          "tickets",
+          "departed"
         ],
         "properties": {
-          "email": {
-            "type": "string"
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The requester's e-mail addresses, the first registered first; there is at least one unless\nthe requester has departed."
+          },
+          "contact_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set while the requester is one of the customer's key requesters: the address the replies\non its tickets without a requester, and the messages about failures that affect it, go to."
+          },
+          "departed": {
+            "type": "boolean",
+            "description": "The requester has left the customer."
           },
           "id": {
             "type": "string",
@@ -5528,6 +8291,14 @@
               "string",
               "null"
             ]
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The site the requester is at, one of the customer's sites."
           },
           "tickets": {
             "type": "integer",
@@ -5543,6 +8314,19 @@
           "remove"
         ]
       },
+      "RequesterMoveTarget": {
+        "type": "object",
+        "required": [
+          "customer_id"
+        ],
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer the requester is moved to."
+          }
+        }
+      },
       "ResolveChildren": {
         "type": "object",
         "required": [
@@ -5551,7 +8335,7 @@
         "properties": {
           "body": {
             "type": "string",
-            "description": "Sent as a reply to the requester of every child that has one."
+            "description": "Sent to each child's requester and to the key requesters of each child's customer, each\nperson once."
           }
         }
       },
@@ -5560,13 +8344,13 @@
         "description": "What resolving the children did.",
         "required": [
           "resolved",
-          "replied"
+          "people_written_to"
         ],
         "properties": {
-          "replied": {
+          "people_written_to": {
             "type": "integer",
             "format": "int64",
-            "description": "Replies queued to their requesters."
+            "description": "How many people the message was queued to, one message each: the children's requesters and\nthe key requesters of the children's customers."
           },
           "resolved": {
             "type": "integer",
@@ -5708,6 +8492,30 @@
           }
         ]
       },
+      "SignInOptions": {
+        "type": "object",
+        "description": "How agents can sign in, for the sign-in page.",
+        "required": [
+          "local_sign_in"
+        ],
+        "properties": {
+          "identity_provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IdentityProviderButton",
+                "description": "The identity provider's button, when one is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_sign_in": {
+            "type": "boolean",
+            "description": "Whether agents can sign in with a local password; when not, the page offers the identity\nprovider only."
+          }
+        }
+      },
       "SignInRequest": {
         "type": "object",
         "required": [
@@ -5719,6 +8527,67 @@
             "type": "string"
           },
           "password": {
+            "type": "string"
+          }
+        }
+      },
+      "Site": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the site was retired: it stays visible but gets no new requesters or assets."
+          }
+        }
+      },
+      "SiteFields": {
+        "type": "object",
+        "required": [
+          "name",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The site's postal address."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteRef": {
+        "type": "object",
+        "description": "The site a requester is at.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -5820,6 +8689,16 @@
             "type": "string",
             "format": "uuid"
           },
+          "key_requesters": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/KeyRequester"
+            },
+            "description": "The key requesters of the ticket's customer. Without a requester, a reply on the ticket goes\nto each of them, at their contact address; with none either, it cannot be replied to. Given\nto agents only: add-ons never get it."
+          },
           "number": {
             "type": "integer",
             "format": "int64"
@@ -5899,6 +8778,8 @@
           "state",
           "priority",
           "customer_name",
+          "requester_departed",
+          "sites",
           "updated_at"
         ],
         "properties": {
@@ -5923,11 +8804,23 @@
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
+          "requester_departed": {
+            "type": "boolean",
+            "description": "The ticket's requester has left their customer."
+          },
           "requester_email": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The address a reply goes to: the one the requester last wrote from on the ticket, else the\none an agent last picked there, else the first they registered."
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteRef"
+            },
+            "description": "The sites the ticket is at: those of the assets it links, else its requester's; a closed\nticket stays at the sites it was at when it was closed. By name."
           },
           "state": {
             "$ref": "#/components/schemas/TicketState"
@@ -5988,6 +8881,29 @@
               }
             ],
             "description": "An internal remark, seen only by agents."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Announcement",
+                "description": "An announcement sent from a parent ticket to the key requesters of the customers the\nfailure affects."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "announcement"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "An announcement sent from a parent ticket to the key requesters of the customers the\nfailure affects."
           }
         ]
       },

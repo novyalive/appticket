@@ -2,6 +2,7 @@
 // to other tickets (its parent, or its children).
 import { useCallback, useId, useState, type FormEvent } from 'react'
 import {
+  announce,
   clearParent,
   linkTicketAsset,
   linkTicketService,
@@ -12,7 +13,6 @@ import {
   unlinkTicketAsset,
   unlinkTicketService,
   type Asset,
-  type ResolvedChildren,
   type Service,
   type TicketDetail,
 } from './api/client'
@@ -263,33 +263,23 @@ function RelatedLink({ ticket }: { ticket: TicketDetail['children'][number] }) {
 
 function Children({ ticket, onChanged, onSignedOut }: Props) {
   const { t } = useI18n()
-  const action = useAction(onSignedOut)
-  const [open, setOpen] = useState(false)
-  const [body, setBody] = useState('')
-  // What the last resolve did, kept after the children it resolved have changed state.
-  const [done, setDone] = useState<ResolvedChildren | null>(null)
   const id = useId()
   const { can } = useSession()
   // Resolving replies to each child's requester and changes the children's state.
   const pending = can('tickets.work') && can('tickets.reply')
     ? ticket.children.filter((c) => c.state === 'open' || c.state === 'waiting').length
     : 0
+  // Announcing changes no state, as often as needed while the parent is not closed.
+  const announcing = ticket.state !== 'closed' && can('tickets.reply')
 
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!body.trim()) return
-    if (!window.confirm(t('parent.confirmResolve', { count: pending, number: ticket.number }))) return
-    let result: ResolvedChildren | null = null
-    void action.run(async () => {
-      result = await resolveChildren(ticket.number, body)
-    }).then(async (ok) => {
-      if (ok) {
-        setDone(result)
-        setBody('')
-        setOpen(false)
-      }
-      await onChanged()
-    })
+  async function resolve(body: string) {
+    const done = await resolveChildren(ticket.number, body)
+    return `${t('parent.resolved', { count: done.resolved })} ${t('parent.writtenTo', { count: done.people_written_to })}`
+  }
+
+  async function sendAnnouncement(body: string) {
+    const sent = await announce(ticket.number, body)
+    return t('parent.announced', { count: sent.recipients.length })
   }
 
   return (
@@ -302,29 +292,85 @@ function Children({ ticket, onChanged, onSignedOut }: Props) {
           {ticket.children.map((c) => <li key={c.number}><RelatedLink ticket={c} /></li>)}
         </ul>
       )}
-      {done && (
-        <p className="done" role="status">
-          {t('parent.resolved', { count: done.resolved })} {t('parent.replied', { count: done.replied })}
-        </p>
-      )}
-      {pending > 0 && !open && (
+      {/* Mounted while there is nothing to send either: what the last resolve did stays shown
+          after the children it resolved have changed state. */}
+      <SendForm available={pending > 0} button={t('parent.resolveChildren')} field={t('parent.message')}
+        hint={t('parent.resolveHint', { count: pending })}
+        confirm={t('parent.confirmResolve', { count: pending, number: ticket.number })}
+        send={resolve} onChanged={onChanged} onSignedOut={onSignedOut} />
+      <SendForm available={announcing} button={t('parent.announce')} field={t('parent.announcement')}
+        hint={t('parent.announceHint')} confirm={t('parent.confirmAnnounce', { number: ticket.number })}
+        send={sendAnnouncement} onChanged={onChanged} onSignedOut={onSignedOut} />
+    </section>
+  )
+}
+
+interface SendFormProps {
+  /** Whether there is something to send now; what was done, or went wrong, stays shown anyway. */
+  available: boolean
+  /** What the button that opens the form, and sends it, says. */
+  button: string
+  /** The label of the message's field. */
+  field: string
+  hint: string
+  /** The question asked before sending. */
+  confirm: string
+  /** Sends the message; returns what to say once it is sent. */
+  send: (body: string) => Promise<string>
+  onChanged: () => Promise<void>
+  onSignedOut: () => void
+}
+
+/**
+ * A message written from a parent ticket to the people its failure affects: a button opens the
+ * form, and sending asks first. What was done stays shown until the form is opened again.
+ */
+function SendForm({ available, button, field, hint, confirm, send, onChanged, onSignedOut }: SendFormProps) {
+  const { t } = useI18n()
+  const action = useAction(onSignedOut)
+  const [open, setOpen] = useState(false)
+  const [body, setBody] = useState('')
+  const [done, setDone] = useState<string | null>(null)
+  const id = useId()
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!body.trim()) return
+    if (!window.confirm(confirm)) return
+    let said: string | null = null
+    void action.run(async () => {
+      said = await send(body)
+    }).then(async (ok) => {
+      if (ok) {
+        setDone(said)
+        setBody('')
+        setOpen(false)
+      }
+      await onChanged()
+    })
+  }
+
+  return (
+    <>
+      {done !== null && <p className="done" role="status">{done}</p>}
+      {available && !open && (
         <div>
-          <button type="button" onClick={() => { setOpen(true); setDone(null) }}>{t('parent.resolveChildren')}</button>
+          <button type="button" onClick={() => { setOpen(true); setDone(null) }}>{button}</button>
         </div>
       )}
-      {pending > 0 && open && (
+      {available && open && (
         <form className="resolve" onSubmit={submit}>
-          <label htmlFor={`${id}-body`}>{t('parent.message')}</label>
+          <label htmlFor={`${id}-body`}>{field}</label>
           <textarea id={`${id}-body`} rows={4} value={body} aria-describedby={`${id}-hint`}
             onChange={(e) => setBody(e.target.value)} />
-          <p className="hint" id={`${id}-hint`}>{t('parent.resolveHint', { count: pending })}</p>
+          <p className="hint" id={`${id}-hint`}>{hint}</p>
           <div className="move-foot">
             <button type="button" onClick={() => { setOpen(false); action.clear() }}>{t('action.cancel')}</button>
-            <button type="submit" disabled={action.busy || !body.trim()}>{t('parent.resolveChildren')}</button>
+            <button type="submit" disabled={action.busy || !body.trim()}>{button}</button>
           </div>
         </form>
       )}
       <Problem error={action.error} />
-    </section>
+    </>
   )
 }

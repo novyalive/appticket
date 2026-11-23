@@ -51,6 +51,47 @@ core:
     # Import the mail already in the mailbox on the very first read (normally left alone).
     importExisting: false
 
+  # Limits on failed sign-ins, per account and per address (docs/deploy.md, "Failed sign-ins"). After `failures` failures within `windowSeconds`, the next four attempts wait 1, 2,
+  # 4 and 8 seconds, and attempts after those are refused until `windowSeconds` have passed since
+  # the last failure: at most failures + 4 passwords are checked per account within a window.
+  signIn:
+    # HD_SIGN_IN_FAILURES (1 to 100)
+    failures: 5
+    # HD_SIGN_IN_WINDOW_SECONDS (1 to 86400)
+    windowSeconds: 900
+    # HD_TRUSTED_PROXIES: the reverse proxies whose X-Forwarded-For gives the address a sign-in
+    # counts under, as addresses or networks. With the Ingress, list the addresses the ingress
+    # controller's pods connect from, such as the cluster's pod network (10.0.0.0/8); empty,
+    # every sign-in counts under the controller's address.
+    trustedProxies: []
+
+  # HD_PUBLIC_URL: the address agents open the help desk at, such as
+  # https://helpdesk.example.com; the identity provider sends them back to it. Empty: https:// and
+  # ingress.host when the Ingress is enabled; required with an identity provider otherwise.
+  publicUrl: ""
+
+  # Signing in through an OpenID Connect identity provider (docs/deploy.md). Off while the issuer
+  # is empty; agents then sign in with their local password only.
+  oidc:
+    # HD_OIDC_ISSUER, such as https://login.example.com/realms/staff.
+    issuer: ""
+    # HD_OIDC_CLIENT_ID: the client registered at the provider for the help desk.
+    clientId: ""
+    # A Secret with the client's secret (HD_OIDC_CLIENT_SECRET); required with an issuer.
+    existingSecret: ""
+    secretKey: client-secret
+    # HD_OIDC_LABEL: the sign-in button reads "Sign in with <label>". Empty: "OpenID Connect".
+    label: ""
+    # HD_OIDC_SESSION_HOURS: how long a session opened through the provider lasts (1 to 24).
+    sessionHours: 12
+    # HD_OIDC_AUTHORIZED_GROUP: only the provider's users in this group sign in, checked at
+    # every sign-in, and someone in it who is not an agent yet becomes one with the default role.
+    # Empty: only existing agents sign in.
+    authorizedGroup: ""
+    # HD_OIDC_GROUP_CLAIM: the ID token claim the authorized group is looked for in, such as
+    # roles for an Entra ID app role.
+    groupClaim: groups
+
   # HD_LOG: a tracing filter.
   log: "info,sqlx=warn"
 

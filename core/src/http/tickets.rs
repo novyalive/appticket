@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
+use crate::requesters::SiteRef;
 use crate::roles::Permission;
 use crate::tickets::{self, Moved, Priority, RequesterMove, TicketDetail, TicketState};
 
@@ -29,6 +30,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(move_ticket))
         .routes(routes!(set_parent, clear_parent))
         .routes(routes!(resolve_children))
+        .routes(routes!(announce))
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -40,8 +42,16 @@ pub struct TicketSummary {
     state: TicketState,
     priority: Priority,
     customer_name: String,
+    /// The address a reply goes to: the one the requester last wrote from on the ticket, else the
+    /// one an agent last picked there, else the first they registered.
     requester_email: Option<String>,
+    /// The ticket's requester has left their customer.
+    requester_departed: bool,
     assignee_name: Option<String>,
+    /// The sites the ticket is at: those of the assets it links, else its requester's; a closed
+    /// ticket stays at the sites it was at when it was closed. By name.
+    #[sqlx(skip)]
+    sites: Vec<SiteRef>,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
 }
@@ -56,8 +66,12 @@ pub struct TicketFilter {
     assignee: Option<String>,
     /// A customer's id.
     customer: Option<String>,
-    /// Text found in the title, the requester's address or the customer's name; `#12` or `12`
-    /// also finds ticket 12.
+    /// A requester's id.
+    requester: Option<String>,
+    /// A site's id, retired ones included: the tickets at that site.
+    site: Option<String>,
+    /// Text found in the title, any of the requester's addresses or the customer's name; `#12` or
+    /// `12` also finds ticket 12.
     q: Option<String>,
 }
 
@@ -94,13 +108,9 @@ async fn list_tickets(
             })?),
         ),
     };
-    let customer = match filter.customer.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(id) => Some(
-            Uuid::parse_str(id)
-                .map_err(|_| ApiError::BadRequest("customer must be a customer's id".into()))?,
-        ),
-    };
+    let customer = optional_id(filter.customer.as_deref(), "customer")?;
+    let requester = optional_id(filter.requester.as_deref(), "requester")?;
+    let site = optional_id(filter.site.as_deref(), "site")?;
     let q = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let number: Option<i64> = q.and_then(|q| q.trim_start_matches('#').parse().ok());
     let pattern = q.map(|q| {
@@ -112,9 +122,11 @@ async fn list_tickets(
         )
     });
 
-    let tickets = sqlx::query_as(
+    let mut tickets: Vec<TicketSummary> = sqlx::query_as(
         "SELECT t.id, t.number, t.title, t.state, t.priority, c.name AS customer_name,
-                r.email AS requester_email, a.name AS assignee_name, t.updated_at
+                ticket_requester_address(t.id) AS requester_email,
+                coalesce(r.departed_at IS NOT NULL, false) AS requester_departed,
+                a.name AS assignee_name, t.updated_at
          FROM tickets t
          JOIN customers c ON c.id = t.customer_id
          LEFT JOIN requesters r ON r.id = t.requester_id
@@ -123,8 +135,13 @@ async fn list_tickets(
            AND (NOT $2 OR t.assignee_id IS NULL)
            AND ($3::uuid IS NULL OR t.assignee_id = $3)
            AND ($4::uuid IS NULL OR t.customer_id = $4)
+           AND ($7::uuid IS NULL OR t.requester_id = $7)
+           AND ($8::uuid IS NULL
+                OR EXISTS (SELECT 1 FROM ticket_sites ts WHERE ts.ticket_id = t.id AND ts.site_id = $8))
            AND ($5::text IS NULL OR t.number = $6
-                OR t.title ILIKE $5 OR r.email ILIKE $5 OR c.name ILIKE $5)
+                OR t.title ILIKE $5 OR c.name ILIKE $5
+                OR EXISTS (SELECT 1 FROM requester_addresses ra
+                           WHERE ra.requester_id = t.requester_id AND ra.address ILIKE $5))
          ORDER BY t.updated_at DESC
          LIMIT 200",
     )
@@ -134,9 +151,27 @@ async fn list_tickets(
     .bind(customer)
     .bind(pattern)
     .bind(number)
+    .bind(requester)
+    .bind(site)
     .fetch_all(&state.db)
     .await?;
+    let ids: Vec<Uuid> = tickets.iter().map(|t| t.id).collect();
+    let mut sites = tickets::sites(&state.db, &ids).await?;
+    for ticket in &mut tickets {
+        ticket.sites = sites.remove(&ticket.id).unwrap_or_default();
+    }
     Ok(Json(tickets))
+}
+
+/// The id a filter names, or `None` when it is left out or empty; `what` names it in the refusal
+/// ("customer must be a customer's id").
+fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(id) => Uuid::parse_str(id)
+            .map(Some)
+            .map_err(|_| ApiError::BadRequest(format!("{what} must be a {what}'s id"))),
+    }
 }
 
 /// A ticket with its messages and notes.
@@ -180,9 +215,17 @@ pub struct NewReply {
     /// The state the ticket moves to; waiting (for the requester) when omitted.
     #[serde(default)]
     then: Option<TicketState>,
+    /// One of the requester's addresses, picked by the agent on a ticket the requester has not
+    /// written on; needed then when they have several. Where they last wrote from on the ticket,
+    /// the reply goes there, and any other address is refused. On a ticket without a requester
+    /// none is picked.
+    #[serde(default)]
+    to: Option<String>,
 }
 
-/// Queues a reply to the ticket's requester. It is sent by e-mail shortly after.
+/// Queues a reply to the ticket's requester or, on a ticket without one, to each key requester of
+/// its customer at their contact address, in a message of their own; a ticket with neither cannot
+/// be replied to. It is sent by e-mail shortly after.
 #[utoipa::path(post, path = "/api/tickets/{number}/replies", tag = "tickets",
     params(("number" = i64, Path, description = "The ticket's number")),
     request_body = NewReply,
@@ -206,6 +249,7 @@ async fn reply(
         number,
         agent.id,
         &reply.body,
+        reply.to.as_deref(),
         reply.then.unwrap_or(TicketState::Waiting),
     )
     .await?;
@@ -339,11 +383,13 @@ async fn clear_parent(
 
 #[derive(Deserialize, ToSchema)]
 pub struct ResolveChildren {
-    /// Sent as a reply to the requester of every child that has one.
+    /// Sent to each child's requester and to the key requesters of each child's customer, each
+    /// person once.
     body: String,
 }
 
-/// Resolves every open or waiting child of this parent ticket, replying to each requester.
+/// Resolves every open or waiting child of this parent ticket, writing to each child's requester
+/// and to the key requesters of each child's customer, one message to each person.
 #[utoipa::path(post, path = "/api/tickets/{number}/resolve-children", tag = "tickets",
     params(("number" = i64, Path, description = "The parent ticket's number")),
     request_body = ResolveChildren,
@@ -370,11 +416,44 @@ async fn resolve_children(
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct NewAnnouncement {
+    /// Sent to each key requester of the customers the failure affects, each person once.
+    body: String,
+}
+
+/// Sends an announcement from this parent ticket, which is not closed, to the key requesters of
+/// its children's customers and of the customers that use the services it links, one message to
+/// each person. No ticket changes state.
+#[utoipa::path(post, path = "/api/tickets/{number}/announcements", tag = "tickets",
+    params(("number" = i64, Path, description = "The parent ticket's number")),
+    request_body = NewAnnouncement,
+    responses((status = CREATED, body = crate::announcements::Announcement),
+        (status = NOT_FOUND, body = Problem), (status = CONFLICT, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn announce(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(number): Path<i64>,
+    Json(request): Json<NewAnnouncement>,
+) -> Result<(StatusCode, Json<crate::announcements::Announcement>), ApiError> {
+    agent.grant.require(Permission::Reply)?;
+    let Some(sender) = &state.sender else {
+        return Err(ApiError::Conflict(
+            "sending mail is not configured on this help desk".into(),
+        ));
+    };
+    let sent =
+        crate::announcements::send(&state.db, sender, number, agent.id, &request.body).await?;
+    Ok((StatusCode::CREATED, Json(sent)))
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct NewTicket {
     customer_id: Uuid,
     title: String,
-    /// The requester's address; a new one is registered with the customer. Omit it for planned
-    /// work without a requester.
+    /// The requester's address; a new one is registered with the customer, and one of a requester
+    /// who departed from another customer passes to a new requester. A departed requester of
+    /// this customer is refused. Omit it for planned work without a requester.
     requester_email: Option<String>,
     /// An internal note recording what was said, e.g. on the phone.
     note: Option<String>,

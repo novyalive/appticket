@@ -3,10 +3,12 @@ import { Account } from './Account'
 import { Admin } from './Admin'
 import {
   currentAgent,
+  identityProviderSignIn,
   listInbox,
   listTickets,
   Refused,
   signIn,
+  signInOptions,
   signOut,
   Unauthorized,
   type Agent,
@@ -16,6 +18,7 @@ import {
 import { CustomerPage, Customers } from './Customers'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
+import { Import } from './Import'
 import { Inbox } from './Inbox'
 import {
   accountHref,
@@ -33,6 +36,7 @@ import {
 import { ServicePage, Services } from './Services'
 import { adminPermissions, SessionContext, type Session } from './session'
 import { Tickets } from './Tickets'
+import { RequesterPage } from './Requester'
 import { TicketView } from './TicketView'
 
 function App() {
@@ -56,23 +60,71 @@ function App() {
 /** The same agent with the same role, as far as the screen shows it. */
 const sameAgent = (a: Agent, b: Agent) => JSON.stringify(a) === JSON.stringify(b)
 
+/** Why a sign-in through the identity provider did not open a session, as the core says it. */
+const providerErrors = {
+  not_in_authorized_group: 'signIn.refused.notInAuthorizedGroup',
+  no_email: 'signIn.refused.noEmail',
+  email_of_another_agent: 'signIn.refused.emailOfAnotherAgent',
+  email_not_verified: 'signIn.refused.emailNotVerified',
+  not_an_agent: 'signIn.refused.notAnAgent',
+  deactivated: 'signIn.refused.deactivated',
+  failed: 'signIn.refused.failed',
+} as const
+type ProviderError = keyof typeof providerErrors
+
+/** The reason the core sent the browser back to the sign-in page with, if any. Only reads. */
+function providerErrorInAddress(): ProviderError | null {
+  const reason = new URLSearchParams(window.location.search).get('sign_in_error')
+  if (reason === null) return null
+  return reason in providerErrors ? (reason as ProviderError) : 'failed'
+}
+
+/** Takes the reason out of the address, so that a reload or a later sign-in page drops it. */
+function dropProviderErrorFromAddress() {
+  const params = new URLSearchParams(window.location.search)
+  if (!params.has('sign_in_error')) return
+  params.delete('sign_in_error')
+  const query = params.toString()
+  window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash)
+}
+
+type SignInOptions = Awaited<ReturnType<typeof signInOptions>>
+
 function SignIn({ onSignedIn }: { onSignedIn: (agent: Agent) => void }) {
   const { t } = useI18n()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [failed, setFailed] = useState<'wrong' | 'unreachable' | null>(null)
+  const [failed, setFailed] = useState<'wrong' | 'tooManyFailures' | 'localSignInOff' | 'unreachable' | null>(null)
   const [busy, setBusy] = useState(false)
+  // Read while the address still has it: React may call this twice, which reads the same.
+  const [providerError] = useState(providerErrorInAddress)
+  // undefined: still asking the core; null: no answer, and the page offers the password only.
+  const [options, setOptions] = useState<SignInOptions | null | undefined>(undefined)
+  const provider = options?.identity_provider?.label ?? null
+  const localSignIn = options === null || options?.local_sign_in === true
+
+  const askOptions = useCallback(() => {
+    signInOptions().then(setOptions, () => setOptions(null))
+  }, [])
+
+  useEffect(() => {
+    dropProviderErrorFromAddress()
+    askOptions()
+  }, [askOptions])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setFailed(null)
     try {
-      if (await signIn(email, password)) {
+      const outcome = await signIn(email, password)
+      if (outcome === 'signedIn') {
         const agent = await currentAgent()
         if (agent) onSignedIn(agent)
       } else {
-        setFailed('wrong')
+        setFailed(outcome)
+        // Switched off since the page asked: it now offers what is left.
+        if (outcome === 'localSignInOff') askOptions()
       }
     } catch {
       setFailed('unreachable')
@@ -85,22 +137,39 @@ function SignIn({ onSignedIn }: { onSignedIn: (agent: Agent) => void }) {
     <main className="center">
       <form className="sign-in" onSubmit={submit}>
         <h1>{t('app.title')}</h1>
-        <label>
-          {t('signIn.email')}
-          <input type="email" autoComplete="username" required value={email}
-            onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          {t('signIn.password')}
-          <input type="password" autoComplete="current-password" required value={password}
-            onChange={(e) => setPassword(e.target.value)} />
-        </label>
+        {providerError && <p className="error" role="alert">{t(providerErrors[providerError])}</p>}
+        {provider !== null && (
+          <>
+            <a className="button provider" href={identityProviderSignIn}>{t('signIn.with', { provider })}</a>
+            {localSignIn && <p className="hint">{t('signIn.orPassword')}</p>}
+          </>
+        )}
+        {options !== undefined && !localSignIn && provider === null && (
+          <p className="error" role="alert">{t('signIn.noWayIn')}</p>
+        )}
+        {localSignIn && (
+          <>
+            <label>
+              {t('signIn.email')}
+              <input type="email" autoComplete="username" required value={email}
+                onChange={(e) => setEmail(e.target.value)} />
+            </label>
+            <label>
+              {t('signIn.password')}
+              <input type="password" autoComplete="current-password" required value={password}
+                onChange={(e) => setPassword(e.target.value)} />
+            </label>
+          </>
+        )}
         {failed && (
           <p className="error" role="alert">
-            {failed === 'wrong' ? t('signIn.wrong') : t('error.unreachable')}
+            {failed === 'wrong' ? t('signIn.wrong')
+              : failed === 'tooManyFailures' ? t('signIn.tooManyFailures')
+                : failed === 'localSignInOff' ? t('signIn.localSignInOff')
+                  : t('error.unreachable')}
           </p>
         )}
-        <button type="submit" disabled={busy}>{t('signIn.submit')}</button>
+        {localSignIn && <button type="submit" disabled={busy}>{t('signIn.submit')}</button>}
         <LanguageSwitcher />
       </form>
     </main>
@@ -185,7 +254,7 @@ function Desk({ agent, onAgent, onSignedOut }: {
   }
 
   const section = route.view === 'ticket' ? 'tickets'
-    : route.view === 'customer' ? 'customers'
+    : route.view === 'customer' || route.view === 'requester' || route.view === 'import' ? 'customers'
     : route.view === 'service' ? 'services'
     : route.view
   const current = (s: typeof section) => (section === s ? 'current' : '')
@@ -227,8 +296,12 @@ function Desk({ agent, onAgent, onSignedOut }: {
             <Inbox messages={inbox} onChanged={refresh} onSignedOut={onSignedOut} />
           ) : route.view === 'customers' ? (
             <Customers onSignedOut={onSignedOut} />
+          ) : route.view === 'import' ? (
+            <Import onSignedOut={onSignedOut} />
           ) : route.view === 'customer' ? (
             <CustomerPage key={route.id} id={route.id} onChanged={refresh} onSignedOut={onSignedOut} />
+          ) : route.view === 'requester' ? (
+            <RequesterPage key={route.id} id={route.id} onChanged={refresh} onSignedOut={onSignedOut} />
           ) : route.view === 'services' ? (
             <Services onSignedOut={onSignedOut} />
           ) : route.view === 'service' ? (

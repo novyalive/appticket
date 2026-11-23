@@ -2,7 +2,8 @@
 //!
 //! Routing follows docs/domain-rules.md ("Incoming messages"):
 //! a reply joins its ticket, a new message from a known requester opens a ticket, and anything
-//! else waits in the inbox.
+//! else waits in the inbox, as does everything from a departed requester or an offboarded
+//! customer ("People", "Customers, assets and services").
 
 use mail_parser::MessageParser;
 use sqlx::{Postgres, Transaction};
@@ -79,8 +80,9 @@ pub async fn route(
         }
     }
 
-    // 1. Everything from an offboarded customer waits in the inbox, replies included.
-    if from_offboarded_customer(tx, &incoming.from_address).await? {
+    // 1. Everything from a departed requester or an offboarded customer waits in the inbox,
+    //    replies included.
+    if waits_in_the_inbox(tx, &incoming.from_address).await? {
         insert_message(tx, incoming, None).await?;
         return Ok(Routed::Inbox);
     }
@@ -146,52 +148,60 @@ pub async fn route(
     Ok(Routed::NewTicket { ticket_id })
 }
 
-/// Whether the sender is a requester of an offboarded customer or, when not a requester, writes
-/// from a domain registered on one.
-async fn from_offboarded_customer(
+/// Whether the sender is a departed requester or a requester of an offboarded customer or, when
+/// not a requester, writes from a domain registered on an offboarded customer. The requester is
+/// locked, so that one departing or coming back meanwhile is seen.
+async fn waits_in_the_inbox(
     tx: &mut Transaction<'_, Postgres>,
     address: &str,
 ) -> anyhow::Result<bool> {
-    let domain = address.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
-    Ok(sqlx::query_scalar(
-        "SELECT COALESCE(
-             (SELECT c.offboarded_at IS NOT NULL FROM requesters r
-              JOIN customers c ON c.id = r.customer_id WHERE r.email = $1),
-             (SELECT c.offboarded_at IS NOT NULL FROM customer_domains d
-              JOIN customers c ON c.id = d.customer_id WHERE d.domain = $2),
-             false)",
+    let requester: Option<bool> = sqlx::query_scalar(
+        "SELECT r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL
+         FROM requester_addresses a
+         JOIN requesters r ON r.id = a.requester_id
+         JOIN customers c ON c.id = r.customer_id
+         WHERE a.address = $1
+         FOR SHARE OF r",
     )
     .bind(address)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(waits) = requester {
+        return Ok(waits);
+    }
+    let domain = address.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM customer_domains d JOIN customers c ON c.id = d.customer_id
+                        WHERE d.domain = $1 AND c.offboarded_at IS NOT NULL)",
+    )
     .bind(domain)
     .fetch_one(&mut **tx)
     .await?)
 }
 
 /// Returns the requester and their customer, creating the requester when only the domain is
-/// known. Senders of offboarded customers count as unidentified.
+/// known. Departed requesters and senders of offboarded customers count as unidentified.
 async fn identify_sender(
     tx: &mut Transaction<'_, Postgres>,
     address: &str,
     name: Option<&str>,
 ) -> anyhow::Result<Option<(Uuid, Uuid)>> {
-    let known: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT r.id, r.customer_id FROM requesters r JOIN customers c ON c.id = r.customer_id
-         WHERE r.email = $1 AND c.offboarded_at IS NULL",
+    // Any of a requester's addresses identifies them.
+    let known: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT r.id, r.customer_id, r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL
+         FROM requester_addresses a
+         JOIN requesters r ON r.id = a.requester_id
+         JOIN customers c ON c.id = r.customer_id
+         WHERE a.address = $1",
     )
     .bind(address)
     .fetch_optional(&mut **tx)
     .await?;
-    if known.is_some() {
-        return Ok(known);
-    }
-    let registered: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM requesters WHERE email = $1)")
-            .bind(address)
-            .fetch_one(&mut **tx)
-            .await?;
-    if registered {
-        // A requester of an offboarded customer: not identified.
-        return Ok(None);
+    match known {
+        Some((requester, customer, false)) => return Ok(Some((requester, customer))),
+        // A departed requester, or one of an offboarded customer: not identified.
+        Some((_, _, true)) => return Ok(None),
+        None => {}
     }
 
     let Some((_, domain)) = address.rsplit_once('@') else {
@@ -207,14 +217,9 @@ async fn identify_sender(
     let Some(customer_id) = customer else {
         return Ok(None);
     };
-    let requester_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO requesters (id, customer_id, email, name) VALUES ($1, $2, $3, $4)")
-        .bind(requester_id)
-        .bind(customer_id)
-        .bind(address)
-        .bind(name)
-        .execute(&mut **tx)
-        .await?;
+    let requester_id = crate::requesters::create(tx, customer_id, address, name)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Some((requester_id, customer_id)))
 }
 
@@ -501,6 +506,7 @@ mod tests {
             number,
             agent,
             "Restart it.",
+            None,
             TicketState::Waiting,
         )
         .await
@@ -514,6 +520,45 @@ mod tests {
         let answer = mail("ada@brightfield.test", "a2@brightfield.test", Some(&ours));
         assert_eq!(route_one(&db, &answer).await, Routed::Reply { ticket_id });
         assert_eq!(testing::state(&db, number).await, "open");
+    }
+
+    /// A key requester answering a reply on a ticket without a requester writes on that ticket,
+    /// which reopens and stays without a requester.
+    #[sqlx::test]
+    async fn a_key_requester_s_answer_joins_the_ticket_without_becoming_its_requester(db: PgPool) {
+        use crate::testing;
+        use crate::tickets::{self, TicketState};
+
+        let brightfield = customer(&db, "Brightfield", Some("brightfield.test")).await;
+        let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
+        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        let number = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
+        let agent = testing::agent(&db, "marco@northgate.test").await;
+        tickets::reply(
+            &db,
+            &testing::sender(),
+            number,
+            agent,
+            "The backup failed overnight; we are on it.",
+            None,
+            TicketState::Waiting,
+        )
+        .await
+        .unwrap();
+        let ours: String =
+            sqlx::query_scalar("SELECT rfc_message_id FROM messages WHERE direction = 'outbound'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+
+        let answer = mail("lena@brightfield.test", "l1@brightfield.test", Some(&ours));
+        let Routed::Reply { .. } = route_one(&db, &answer).await else {
+            panic!("the answer did not join the ticket");
+        };
+        let ticket = tickets::detail(&db, number).await.unwrap();
+        assert!(ticket.requester.is_none(), "she became its requester");
+        assert_eq!(ticket.state, TicketState::Open);
+        assert_eq!(ticket.timeline.len(), 3);
     }
 
     #[sqlx::test]
@@ -608,6 +653,145 @@ mod tests {
             )
             .await,
             Routed::Inbox
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_customer_that_comes_back_gets_its_mail_again(db: PgPool) {
+        let brightfield = customer(&db, "Brightfield", Some("brightfield.test")).await;
+        let Routed::NewTicket { ticket_id } = route_one(
+            &db,
+            &mail("ada@brightfield.test", "a1@brightfield.test", None),
+        )
+        .await
+        else {
+            panic!("expected a new ticket");
+        };
+        crate::customers::offboard(&db, brightfield).await.unwrap();
+        assert_eq!(
+            route_one(
+                &db,
+                &mail("ada@brightfield.test", "a2@brightfield.test", None)
+            )
+            .await,
+            Routed::Inbox
+        );
+
+        crate::customers::bring_back(&db, brightfield)
+            .await
+            .unwrap();
+        let reply = mail(
+            "ada@brightfield.test",
+            "a3@brightfield.test",
+            Some("a1@brightfield.test"),
+        );
+        assert_eq!(route_one(&db, &reply).await, Routed::Reply { ticket_id });
+        assert!(matches!(
+            route_one(
+                &db,
+                &mail("ada@brightfield.test", "a4@brightfield.test", None)
+            )
+            .await,
+            Routed::NewTicket { ticket_id: other } if other != ticket_id
+        ));
+        assert!(
+            matches!(
+                route_one(
+                    &db,
+                    &mail("bruno@brightfield.test", "b1@brightfield.test", None)
+                )
+                .await,
+                Routed::NewTicket { .. }
+            ),
+            "its domains identify new requesters again"
+        );
+    }
+
+    #[sqlx::test]
+    async fn every_message_from_a_departed_requester_waits_in_the_inbox(db: PgPool) {
+        let brightfield = customer(&db, "Brightfield", Some("brightfield.test")).await;
+        let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
+        crate::requesters::add_address(&db, ada, "ada@home.test")
+            .await
+            .unwrap();
+        let Routed::NewTicket { ticket_id } = route_one(
+            &db,
+            &mail("ada@brightfield.test", "a1@brightfield.test", None),
+        )
+        .await
+        else {
+            panic!("expected a new ticket");
+        };
+
+        crate::requesters::depart(&db, ada).await.unwrap();
+        for (from, id, reply_to) in [
+            ("ada@brightfield.test", "a2@brightfield.test", None),
+            ("ada@home.test", "h1@home.test", None),
+            (
+                "ada@brightfield.test",
+                "a3@brightfield.test",
+                Some("a1@brightfield.test"),
+            ),
+            ("ada@home.test", "h2@home.test", Some("a1@brightfield.test")),
+        ] {
+            assert_eq!(
+                route_one(&db, &mail(from, id, reply_to)).await,
+                Routed::Inbox,
+                "{id} from {from}"
+            );
+        }
+
+        crate::requesters::bring_back(&db, ada).await.unwrap();
+        assert_eq!(
+            route_one(
+                &db,
+                &mail("ada@home.test", "h3@home.test", Some("a1@brightfield.test"))
+            )
+            .await,
+            Routed::Reply { ticket_id }
+        );
+        assert!(matches!(
+            route_one(&db, &mail("ada@home.test", "h4@home.test", None)).await,
+            Routed::NewTicket { .. }
+        ));
+    }
+
+    #[sqlx::test]
+    async fn any_address_of_a_requester_identifies_them(db: PgPool) {
+        let brightfield = customer(&db, "Brightfield", None).await;
+        let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
+        crate::requesters::add_address(&db, ada, "ada.ferrini@home.test")
+            .await
+            .unwrap();
+        let Routed::NewTicket { ticket_id } =
+            route_one(&db, &mail("ada.ferrini@home.test", "h1@home.test", None)).await
+        else {
+            panic!("expected a new ticket");
+        };
+        let requester: Uuid = sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(requester, ada);
+
+        sqlx::query("UPDATE customers SET offboarded_at = now() WHERE id = $1")
+            .bind(brightfield)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            route_one(
+                &db,
+                &mail(
+                    "ada.ferrini@home.test",
+                    "h2@home.test",
+                    Some("h1@home.test")
+                )
+            )
+            .await,
+            Routed::Inbox,
+            "every address of an offboarded customer's requester waits in the inbox"
         );
     }
 }

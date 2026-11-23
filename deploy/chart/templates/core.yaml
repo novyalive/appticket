@@ -85,6 +85,45 @@ spec:
             - name: HD_MAIL_CA_FILE
               value: {{ printf "/etc/hd/mail-ca/%s" $core.mail.ca.secretKey | quote }}
             {{- end }}
+            - name: HD_SIGN_IN_FAILURES
+              value: {{ $core.signIn.failures | quote }}
+            - name: HD_SIGN_IN_WINDOW_SECONDS
+              value: {{ $core.signIn.windowSeconds | quote }}
+            {{- with $core.signIn.trustedProxies }}
+            - name: HD_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- $publicUrl := $core.publicUrl | default (ternary (printf "https://%s" .Values.ingress.host) "" .Values.ingress.enabled) }}
+            {{- if $publicUrl }}
+            - name: HD_PUBLIC_URL
+              value: {{ $publicUrl | quote }}
+            {{- end }}
+            {{- with $core.oidc }}
+            {{- if .issuer }}
+            {{- $_ := required "core.publicUrl is required with core.oidc.issuer when ingress.enabled is false" $publicUrl }}
+            - name: HD_OIDC_ISSUER
+              value: {{ .issuer | quote }}
+            - name: HD_OIDC_CLIENT_ID
+              value: {{ required "core.oidc.clientId is required with core.oidc.issuer" .clientId | quote }}
+            - name: HD_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "core.oidc.existingSecret is required with core.oidc.issuer" .existingSecret }}
+                  key: {{ .secretKey }}
+            {{- with .label }}
+            - name: HD_OIDC_LABEL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HD_OIDC_SESSION_HOURS
+              value: {{ .sessionHours | quote }}
+            {{- with .authorizedGroup }}
+            - name: HD_OIDC_AUTHORIZED_GROUP
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HD_OIDC_GROUP_CLAIM
+              value: {{ .groupClaim | default "groups" | quote }}
+            {{- end }}
+            {{- end }}
             - name: HD_LOG
               value: {{ $core.log | quote }}
             {{- with $core.extraEnv }}

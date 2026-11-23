@@ -15,7 +15,9 @@ use uuid::Uuid;
 use super::{ApiError, AppState, Problem};
 use crate::addons::{self, Caller, DIRECTORY_READ, PROPOSALS_WRITE, TICKETS_READ};
 use crate::catalog::Asset;
+use crate::external_references::{self, NameInSystem};
 use crate::proposals::{self, Content, Target};
+use crate::requesters::SiteRef;
 use crate::tickets::{self, Priority, TicketDetail, TicketState};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -101,9 +103,14 @@ pub struct AddonCustomer {
     is_help_desk: bool,
     /// Mail domains that identify the customer's requesters.
     domains: Vec<String>,
+    /// The names other systems use for the customer, by system and name. A name names exactly
+    /// one customer within its system; systems and names are compared ignoring case.
+    #[sqlx(skip)]
+    external_references: Vec<NameInSystem>,
 }
 
-/// Customers that can get tickets, with their mail domains. Scope `directory:read`.
+/// Customers that can get tickets, with their mail domains and external references. Scope
+/// `directory:read`.
 #[utoipa::path(get, path = "/api/addon/customers", tag = "add-ons",
     responses((status = OK, body = Vec<AddonCustomer>), (status = CONFLICT, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -112,34 +119,76 @@ async fn customers(
     caller: Caller,
 ) -> Result<Json<Vec<AddonCustomer>>, ApiError> {
     caller.require(DIRECTORY_READ)?;
-    Ok(Json(
-        sqlx::query_as(
-            "SELECT c.id, c.name, c.is_help_desk,
-                    coalesce((SELECT array_agg(d.domain ORDER BY d.domain) FROM customer_domains d
-                              WHERE d.customer_id = c.id), '{}') AS domains
-             FROM customers c WHERE c.offboarded_at IS NULL ORDER BY c.name",
-        )
-        .fetch_all(&state.db)
-        .await?,
-    ))
+    let mut customers: Vec<AddonCustomer> = sqlx::query_as(
+        "SELECT c.id, c.name, c.is_help_desk,
+                coalesce((SELECT array_agg(d.domain ORDER BY d.domain) FROM customer_domains d
+                          WHERE d.customer_id = c.id), '{}') AS domains
+         FROM customers c WHERE c.offboarded_at IS NULL ORDER BY c.name",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    // Only the references of the customers listed: the add-on sees nothing of the others.
+    let mut references = external_references::by_customer(&state.db).await?;
+    for customer in &mut customers {
+        customer.external_references = references.remove(&customer.id).unwrap_or_default();
+    }
+    Ok(Json(customers))
+}
+
+/// An asset as add-ons read it: what an add-on can be the source of, with its own site, but not
+/// its holder, who is a person, nor the site it is at through them.
+#[derive(Serialize, ToSchema)]
+pub struct AddonAsset {
+    id: Uuid,
+    customer_id: Uuid,
+    customer_name: String,
+    kind_id: Uuid,
+    /// The name of its asset kind: laptop, printer, application, licence…
+    kind: String,
+    name: String,
+    serial_number: Option<String>,
+    /// Its own site, one of its customer's.
+    site: Option<SiteRef>,
+    /// The add-on it came from, when an add-on supplies it.
+    source_addon: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    retired_at: Option<OffsetDateTime>,
+}
+
+impl From<Asset> for AddonAsset {
+    fn from(a: Asset) -> AddonAsset {
+        AddonAsset {
+            id: a.id,
+            customer_id: a.customer_id,
+            customer_name: a.customer_name,
+            kind_id: a.kind_id,
+            kind: a.kind,
+            name: a.name,
+            serial_number: a.serial_number,
+            site: a.site,
+            source_addon: a.source_addon,
+            retired_at: a.retired_at,
+        }
+    }
 }
 
 /// A customer's active assets. Scope `directory:read`.
 #[utoipa::path(get, path = "/api/addon/customers/{id}/assets", tag = "add-ons",
     params(("id" = Uuid, Path, description = "The customer")),
-    responses((status = OK, body = Vec<Asset>), (status = CONFLICT, body = Problem),
+    responses((status = OK, body = Vec<AddonAsset>), (status = CONFLICT, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
 async fn customer_assets(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<Uuid>,
-) -> Result<Json<Vec<Asset>>, ApiError> {
+) -> Result<Json<Vec<AddonAsset>>, ApiError> {
     caller.require(DIRECTORY_READ)?;
     let assets = crate::catalog::assets_of(&state.db, id).await?;
     Ok(Json(
         assets
             .into_iter()
             .filter(|a| a.retired_at.is_none())
+            .map(AddonAsset::from)
             .collect(),
     ))
 }
@@ -147,7 +196,7 @@ async fn customer_assets(
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct OpenTicketsFilter {
-    /// Tickets of this requester's address.
+    /// Tickets of the requester this address belongs to (any of their addresses).
     requester_email: Option<String>,
     /// Tickets of this customer.
     customer: Option<Uuid>,
@@ -160,6 +209,8 @@ pub struct AddonTicketSummary {
     state: TicketState,
     priority: Priority,
     customer_id: Uuid,
+    /// The address a reply goes to: the one the requester last wrote from on the ticket, else the
+    /// one an agent last picked there, else the first they registered.
     requester_email: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
@@ -184,10 +235,12 @@ async fn open_tickets(
     Ok(Json(
         sqlx::query_as(
             "SELECT t.number, t.title, t.state, t.priority, t.customer_id,
-                    r.email AS requester_email, t.updated_at
-             FROM tickets t LEFT JOIN requesters r ON r.id = t.requester_id
+                    ticket_requester_address(t.id) AS requester_email,
+                    t.updated_at
+             FROM tickets t
              WHERE t.state <> 'closed'
-               AND ($1::text IS NULL OR r.email = lower($1))
+               AND ($1::text IS NULL OR t.requester_id =
+                    (SELECT requester_id FROM requester_addresses WHERE address = lower($1)))
                AND ($2::uuid IS NULL OR t.customer_id = $2)
              ORDER BY t.updated_at DESC LIMIT 50",
         )
@@ -198,7 +251,8 @@ async fn open_tickets(
     ))
 }
 
-/// A ticket with its messages and links, without internal notes. Scope `tickets:read`.
+/// A ticket with its messages and links, without internal notes, announcements and its customer's
+/// key requesters. Scope `tickets:read`.
 #[utoipa::path(get, path = "/api/addon/tickets/{number}", tag = "add-ons",
     params(("number" = i64, Path, description = "The ticket's number")),
     responses((status = OK, body = TicketDetail), (status = NOT_FOUND, body = Problem),
@@ -210,10 +264,16 @@ async fn ticket(
 ) -> Result<Json<TicketDetail>, ApiError> {
     caller.require(TICKETS_READ)?;
     let mut detail = tickets::detail(&state.db, number).await?;
-    // Internal notes are for agents only; an add-on never sees them.
-    detail
-        .timeline
-        .retain(|entry| !matches!(entry, tickets::TimelineEntry::Note(_)));
+    // Internal notes are for agents only; an add-on never sees them. Nor the customer's key
+    // requesters and where they are written to, which announcements name too: no add-on needs
+    // them.
+    detail.timeline.retain(|entry| {
+        !matches!(
+            entry,
+            tickets::TimelineEntry::Note(_) | tickets::TimelineEntry::Announcement(_)
+        )
+    });
+    detail.key_requesters = None;
     Ok(Json(detail))
 }
 

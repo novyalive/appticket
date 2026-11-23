@@ -7,19 +7,29 @@ export type AddonRow = Schemas['AddonRow']
 export type Agent = Schemas['Agent']
 export type AgentAccount = Schemas['AgentAccount']
 export type AgentEntry = Schemas['AgentEntry']
+export type Announcement = Schemas['Announcement']
 export type Asset = Schemas['Asset']
+export type AssetFields = Schemas['AssetFields']
+export type AssetKind = Schemas['AssetKind']
 export type CustomerDetail = Schemas['CustomerDetail']
 export type CustomerEntry = Schemas['CustomerEntry']
 export type CustomerSummary = Schemas['CustomerSummary']
 export type Draft = Schemas['Draft']
 export type DraftMode = Schemas['DraftMode']
 export type FailingReply = Schemas['FailingReply']
+export type IdentityProviderState = Schemas['IdentityProviderState']
+export type ImportFile = Schemas['ImportFile']
+export type ImportKind = Schemas['ImportKind']
+export type ImportReport = Schemas['ImportReport']
+export type ImportRow = Schemas['ImportRow']
 export type InboxMessage = Schemas['InboxMessage']
 export type MailState = Schemas['MailState']
 export type Moved = Schemas['Moved']
+export type MovePreview = Schemas['MovePreview']
 export type Permission = Schemas['Permission']
 export type Priority = Schemas['Priority']
 export type Proposal = Schemas['ProposalView']
+export type RequesterDetail = Schemas['RequesterDetail']
 export type ResolvedChildren = Schemas['ResolvedChildren']
 export type Role = Schemas['Role']
 export type Service = Schemas['Service']
@@ -31,13 +41,18 @@ export type TimelineEntry = Schemas['TimelineEntry']
 
 export class Unauthorized extends Error {}
 
-/** A request the core refused; `message` is the core's own explanation when it gave one. */
+/**
+ * A request the core refused; `message` is the core's own explanation when it gave one, `code`
+ * what went wrong when the core names it.
+ */
 export class Refused extends Error {
   readonly status: number
+  readonly code: Schemas['ProblemCode'] | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: Schemas['ProblemCode'] | null = null) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -50,19 +65,28 @@ async function call(method: string, path: string, body?: unknown, keepalive = fa
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (response.status === 401) throw new Unauthorized()
-  if (!response.ok) throw new Refused(response.status, await problem(response, method, path))
+  if (!response.ok) {
+    const { message, code } = await problem(response, method, path)
+    throw new Refused(response.status, message, code)
+  }
   return response
 }
 
-/** The `{error}` text of a failed response, or a generic sentence when the body has none. */
-async function problem(response: Response, method: string, path: string): Promise<string> {
+/**
+ * The `{error}` text of a failed response, or a generic sentence when the body has none, with its
+ * `code` if any.
+ */
+async function problem(response: Response, method: string, path: string): Promise<{ message: string, code: Schemas['ProblemCode'] | null }> {
+  let message = `${method} ${path} failed with ${response.status}`
+  let code: Schemas['ProblemCode'] | null = null
   try {
     const body = (await response.json()) as Partial<Schemas['Problem']>
-    if (typeof body.error === 'string' && body.error) return body.error
+    if (typeof body.error === 'string' && body.error) message = body.error
+    if (typeof body.code === 'string') code = body.code
   } catch {
     // Not JSON: fall through.
   }
-  return `${method} ${path} failed with ${response.status}`
+  return { message, code }
 }
 
 async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -78,16 +102,33 @@ export async function currentAgent(): Promise<Agent | null> {
   }
 }
 
-/** Returns false when the e-mail or the password is wrong. */
-export async function signIn(email: string, password: string): Promise<boolean> {
+/**
+ * Whether the agent is signed in; `wrong` when the e-mail or the password is wrong,
+ * `tooManyFailures` when too many sign-ins failed and attempts are refused for a while,
+ * `localSignInOff` when local sign-in has been switched off.
+ */
+export async function signIn(email: string, password: string): Promise<'signedIn' | 'wrong' | 'tooManyFailures' | 'localSignInOff'> {
   try {
     await call('POST', '/api/session', { email, password })
-    return true
+    return 'signedIn'
   } catch (error) {
-    if (error instanceof Unauthorized) return false
+    if (error instanceof Unauthorized) return 'wrong'
+    if (error instanceof Refused && error.status === 429) return 'tooManyFailures'
+    if (error instanceof Refused && error.code === 'local_sign_in_off') return 'localSignInOff'
     throw error
   }
 }
+
+/** How agents can sign in: asked before anyone is signed in. */
+export function signInOptions(): Promise<Schemas['SignInOptions']> {
+  return json('GET', '/api/session/options')
+}
+
+/**
+ * Where the browser goes to sign in through the identity provider. It comes back to the help desk
+ * signed in, or to the sign-in page with `?sign_in_error=` and the reason.
+ */
+export const identityProviderSignIn = '/api/session/identity-provider'
 
 export async function signOut(): Promise<void> {
   await call('DELETE', '/api/session')
@@ -95,7 +136,8 @@ export async function signOut(): Promise<void> {
 
 /**
  * Changes the signed-in agent's own password; their other sessions end. Refused (403) when the
- * current password is wrong, and (409) when the new one is too short.
+ * current password is wrong, and (409) when the new one is too short or the agent has no local
+ * password.
  */
 export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
   const request: Schemas['PasswordChange'] = { current_password: currentPassword, new_password: newPassword }
@@ -109,6 +151,10 @@ export interface TicketQuery {
   /** `me`, `none` or an agent's id. */
   assignee?: string
   customer?: string
+  /** A requester's id. */
+  requester?: string
+  /** A site's id, retired ones included. */
+  site?: string
   q?: string
 }
 
@@ -161,9 +207,13 @@ export async function addNote(number: number, body: string): Promise<void> {
   await call('POST', `${ticketPath(number)}/notes`, request)
 }
 
-/** Queues a message to the requester; the ticket then moves to `then` (the core's default is waiting). */
-export async function reply(number: number, body: string, then?: TicketState): Promise<void> {
-  const request: Schemas['NewReply'] = { body, then }
+/**
+ * Queues a message to the requester; the ticket then moves to `then` (the core's default is
+ * waiting). It goes where the requester last wrote from on the ticket; on a ticket they have not
+ * written on, `to` is the address the agent picked among theirs.
+ */
+export async function reply(number: number, body: string, then?: TicketState, to?: string | null): Promise<void> {
+  const request: Schemas['NewReply'] = { body, then, to }
   await call('POST', `${ticketPath(number)}/replies`, request)
 }
 
@@ -255,6 +305,15 @@ export function resolveChildren(number: number, body: string): Promise<ResolvedC
   return json('POST', `${ticketPath(number)}/resolve-children`, request)
 }
 
+/**
+ * Sends `body` from the parent ticket to the key requesters of its children's customers and of the
+ * customers that use its services, each person once. No ticket changes state.
+ */
+export function announce(number: number, body: string): Promise<Announcement> {
+  const request: Schemas['NewAnnouncement'] = { body }
+  return json('POST', `${ticketPath(number)}/announcements`, request)
+}
+
 /** Opens a ticket for `customerId` from an inbox message; returns the new ticket's number. */
 export async function openTicketFromInbox(id: string, customerId: string): Promise<number> {
   const request: Schemas['OpenTicket'] = { customer_id: customerId }
@@ -280,9 +339,9 @@ export function getCustomer(id: string): Promise<CustomerDetail> {
   return json('GET', customerPath(id))
 }
 
-export async function renameCustomer(id: string, name: string): Promise<void> {
-  const request: Schemas['Rename'] = { name }
-  await call('PUT', customerPath(id), request)
+/** Corrects the customer's name and details; a detail left empty is cleared. */
+export async function updateCustomer(id: string, details: Schemas['CustomerDetails']): Promise<void> {
+  await call('PUT', customerPath(id), details)
 }
 
 /** Mail from the domain then opens tickets for this customer. */
@@ -301,9 +360,151 @@ export async function addRequester(id: string, email: string, name: string | nul
   await call('POST', `${customerPath(id)}/requesters`, request)
 }
 
+/** Adds a site to the customer; refused when an active site of theirs has the name. */
+export async function addSite(customer: string, name: string, address: string): Promise<void> {
+  const request: Schemas['SiteFields'] = { name, address }
+  await call('POST', `${customerPath(customer)}/sites`, request)
+}
+
+const sitePath = (id: string) => `/api/sites/${encodeURIComponent(id)}`
+
+/** Corrects a site's name and address. */
+export async function updateSite(id: string, name: string, address: string): Promise<void> {
+  const request: Schemas['SiteFields'] = { name, address }
+  await call('PUT', sitePath(id), request)
+}
+
+/** Retires a site: it stays visible but gets no new requesters or assets. */
+export async function retireSite(id: string): Promise<void> {
+  await call('POST', `${sitePath(id)}/retire`)
+}
+
+/** Gives the customer an external reference; refused when the name already names a customer in that system. */
+export async function addExternalReference(customer: string, system: string, name: string): Promise<void> {
+  const request: Schemas['NewExternalReference'] = { system, name }
+  await call('POST', `${customerPath(customer)}/external-references`, request)
+}
+
+/** The systems external references are in, across all customers, one spelling each. */
+export function listExternalSystems(): Promise<string[]> {
+  return json('GET', '/api/external-references/systems')
+}
+
+/** What importing `files` would create, update and leave out; nothing changes. */
+export function previewImport(files: ImportFile[]): Promise<ImportReport> {
+  const request: Schemas['ImportRequest'] = { files }
+  return json('POST', '/api/imports/preview', request)
+}
+
+/** Imports `files`, checked again against the help desk's data as it is now. */
+export function applyImport(files: ImportFile[]): Promise<ImportReport> {
+  const request: Schemas['ImportRequest'] = { files }
+  return json('POST', '/api/imports', request)
+}
+
+/** Takes an external reference from its customer; its name is free again in its system. */
+export async function removeExternalReference(id: string): Promise<void> {
+  await call('DELETE', `/api/external-references/${encodeURIComponent(id)}`)
+}
+
+const requesterPath = (id: string) => `/api/requesters/${encodeURIComponent(id)}`
+
+/** A requester's page: their customer, addresses and details. */
+export function getRequester(id: string): Promise<RequesterDetail> {
+  return json('GET', requesterPath(id))
+}
+
+/** Corrects a requester's details; their site is one of their customer's active sites. */
+export async function updateRequester(id: string, details: Schemas['RequesterDetails']): Promise<void> {
+  await call('PUT', requesterPath(id), details)
+}
+
+/**
+ * Gives the requester one more address; refused when it belongs to a requester already, unless
+ * that requester departed from another customer: then it passes to this one.
+ */
+export async function addRequesterAddress(id: string, address: string): Promise<void> {
+  const request: Schemas['NewAddress'] = { address }
+  await call('POST', `${requesterPath(id)}/addresses`, request)
+}
+
+/** Takes an address from the requester; refused for their last one. */
+export async function removeRequesterAddress(id: string, address: string): Promise<void> {
+  await call('DELETE', `${requesterPath(id)}/addresses/${encodeURIComponent(address)}`)
+}
+
+/**
+ * Makes the requester a key requester of their customer, written to at `contactAddress`, one of
+ * their addresses; for a key requester, it changes where they are written to. Refused for a
+ * departed requester.
+ */
+export async function markKeyRequester(id: string, contactAddress: string): Promise<void> {
+  const request: Schemas['KeyRequesterMark'] = { contact_address: contactAddress }
+  await call('PUT', `${requesterPath(id)}/key`, request)
+}
+
+/** Makes a key requester a plain requester of their customer again. */
+export async function unmarkKeyRequester(id: string): Promise<void> {
+  await call('DELETE', `${requesterPath(id)}/key`)
+}
+
+/** Marks the requester departed: no ticket is opened for them and their messages wait in the inbox. */
+export async function departRequester(id: string): Promise<void> {
+  await call('POST', `${requesterPath(id)}/depart`)
+}
+
+/** Brings a departed requester back; refused while they have no address of their own. */
+export async function bringBackRequester(id: string): Promise<void> {
+  await call('POST', `${requesterPath(id)}/bring-back`)
+}
+
+/**
+ * Merges `mergedId`, another requester of the same customer who is the same person, into `id`,
+ * which remains with the addresses and tickets of both. A merge cannot be undone.
+ */
+export async function mergeRequester(id: string, mergedId: string): Promise<void> {
+  const request: Schemas['MergedRequester'] = { requester_id: mergedId }
+  await call('POST', `${requesterPath(id)}/merge`, request)
+}
+
+/** How many tickets would move with the requester, and the links that would be removed. */
+export function previewRequesterMove(id: string, customerId: string): Promise<MovePreview> {
+  return json('GET', `${requesterPath(id)}/move-preview?customer_id=${encodeURIComponent(customerId)}`)
+}
+
+/**
+ * Moves a requester identified with the wrong customer, with all of their tickets; links that do
+ * not fit the new customer are removed.
+ */
+export function moveRequester(id: string, customerId: string): Promise<Moved> {
+  const request: Schemas['RequesterMoveTarget'] = { customer_id: customerId }
+  return json('POST', `${requesterPath(id)}/move`, request)
+}
+
 /** No new tickets from then on; the customer's history stays. Refused for the help desk. */
 export async function offboardCustomer(id: string): Promise<void> {
   await call('POST', `${customerPath(id)}/offboard`)
+}
+
+/** Brings an offboarded customer back: its mail opens tickets again. */
+export async function bringBackCustomer(id: string): Promise<void> {
+  await call('POST', `${customerPath(id)}/bring-back`)
+}
+
+/** Every asset kind the help desk manages, by name. */
+export function listAssetKinds(): Promise<AssetKind[]> {
+  return json('GET', '/api/asset-kinds')
+}
+
+/** No two kinds have names that differ only in case. */
+export async function createAssetKind(name: string, movesWithHolder: boolean): Promise<void> {
+  const request: Schemas['AssetKindFields'] = { name, moves_with_holder: movesWithHolder }
+  await call('POST', '/api/asset-kinds', request)
+}
+
+export async function updateAssetKind(id: string, name: string, movesWithHolder: boolean): Promise<void> {
+  const request: Schemas['AssetKindFields'] = { name, moves_with_holder: movesWithHolder }
+  await call('PUT', `/api/asset-kinds/${encodeURIComponent(id)}`, request)
 }
 
 /** The customer's assets, active ones first. */
@@ -311,14 +512,16 @@ export function listCustomerAssets(id: string): Promise<Asset[]> {
   return json('GET', `${customerPath(id)}/assets`)
 }
 
-export async function createAsset(customerId: string, kind: string, name: string): Promise<void> {
-  const request: Schemas['AssetFields'] = { kind, name }
-  await call('POST', `${customerPath(customerId)}/assets`, request)
+export async function createAsset(customerId: string, fields: AssetFields): Promise<void> {
+  await call('POST', `${customerPath(customerId)}/assets`, fields)
 }
 
-export async function updateAsset(id: string, kind: string, name: string): Promise<void> {
-  const request: Schemas['AssetFields'] = { kind, name }
-  await call('PUT', assetPath(id), request)
+/**
+ * Changes an asset's kind, name, serial number, site and holder; those left out are cleared. The
+ * site and holder are its customer's, the site active and the holder not departed.
+ */
+export async function updateAsset(id: string, fields: AssetFields): Promise<void> {
+  await call('PUT', assetPath(id), fields)
 }
 
 /** The asset stays on the tickets that refer to it but gets no new links. */
@@ -414,6 +617,16 @@ export async function reactivateAgent(id: string): Promise<void> {
   await call('POST', `${adminAgentPath(id)}/reactivate`)
 }
 
+/** Removes the agent's local password; the sessions opened with it end. */
+export async function removeAgentPassword(id: string): Promise<void> {
+  await call('DELETE', `${adminAgentPath(id)}/password`)
+}
+
+/** Unlinks the agent's identity; the sessions opened through the identity provider end. */
+export async function unlinkAgentIdentity(id: string): Promise<void> {
+  await call('DELETE', `${adminAgentPath(id)}/identity`)
+}
+
 /** Every role, the Administrator first. */
 export function listRoles(): Promise<Role[]> {
   return json('GET', '/api/admin/roles')
@@ -454,4 +667,9 @@ export async function setAddonEnabled(name: string, enabled: boolean): Promise<v
 /** How reading and sending mail went lately, and what waits in the outbox. */
 export function getMailState(): Promise<MailState> {
   return json('GET', '/api/admin/mail')
+}
+
+/** Whether an identity provider is configured and how signing in through it went lately. */
+export function getIdentityProviderState(): Promise<IdentityProviderState> {
+  return json('GET', '/api/admin/identity-provider')
 }

@@ -3,19 +3,29 @@
 ## Prerequisites
 
 - Rust (stable) and Node.js 24 with npm.
-- Podman (or Docker) with compose, for PostgreSQL and the test mail server.
+- Podman (or Docker) with compose, for PostgreSQL, the test mail server and the test identity
+  provider.
 
 ## Services
 
 ```sh
 podman machine start          # once per boot, on Windows and macOS
-podman compose up -d          # PostgreSQL on 127.0.0.1:55432, GreenMail on 55025 (SMTP) / 55143 (IMAP)
+podman compose up -d          # PostgreSQL on 127.0.0.1:55432, GreenMail on 55025 (SMTP) / 55143 (IMAP),
+                              # Keycloak on 55080
 ```
 
 The host ports sit above 55000 because Windows often reserves ranges in the 3000s.
 
 GreenMail is a mail server for tests only: it accepts any mail on its SMTP port and keeps it in the
 mailbox `helpdesk@helpdesk.test` (login `helpdesk`, password `helpdesk`). Nothing leaves it.
+
+Keycloak, on 127.0.0.1:55080, is a test identity provider for signing in through OpenID Connect.
+It imports `dev/keycloak/helpdesk-realm.json` when it starts and keeps nothing: realm `helpdesk`,
+client `hd-core` with the secret `dev-only-client-secret`, and the users `lena`, `otto`, `nadia`
+and `piet` (password `<user>-dev-password`, addresses `@example.com`; Otto's is not verified).
+Lena, Otto and Piet are in the group `helpdesk-agents`, which the client sends in the ID token's
+`groups` claim; Nadia is not.
+These are for development and CI only. `podman compose up -d keycloak` starts it alone.
 
 ## Configuration
 
@@ -35,6 +45,10 @@ HD_SMTP_URL=smtp://127.0.0.1:55025
 Other variables: `HD_LISTEN` (default `127.0.0.1:8080`), `HD_MAIL_FROM_NAME` (default `Help desk`),
 `HD_LOG` (a `tracing` filter, default `info,sqlx=warn`) and `HD_WEB_DIR` (the built UI, `web/dist`,
 for the core to serve itself, as the container image does; in development Vite serves the UI).
+`HD_SIGN_IN_FAILURES` (default 5), `HD_SIGN_IN_WINDOW_SECONDS` (default 900) and
+`HD_TRUSTED_PROXIES` (none by default) set the limits on failed sign-ins and the reverse proxies
+whose `X-Forwarded-For` is believed; Vite's development proxy is not one of them, so in
+development every sign-in counts under `127.0.0.1`.
 Production deployment: [`deploy.md`](deploy.md).
 
 Real mail servers need TLS:
@@ -47,6 +61,25 @@ Percent-encode `@`, `/` and `:` inside the user or password. Certificates are ch
 public web PKI; for servers with a private certificate authority, point `HD_MAIL_CA_FILE` at a PEM
 file of that authority. Plain `imap://` and `smtp://` are accepted only for a server on this
 machine, such as the test one.
+
+To sign in through the test Keycloak, add (the redirect is registered for the core on 8080 and
+for Vite on 5173):
+
+```sh
+HD_OIDC_ISSUER=http://127.0.0.1:55080/realms/helpdesk
+HD_OIDC_CLIENT_ID=hd-core
+HD_OIDC_CLIENT_SECRET=dev-only-client-secret
+HD_OIDC_LABEL=Keycloak
+HD_PUBLIC_URL=http://localhost:5173
+```
+
+and add an agent with a Keycloak user's address, such as `lena.marsh@example.com`; or add
+`HD_OIDC_AUTHORIZED_GROUP=helpdesk-agents`, so that Lena, Otto and Piet become agents at their
+first sign-in and Nadia is refused. Use the same
+host for the browser as in `HD_PUBLIC_URL`. [`deploy.md`](deploy.md#signing-in-through-an-identity-provider)
+explains how the sign-in finds the agent. With these settings, `cargo run -p hd-core -- sign-in
+check` says whether Keycloak answers and accepts the client, `sign-in local off` leaves only the Keycloak button on the sign-in page, and `sign-in local on` brings the
+password back.
 
 The first time the core reads a mailbox it leaves the mail already there alone and reads only what
 arrives afterwards; set `HD_IMAP_IMPORT_EXISTING=true` to turn the existing mail into tickets too.
@@ -116,7 +149,7 @@ of seconds per message, so proposals appear accordingly later.
 
 ```sh
 cargo test                    # needs the database: each test gets a fresh one from sqlx
-cargo test -- --ignored       # tests that also need the test mail server (TLS reading)
+cargo test -- --ignored       # tests that also need the test mail server and Keycloak
 ```
 
 ## API specification

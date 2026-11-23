@@ -2,12 +2,13 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
-    http::{StatusCode, request::Parts},
+    http::{HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -21,16 +22,23 @@ use uuid::Uuid;
 use crate::auth::{self, SESSION_COOKIE, SESSION_DAYS, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
+use crate::sign_in_limits::{Guarded, SignInLimits};
+use client_address::ClientAddress;
 
 mod addon;
 mod admin;
 mod catalog;
+mod client_address;
 mod customers;
 mod directory;
+mod identity_provider;
+mod imports;
 mod inbox;
 mod tickets;
 mod web;
 
+pub use client_address::{TrustedProxies, parse_proxies};
+pub use identity_provider::connect as connect_identity_provider;
 pub use web::with_web;
 
 #[derive(OpenApi)]
@@ -48,6 +56,14 @@ pub struct AppState {
     pub sender: Option<Sender>,
     /// What reading and sending mail last did.
     pub mail: MailStatus,
+    /// The limits on failed sign-ins.
+    pub sign_in_limits: SignInLimits,
+    /// The reverse proxies whose forwarded client addresses are believed.
+    pub trusted_proxies: TrustedProxies,
+    /// The OpenID Connect identity provider agents may sign in through, when configured.
+    pub identity_provider: Option<Arc<crate::oidc::Provider>>,
+    /// What signing in through the identity provider last did, when one is configured.
+    pub identity_provider_activity: Option<crate::mail_status::Tracker>,
 }
 
 #[cfg(test)]
@@ -57,6 +73,10 @@ impl AppState {
             db: db.clone(),
             sender: Some(crate::testing::sender()),
             mail: MailStatus::default(),
+            sign_in_limits: SignInLimits::for_tests(5, std::time::Duration::from_secs(15 * 60)),
+            trusted_proxies: TrustedProxies::default(),
+            identity_provider: None,
+            identity_provider_activity: None,
         }
     }
 }
@@ -78,10 +98,14 @@ pub async fn serve(
         None => router(state),
     };
     tracing::info!(%listen, "serving the HTTP API");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("serving the HTTP API")
+    // Each request carries its connection's address, which failed sign-ins are counted under.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("serving the HTTP API")
 }
 
 /// Ctrl-C, or SIGTERM where there is one: a container's stop signal.
@@ -116,10 +140,13 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(health))
         .routes(routes!(current_session, sign_in, sign_out))
         .routes(routes!(change_password))
+        .routes(routes!(sign_in_options))
+        .merge(identity_provider::routes())
         .merge(tickets::routes())
         .merge(inbox::routes())
         .merge(directory::routes())
         .merge(customers::routes())
+        .merge(imports::routes())
         .merge(catalog::routes())
         .merge(addon::routes())
         .merge(admin::routes())
@@ -143,6 +170,17 @@ pub enum ApiError {
     Conflict(String),
     /// The agent's role does not allow the request; the text says what.
     Forbidden(String),
+    /// Too many failed sign-ins: attempts are refused for `retry_after`.
+    TooManySignIns {
+        retry_after: std::time::Duration,
+    },
+    /// Too many sign-ins through the identity provider under way from the address: the first
+    /// ends after `retry_after`.
+    TooManySignInsUnderWay {
+        retry_after: std::time::Duration,
+    },
+    /// A local password while local sign-in is off: the same answer for every account.
+    LocalSignInOff,
     Internal(anyhow::Error),
 }
 
@@ -154,12 +192,37 @@ impl<E: Into<anyhow::Error>> From<E> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let mut retry_after = None;
+        let mut code = None;
         let (status, error) = match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "not signed in".to_owned()),
             ApiError::BadRequest(why) => (StatusCode::BAD_REQUEST, why),
             ApiError::NotFound(what) => (StatusCode::NOT_FOUND, format!("{what} not found")),
             ApiError::Conflict(why) => (StatusCode::CONFLICT, why),
             ApiError::Forbidden(why) => (StatusCode::FORBIDDEN, why),
+            ApiError::TooManySignIns { retry_after: wait } => {
+                retry_after = Some(whole_seconds(wait));
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many failed sign-ins: try again later".to_owned(),
+                )
+            }
+            ApiError::TooManySignInsUnderWay { retry_after: wait } => {
+                retry_after = Some(whole_seconds(wait));
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many sign-ins through the identity provider are under way from this \
+                     address: try again later"
+                        .to_owned(),
+                )
+            }
+            ApiError::LocalSignInOff => {
+                code = Some(ProblemCode::LocalSignInOff);
+                (
+                    StatusCode::FORBIDDEN,
+                    "local sign-in is off: sign in through the identity provider".to_owned(),
+                )
+            }
             ApiError::Internal(error) => {
                 tracing::error!(error = format!("{error:#}"), "request failed");
                 (
@@ -168,14 +231,27 @@ impl IntoResponse for ApiError {
                 )
             }
         };
-        (
+        let mut response = (
             status,
             Json(Problem {
                 error: sentence(&error),
+                code,
             }),
         )
-            .into_response()
+            .into_response();
+        if let Some(seconds) = retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
     }
+}
+
+/// Whole seconds for `Retry-After`, rounded up, so that a client retrying then is not refused
+/// again.
+fn whole_seconds(wait: std::time::Duration) -> u64 {
+    wait.as_secs() + u64::from(wait.subsec_nanos() > 0)
 }
 
 /// Shown to agents as is: capitalised and ending with a full stop.
@@ -195,6 +271,18 @@ fn sentence(text: &str) -> String {
 #[derive(Serialize, ToSchema)]
 pub struct Problem {
     pub error: String,
+    /// What went wrong, for the UI to tell apart from other refusals with the same status; only
+    /// on the answers that need it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<ProblemCode>,
+}
+
+/// A refusal the UI recognises, whatever the wording of `error`.
+#[derive(Serialize, ToSchema, Debug, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemCode {
+    /// A local password while local sign-in is off.
+    LocalSignInOff,
 }
 
 /// Requires a signed-in agent.
@@ -248,6 +336,9 @@ struct Agent {
     id: Uuid,
     email: String,
     name: String,
+    /// Whether the agent has a local password to sign in and change; agents created by signing
+    /// in through the identity provider have none.
+    has_local_password: bool,
     role_name: String,
     /// Whether the agent's role is the Administrator role.
     administrator: bool,
@@ -271,8 +362,39 @@ async fn current_session(agent: SignedIn) -> Json<Agent> {
         administrator: agent.grant.administrator,
         email: agent.email,
         name: agent.name,
+        has_local_password: agent.has_local_password,
         role_name: agent.role_name,
     })
+}
+
+/// How agents can sign in, for the sign-in page.
+#[derive(Serialize, ToSchema)]
+struct SignInOptions {
+    /// The identity provider's button, when one is configured.
+    identity_provider: Option<IdentityProviderButton>,
+    /// Whether agents can sign in with a local password; when not, the page offers the identity
+    /// provider only.
+    local_sign_in: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+struct IdentityProviderButton {
+    /// What the button names: "Sign in with <label>".
+    label: String,
+}
+
+/// How agents can sign in; asked before anyone is signed in.
+#[utoipa::path(get, path = "/api/session/options", tag = "session",
+    responses((status = OK, body = SignInOptions)))]
+async fn sign_in_options(State(state): State<AppState>) -> Result<Json<SignInOptions>, ApiError> {
+    Ok(Json(SignInOptions {
+        identity_provider: state.identity_provider.as_ref().map(|provider| {
+            IdentityProviderButton {
+                label: provider.label().to_owned(),
+            }
+        }),
+        local_sign_in: crate::local_sign_in::is_on(&state.db).await?,
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -281,7 +403,8 @@ struct PasswordChange {
     new_password: String,
 }
 
-/// Changes the signed-in agent's password; their other sessions end.
+/// Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
+/// without a local password.
 #[utoipa::path(put, path = "/api/session/password", tag = "session", request_body = PasswordChange,
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
@@ -302,23 +425,56 @@ async fn change_password(
 }
 
 /// Signs an agent in and sets the session cookie.
+///
+/// Repeated failures for the e-mail or from the same address are slowed, then refused for a
+/// while (`Retry-After` says how long) without the password being checked. While local sign-in is
+/// off every attempt is refused before anything is checked, the same way for every account.
 #[utoipa::path(post, path = "/api/session", tag = "session", request_body = SignInRequest,
-    responses((status = NO_CONTENT), (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = NO_CONTENT), (status = UNAUTHORIZED, body = Problem),
+        (status = FORBIDDEN, body = Problem, description = "Local sign-in is off: `code` is \
+            `local_sign_in_off`, the same for every account"),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until attempts are accepted again")))))]
 async fn sign_in(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     jar: CookieJar,
     Json(request): Json<SignInRequest>,
 ) -> Result<(CookieJar, StatusCode), ApiError> {
-    let token = auth::sign_in(&state.db, &request.email, &request.password)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
-    let cookie = Cookie::build((SESSION_COOKIE, token))
+    // Before the limits: nothing is guessed, so nothing is counted.
+    if !crate::local_sign_in::is_on(&state.db).await? {
+        return Err(ApiError::LocalSignInOff);
+    }
+    let check = auth::sign_in(&state.db, &request.email, &request.password);
+    let token = match state
+        .sign_in_limits
+        .guard(&state.db, &request.email, address, check)
+        .await
+    {
+        Ok(Guarded::Passed(token)) => token,
+        Ok(Guarded::Failed) => return Err(ApiError::Unauthorized),
+        Ok(Guarded::Refused { retry_after }) => {
+            return Err(ApiError::TooManySignIns { retry_after });
+        }
+        // Switched off while the password was being checked.
+        Err(error) if error.is::<crate::local_sign_in::Off>() => {
+            return Err(ApiError::LocalSignInOff);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let cookie = session_cookie(token, time::Duration::days(SESSION_DAYS.into()));
+    Ok((jar.add(cookie), StatusCode::NO_CONTENT))
+}
+
+/// The cookie that carries a session's token, for as long as the session lasts.
+fn session_cookie(token: String, lifetime: time::Duration) -> Cookie<'static> {
+    Cookie::build((SESSION_COOKIE, token))
         .path("/")
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
-        .max_age(time::Duration::days(SESSION_DAYS.into()));
-    Ok((jar.add(cookie), StatusCode::NO_CONTENT))
+        .max_age(lifetime)
+        .build()
 }
 
 /// Signs the agent out.

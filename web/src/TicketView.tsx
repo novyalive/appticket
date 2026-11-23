@@ -25,8 +25,13 @@ import { useI18n } from './i18n/context'
 import { addonName } from './addon'
 import { useDraftKeeper, type SaveState } from './drafts'
 import { TicketProposals } from './Proposals'
+import { DepartedMarker } from './DepartedMarker'
+import { requesterLabel } from './people'
+import { requesterHref } from './route'
 import { useSession } from './session'
 import { TicketAssets, TicketFamily, TicketServices } from './TicketLinks'
+import { RequesterMoveWarnings, UnlinkWarning } from './MoveWarnings'
+import { useMovePreview } from './movePreview'
 import { useLoad } from './useAction'
 
 const states: TicketState[] = ['open', 'waiting', 'resolved', 'closed']
@@ -209,7 +214,16 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
           <dt>{t('ticket.requester')}</dt>
           <dd>
             {requester
-              ? requester.name ? <>{requester.name} <span className="muted">&lt;{requester.email}&gt;</span></> : requester.email
+              ? (
+                <>
+                  <a href={requesterHref(requester.id)}>
+                    {requester.name && requester.email
+                      ? <>{requester.name} <span className="muted">&lt;{requester.email}&gt;</span></>
+                      : requesterLabel(t, requester.name, requester.email)}
+                  </a>
+                  {requester.departed && <DepartedMarker />}
+                </>
+              )
               : <span className="muted">{t('ticket.noRequester')}</span>}
           </dd>
         </div>
@@ -330,6 +344,32 @@ function Entry({ entry }: { entry: TimelineEntry }) {
       </li>
     )
   }
+  if (entry.kind === 'announcement') {
+    return (
+      <li className="entry announcement outbound">
+        <div className="entry-head">
+          <span className="tag">{t('entry.announcement')}</span>
+          <span className="who">{entry.author_name}</span>
+          <time className="when" dateTime={entry.created_at}>{formatTime(entry.created_at)}</time>
+        </div>
+        <div className="subject">{entry.subject}</div>
+        <p className="body">{entry.body}</p>
+        {/* A long list starts folded, so that the conversation around it stays readable. */}
+        <details className="recipients" open={entry.recipients.length <= 5}>
+          <summary>{t('entry.announcedTo', { count: entry.recipients.length })}</summary>
+          <ul>
+            {entry.recipients.map((r) => (
+              <li key={r.requester_id}>
+                <span>{r.name ? <>{r.name} <span className="muted">&lt;{r.address}&gt;</span></> : r.address}</span>
+                <span className="muted">{r.customer_name}</span>
+                <SendStatus sentAt={r.sent_at} gaveUp={r.gave_up} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      </li>
+    )
+  }
   const outbound = entry.direction === 'outbound'
   const sender = entry.from_name ? `${entry.from_name} <${entry.from_address}>` : entry.from_address
   return (
@@ -339,11 +379,7 @@ function Entry({ entry }: { entry: TimelineEntry }) {
         <span className="who">
           {outbound ? <>{entry.author_name ?? sender} <span className="muted">{t('entry.to', { address: entry.to_address ?? '—' })}</span></> : sender}
         </span>
-        {outbound && (entry.sent_at
-          ? <span className="status sent">{t('entry.sent', { time: formatTime(entry.sent_at) })}</span>
-          : entry.gave_up
-            ? <span className="status failed">{t('entry.notSent')}</span>
-            : <span className="status queued">{t('entry.queued')}</span>)}
+        {outbound && <SendStatus sentAt={entry.sent_at} gaveUp={entry.gave_up} />}
         <time className="when" dateTime={entry.created_at}>{formatTime(entry.created_at)}</time>
       </div>
       {entry.subject && <div className="subject">{entry.subject}</div>}
@@ -358,6 +394,15 @@ function Entry({ entry }: { entry: TimelineEntry }) {
       )}
     </li>
   )
+}
+
+/** Where an outgoing message stands: sent, still in the outbox, or given up on. */
+function SendStatus({ sentAt, gaveUp }: { sentAt?: string | null, gaveUp: boolean }) {
+  const { t, formatTime } = useI18n()
+  if (sentAt) return <span className="status sent">{t('entry.sent', { time: formatTime(sentAt) })}</span>
+  return gaveUp
+    ? <span className="status failed">{t('entry.notSent')}</span>
+    : <span className="status queued">{t('entry.queued')}</span>
 }
 
 type Mode = 'reply' | 'note'
@@ -378,9 +423,12 @@ interface Allowed {
   note: boolean
 }
 
-/** Whether a reply can be written: the ticket has a requester, is not closed, and the role allows it. */
+/**
+ * Whether a reply can be written: the ticket has a requester, or its customer key requesters, who
+ * get the replies on its tickets without one; it is not closed; and the role allows it.
+ */
 const replyPossible = (ticket: TicketDetail, allowed: Allowed) =>
-  allowed.reply && Boolean(ticket.requester) && ticket.state !== 'closed'
+  allowed.reply && (Boolean(ticket.requester) || (ticket.key_requesters ?? []).length > 0) && ticket.state !== 'closed'
 
 /** What the composer writes: the agent's pick when both are possible, else the one that is. */
 function composerMode(ticket: TicketDetail, picked: Mode | null, allowed: Allowed): Mode {
@@ -418,6 +466,8 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
   const setChosen = onChoose
   const setBody = onBody
   const [then, setThen] = useState<TicketState>('waiting')
+  // The address the agent picked, on a ticket the requester has not written on.
+  const [pickedTo, setPickedTo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const id = useId()
@@ -425,6 +475,14 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
   const closed = ticket.state === 'closed'
   const canReply = replyPossible(ticket, allowed)
   const mode: Mode = composerMode(ticket, picked, allowed)
+  const to = replyTo(requester, pickedTo)
+  // Without a requester, a reply goes to each key requester of the customer, at their contact address.
+  const keyContacts = requester ? [] : (ticket.key_requesters ?? []).map((k) => k.contact_address)
+  const addressed = requester ? to !== null : keyContacts.length > 0
+  // A reply goes to the key requesters: the composer says so instead of naming the requester.
+  const toKeys = !requester && keyContacts.length > 0
+  // The requester has not written on the ticket and has several addresses: the agent picks one.
+  const pickAddress = mode === 'reply' && !!requester && !requester.reply_to && requester.addresses.length > 1
 
   const textarea = useRef<HTMLTextAreaElement>(null)
 
@@ -451,11 +509,11 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy || !body.trim()) return
+    if (busy || !body.trim() || (mode === 'reply' && !addressed)) return
     setBusy(true)
     setError(null)
     try {
-      if (mode === 'reply') await reply(ticket.number, body, then)
+      if (mode === 'reply') await reply(ticket.number, body, then, requester && !requester.reply_to ? to : null)
       else await addNote(ticket.number, body)
       setBody('')
       setThen('waiting')
@@ -475,7 +533,7 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
         <label className={mode === 'reply' ? 'current' : ''}>
           <input type="radio" name={`${id}-mode`} value="reply" checked={mode === 'reply'}
             disabled={!canReply} onChange={() => setChosen('reply')} />
-          {t('composer.reply')}
+          {toKeys ? t('composer.replyKeyRequesters') : t('composer.reply')}
         </label>
         <label className={mode === 'note' ? 'current' : ''}>
           <input type="radio" name={`${id}-mode`} value="note" checked={mode === 'note'}
@@ -485,23 +543,40 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
       </fieldset>
       <p className="mode-hint" id={`${id}-hint`}>
         {mode === 'reply' && requester
-          ? rich('composer.hintReply', { email: requester.email, strong })
-          : closed
-            ? t('composer.hintClosed')
-            : requester
-              ? rich('composer.hintNote', { strong })
-              : t('composer.hintNoRequester')}
+          ? requester.reply_to
+            ? rich('composer.hintReplyWroteFrom', { email: requester.reply_to, strong })
+            : to
+              ? rich('composer.hintReply', { email: to, strong })
+              : t('composer.hintPickAddress')
+          : mode === 'reply'
+            ? rich('composer.hintReplyKeyRequesters', {
+              customer: ticket.customer.name, addresses: keyContacts.join(', '), strong,
+            })
+            : closed
+              ? t('composer.hintClosed')
+              : requester || keyContacts.length > 0
+                ? rich('composer.hintNote', { strong })
+                : t('composer.hintNoRequester')}
       </p>
       <label className="visually-hidden" htmlFor={`${id}-body`}>
-        {mode === 'reply' ? t('composer.replyLabel') : t('composer.noteLabel')}
+        {mode === 'reply' ? t(toKeys ? 'composer.replyKeyRequestersLabel' : 'composer.replyLabel') : t('composer.noteLabel')}
       </label>
+      {pickAddress && requester && (
+        <label className="reply-to">
+          {t('composer.to')}{' '}
+          <select value={to ?? ''} required onChange={(e) => setPickedTo(e.target.value)}>
+            {!to && <option value="" disabled>{t('composer.chooseAddress')}</option>}
+            {requester.addresses.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+        </label>
+      )}
       {draftFrom && mode === 'reply' && (
         <p className="draft-notice" role="status">
           {rich('proposals.draftReady', { addon: addonName(draftFrom), strong })}
         </p>
       )}
       <textarea ref={textarea} id={`${id}-body`} rows={5} value={body} aria-describedby={`${id}-hint`}
-        placeholder={mode === 'reply' ? t('composer.replyPlaceholder') : t('composer.notePlaceholder')}
+        placeholder={mode === 'reply' ? t(toKeys ? 'composer.replyKeyRequestersPlaceholder' : 'composer.replyPlaceholder') : t('composer.notePlaceholder')}
         onChange={(e) => setBody(e.target.value)} onBlur={onLeave} />
       {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
       <div className="composer-foot">
@@ -520,12 +595,29 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
             {t('composer.draftNotSaved', { error: errorText(saveState.error) })}
           </span>
         )}
-        <button type="submit" disabled={busy || !body.trim()}>
-          {mode === 'reply' && requester ? t('composer.sendReply', { email: requester.email }) : t('composer.addNote')}
+        <button type="submit" disabled={busy || !body.trim() || (mode === 'reply' && !addressed)}>
+          {mode !== 'reply'
+            ? t('composer.addNote')
+            : !requester
+              ? t('composer.sendToKeyRequesters', { count: keyContacts.length })
+              : to ? t('composer.sendReply', { email: to }) : t('composer.send')}
         </button>
       </div>
     </form>
   )
+}
+
+/**
+ * Where a reply goes: the address the requester last wrote from on the ticket; else the one the
+ * agent picks here, or picked for the last reply, while it is still theirs; else their only one.
+ * Null while an agent still has to pick.
+ */
+function replyTo(requester: TicketDetail['requester'], picked: string | null): string | null {
+  if (!requester) return null
+  if (requester.reply_to) return requester.reply_to
+  if (picked && requester.addresses.includes(picked)) return picked
+  if (requester.last_picked) return requester.last_picked
+  return requester.addresses.length === 1 ? requester.addresses[0] : null
 }
 
 /** Moves the ticket to the right customer, and says what happens to the requester. */
@@ -543,17 +635,26 @@ function MoveCustomer({ ticket, customers, busy, onCancel, onMove, onSignedOut }
   const id = useId()
   const requester = ticket.requester
   const others = requester ? requester.ticket_count - 1 : 0
+  // A requester who moves too takes their other tickets along, with those tickets' links, and
+  // leaves their site.
+  const withRequester = !!requester && requesterMove === 'move'
   const linked = ticket.assets.length + ticket.services.length > 0
   // What the chosen customer uses decides which linked services stay.
   const loadUsed = useCallback(
-    (): Promise<Service[]> => (linked && customerId ? listCustomerServices(customerId) : Promise.resolve([])),
-    [linked, customerId])
+    (): Promise<Service[]> =>
+      (linked && customerId && !withRequester ? listCustomerServices(customerId) : Promise.resolve([])),
+    [linked, customerId, withRequester])
   const used = useLoad(loadUsed, onSignedOut)
+  const preview = useMovePreview(withRequester && requester ? requester.id : null, customerId, onSignedOut)
   const target = customers?.find((c) => c.id === customerId)
-  const dropped = target && used.data
-    ? ticket.services.filter((s) => !used.data?.some((u) => u.id === s.id))
-    : null
-  const error = used.error
+  // What the move unlinks, once the chosen customer's services (or the requester's preview) are in.
+  const unlinks = !target ? null
+    : withRequester
+      ? preview.data
+      : (used.data
+        ? { assets: ticket.assets, services: ticket.services.filter((s) => !used.data?.some((u) => u.id === s.id)) }
+        : null)
+  const error = used.error ?? preview.error
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -586,25 +687,21 @@ function MoveCustomer({ ticket, customers, busy, onCancel, onMove, onSignedOut }
           </label>
         </fieldset>
       )}
-      {linked && (
+      {withRequester && target && preview.data && (
+        <RequesterMoveWarnings preview={preview.data} from={ticket.customer.name} to={target.name}
+          heading={others > 0 ? t('move.willUnlinkWithRequester') : t('move.willUnlink')} />
+      )}
+      {!withRequester && target && unlinks && (
+        <UnlinkWarning from={ticket.customer.name} to={target.name} assets={unlinks.assets}
+          services={unlinks.services} heading={t('move.willUnlink')} />
+      )}
+      {target && unlinks ? (
+        linked && unlinks.assets.length + unlinks.services.length === 0 && (
+          <div className="warning" role="note"><p>{t('move.keepsLinks', { customer: target.name })}</p></div>
+        )
+      ) : linked && (
         <div className="warning" role="note">
-          {!target || !dropped ? (
-            <p>{t('move.linksWarning', { customer: ticket.customer.name })}</p>
-          ) : ticket.assets.length + dropped.length === 0 ? (
-            <p>{t('move.keepsLinks', { customer: target.name })}</p>
-          ) : (
-            <>
-              <p>{t('move.willUnlink')}</p>
-              <ul>
-                {ticket.assets.map((a) => (
-                  <li key={a.id}>{t('move.unlinkAsset', { name: a.name, kind: a.kind, customer: ticket.customer.name })}</li>
-                ))}
-                {dropped.map((s) => (
-                  <li key={s.id}>{t('move.unlinkService', { name: s.name, customer: target.name })}</li>
-                ))}
-              </ul>
-            </>
-          )}
+          <p>{t('move.linksWarning', { customer: ticket.customer.name })}</p>
         </div>
       )}
       {error !== null && <p className="error" role="alert">{errorText(error)}</p>}

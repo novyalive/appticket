@@ -20,6 +20,32 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 ## People
 
 - Every requester belongs to exactly one customer.
+- A requester who has not departed has one or more e-mail addresses, and each address belongs to
+  exactly one requester; a message from any of them identifies the requester. A reply goes to the
+  address the requester last wrote from on that ticket; on a ticket they have not written on, the
+  agent picks one, and later replies there go to it unless the agent picks another.
+- A requester also has a name, phone numbers, a job title and internal notes; agents who manage
+  customers correct them.
+- A requester who leaves their customer is departed: their history stays, no ticket is opened for
+  them, and every message from their addresses, replies included, waits in the inbox. The assets
+  they hold lose their holder, and they stop being a key requester. A departed requester can come
+  back, once they have an address of their own.
+- A person who leaves one customer for another is not moved: they are departed at the first, with
+  their history, and a new requester of the second. An address they keep passes from the departed
+  requester to the new one, even when it is the last they had.
+- Two requesters of the same customer who are one person are merged: the addresses, tickets and
+  held assets of one pass to the other, which remains. A merge cannot be undone, and requesters of
+  different customers are never merged.
+- A requester identified with the wrong customer is moved, from their own page or by moving one of
+  their tickets, under the rule for moving tickets below: all their tickets move with them. The
+  assets they hold stay with their customer and lose their holder, they leave their site, and they
+  stop being a key requester.
+- A customer has any number of key requesters, who are requesters of that customer and not
+  departed. They receive the messages about failures that affect their customer (the
+  announcements sent from a parent ticket, and the message sent when its children are resolved)
+  and the replies on its tickets that have no requester. These go to the key requester's contact
+  address: one of their addresses, chosen by the agent who marks them as a key requester and
+  changed by agents who manage customers; it is always one of their addresses.
 - Requesters have no access to the product for now: they only exchange messages.
 - Agents are always staff of the help desk and see every customer.
 - A ticket has at most one assignee; other agents can still write messages and notes on it.
@@ -32,7 +58,9 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   services, parent and child tickets, taking a ticket for oneself), reply to requesters, open
   tickets by hand, assign tickets to others, move tickets to another customer, sort the inbox,
   manage customers, manage the catalog (assets and services), manage agents, manage roles, manage
-  add-ons, and view the state of the mail. The help desk defines the roles.
+  add-ons, and view the state of the mail and of signing in. The help desk defines the roles.
+- Managing customers covers their sites, external references, requesters and key requesters;
+  managing the catalog covers asset kinds and every detail of an asset, its holder included.
 - Permissions apply to every customer.
 - The Administrator role exists exactly once and allows everything, including permissions later
   versions add; it is never changed or removed.
@@ -56,6 +84,52 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   another agent's password to a generated one, shown once. Either way the agent's other sessions
   end.
 
+## Signing in
+
+Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-authorizes.md).
+
+- An agent signs in with a local password, or through an identity provider: at most one OpenID
+  Connect provider and one LDAP directory per installation. The identity provider says who the
+  agent is and whether they may enter; what they may do is always their role in the product.
+- Signing in through an identity provider needs, when an authorized group is configured, that the
+  agent belongs to it, checked at every sign-in (nested groups count in Active Directory). Someone
+  in the group who is not an agent yet becomes one, with the default role; without an authorized
+  group, only existing agents can sign in. A deactivated agent cannot sign in through an identity
+  provider either, and signing in never reactivates or recreates them.
+- An identity is linked to an existing agent by e-mail the first time, only when the identity
+  provider says the address is verified; from then on by the identity provider's stable
+  identifier. A linked agent's name and e-mail come from the identity provider at every sign-in
+  and are not edited in the product; a sign-in whose e-mail belongs to another agent is refused.
+- Agents created through an identity provider have no local password; existing agents keep
+  theirs. Local sign-in can be switched off for the installation, which ends every session opened
+  with a local password; the command line can always switch it back on and set a password.
+  Whether local sign-in is on is kept by the product, not in the deployment, and changed with the
+  command line, so that switching it back on needs nothing but the command line. It cannot be
+  switched off while no identity provider is configured.
+- A password is checked by one system only: a linked agent's against the directory, an agent
+  without a link against the local password, an unknown name against the directory.
+- A session opened through an identity provider lasts 12 hours by default; one opened with a
+  local password lasts 14 days. Signing out ends only the product's session.
+- Repeated failed sign-ins, local or LDAP, are slowed and then refused for a while, per account
+  and per address, before a directory's own lockout would trigger. The address is that of the
+  connection; behind a reverse proxy it is taken from the forwarded headers only when the
+  connection comes from a proxy the installation lists as trusted, so that a client cannot
+  choose the address it is counted under. After a number of failures within a window (5 in 15
+  minutes unless the installation says otherwise), for the account or from the address, the next
+  four attempts wait 1, 2, 4 and 8 seconds before the password is checked; attempts after those
+  are refused, without checking the password, until a window has passed since the last failure.
+  So at most that number plus four passwords are checked per account within a window. A refused
+  attempt is answered the same way whether or not the account exists, and is not counted. A
+  password that could not be checked is no failure. Signing in clears the account's failures,
+  not the address's. The account is what was typed in, trimmed and in lower case, whether or not
+  an agent has it; an IPv6 address counts by its /64 network.
+- Unlinking an agent's identity or removing their local password follows the rules for acting on
+  an agent above, and is done by another agent: nobody changes how they sign in themselves.
+  Neither leaves an agent without a sure way to sign in: an identity is unlinked only from an
+  agent with a local password, and a local password is removed only from an agent linked to the
+  identity provider configured now. Unlinking ends the sessions opened through the identity
+  provider; removing the local password ends the sessions opened with it.
+
 ## Tickets
 
 - A ticket has a priority: low, normal (the default), high or urgent. Agents change it, except on
@@ -63,8 +137,10 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 
 - Every ticket belongs to exactly one customer; the requester is optional (planned work, monitoring
   alerts) and, when present, belongs to that customer.
-- Only a ticket with a requester can be replied to. A reply goes through the outbox and moves the
-  ticket to the state the agent picks: waiting, unless the agent says otherwise.
+- A reply on a ticket with a requester goes to the requester; on a ticket without one, it goes to
+  every key requester of the ticket's customer, and the ticket stays without a requester. A ticket
+  with neither cannot be replied to. A reply goes through the outbox and moves the ticket to the
+  state the agent picks: waiting, unless the agent says otherwise.
 - What an agent writes on a ticket and has not sent yet is kept as their draft, one per agent and
   ticket, until they send it as a reply or a note; it survives leaving the page.
 - A closed ticket changes no more: no state change, no assignee change, no reply, no message
@@ -81,25 +157,87 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   identified with the wrong customer, so all of the requester's tickets move with them, closed ones
   included. No ticket is ever left breaking the rules above.
 - A parent ticket belongs to the help desk's own organization; its children keep their own customer
-  and requester. Resolving the children of a parent sends one message to each child's requester and
-  resolves every child that is open or waiting; the parent itself is resolved separately. This is
-  the only link between tickets of different customers. Parents are one level deep, a parent stays
-  with the help desk's own organization, and closed tickets are neither attached nor detached.
+  and requester. Resolving the children of a parent sends a message to each child's requester and to
+  the key requesters of each child's customer, each person once, and resolves every child that is
+  open or waiting; the parent itself is resolved separately. Before that, at any time and as often
+  as needed, an agent who can reply to requesters sends an announcement from a parent that is not
+  closed: it goes to the key requesters of its children's customers and of the customers that use
+  the services the parent links. This is the only link between tickets of different customers.
+  Parents are one level deep, a parent stays with the help desk's own organization, and closed
+  tickets are neither attached nor detached.
 
 ## Customers, assets and services
 
 - Exactly one customer is the help desk's own organization, and it uses every service the help desk
   provides.
 - Customers are offboarded, never deleted. Every message from an offboarded customer's requesters
-  or domains, replies included, waits in the inbox.
+  or domains, replies included, waits in the inbox, and its sites and requesters do not change. An
+  offboarded customer can come back, with its history, requesters and assets.
+- A customer has a name, and optionally a legal name, a tax identifier with its country, an
+  address, a phone number, a website and internal notes.
+- A customer has any number of external references, each made of a system and a name in it; a
+  customer can have several in the same system, and each one names exactly one customer.
+- A customer has any number of sites, each with a name and an address. A customer's active sites
+  have different names, ignoring case. Sites are retired, never deleted: a retired site gets no
+  new requesters or assets, and those at it are left without a site after a warning. A retired
+  site can still be corrected.
 - An asset belongs to exactly one customer.
+- Every asset has an asset kind from the list the help desk manages; the kind says whether its
+  assets move with their holder or stay at their site. No two asset kinds have names that differ
+  only in case. An add-on that supplies assets maps its own kinds to that list in its
+  configuration.
+- An asset has optionally a serial number, a site of its customer and a holder, who is a requester
+  of its customer and not departed. An asset whose kind moves with its holder is at its holder's
+  site while it has a holder, and at its own site otherwise; any other asset is at its own site.
+- A ticket that is not closed is at the sites of the assets it links, or, when it links none, at
+  its requester's site; a closed ticket stays at the sites it was at when it was closed.
 - A service is linked explicitly to the customers that use it, and optionally to the assets it runs
   on, which can belong to any customer.
 - Assets and services are retired, never deleted: a retired one stays on the tickets that refer to
-  it but gets no new links.
+  it but gets no new links. A retired asset loses its holder.
 - A customer stops using a service only once none of its tickets refers to the service; the help
   desk's own organization never stops.
 - The links of a closed ticket do not change.
+
+## Importing
+
+- Customers, sites, requesters and assets can be imported from CSV files, one file per kind with
+  fixed column names; several files in one import are taken in that order, so that a row can refer
+  to something created by an earlier file.
+- An import recognises what exists already: a customer by external reference, else by name; a
+  requester by any of their addresses; an asset by serial number within its customer, else by name
+  and customer. Sites, holders and kinds are named and must exist. A filled cell sets a value, an
+  empty one leaves it; an import never deletes or retires anything, and never changes an asset an
+  add-on is the source of.
+- Rows that break a rule are left out with their reason, together with the rows that depend on
+  them; the other rows are imported. Every import first shows what it would create, update and
+  leave out, and applies only when asked; the rows left out come back as a file with their reason,
+  ready to correct and import again.
+- Importing needs managing customers, and managing the catalog for assets.
+
+## Add-ons
+
+- An add-on changes only what it is the source of: the assets it supplied (their name, kind,
+  serial number and site, and retiring them when they leave its system), never a holder, an asset
+  entered by hand or one another add-on supplied. Customers and requesters supplied by add-ons
+  will follow the same rule.
+- An asset has at most one source and can be linked to other add-ons, which only supply live
+  details and links. An add-on that finds an asset matching one it would supply (same name or
+  serial number) proposes the link instead of creating it; accepting needs managing the catalog,
+  and a discarded link lets the add-on create its own asset.
+- Agents who manage customers set a customer's external references in an add-on's system,
+  choosing from the names the add-on lists; the add-on only reads them. A name maps its subgroups
+  too, unless a subgroup is mapped to another customer. Anything of the external system that maps
+  to no customer, or to two, is not imported and is listed in the add-on's state.
+- The live details of an asset come from each add-on it is linked to, when the asset is shown;
+  when an add-on does not answer in time they are unavailable, and nothing else changes.
+- An add-on allowed to work tickets opens tickets without a requester for a customer, with a
+  priority, assets and services; it adds notes to any ticket and resolves the tickets it opened.
+  It never replies and changes nothing else on tickets.
+- An alert opens a ticket of the customer of the asset it is about, only when the monitoring
+  add-on's rules say so, and at most one ticket per problem of the monitoring system. When the
+  problem recovers, the add-on adds a note and resolves the ticket only if no agent has worked on
+  it (no assignee, no reply or note by an agent), unless its rule says otherwise.
 
 ## Assistant
 

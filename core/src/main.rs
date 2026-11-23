@@ -9,20 +9,32 @@ use tracing_subscriber::EnvFilter;
 
 mod addons;
 mod agents;
+mod announcements;
+mod asset_kinds;
 mod auth;
 mod catalog;
 mod cli;
 mod customers;
 mod drafts;
 mod error;
+mod external_references;
 mod http;
+mod http_client;
+mod identities;
 mod imap;
+mod import;
+mod key_requesters;
+mod local_sign_in;
 mod mail;
 mod mail_status;
+mod oidc;
 mod outbound;
 mod parents;
 mod proposals;
+mod requesters;
 mod roles;
+mod sign_in_limits;
+mod sites;
 #[cfg(test)]
 mod testing;
 mod tickets;
@@ -76,6 +88,29 @@ enum Command {
         /// served, as in development, where Vite serves the UI.
         #[arg(long, env = "HD_WEB_DIR")]
         web_dir: Option<PathBuf>,
+        /// Failed sign-ins within the window, for an account or from an address, after which
+        /// attempts are slowed: the next four wait 1, 2, 4 and 8 seconds, and attempts after
+        /// those are refused until a window has passed since the last failure.
+        #[arg(long, env = "HD_SIGN_IN_FAILURES", default_value_t = 5,
+            value_parser = clap::value_parser!(u32).range(1..=100))]
+        sign_in_failures: u32,
+        /// Seconds over which failed sign-ins are counted, and that a refusal lasts.
+        #[arg(long, env = "HD_SIGN_IN_WINDOW_SECONDS", default_value_t = 900,
+            value_parser = clap::value_parser!(u64).range(1..=86_400))]
+        sign_in_window_seconds: u64,
+        /// Reverse proxies, as addresses or networks separated by commas (192.0.2.10,
+        /// 198.51.100.0/24), whose X-Forwarded-For gives the address a sign-in counts under.
+        /// Without them the header is ignored and a sign-in counts under its connection's address.
+        #[arg(long, env = "HD_TRUSTED_PROXIES", default_value = "", hide_default_value = true,
+            value_parser = http::parse_proxies)]
+        trusted_proxies: http::TrustedProxies,
+        /// The address agents open the help desk at, such as https://helpdesk.example.com:
+        /// https:// unless on this machine. The identity provider sends agents back to it after
+        /// they sign in; needed with an identity provider.
+        #[arg(long, env = "HD_PUBLIC_URL")]
+        public_url: Option<String>,
+        #[command(flatten)]
+        identity_provider: Box<oidc::Settings>,
     },
     /// Apply pending database migrations and exit.
     Migrate,
@@ -91,6 +126,12 @@ enum Command {
     /// Manage add-ons.
     #[command(subcommand)]
     Addon(cli::AddonCommand),
+    /// How agents sign in: switch local sign-in off and on, and check the identity provider.
+    #[command(subcommand)]
+    SignIn(cli::SignInCommand),
+    /// Import customers, sites, requesters and assets from CSV files: shows what it would do,
+    /// and does it with --apply (--help lists the columns).
+    Import(cli::ImportArgs),
     /// Print the OpenAPI specification of the HTTP API (needs no database).
     Openapi,
 }
@@ -108,10 +149,17 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    if let Command::Openapi = cli.command {
-        println!("{}", http::openapi().to_pretty_json()?);
-        return Ok(());
-    }
+    // The commands that need no database, so that they work before anything else is set up.
+    let command = match cli.command {
+        Command::Openapi => {
+            println!("{}", http::openapi().to_pretty_json()?);
+            return Ok(());
+        }
+        Command::SignIn(cli::SignInCommand::Check { provider }) => {
+            return cli::sign_in_check(*provider, &mut std::io::stdout()).await;
+        }
+        command => command,
+    };
     let database_url = cli
         .database_url
         .context("set HD_DATABASE_URL or pass --database-url")?;
@@ -125,12 +173,14 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("applying database migrations")?;
 
-    match cli.command {
+    match command {
         Command::Migrate | Command::Openapi => Ok(()),
         Command::Customer(command) => cli::customer(&db, command).await,
-        Command::Agent(command) => cli::agent(&db, command).await,
+        Command::Agent(command) => cli::agent(&db, command, cli::password_from_env()).await,
         Command::Role(command) => cli::role(&db, command).await,
         Command::Addon(command) => cli::addon(&db, command).await,
+        Command::SignIn(command) => cli::sign_in(&db, command, &mut std::io::stdout()).await,
+        Command::Import(args) => cli::import(&db, args, &mut std::io::stdout()).await,
         Command::Serve {
             listen,
             imap_url,
@@ -141,7 +191,28 @@ async fn main() -> anyhow::Result<()> {
             imap_import_existing,
             imap_poll_seconds,
             web_dir,
+            sign_in_failures,
+            sign_in_window_seconds,
+            trusted_proxies,
+            public_url,
+            identity_provider,
         } => {
+            // A provider configured in part stops the core; one that is down at startup does not,
+            // since it is asked only when an agent signs in through it.
+            let (identity_provider, identity_provider_activity) = match oidc::Config::from_settings(
+                *identity_provider,
+                public_url.as_deref(),
+            )? {
+                Some(config) => {
+                    tracing::info!(issuer = %config.issuer.as_str(), "agents can sign in through the OpenID Connect identity provider");
+                    let (provider, activity) = http::connect_identity_provider(config)?;
+                    (Some(provider), Some(activity))
+                }
+                None => (None, None),
+            };
+            local_sign_in::at_startup(&db, identity_provider.is_some())
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             if let Some(dir) = &web_dir
                 && !dir.join("index.html").is_file()
             {
@@ -195,7 +266,22 @@ async fn main() -> anyhow::Result<()> {
                 addons::http_client()?,
                 Duration::from_secs(5),
             ));
-            http::serve(http::AppState { db, sender, mail }, listen, web_dir).await
+            if trusted_proxies.is_empty() {
+                tracing::info!("HD_TRUSTED_PROXIES is not set: X-Forwarded-For is ignored");
+            }
+            let state = http::AppState {
+                db,
+                sender,
+                mail,
+                sign_in_limits: sign_in_limits::SignInLimits::new(
+                    sign_in_failures,
+                    Duration::from_secs(sign_in_window_seconds),
+                ),
+                trusted_proxies,
+                identity_provider,
+                identity_provider_activity,
+            };
+            http::serve(state, listen, web_dir).await
         }
     }
 }

@@ -14,30 +14,36 @@ export interface TicketFilters {
   assignee: string
   /** '' for every customer, else a customer's id. */
   customer: string
+  /** '' for every site, else a site's id: the tickets at that site. */
+  site: string
   q: string
 }
 
-export const defaultFilters: TicketFilters = { states: notClosed, assignee: '', customer: '', q: '' }
+export const defaultFilters: TicketFilters = { states: notClosed, assignee: '', customer: '', site: '', q: '' }
 
 export type Route =
   | { view: 'tickets'; filters: TicketFilters }
   | { view: 'inbox' }
   | { view: 'ticket'; number: number }
   | { view: 'customers' }
+  | { view: 'import' }
   | { view: 'customer'; id: string }
+  | { view: 'requester'; id: string }
   | { view: 'services' }
   | { view: 'service'; id: string }
   /** `tab` null: the first tab the agent may see. */
   | { view: 'admin'; tab: AdminTab | null }
   | { view: 'account' }
 
-export const adminTabs = ['agents', 'roles', 'addons', 'mail'] as const
+export const adminTabs = ['agents', 'roles', 'kinds', 'addons', 'mail'] as const
 export type AdminTab = (typeof adminTabs)[number]
 
 export const ticketHref = (number: number) => `#/tickets/${number}`
 export const inboxHref = '#/inbox'
 export const customersHref = '#/customers'
+export const importHref = '#/customers/import'
 export const customerHref = (id: string) => `#/customers/${encodeURIComponent(id)}`
+export const requesterHref = (id: string) => `#/requesters/${encodeURIComponent(id)}`
 export const servicesHref = '#/services'
 export const serviceHref = (id: string) => `#/services/${encodeURIComponent(id)}`
 export const adminHref = (tab?: AdminTab) => (tab ? `#/admin/${tab}` : '#/admin')
@@ -54,6 +60,7 @@ export function ticketsHref(filters: TicketFilters = defaultFilters): string {
   }
   if (filters.assignee) parts.push(`assignee=${encodeURIComponent(filters.assignee)}`)
   if (filters.customer) parts.push(`customer=${encodeURIComponent(filters.customer)}`)
+  if (filters.site) parts.push(`site=${encodeURIComponent(filters.site)}`)
   if (filters.q) parts.push(`q=${encodeURIComponent(filters.q)}`)
   return parts.length ? `#/tickets?${parts.join('&')}` : '#/tickets'
 }
@@ -64,6 +71,7 @@ export function ticketQuery(filters: TicketFilters): TicketQuery {
     state: sameStates(filters.states, allStates) ? undefined : filters.states.join(','),
     assignee: filters.assignee || undefined,
     customer: filters.customer || undefined,
+    site: filters.site || undefined,
     q: filters.q || undefined,
   }
 }
@@ -79,6 +87,7 @@ function parseFilters(search: string): TicketFilters {
     states: states.length ? states : notClosed,
     assignee: params.get('assignee')?.trim() ?? '',
     customer: params.get('customer')?.trim() ?? '',
+    site: params.get('site')?.trim() ?? '',
     q: params.get('q')?.trim() ?? '',
   }
 }
@@ -86,6 +95,7 @@ function parseFilters(search: string): TicketFilters {
 export function parseRoute(hash: string): Route {
   if (hash === inboxHref) return { view: 'inbox' }
   if (hash === customersHref) return { view: 'customers' }
+  if (hash === importHref) return { view: 'import' }
   if (hash === servicesHref) return { view: 'services' }
   if (hash === accountHref) return { view: 'account' }
   if (hash === adminHref()) return { view: 'admin', tab: null }
@@ -98,6 +108,8 @@ export function parseRoute(hash: string): Route {
   if (ticket) return { view: 'ticket', number: Number(ticket[1]) }
   const customer = /^#\/customers\/([^/?#]+)$/.exec(hash)
   if (customer) return { view: 'customer', id: decodeURIComponent(customer[1]) }
+  const requester = /^#\/requesters\/([^/?#]+)$/.exec(hash)
+  if (requester) return { view: 'requester', id: decodeURIComponent(requester[1]) }
   const service = /^#\/services\/([^/?#]+)$/.exec(hash)
   if (service) return { view: 'service', id: decodeURIComponent(service[1]) }
   const tickets = /^#\/tickets\?(.*)$/.exec(hash)

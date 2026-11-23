@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Customers that can get tickets, with their mail domains. Scope `directory:read`. */
+        /**
+         * Customers that can get tickets, with their mail domains and external references. Scope
+         *     `directory:read`.
+         */
         get: operations["customers"];
         put?: never;
         post?: never;
@@ -102,7 +105,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A ticket with its messages and links, without internal notes. Scope `tickets:read`. */
+        /**
+         * A ticket with its messages and links, without internal notes, announcements and its customer's
+         *     key requesters. Scope `tickets:read`.
+         */
         get: operations["ticket"];
         put?: never;
         post?: never;
@@ -181,6 +187,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes an agent's e-mail and name; refused for an agent linked to the identity provider,
+         *     which they come from.
+         */
+        put: operations["edit_agent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents/{id}/deactivate": {
         parameters: {
             query?: never;
@@ -198,6 +224,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/{id}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlinks the agent's identity and ends the sessions opened through the identity provider; at
+         *     their next sign-in there, they are linked again by verified e-mail. Refused for an agent
+         *     without a local password, and for one's own.
+         */
+        delete: operations["unlink_identity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents/{id}/password": {
         parameters: {
             query?: never;
@@ -209,7 +256,11 @@ export interface paths {
         put?: never;
         /** Gives the agent a new, generated password and ends their sessions. */
         post: operations["reset_password"];
-        delete?: never;
+        /**
+         * Removes the agent's local password and ends the sessions opened with it; refused unless they
+         *     have signed in through the identity provider configured now, and for one's own.
+         */
+        delete: operations["remove_password"];
         options?: never;
         head?: never;
         patch?: never;
@@ -242,6 +293,27 @@ export interface paths {
         get?: never;
         /** Gives the agent another role. */
         put: operations["set_role"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/identity-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether an identity provider is configured and what signing in through it last did since the
+         *     core started, with whether local sign-in is on. Shown with the state of the mail; the settings
+         *     live in the server's configuration.
+         */
+        get: operations["identity_provider_state"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -353,6 +425,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/asset-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every asset kind the help desk manages, by name. */
+        get: operations["list_asset_kinds"];
+        put?: never;
+        /** Adds an asset kind; no two kinds have names that differ only in case. */
+        post: operations["create_asset_kind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/asset-kinds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Renames an asset kind or changes whether its assets move with their holder. */
+        put: operations["update_asset_kind"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}": {
         parameters: {
             query?: never;
@@ -361,7 +468,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Changes an asset's kind and name. */
+        /**
+         * Changes an asset's kind, name, serial number, site and holder; those left out are cleared. The
+         *     site and the holder belong to the asset's customer; the site is not retired, the holder has not
+         *     departed, and a retired asset has no holder.
+         */
         put: operations["update_asset"];
         post?: never;
         delete?: never;
@@ -431,8 +542,11 @@ export interface paths {
         };
         /** A customer with its domains and requesters. */
         get: operations["get_customer"];
-        /** Renames a customer. */
-        put: operations["rename"];
+        /**
+         * Corrects a customer's name and details: a legal name, a tax identifier with its country, an
+         *     address, a phone number, a website and internal notes. A detail left out or blank is cleared.
+         */
+        put: operations["update_customer"];
         post?: never;
         delete?: never;
         options?: never;
@@ -450,8 +564,28 @@ export interface paths {
         /** The customer's assets, active ones first. */
         get: operations["customer_assets"];
         put?: never;
-        /** Adds an asset the customer owns. */
+        /** Adds an asset the customer owns, with its serial number, site and holder if given. */
         post: operations["create_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{id}/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Brings an offboarded customer back, with its history, requesters and assets: its mail opens
+         *     tickets again. Messages that waited in the inbox meanwhile stay there to be sorted.
+         */
+        post: operations["bring_back"];
         delete?: never;
         options?: never;
         head?: never;
@@ -492,6 +626,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/customers/{id}/external-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gives the customer an external reference: a name another system uses for it. A name names
+         *     exactly one customer within its system, ignoring case: one already in use is refused.
+         */
+        post: operations["add_external_reference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/customers/{id}/offboard": {
         parameters: {
             query?: never;
@@ -518,7 +672,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Registers a requester with the customer. */
+        /**
+         * Registers a requester with the customer. An address of a requester who departed from another
+         *     customer passes to the new requester.
+         */
         post: operations["add_requester"];
         delete?: never;
         options?: never;
@@ -543,6 +700,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/customers/{id}/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adds a site to the customer; the customer's active sites have different names. */
+        post: operations["add_site"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/external-references/systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The systems external references are in, across all customers: one spelling per system,
+         *     ignoring case, offered so that a system is spelled alike everywhere.
+         */
+        get: operations["external_systems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/external-references/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Takes an external reference from its customer; its name is free again in its system. */
+        delete: operations["remove_external_reference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -554,6 +765,48 @@ export interface paths {
         get: operations["health"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Imports the files: the rows that break no rule are created or update what exists, checked
+         *     again against the help desk's data as it is now; the rows left out come back as a CSV file,
+         *     with their reason, to correct and import again. A file with an unknown or missing column
+         *     stops the whole import.
+         */
+        post: operations["apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What importing the files would create, update and leave out, with the reason of each row
+         *     left out; nothing changes.
+         */
+        post: operations["preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -665,6 +918,185 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requesters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A requester's page: their customer, addresses and details. Their tickets are in the ticket
+         *     list, by `requester`.
+         */
+        get: operations["get_requester"];
+        /** Corrects a requester's name, phone numbers, job title, internal notes and site. */
+        put: operations["update_requester"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gives a requester one more e-mail address; mail from it identifies them too. An address that
+         *     already belongs to a requester is refused.
+         */
+        post: operations["add_address"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/addresses/{address}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Takes an e-mail address from a requester, who keeps at least one. */
+        delete: operations["remove_address"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Brings a departed requester back to their customer; they need an e-mail address of their own. */
+        post: operations["bring_back_requester"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/depart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Marks a requester departed: they left their customer. Their history stays, no ticket is
+         *     opened for them and their messages wait in the inbox.
+         */
+        post: operations["depart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Makes the requester a key requester of their customer, written to at their contact address;
+         *     for a key requester, it changes the contact address. A departed requester cannot be one.
+         */
+        put: operations["mark_key_requester"];
+        post?: never;
+        /** Makes a key requester a plain requester of their customer again. */
+        delete: operations["unmark_key_requester"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merges another requester of the same customer, who is the same person, into this one, which
+         *     remains. A merge cannot be undone; requesters of different customers are never merged, nor
+         *     departed ones.
+         */
+        post: operations["merge_requester"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves a requester identified with the wrong customer to the right one, under the rule for
+         *     moving tickets: all their tickets move with them, closed ones included, and linked assets and
+         *     services that do not fit the new customer are unlinked. They leave their site, and the assets
+         *     they hold stay with the old customer without a holder.
+         */
+        post: operations["move_requester"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/move-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What moving the requester to another customer would do: how many tickets move with them, and
+         *     the links of those tickets that do not fit the new customer and would be removed.
+         */
+        get: operations["preview_requester_move"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/services": {
         parameters: {
             query?: never;
@@ -764,10 +1196,72 @@ export interface paths {
         /** The signed-in agent, with what their role allows. */
         get: operations["current_session"];
         put?: never;
-        /** Signs an agent in and sets the session cookie. */
+        /**
+         * Signs an agent in and sets the session cookie.
+         * @description Repeated failures for the e-mail or from the same address are slowed, then refused for a
+         *     while (`Retry-After` says how long) without the password being checked. While local sign-in is
+         *     off every attempt is refused before anything is checked, the same way for every account.
+         */
         post: operations["sign_in"];
         /** Signs the agent out. */
         delete: operations["sign_out"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/identity-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sends the browser to the identity provider to sign in; it comes back to the callback. */
+        get: operations["begin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/identity-provider/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the identity provider sends the browser back: opens the product's session and goes to
+         *     the help desk, or back to the sign-in page with `sign_in_error` saying why not:
+         *     `not_in_authorized_group`, `no_email`, `email_of_another_agent`, `email_not_verified`,
+         *     `not_an_agent`, `deactivated` or `failed`. Someone in the authorized group who is not an agent
+         *     yet becomes one.
+         */
+        get: operations["callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How agents can sign in; asked before anyone is signed in. */
+        get: operations["sign_in_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -781,9 +1275,49 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Changes the signed-in agent's password; their other sessions end. */
+        /**
+         * Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
+         *     without a local password.
+         */
         put: operations["change_password"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Corrects a site's name and address; a retired site too. */
+        put: operations["update_site"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retires a site: it stays visible but gets no new requesters or assets, and the requesters and
+         *     assets at it are left without a site. Sites are never deleted.
+         */
+        post: operations["retire_site"];
         delete?: never;
         options?: never;
         head?: never;
@@ -819,6 +1353,27 @@ export interface paths {
         get: operations["get_ticket"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tickets/{number}/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends an announcement from this parent ticket, which is not closed, to the key requesters of
+         *     its children's customers and of the customers that use the services it links, one message to
+         *     each person. No ticket changes state.
+         */
+        post: operations["announce"];
         delete?: never;
         options?: never;
         head?: never;
@@ -956,7 +1511,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queues a reply to the ticket's requester. It is sent by e-mail shortly after. */
+        /**
+         * Queues a reply to the ticket's requester or, on a ticket without one, to each key requester of
+         *     its customer at their contact address, in a message of their own; a ticket with neither cannot
+         *     be replied to. It is sent by e-mail shortly after.
+         */
         post: operations["reply"];
         delete?: never;
         options?: never;
@@ -973,7 +1532,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolves every open or waiting child of this parent ticket, replying to each requester. */
+        /**
+         * Resolves every open or waiting child of this parent ticket, writing to each child's requester
+         *     and to the key requesters of each child's customer, one message to each person.
+         */
         post: operations["resolve_children"];
         delete?: never;
         options?: never;
@@ -1030,7 +1592,7 @@ export interface components {
              */
             ticket_number?: number | null;
         };
-        /** @description The last outcome of reading or sending mail. */
+        /** @description The last outcome of reading or sending mail, or of signing in through the identity provider. */
         Activity: {
             /** @description The last failure since the core started, with any credentials taken out. */
             last_error?: string | null;
@@ -1038,10 +1600,11 @@ export interface components {
             last_error_at?: string | null;
             /**
              * Format: date-time
-             * @description Reading: the last read that worked. Sending: the last message sent.
+             * @description Reading: the last read that worked. Sending: the last message sent. Identity provider:
+             *     the last sign-in it confirmed.
              */
             last_success_at?: string | null;
-            /** @description The server's host and port; never the credentials. */
+            /** @description The server's host and port, or the identity provider's issuer; never the credentials. */
             server: string;
         };
         AddedAgent: {
@@ -1050,9 +1613,36 @@ export interface components {
             /** @description The new agent's first password, generated; it is not shown again. */
             password: string;
         };
+        /**
+         * @description An asset as add-ons read it: what an add-on can be the source of, with its own site, but not
+         *     its holder, who is a person, nor the site it is at through them.
+         */
+        AddonAsset: {
+            /** Format: uuid */
+            customer_id: string;
+            customer_name: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The name of its asset kind: laptop, printer, application, licence… */
+            kind: string;
+            /** Format: uuid */
+            kind_id: string;
+            name: string;
+            /** Format: date-time */
+            retired_at?: string | null;
+            serial_number?: string | null;
+            site?: components["schemas"]["SiteRef"] | null;
+            /** @description The add-on it came from, when an add-on supplies it. */
+            source_addon?: string | null;
+        };
         AddonCustomer: {
             /** @description Mail domains that identify the customer's requesters. */
             domains: string[];
+            /**
+             * @description The names other systems use for the customer, by system and name. A name names exactly
+             *     one customer within its system; systems and names are compared ignoring case.
+             */
+            external_references: components["schemas"]["NameInSystem"][];
             /** Format: uuid */
             id: string;
             is_help_desk: boolean;
@@ -1092,6 +1682,10 @@ export interface components {
             /** Format: int64 */
             number: number;
             priority: components["schemas"]["Priority"];
+            /**
+             * @description The address a reply goes to: the one the requester last wrote from on the ticket, else the
+             *     one an agent last picked there, else the first they registered.
+             */
             requester_email?: string | null;
             state: components["schemas"]["TicketState"];
             title: string;
@@ -1102,6 +1696,11 @@ export interface components {
             /** @description Whether the agent's role is the Administrator role. */
             administrator: boolean;
             email: string;
+            /**
+             * @description Whether the agent has a local password to sign in and change; agents created by signing
+             *     in through the identity provider have none.
+             */
+            has_local_password: boolean;
             /** Format: uuid */
             id: string;
             name: string;
@@ -1119,12 +1718,26 @@ export interface components {
              */
             deactivated_at?: string | null;
             email: string;
+            /** @description Whether the agent has an identity of an identity provider linked to them. */
+            has_linked_identity: boolean;
+            /** @description Whether the agent has a local password. */
+            has_local_password: boolean;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: date-time
+             * @description When the agent last signed in, with a local password or through the identity provider;
+             *     empty if they never did.
+             */
+            last_signed_in_at?: string | null;
             name: string;
             /** Format: uuid */
             role_id: string;
             role_name: string;
+        };
+        AgentDetails: {
+            email: string;
+            name: string;
         };
         AgentEntry: {
             email: string;
@@ -1132,23 +1745,89 @@ export interface components {
             id: string;
             name: string;
         };
-        Asset: {
+        /** @description An announcement sent from a parent ticket, with when it was sent and to whom. */
+        Announcement: {
+            author_name: string;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Who it went to, as they were when it was sent, by customer and address. */
+            recipients: components["schemas"]["AnnouncementRecipient"][];
+            subject: string;
+        };
+        /** @description A key requester an announcement went to, each in a message of their own. */
+        AnnouncementRecipient: {
+            /** @description Their contact address when it was sent. */
+            address: string;
             /** Format: uuid */
             customer_id: string;
             customer_name: string;
+            /** @description The outbox stopped trying: their message will not be sent. */
+            gave_up: boolean;
+            name?: string | null;
+            /** Format: uuid */
+            requester_id: string;
+            /**
+             * Format: date-time
+             * @description When their message left; empty while it waits in the outbox.
+             */
+            sent_at?: string | null;
+        };
+        Asset: {
+            at_site?: components["schemas"]["SiteRef"] | null;
+            /** Format: uuid */
+            customer_id: string;
+            customer_name: string;
+            holder?: components["schemas"]["Holder"] | null;
             /** Format: uuid */
             id: string;
-            /** @description What sort of thing it is: computer, printer, application, licence… */
+            /** @description The name of its asset kind: laptop, printer, application, licence… */
             kind: string;
+            /** Format: uuid */
+            kind_id: string;
+            /** @description Whether its kind moves with its holder; otherwise it stays at its own site. */
+            moves_with_holder: boolean;
             name: string;
             /** Format: date-time */
             retired_at?: string | null;
+            serial_number?: string | null;
+            site?: components["schemas"]["SiteRef"] | null;
             /** @description The add-on it came from, when an add-on supplies it. */
             source_addon?: string | null;
         };
+        /** @description What agents who manage the catalog set on an asset. */
         AssetFields: {
-            /** @description What sort of thing it is: computer, printer, application, licence… */
-            kind: string;
+            /**
+             * Format: uuid
+             * @description A requester of the asset's customer who has not departed.
+             */
+            holder_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Its asset kind, one of the list the help desk manages.
+             */
+            kind_id: string;
+            name: string;
+            /** @description Empty or left out for none. */
+            serial_number?: string | null;
+            /**
+             * Format: uuid
+             * @description One of the asset's customer's sites that is not retired.
+             */
+            site_id?: string | null;
+        };
+        AssetKind: {
+            /** Format: uuid */
+            id: string;
+            /** @description Whether its assets move with their holder; otherwise they stay at their site. */
+            moves_with_holder: boolean;
+            name: string;
+        };
+        AssetKindFields: {
+            /** @description Whether its assets move with their holder; otherwise they stay at their site. */
+            moves_with_holder: boolean;
             name: string;
         };
         AssigneeChange: {
@@ -1197,7 +1876,15 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        CreatedExternalReference: {
+            /** Format: uuid */
+            id: string;
+        };
         CreatedRequester: {
+            /** Format: uuid */
+            id: string;
+        };
+        CreatedSite: {
             /** Format: uuid */
             id: string;
         };
@@ -1211,7 +1898,42 @@ export interface components {
             requester: components["schemas"]["RequesterMove"];
         };
         CustomerDetail: components["schemas"]["CustomerSummary"] & {
+            /** @description The customer's postal address; it can span several lines. */
+            address?: string | null;
+            /** @description The names other systems use for the customer, by system and name. */
+            external_references: components["schemas"]["ExternalReference"][];
+            legal_name?: string | null;
+            /** @description Internal notes, seen only by agents. */
+            notes: string;
+            phone?: string | null;
             requester_list: components["schemas"]["RequesterEntry"][];
+            /** @description The customer's sites, active ones first. */
+            sites: components["schemas"]["Site"][];
+            /** @description The country that issued the tax identifier, an ISO 3166-1 alpha-2 code such as `IT`. */
+            tax_country?: string | null;
+            /** @description The tax identifier, such as a VAT number; it always comes with its country. */
+            tax_id?: string | null;
+            /** @description An `http` or `https` address. */
+            website?: string | null;
+        };
+        /**
+         * @description What agents who manage customers correct on a customer: its name, and the details beside it,
+         *     each optional. A blank detail is no detail.
+         */
+        CustomerDetails: {
+            /** @description The customer's postal address; it can span several lines. */
+            address?: string | null;
+            legal_name?: string | null;
+            name: string;
+            /** @description Internal notes, seen only by agents. */
+            notes?: string;
+            phone?: string | null;
+            /** @description The country that issued the tax identifier, an ISO 3166-1 alpha-2 code such as `IT`. */
+            tax_country?: string | null;
+            /** @description The tax identifier, such as a VAT number; it always comes with its country. */
+            tax_id?: string | null;
+            /** @description An `http` or `https` address; one without a scheme gets `https://`. */
+            website?: string | null;
         };
         CustomerEntry: {
             /** Format: uuid */
@@ -1271,6 +1993,15 @@ export interface components {
          * @enum {string}
          */
         DraftMode: "reply" | "note";
+        /** @description A name another system uses for a customer, such as a group in a monitoring tool. */
+        ExternalReference: {
+            /** Format: uuid */
+            id: string;
+            /** @description The name the system uses for the customer; it names no other customer in that system. */
+            name: string;
+            /** @description The other system, such as a monitoring tool. */
+            system: string;
+        };
         /** @description A reply the outbox has not managed to send yet. */
         FailingReply: {
             /** Format: int32 */
@@ -1292,8 +2023,85 @@ export interface components {
         Health: {
             status: string;
         };
+        /** @description The requester an asset has been given to. */
+        Holder: {
+            /** @description The first of their addresses. */
+            address?: string | null;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+        };
+        IdentityProviderButton: {
+            /** @description What the button names: "Sign in with <label>". */
+            label: string;
+        };
+        IdentityProviderState: {
+            /** @description Whether agents can sign in with a local password. */
+            local_sign_in: boolean;
+            openid_connect?: components["schemas"]["ProviderState"] | null;
+        };
+        ImportFile: {
+            /** @description The file's text: CSV with a header of fixed column names, comma or semicolon separated. */
+            content: string;
+            kind: components["schemas"]["ImportKind"];
+        };
+        ImportFileReport: {
+            kind: components["schemas"]["ImportKind"];
+            /**
+             * @description The rows left out, as a CSV file with the same columns, separator and byte order mark as
+             *     this one and their reason in an `error` column, ready to correct and import again; none
+             *     when no row is left out.
+             */
+            left_out?: string | null;
+            /** @description Every row of the file, in its order. */
+            rows: components["schemas"]["ImportRow"][];
+        };
+        /**
+         * @description What a file of an import holds, one kind per file. Files are taken in this order, so that a
+         *     row can refer to something an earlier file creates.
+         * @enum {string}
+         */
+        ImportKind: "customers" | "sites" | "requesters" | "assets";
+        /** @enum {string} */
+        ImportOutcome: "create" | "update" | "unchanged" | "left_out";
+        /** @description What an import does, or would do, file by file. */
+        ImportReport: {
+            /** @description Whether the import was applied; a preview changes nothing. */
+            applied: boolean;
+            files: components["schemas"]["ImportFileReport"][];
+        };
+        /**
+         * @description CSV files to import, at most one of each kind; they are taken customers first, then sites,
+         *     then requesters, then assets. Importing needs managing customers, and managing the catalog
+         *     too for an assets file.
+         */
+        ImportRequest: {
+            files: components["schemas"]["ImportFile"][];
+        };
+        ImportRow: {
+            /** @description The columns whose values a row that updates changes. */
+            changes: string[];
+            /**
+             * @description What the row is about: a customer's name, a site's customer and name, a requester's
+             *     customer, name and first address, or an asset's customer, name and serial number.
+             */
+            label: string;
+            /**
+             * Format: int64
+             * @description The line of the file the row starts on; the header is line 1.
+             */
+            line: number;
+            outcome: components["schemas"]["ImportOutcome"];
+            /** @description Why the row is left out. */
+            reason?: string | null;
+        };
         InboxMessage: {
             body_text: string;
+            /**
+             * @description When the sender is a departed requester, the customer they left: their messages wait here
+             *     and no ticket is opened for them there.
+             */
+            departed_from?: string | null;
             from_address: string;
             from_name?: string | null;
             /** Format: uuid */
@@ -1303,9 +2111,25 @@ export interface components {
             received_at: string;
             subject: string;
         };
+        /** @description A requester who speaks for their customer. */
+        KeyRequester: {
+            /** @description The address the messages for key requesters go to, one of the requester's. */
+            contact_address: string;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+        };
+        KeyRequesterMark: {
+            /**
+             * @description One of the requester's addresses, where the messages for key requesters go. It can be
+             *     left out for a requester with one address, and for a key requester, who keeps theirs.
+             */
+            contact_address?: string | null;
+        };
         LinkedAsset: {
             /** Format: uuid */
             id: string;
+            /** @description The name of its asset kind. */
             kind: string;
             name: string;
         };
@@ -1320,6 +2144,14 @@ export interface components {
             outbox: components["schemas"]["OutboxState"];
             reading?: components["schemas"]["Activity"] | null;
             sending?: components["schemas"]["Activity"] | null;
+        };
+        MergedRequester: {
+            /**
+             * Format: uuid
+             * @description The requester merged into this one: their addresses and tickets pass to this one, and they
+             *     are removed.
+             */
+            requester_id: string;
         };
         MessageEntry: {
             /** @description The agent who wrote an outbound message. */
@@ -1344,6 +2176,23 @@ export interface components {
             subject: string;
             to_address?: string | null;
         };
+        /** @description What moving a requester to another customer would do, for the agent to see before confirming. */
+        MovePreview: {
+            /** @description The assets linked to their tickets: they belong to the old customer, so they are unlinked. */
+            assets: components["schemas"]["LinkedAsset"][];
+            /** @description The assets they hold: these stay with the old customer, without a holder. */
+            held_assets: components["schemas"]["Asset"][];
+            /** @description The requester is a key requester of the old customer, which they would stop being. */
+            key_requester: boolean;
+            /** @description The services linked to their tickets that the new customer does not use: unlinked too. */
+            services: components["schemas"]["LinkedService"][];
+            site?: components["schemas"]["SiteRef"] | null;
+            /**
+             * Format: int64
+             * @description How many tickets would move with the requester, closed ones included.
+             */
+            tickets: number;
+        };
         /** @description What a move did. */
         Moved: {
             /**
@@ -1357,6 +2206,14 @@ export interface components {
              */
             unlinked: number;
         };
+        /** @description An external reference as add-ons read it: a name in a system, without the core's id. */
+        NameInSystem: {
+            name: string;
+            system: string;
+        };
+        NewAddress: {
+            address: string;
+        };
         NewAgent: {
             email: string;
             name: string;
@@ -1366,6 +2223,10 @@ export interface components {
              */
             role_id?: string | null;
         };
+        NewAnnouncement: {
+            /** @description Sent to each key requester of the customers the failure affects, each person once. */
+            body: string;
+        };
         NewCustomer: {
             /** @description Mail domains of the customer's requesters, e.g. `brightfield.test`. */
             domains?: string[];
@@ -1373,6 +2234,12 @@ export interface components {
         };
         NewDomain: {
             domain: string;
+        };
+        NewExternalReference: {
+            /** @description The name that system uses for the customer. */
+            name: string;
+            /** @description The other system, such as a monitoring tool. */
+            system: string;
         };
         NewNote: {
             body: string;
@@ -1398,6 +2265,13 @@ export interface components {
         NewReply: {
             body: string;
             then?: components["schemas"]["TicketState"] | null;
+            /**
+             * @description One of the requester's addresses, picked by the agent on a ticket the requester has not
+             *     written on; needed then when they have several. Where they last wrote from on the ticket,
+             *     the reply goes there, and any other address is refused. On a ticket without a requester
+             *     none is picked.
+             */
+            to?: string | null;
         };
         NewRequester: {
             email: string;
@@ -1413,8 +2287,9 @@ export interface components {
             /** @description An internal note recording what was said, e.g. on the phone. */
             note?: string | null;
             /**
-             * @description The requester's address; a new one is registered with the customer. Omit it for planned
-             *     work without a requester.
+             * @description The requester's address; a new one is registered with the customer, and one of a requester
+             *     who departed from another customer passes to a new requester. A departed requester of
+             *     this customer is refused. Omit it for planned work without a requester.
              */
             requester_email?: string | null;
             title: string;
@@ -1481,8 +2356,14 @@ export interface components {
         };
         /** @description Why a request failed, in words an agent can read. */
         Problem: {
+            code?: components["schemas"]["ProblemCode"] | null;
             error: string;
         };
+        /**
+         * @description A refusal the UI recognises, whatever the wording of `error`.
+         * @enum {string}
+         */
+        ProblemCode: "local_sign_in_off";
         ProposalCreated: {
             /** Format: uuid */
             id: string;
@@ -1516,6 +2397,16 @@ export interface components {
             id: string;
             name: string;
         };
+        ProviderState: {
+            /**
+             * @description Signing in through it since the core started: the issuer as the server, the last sign-in
+             *     it confirmed as the last success, and the last failure in reaching it or in what it
+             *     answered, without the client's secret.
+             */
+            activity: components["schemas"]["Activity"];
+            /** @description What the sign-in button names. */
+            label: string;
+        };
         /** @description A rationale as an add-on sends it. */
         RationaleInput: components["schemas"]["BTreeMap"] | string;
         RelatedTicket: {
@@ -1525,25 +2416,101 @@ export interface components {
             state: components["schemas"]["TicketState"];
             title: string;
         };
-        Rename: {
-            name: string;
-        };
         Requester: {
+            /** @description All the requester's addresses, the first registered first. */
+            addresses: string[];
+            /** @description The requester has left their customer: their messages wait in the inbox. */
+            departed: boolean;
+            /**
+             * @description The address that stands for the requester on this ticket, where a reply goes: the one they
+             *     last wrote from on it, else the one an agent last picked there, else the first they
+             *     registered. Empty for a departed requester whose addresses have all passed to others.
+             */
             email: string;
             /** Format: uuid */
             id: string;
+            /**
+             * @description On a ticket the requester has not written on, the address an agent picked for the last
+             *     reply there: the next reply goes there too unless the agent picks another.
+             */
+            last_picked?: string | null;
             name?: string | null;
+            /**
+             * @description The address the requester last wrote from on this ticket, where a reply goes. Empty when
+             *     they have not written on it: a reply then goes to the address the agent picks.
+             */
+            reply_to?: string | null;
             /**
              * Format: int64
              * @description How many tickets the requester has, this one included.
              */
             ticket_count: number;
         };
+        /** @description A requester's customer, as their page shows it. */
+        RequesterCustomer: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description An offboarded customer's requesters do not change. */
+            offboarded: boolean;
+        };
+        /** @description Everything a requester's page shows but their tickets. */
+        RequesterDetail: {
+            /** @description The requester's addresses, the first registered first. */
+            addresses: string[];
+            customer: components["schemas"]["RequesterCustomer"];
+            /**
+             * Format: date-time
+             * @description When the requester left their customer; empty while they have not. A departed requester
+             *     gets no tickets and their messages wait in the inbox.
+             */
+            departed_at?: string | null;
+            /** @description The assets they hold, by kind. */
+            held_assets: components["schemas"]["Asset"][];
+            /** Format: uuid */
+            id: string;
+            job_title?: string | null;
+            name?: string | null;
+            /** @description Internal notes, seen only by agents. */
+            notes: string;
+            phone_numbers: string[];
+            site?: components["schemas"]["SiteRef"] | null;
+        };
+        /** @description What agents who manage customers correct on a requester. */
+        RequesterDetails: {
+            job_title?: string | null;
+            /** @description Empty for a requester whose name is not known. */
+            name?: string | null;
+            /** @description Internal notes, seen only by agents. */
+            notes?: string;
+            phone_numbers?: string[];
+            /**
+             * Format: uuid
+             * @description One of the customer's sites that is not retired.
+             */
+            site_id?: string | null;
+        };
         RequesterEntry: {
-            email: string;
+            /**
+             * @description The requester's e-mail addresses, the first registered first; there is at least one unless
+             *     the requester has departed.
+             */
+            addresses: string[];
+            /**
+             * @description Set while the requester is one of the customer's key requesters: the address the replies
+             *     on its tickets without a requester, and the messages about failures that affect it, go to.
+             */
+            contact_address?: string | null;
+            /** @description The requester has left the customer. */
+            departed: boolean;
             /** Format: uuid */
             id: string;
             name?: string | null;
+            /**
+             * Format: uuid
+             * @description The site the requester is at, one of the customer's sites.
+             */
+            site_id?: string | null;
             /** Format: int64 */
             tickets: number;
         };
@@ -1552,17 +2519,28 @@ export interface components {
          * @enum {string}
          */
         RequesterMove: "move" | "remove";
+        RequesterMoveTarget: {
+            /**
+             * Format: uuid
+             * @description The customer the requester is moved to.
+             */
+            customer_id: string;
+        };
         ResolveChildren: {
-            /** @description Sent as a reply to the requester of every child that has one. */
+            /**
+             * @description Sent to each child's requester and to the key requesters of each child's customer, each
+             *     person once.
+             */
             body: string;
         };
         /** @description What resolving the children did. */
         ResolvedChildren: {
             /**
              * Format: int64
-             * @description Replies queued to their requesters.
+             * @description How many people the message was queued to, one message each: the children's requesters and
+             *     the key requesters of the children's customers.
              */
-            replied: number;
+            people_written_to: number;
             /**
              * Format: int64
              * @description Children moved to resolved.
@@ -1612,9 +2590,40 @@ export interface components {
             runs_on: components["schemas"]["Asset"][];
             used_by: components["schemas"]["CustomerRef"][];
         };
+        /** @description How agents can sign in, for the sign-in page. */
+        SignInOptions: {
+            identity_provider?: components["schemas"]["IdentityProviderButton"] | null;
+            /**
+             * @description Whether agents can sign in with a local password; when not, the page offers the identity
+             *     provider only.
+             */
+            local_sign_in: boolean;
+        };
         SignInRequest: {
             email: string;
             password: string;
+        };
+        Site: {
+            address: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the site was retired: it stays visible but gets no new requesters or assets.
+             */
+            retired_at?: string | null;
+        };
+        SiteFields: {
+            /** @description The site's postal address. */
+            address: string;
+            name: string;
+        };
+        /** @description The site a requester is at. */
+        SiteRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         StateChange: {
             state: components["schemas"]["TicketState"];
@@ -1641,6 +2650,12 @@ export interface components {
             customer: components["schemas"]["TicketCustomer"];
             /** Format: uuid */
             id: string;
+            /**
+             * @description The key requesters of the ticket's customer. Without a requester, a reply on the ticket goes
+             *     to each of them, at their contact address; with none either, it cannot be replied to. Given
+             *     to agents only: add-ons never get it.
+             */
+            key_requesters?: components["schemas"]["KeyRequester"][] | null;
             /** Format: int64 */
             number: number;
             parent?: components["schemas"]["RelatedTicket"] | null;
@@ -1670,7 +2685,18 @@ export interface components {
              */
             number: number;
             priority: components["schemas"]["Priority"];
+            /** @description The ticket's requester has left their customer. */
+            requester_departed: boolean;
+            /**
+             * @description The address a reply goes to: the one the requester last wrote from on the ticket, else the
+             *     one an agent last picked there, else the first they registered.
+             */
             requester_email?: string | null;
+            /**
+             * @description The sites the ticket is at: those of the assets it links, else its requester's; a closed
+             *     ticket stays at the sites it was at when it was closed. By name.
+             */
+            sites: components["schemas"]["SiteRef"][];
             state: components["schemas"]["TicketState"];
             title: string;
             /** Format: date-time */
@@ -1682,6 +2708,9 @@ export interface components {
         }) | (components["schemas"]["NoteEntry"] & {
             /** @enum {string} */
             kind: "note";
+        }) | (components["schemas"]["Announcement"] & {
+            /** @enum {string} */
+            kind: "announcement";
         });
         Triage: {
             /** @enum {string} */
@@ -1758,7 +2787,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Asset"][];
+                    "application/json": components["schemas"]["AddonAsset"][];
                 };
             };
             401: {
@@ -1875,7 +2904,7 @@ export interface operations {
     open_tickets: {
         parameters: {
             query?: {
-                /** @description Tickets of this requester's address. */
+                /** @description Tickets of the requester this address belongs to (any of their addresses). */
                 requester_email?: string;
                 /** @description Tickets of this customer. */
                 customer?: string;
@@ -2150,6 +3179,62 @@ export interface operations {
             };
         };
     };
+    edit_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentDetails"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     deactivate: {
         parameters: {
             query?: never;
@@ -2169,6 +3254,58 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Deactivated"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unlink_identity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -2241,6 +3378,58 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2341,6 +3530,41 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    identity_provider_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProviderState"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2681,6 +3905,120 @@ export interface operations {
             };
         };
     };
+    list_asset_kinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetKind"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_asset_kind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetKindFields"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_asset_kind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset kind */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetKindFields"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     update_asset: {
         parameters: {
             query?: never;
@@ -2904,7 +4242,7 @@ export interface operations {
             };
         };
     };
-    rename: {
+    update_customer: {
         parameters: {
             query?: never;
             header?: never;
@@ -2916,7 +4254,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Rename"];
+                "application/json": components["schemas"]["CustomerDetails"];
             };
         };
         responses: {
@@ -3032,6 +4370,50 @@ export interface operations {
             };
         };
     };
+    bring_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     add_domain: {
         parameters: {
             query?: never;
@@ -3109,6 +4491,56 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_external_reference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExternalReference"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedExternalReference"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3242,6 +4674,127 @@ export interface operations {
             };
         };
     };
+    add_site: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteFields"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedSite"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    external_systems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_external_reference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The external reference */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -3266,6 +4819,112 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Health"];
                 };
+            };
+        };
+    };
+    apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3519,6 +5178,505 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequesterDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequesterDetails"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAddress"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+                /** @description The e-mail address */
+                address: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    bring_back_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    depart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mark_key_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyRequesterMark"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unmark_key_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    merge_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester that remains */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergedRequester"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    move_requester: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequesterMoveTarget"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Moved"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    preview_requester_move: {
+        parameters: {
+            query: {
+                /** @description The customer the requester is moved to. */
+                customer_id: string;
+            };
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovePreview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3946,6 +6104,25 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Local sign-in is off: `code` is `local_sign_in_off`, the same for every account */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    /** @description Seconds until attempts are accepted again */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     sign_out: {
@@ -3962,6 +6139,93 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    begin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the identity provider, or back to the sign-in page with `sign_in_error=failed` when it cannot be reached */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No identity provider is configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many sign-ins under way from the client's address; `Retry-After` says when one ends */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description The provider's refusal, such as `access_denied`. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the help desk, signed in, or to the sign-in page with the reason */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No identity provider is configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_in_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInOptions"];
+                };
             };
         };
     };
@@ -4010,6 +6274,98 @@ export interface operations {
             };
         };
     };
+    update_site: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteFields"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retire_site: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_tickets: {
         parameters: {
             query?: {
@@ -4019,9 +6375,13 @@ export interface operations {
                 assignee?: string;
                 /** @description A customer's id. */
                 customer?: string;
+                /** @description A requester's id. */
+                requester?: string;
+                /** @description A site's id, retired ones included: the tickets at that site. */
+                site?: string;
                 /**
-                 * @description Text found in the title, the requester's address or the customer's name; `#12` or `12`
-                 *     also finds ticket 12.
+                 * @description Text found in the title, any of the requester's addresses or the customer's name; `#12` or
+                 *     `12` also finds ticket 12.
                  */
                 q?: string;
             };
@@ -4133,6 +6493,56 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    announce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The parent ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAnnouncement"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

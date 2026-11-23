@@ -27,6 +27,18 @@ pub struct Customer {
     /// Mail domains that identify the customer's requesters.
     #[serde(default)]
     pub domains: Vec<String>,
+    /// The names other systems use for the customer, by system and name. Empty from a core that
+    /// predates external references.
+    #[serde(default)]
+    pub external_references: Vec<ExternalReference>,
+}
+
+/// A name another system uses for a customer, such as a group in a monitoring tool. A name names
+/// exactly one customer within its system; the core compares systems and names ignoring case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalReference {
+    pub system: String,
+    pub name: String,
 }
 
 /// An active asset of a customer.
@@ -34,8 +46,23 @@ pub struct Customer {
 pub struct Asset {
     pub id: Uuid,
     pub customer_id: Uuid,
-    /// What sort of thing it is: computer, printer, application, licence…
+    /// The name of its asset kind, one of the list the help desk manages: laptop, printer,
+    /// application, licence…
     pub kind: String,
+    pub name: String,
+    /// Empty when it has none, or from a core that predates serial numbers.
+    #[serde(default)]
+    pub serial_number: Option<String>,
+    /// Its own site, one of its customer's; add-ons are not told its holder, nor the site it is at
+    /// through them.
+    #[serde(default)]
+    pub site: Option<SiteRef>,
+}
+
+/// A site of a customer, by id and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteRef {
+    pub id: Uuid,
     pub name: String,
 }
 
@@ -87,6 +114,8 @@ pub struct TicketSummary {
     pub state: TicketState,
     pub priority: Priority,
     pub customer_id: Uuid,
+    /// The address a reply goes to: the one the requester last wrote from on the ticket, else the
+    /// one an agent last picked there, else the first they registered.
     #[serde(default)]
     pub requester_email: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -122,10 +151,25 @@ pub struct TicketCustomer {
     pub is_help_desk: bool,
 }
 
+/// A requester has one or more e-mail addresses; any of them identifies them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Requester {
     pub id: Uuid,
+    /// The address that stands for the requester on this ticket, where a reply goes: the one
+    /// they last wrote from on it, else the one an agent last picked there, else the first they
+    /// registered.
     pub email: String,
+    /// All the requester's addresses, the first registered first.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// The address the requester last wrote from on this ticket, where a reply goes; empty when
+    /// they have not written on it.
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    /// On a ticket the requester has not written on, the address an agent picked for the last
+    /// reply there.
+    #[serde(default)]
+    pub last_picked: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -133,6 +177,7 @@ pub struct Requester {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedAsset {
     pub id: Uuid,
+    /// The name of its asset kind.
     pub kind: String,
     pub name: String,
 }
@@ -187,4 +232,42 @@ pub struct TimelineNote {
     pub body: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(details: serde_json::Value) -> Result<Asset, serde_json::Error> {
+        let mut json = serde_json::json!({
+            "id": "6f1c2a52-6d0e-4bd6-9a5e-0c1f3f7b9a01",
+            "customer_id": "0b7f6c1e-2a43-4e7d-8c55-3d2e1f0a9b02",
+            "kind": "Laptop",
+            "name": "PC-0042",
+        });
+        json.as_object_mut()
+            .unwrap()
+            .extend(details.as_object().unwrap().clone());
+        serde_json::from_value(json)
+    }
+
+    #[test]
+    fn an_asset_carries_its_serial_number_and_own_site_when_it_has_them() {
+        let read = asset(serde_json::json!({
+            "serial_number": "SN-0042",
+            "site": {"id": "9d8e7f6a-5b4c-4d3e-8f2a-1b0c9d8e7f03", "name": "Head office"}
+        }))
+        .unwrap();
+        assert_eq!(read.serial_number.as_deref(), Some("SN-0042"));
+        assert_eq!(read.site.map(|s| s.name).as_deref(), Some("Head office"));
+
+        let bare = asset(serde_json::json!({"serial_number": null, "site": null})).unwrap();
+        assert_eq!((bare.serial_number, bare.site), (None, None));
+        let older = asset(serde_json::json!({})).unwrap();
+        assert_eq!(
+            (older.serial_number, older.site),
+            (None, None),
+            "from a core that predates them"
+        );
+    }
 }

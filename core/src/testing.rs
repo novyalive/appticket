@@ -5,6 +5,17 @@ use uuid::Uuid;
 
 use crate::outbound::Sender;
 
+/// The help desk's own organization.
+pub async fn help_desk(db: &PgPool) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO customers (id, name, is_help_desk) VALUES ($1, 'Northgate', true)")
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    id
+}
+
 pub async fn customer(db: &PgPool, name: &str) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO customers (id, name) VALUES ($1, $2)")
@@ -16,16 +27,103 @@ pub async fn customer(db: &PgPool, name: &str) -> Uuid {
     id
 }
 
-pub async fn requester(db: &PgPool, customer: Uuid, email: &str) -> Uuid {
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO requesters (id, customer_id, email) VALUES ($1, $2, $3)")
-        .bind(id)
-        .bind(customer)
-        .bind(email)
-        .execute(db)
+/// The asset kind with that name, added (staying at its site) when the list does not have it.
+pub async fn asset_kind(db: &PgPool, name: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO asset_kinds (id, name) VALUES ($1, $2)
+         ON CONFLICT (lower(name)) DO UPDATE SET name = asset_kinds.name
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(name)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// An asset of the customer, of the named kind.
+pub async fn asset(db: &PgPool, customer: Uuid, kind: &str, name: &str) -> Uuid {
+    let kind = asset_kind(db, kind).await;
+    crate::catalog::create_asset(db, customer, &asset_fields(kind, name))
+        .await
+        .unwrap()
+}
+
+/// Whether some connection to the test's database comes to wait for a lock it has not been
+/// granted, within ten seconds.
+pub async fn some_statement_waits_for_a_lock(db: &PgPool) -> bool {
+    for _ in 0..200 {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+                            WHERE NOT l.granted AND a.datname = current_database())",
+        )
+        .fetch_one(db)
         .await
         .unwrap();
+        if waiting {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// An asset of the customer, of the named kind, given to `holder`.
+pub async fn held_asset(db: &PgPool, customer: Uuid, kind: &str, name: &str, holder: Uuid) -> Uuid {
+    let kind = asset_kind(db, kind).await;
+    let fields = crate::catalog::AssetFields {
+        holder_id: Some(holder),
+        ..asset_fields(kind, name)
+    };
+    crate::catalog::create_asset(db, customer, &fields)
+        .await
+        .unwrap()
+}
+
+/// An asset of `kind` called `name`, with no serial number, site or holder.
+pub fn asset_fields(kind: Uuid, name: &str) -> crate::catalog::AssetFields {
+    asset_details(kind, name, None, None, None)
+}
+
+/// An asset of `kind` called `name`, with the serial number, site and holder given.
+pub fn asset_details(
+    kind: Uuid,
+    name: &str,
+    serial_number: Option<&str>,
+    site_id: Option<Uuid>,
+    holder_id: Option<Uuid>,
+) -> crate::catalog::AssetFields {
+    crate::catalog::AssetFields {
+        kind_id: kind,
+        name: name.to_owned(),
+        serial_number: serial_number.map(str::to_owned),
+        site_id,
+        holder_id,
+    }
+}
+
+/// A requester with one address.
+pub async fn requester(db: &PgPool, customer: Uuid, email: &str) -> Uuid {
+    let mut tx = db.begin().await.unwrap();
+    let id = crate::requesters::create(&mut tx, customer, email, None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     id
+}
+
+/// A message received on the ticket from `from`.
+pub async fn message_from(db: &PgPool, number: i64, from: &str) {
+    sqlx::query(
+        "INSERT INTO messages (id, ticket_id, direction, from_address, subject, body_text)
+         SELECT $1, id, 'inbound', $3, 'Printer jams', 'Still jams.' FROM tickets WHERE number = $2",
+    )
+    .bind(Uuid::new_v4())
+    .bind(number)
+    .bind(from)
+    .execute(db)
+    .await
+    .unwrap();
 }
 
 pub async fn agent(db: &PgPool, email: &str) -> Uuid {

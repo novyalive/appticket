@@ -108,6 +108,17 @@ button.danger { color: var(--danger); }
   padding: 1.5rem;
 }
 .sign-in label { display: block; color: var(--muted); font-size: 0.9rem; }
+.sign-in a.provider {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 0.5rem 0.8rem;
+  color: var(--accent);
+  background: var(--surface);
+}
+.sign-in a.provider:hover { background: var(--accent); color: var(--on-accent); }
 .error { color: var(--danger); margin: 0; }
 .empty { color: var(--muted); }
 
@@ -218,6 +229,10 @@ select.state { font-weight: 500; }
 }
 .entry.outbound .tag { color: var(--accent); }
 .tag.note-tag { color: var(--note-ink); }
+.entry .recipients { margin-top: 0.5rem; font-size: 0.9rem; }
+.entry .recipients summary { color: var(--muted); cursor: pointer; }
+.entry .recipients ul { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.2rem; }
+.entry .recipients li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; overflow-wrap: anywhere; }
 .status { font-size: 0.8rem; padding: 0 0.45em; border-radius: 999px; border: 1px solid currentColor; }
 .status.queued { color: var(--waiting); }
 .status.sent { color: var(--resolved); }
@@ -265,6 +280,7 @@ select.state { font-weight: 500; }
 .composer textarea { background: var(--surface); }
 .composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.6rem; }
 .composer-foot label { color: var(--muted); font-size: 0.9rem; margin-right: auto; }
+.composer .reply-to { color: var(--muted); font-size: 0.9rem; }
 .composer.note button[type='submit'] {
   background: var(--note-button);
   border-color: var(--note-button);
@@ -315,6 +331,24 @@ button.new-ticket { background: var(--accent); border-color: var(--accent); colo
 .stacked > label > input, .stacked > label > textarea { margin-top: 0; color: var(--text); }
 .stacked > label > input[type='email'] { max-width: 28rem; }
 
+/* A requester's and a customer's details: notes and addresses keep their lines, a whole row each.
+   A requester's phone numbers are edited one per row. */
+.requester-facts .wide, .customer-facts .wide { flex-basis: 100%; }
+.requester-facts .notes, .customer-facts .lines { white-space: pre-wrap; }
+ul.plain { list-style: none; margin: 0; padding: 0; }
+.stacked fieldset { display: grid; gap: 0.4rem; margin: 0; padding: 0; border: 0; }
+.stacked legend { margin-bottom: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.stacked .row { display: flex; gap: 0.5rem; align-items: center; }
+.stacked .row input { max-width: 20rem; margin: 0; }
+.stacked > label > select { margin-top: 0; max-width: 28rem; }
+.panel > button.link, .stacked fieldset > button.link { justify-self: start; }
+
+/* A customer's details: long values wrap; the tax identifier sits beside its country. */
+.customer-facts dd { overflow-wrap: anywhere; }
+.stacked > .row { flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
+.stacked > .row > label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.stacked > .row > label > input, .stacked > .row > label > select { margin-top: 0; color: var(--text); }
+
 /* Screens about customers and services, and the parts of a ticket that refer to them. */
 .page { max-width: 56rem; margin: 0 auto; display: grid; gap: 0.9rem; }
 .page h1 { margin: 0; }
@@ -354,18 +388,20 @@ button.new-ticket { background: var(--accent); border-color: var(--accent); colo
   white-space: nowrap;
   vertical-align: 0.1em;
 }
-.marker.offboarded, .marker.retired { border-style: dashed; color: var(--closed); }
+.marker.offboarded, .marker.retired, .marker.departed { border-style: dashed; color: var(--closed); }
 tr.offboarded td, tr.retired td { color: var(--muted); }
 
 .inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
 .inline-form label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
 .inline-form input { width: 14rem; max-width: 100%; margin-top: 0; }
 .inline-form label.wide input { width: 22rem; }
-.inline-form.rename { align-items: center; }
-.inline-form.rename input { width: 22rem; }
 
 .data td.wrap { white-space: normal; }
 .data input { margin-top: 0; }
+/* The asset being edited keeps to the panel: its fields share the row's width. */
+.data.assets td { padding-left: 0.4rem; padding-right: 0.4rem; }
+.data.assets select { width: 100%; min-width: 6.5rem; }
+.data.assets input { min-width: 5rem; }
 .figure { text-align: right; font-variant-numeric: tabular-nums; }
 .row-actions { text-align: right; }
 .row-actions > * + * { margin-left: 0.7rem; }
@@ -585,3 +621,12 @@ tr.addon-error td { padding-top: 0; white-space: normal; }
 /* Agents: long names, addresses and translated actions wrap instead of widening the panel. */
 .data.agents td { white-space: normal; overflow-wrap: anywhere; }
 .data.agents .row-actions button { white-space: nowrap; }
+
+/* Importing: the preview before the import, and the reason of each row left out. */
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.import-actions, .import-left-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 0.75rem; }
+/* Labels and reasons wrap anywhere, long addresses included; the line and the outcome stay whole. */
+.import-rows td.wrap { white-space: normal; overflow-wrap: anywhere; }
+.import-rows tr.outcome-left_out td:last-child { color: var(--danger); }
+.import-rows tr.outcome-unchanged td { color: var(--muted); }
+.import-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; }

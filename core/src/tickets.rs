@@ -1,6 +1,8 @@
 //! What agents do on a ticket: read it, write notes, reply to the requester, assign it and move
 //! it between states. Rules are in docs/domain-rules.md ("Tickets").
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -9,6 +11,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
+use crate::requesters::SiteRef;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
@@ -136,85 +139,225 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> Result<()>
     Ok(())
 }
 
-/// Queues a message to the ticket's requester and moves the ticket to `then`. The message is
-/// sent by the outbox; it threads with the conversation so that the answer comes back here.
+/// Queues a reply on the ticket and moves the ticket to `then`. It is sent by the outbox and
+/// threads with the conversation, so that the answer comes back here.
+///
+/// On a ticket with a requester it goes to them, at the address they last wrote from on the
+/// ticket; on a ticket they have not written on, `to` is the address the agent picked (see
+/// [`crate::requesters::Recipient`]). On a ticket without a requester it goes to every key
+/// requester of the ticket's customer, each at their contact address in a message of their own,
+/// and the ticket stays without a requester; with none, the reply is refused. Returns the queued
+/// messages.
 pub async fn reply(
     db: &PgPool,
     sender: &Sender,
     number: i64,
     author: Uuid,
     body: &str,
+    to: Option<&str>,
     then: TicketState,
-) -> Result<Uuid> {
+) -> Result<Vec<Uuid>> {
     let body = body.trim();
     if body.is_empty() {
         return rule("a reply cannot be empty");
     }
     let mut tx = db.begin().await?;
+    // Read before any lock: the key requesters are locked before the ticket.
+    let read: Option<(Uuid, Option<Uuid>, TicketState)> =
+        sqlx::query_as("SELECT customer_id, requester_id, state FROM tickets WHERE number = $1")
+            .bind(number)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (customer, requester, state) = read.ok_or(Error::NotFound("ticket"))?;
+    not_closed(state)?;
+    let keys = match requester {
+        Some(_) => None,
+        None => {
+            if to.is_some_and(|to| !to.trim().is_empty()) {
+                return rule(
+                    "the ticket has no requester: the reply goes to every key requester of its customer, and no address is picked",
+                );
+            }
+            Some(crate::key_requesters::to_reply_to(&mut tx, customer).await?)
+        }
+    };
     let (ticket_id, state) = lock(&mut tx, number).await?;
     not_closed(state)?;
-    let (title, requester): (String, Option<String>) = sqlx::query_as(
-        "SELECT t.title, r.email FROM tickets t LEFT JOIN requesters r ON r.id = t.requester_id
-         WHERE t.id = $1",
-    )
-    .bind(ticket_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let Some(to) = requester else {
-        return rule("the ticket has no requester to reply to");
+    let now: (Uuid, Option<Uuid>) =
+        sqlx::query_as("SELECT customer_id, requester_id FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if now != (customer, requester) {
+        return rule("the ticket has just changed; reload and try again");
+    }
+    let recipients = match keys {
+        Some(keys) => keys.into_iter().map(|key| key.contact_address).collect(),
+        None => {
+            let recipient = crate::requesters::recipient(&mut tx, ticket_id)
+                .await?
+                .ok_or(Error::NotFound("requester"))?;
+            vec![recipient.choose(to)?]
+        }
     };
-
-    // The conversation so far, newest last, to thread the reply.
-    let mut thread: Vec<(String, String)> = sqlx::query_as(
-        "SELECT rfc_message_id, direction FROM messages
-         WHERE ticket_id = $1 AND rfc_message_id IS NOT NULL
-         ORDER BY created_at DESC LIMIT 20",
-    )
-    .bind(ticket_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    thread.reverse();
-    let in_reply_to = thread
-        .iter()
-        .rev()
-        .find(|(_, direction)| direction == "inbound")
-        .or(thread.last())
-        .map(|(id, _)| id.clone());
-    let references: Vec<String> = thread.into_iter().map(|(id, _)| id).collect();
-
-    let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to, \"references\",
-                               from_address, from_name, to_address, author_id, subject, body_text)
-         VALUES ($1, $2, 'outbound', $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-    )
-    .bind(id)
-    .bind(ticket_id)
-    .bind(sender.new_message_id())
-    .bind(in_reply_to)
-    .bind(&references)
-    .bind(&sender.address)
-    .bind(&sender.name)
-    .bind(&to)
-    .bind(author)
-    .bind(reply_subject(&title, number))
-    .bind(body)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("UPDATE tickets SET state = $2, updated_at = now() WHERE id = $1")
-        .bind(ticket_id)
-        .bind(then)
-        .execute(&mut *tx)
-        .await?;
-    crate::drafts::clear(&mut tx, ticket_id, author).await?;
+    let queued = send(&mut tx, sender, ticket_id, author, body, &recipients, then).await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(queued)
+}
+
+/// Queues `body` on the ticket to each of `recipients`, in a message of their own threaded with
+/// the conversation, moves the ticket to `then` and clears the author's draft there. Returns the
+/// queued messages.
+pub(crate) async fn send(
+    tx: &mut Transaction<'_, Postgres>,
+    sender: &Sender,
+    ticket: Uuid,
+    author: Uuid,
+    body: &str,
+    recipients: &[String],
+    then: TicketState,
+) -> Result<Vec<Uuid>> {
+    let outgoing = Outgoing::on(tx, ticket, author, body).await?;
+    let mut queued = Vec::new();
+    for to in recipients {
+        queued.push(outgoing.queue(tx, sender, to).await?);
+    }
+    sqlx::query("UPDATE tickets SET state = $2, updated_at = now() WHERE id = $1")
+        .bind(ticket)
+        .bind(then)
+        .execute(&mut **tx)
+        .await?;
+    crate::drafts::clear(tx, ticket, author).await?;
+    Ok(queued)
+}
+
+/// A message an agent sends on a ticket, before it has a recipient: it threads with the
+/// conversation so far, answering the last message received (else the last one); or, sent in an
+/// announcement from the ticket, it starts a conversation of its own.
+pub(crate) struct Outgoing<'a> {
+    ticket: Uuid,
+    author: Uuid,
+    body: &'a str,
+    subject: String,
+    in_reply_to: Option<String>,
+    references: Vec<String>,
+    announcement: Option<Uuid>,
+}
+
+impl<'a> Outgoing<'a> {
+    /// A message of the announcement `announcement` sent from `ticket`, under `subject`. It
+    /// answers nothing: an announcement is not part of the ticket's conversation.
+    pub(crate) fn announcing(
+        ticket: Uuid,
+        author: Uuid,
+        body: &'a str,
+        subject: String,
+        announcement: Uuid,
+    ) -> Outgoing<'a> {
+        Outgoing {
+            ticket,
+            author,
+            body,
+            subject,
+            in_reply_to: None,
+            references: Vec::new(),
+            announcement: Some(announcement),
+        }
+    }
+
+    pub(crate) async fn on(
+        tx: &mut Transaction<'_, Postgres>,
+        ticket: Uuid,
+        author: Uuid,
+        body: &'a str,
+    ) -> Result<Outgoing<'a>> {
+        let (title, number): (String, i64) =
+            sqlx::query_as("SELECT title, number FROM tickets WHERE id = $1")
+                .bind(ticket)
+                .fetch_one(&mut **tx)
+                .await?;
+        // The conversation so far, newest last; announcements sent from the ticket are not part of
+        // it.
+        let mut messages: Vec<(String, String)> = sqlx::query_as(
+            "SELECT rfc_message_id, direction FROM messages
+             WHERE ticket_id = $1 AND rfc_message_id IS NOT NULL AND announcement_id IS NULL
+             ORDER BY created_at DESC LIMIT 20",
+        )
+        .bind(ticket)
+        .fetch_all(&mut **tx)
+        .await?;
+        messages.reverse();
+        let in_reply_to = messages
+            .iter()
+            .rev()
+            .find(|(_, direction)| direction == "inbound")
+            .or(messages.last())
+            .map(|(id, _)| id.clone());
+        Ok(Outgoing {
+            ticket,
+            author,
+            body,
+            subject: reply_subject(&title, number),
+            in_reply_to,
+            references: messages.into_iter().map(|(id, _)| id).collect(),
+            announcement: None,
+        })
+    }
+
+    /// Puts the message to `to` in the outbox, as a message of its own; returns its id. The
+    /// database refuses a recipient who is neither the ticket's requester nor a key requester of
+    /// its customer at their contact address (nor, for an announcement, one of its recipients);
+    /// one who just stopped being either is a change the agent reloads for.
+    pub(crate) async fn queue(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        sender: &Sender,
+        to: &str,
+    ) -> Result<Uuid> {
+        let id = Uuid::new_v4();
+        let queued = sqlx::query(
+            "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to,
+                                   \"references\", from_address, from_name, to_address, author_id,
+                                   subject, body_text, announcement_id)
+             VALUES ($1, $2, 'outbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        )
+        .bind(id)
+        .bind(self.ticket)
+        .bind(sender.new_message_id())
+        .bind(&self.in_reply_to)
+        .bind(&self.references)
+        .bind(&sender.address)
+        .bind(&sender.name)
+        .bind(to)
+        .bind(self.author)
+        .bind(&self.subject)
+        .bind(self.body)
+        .bind(self.announcement)
+        .execute(&mut **tx)
+        .await;
+        match queued {
+            // The check_violation the trigger raises on messages, and no other.
+            Err(sqlx::Error::Database(e))
+                if e.code().as_deref() == Some("23514")
+                    && e.message().contains(
+                        "a message goes to the ticket's requester or to a key requester",
+                    ) =>
+            {
+                rule(format!(
+                    "{to} is no longer the ticket's requester or a key requester of its customer; reload and try again"
+                ))
+            }
+            Err(e) => Err(e.into()),
+            Ok(_) => Ok(id),
+        }
+    }
 }
 
 /// Opens a ticket by hand, for example after a phone call (docs/domain-rules.md, "Incoming
 /// messages"). With a requester's address, that requester is used or, if new, registered with
-/// the customer; an address that is a requester of another customer is refused. The optional note
-/// records what was said. Returns the ticket's number.
+/// the customer; a departed requester, and an address that is a requester of another customer, are
+/// refused, unless that requester departed: then the address passes to the new requester. The
+/// optional note records what was said. Returns the ticket's number.
 pub async fn open(
     db: &PgPool,
     customer: Uuid,
@@ -238,41 +381,11 @@ pub async fn open(
         Some(true) => return rule("the customer is offboarded and gets no new tickets"),
         Some(false) => {}
     }
-    let requester = match requester_email.map(|e| e.trim().to_lowercase()) {
+    let requester = match requester_email.map(str::trim).filter(|e| !e.is_empty()) {
         None => None,
-        Some(email) if email.is_empty() => None,
         Some(email) => {
-            match email.rsplit_once('@') {
-                Some((local, domain)) if !local.is_empty() && domain.contains('.') => {}
-                _ => return rule(format!("{email:?} is not an e-mail address")),
-            }
-            let existing: Option<(Uuid, Uuid, String)> = sqlx::query_as(
-                "SELECT r.id, r.customer_id, c.name FROM requesters r
-                 JOIN customers c ON c.id = r.customer_id WHERE r.email = $1",
-            )
-            .bind(&email)
-            .fetch_optional(&mut *tx)
-            .await?;
-            match existing {
-                Some((id, of, _)) if of == customer => Some(id),
-                Some((_, _, other)) => {
-                    return rule(format!(
-                        "this address is already a requester of {other}, and a requester belongs to one customer"
-                    ));
-                }
-                None => {
-                    let id = Uuid::new_v4();
-                    sqlx::query(
-                        "INSERT INTO requesters (id, customer_id, email) VALUES ($1, $2, $3)",
-                    )
-                    .bind(id)
-                    .bind(customer)
-                    .bind(&email)
-                    .execute(&mut *tx)
-                    .await?;
-                    Some(id)
-                }
-            }
+            let email = crate::requesters::clean_address(email)?;
+            Some(crate::requesters::find_or_create(&mut tx, customer, &email, None).await?)
         }
     };
     let id = Uuid::new_v4();
@@ -321,8 +434,8 @@ pub struct Moved {
 }
 
 /// Moves the ticket to another customer. A requester of the old customer either moves along,
-/// taking all of their tickets (closed ones too), or leaves this ticket. Links that do not fit the
-/// new customer are removed.
+/// taking all of their tickets (closed ones too, see [`crate::requesters::move_requester`]), or
+/// leaves this ticket. Links that do not fit the new customer are removed.
 pub async fn move_to_customer(
     db: &PgPool,
     number: i64,
@@ -330,66 +443,40 @@ pub async fn move_to_customer(
     requester: RequesterMove,
 ) -> Result<Moved> {
     let mut tx = db.begin().await?;
-    let (ticket_id, state) = lock(&mut tx, number).await?;
+    // Read before any lock: locks are taken customers first, then requesters, then key
+    // requesters, then the assets the requester holds (against changes only), then tickets.
+    let (ticket_id, state, current, requester_id): (Uuid, TicketState, Uuid, Option<Uuid>) =
+        sqlx::query_as(
+            "SELECT id, state, customer_id, requester_id FROM tickets WHERE number = $1",
+        )
+        .bind(number)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::NotFound("ticket"))?;
     not_closed(state)?;
-    let (current, requester_id): (Uuid, Option<Uuid>) =
+    if current == customer {
+        return rule("the ticket already belongs to this customer");
+    }
+    // The requester who moves along, if any.
+    let moving = requester_id.filter(|_| requester == RequesterMove::Move);
+    if let Some(moving) = moving {
+        crate::requesters::lock_for_move(&mut tx, moving, customer).await?;
+    }
+    let (_, state) = lock(&mut tx, number).await?;
+    not_closed(state)?;
+    let now: (Uuid, Option<Uuid>) =
         sqlx::query_as("SELECT customer_id, requester_id FROM tickets WHERE id = $1")
             .bind(ticket_id)
             .fetch_one(&mut *tx)
             .await?;
-    if current == customer {
-        return rule("the ticket already belongs to this customer");
+    if now != (current, requester_id) {
+        return rule("the ticket has just changed; reload and try again");
     }
-    let is_parent: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tickets WHERE parent_id = $1)")
-            .bind(ticket_id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if is_parent {
-        return rule("a parent ticket stays with the help desk's own organization");
-    }
-    let offboarded: Option<bool> =
-        sqlx::query_scalar("SELECT offboarded_at IS NOT NULL FROM customers WHERE id = $1")
-            .bind(customer)
-            .fetch_optional(&mut *tx)
-            .await?;
-    match offboarded {
-        None => return Err(Error::NotFound("customer")),
-        Some(true) => return rule("the customer is offboarded and gets no tickets"),
-        Some(false) => {}
-    }
-
-    let affected: Vec<Uuid> = match (requester_id, requester) {
-        (Some(requester_id), RequesterMove::Move) => {
-            sqlx::query_scalar("SELECT id FROM tickets WHERE requester_id = $1")
-                .bind(requester_id)
-                .fetch_all(&mut *tx)
-                .await?
-        }
-        _ => vec![ticket_id],
-    };
-    let unlinked = crate::catalog::unlink_for_move(&mut tx, &affected, customer).await?;
-
-    let moved = match (requester_id, requester) {
-        (Some(requester_id), RequesterMove::Move) => {
-            // The foreign key cascades the new customer to every ticket of the requester.
-            sqlx::query("UPDATE requesters SET customer_id = $2 WHERE id = $1")
-                .bind(requester_id)
-                .bind(customer)
-                .execute(&mut *tx)
-                .await?;
-            let moved: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM tickets WHERE requester_id = $1")
-                    .bind(requester_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            sqlx::query("UPDATE tickets SET updated_at = now() WHERE requester_id = $1")
-                .bind(requester_id)
-                .execute(&mut *tx)
-                .await?;
-            moved
-        }
-        (Some(_), RequesterMove::Remove) | (None, _) => {
+    let moved = match moving {
+        Some(moving) => crate::requesters::move_requester(&mut tx, moving, customer).await?,
+        None => {
+            ensure_ticket_may_move_to(&mut tx, ticket_id, customer).await?;
+            let unlinked = crate::catalog::unlink_for_move(&mut tx, &[ticket_id], customer).await?;
             sqlx::query(
                 "UPDATE tickets SET customer_id = $2, requester_id = NULL, updated_at = now()
                  WHERE id = $1",
@@ -398,22 +485,78 @@ pub async fn move_to_customer(
             .bind(customer)
             .execute(&mut *tx)
             .await?;
-            1
+            Moved { moved: 1, unlinked }
         }
     };
     tx.commit().await?;
-    Ok(Moved { moved, unlinked })
+    Ok(moved)
+}
+
+/// Guards a ticket moving alone: `customer` must exist and not be offboarded, and the ticket must
+/// not be a parent ticket, which stays with the help desk's own organization.
+async fn ensure_ticket_may_move_to(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: Uuid,
+    customer: Uuid,
+) -> Result<()> {
+    let offboarded: Option<bool> =
+        sqlx::query_scalar("SELECT offboarded_at IS NOT NULL FROM customers WHERE id = $1")
+            .bind(customer)
+            .fetch_optional(&mut **tx)
+            .await?;
+    match offboarded {
+        None => return Err(Error::NotFound("customer")),
+        Some(true) => return rule("the customer is offboarded and gets no tickets"),
+        Some(false) => {}
+    }
+    let parent: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tickets WHERE parent_id = $1)")
+            .bind(ticket)
+            .fetch_one(&mut **tx)
+            .await?;
+    if parent {
+        return rule("a parent ticket stays with the help desk's own organization");
+    }
+    Ok(())
+}
+
+/// The sites each of `tickets` is at, by ticket, each list by name.
+pub async fn sites<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    tickets: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<SiteRef>>> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT ts.ticket_id, s.id, s.name
+         FROM ticket_sites ts
+         JOIN sites s ON s.id = ts.site_id
+         WHERE ts.ticket_id = ANY($1)
+         ORDER BY lower(s.name), s.name, s.id",
+    )
+    .bind(tickets)
+    .fetch_all(db)
+    .await?;
+    let mut sites: HashMap<Uuid, Vec<SiteRef>> = HashMap::new();
+    for (ticket, id, name) in rows {
+        sites.entry(ticket).or_default().push(SiteRef { id, name });
+    }
+    Ok(sites)
 }
 
 /// "Re: <title> [#<number>]", without stacking "Re:".
 pub fn reply_subject(title: &str, number: i64) -> String {
+    format!("Re: {}", ticket_subject(title, number))
+}
+
+/// "<title> [#<number>]": the subject of a message about the ticket, its title without a leading
+/// "Re:" and tagged with its number.
+pub(crate) fn ticket_subject(title: &str, number: i64) -> String {
     let bare = title
         .trim()
         .strip_prefix("Re:")
         .or_else(|| title.trim().strip_prefix("RE:"))
         .map(str::trim)
         .unwrap_or(title.trim());
-    format!("Re: {bare} [#{number}]")
+    format!("{bare} [#{number}]")
 }
 
 async fn touch(tx: &mut Transaction<'_, Postgres>, ticket_id: Uuid) -> Result<()> {
@@ -434,6 +577,11 @@ pub struct TicketDetail {
     pub priority: Priority,
     pub customer: TicketCustomer,
     pub requester: Option<Requester>,
+    /// The key requesters of the ticket's customer. Without a requester, a reply on the ticket goes
+    /// to each of them, at their contact address; with none either, it cannot be replied to. Given
+    /// to agents only: add-ons never get it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_requesters: Option<Vec<crate::key_requesters::KeyRequester>>,
     pub assignee: Option<Party>,
     /// Assets of the ticket's customer the ticket is about.
     pub assets: Vec<crate::catalog::LinkedAsset>,
@@ -470,10 +618,23 @@ pub struct TicketCustomer {
 #[derive(Serialize, ToSchema)]
 pub struct Requester {
     pub id: Uuid,
+    /// The address that stands for the requester on this ticket, where a reply goes: the one they
+    /// last wrote from on it, else the one an agent last picked there, else the first they
+    /// registered. Empty for a departed requester whose addresses have all passed to others.
     pub email: String,
+    /// All the requester's addresses, the first registered first.
+    pub addresses: Vec<String>,
+    /// The address the requester last wrote from on this ticket, where a reply goes. Empty when
+    /// they have not written on it: a reply then goes to the address the agent picks.
+    pub reply_to: Option<String>,
+    /// On a ticket the requester has not written on, the address an agent picked for the last
+    /// reply there: the next reply goes there too unless the agent picks another.
+    pub last_picked: Option<String>,
     pub name: Option<String>,
     /// How many tickets the requester has, this one included.
     pub ticket_count: i64,
+    /// The requester has left their customer: their messages wait in the inbox.
+    pub departed: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -483,6 +644,9 @@ pub enum TimelineEntry {
     Message(MessageEntry),
     /// An internal remark, seen only by agents.
     Note(NoteEntry),
+    /// An announcement sent from a parent ticket to the key requesters of the customers the
+    /// failure affects.
+    Announcement(crate::announcements::Announcement),
 }
 
 /// Whether the help desk received a message or sent it.
@@ -536,9 +700,10 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
         customer_name: String,
         customer_is_help_desk: bool,
         requester_id: Option<Uuid>,
-        requester_email: Option<String>,
+        requester_address: Option<String>,
         requester_name: Option<String>,
         requester_tickets: Option<i64>,
+        requester_departed: Option<bool>,
         assignee_id: Option<Uuid>,
         assignee_name: Option<String>,
         created_at: OffsetDateTime,
@@ -547,8 +712,10 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
     let row: Row = sqlx::query_as(
         "SELECT t.id, t.title, t.state, t.priority, c.id AS customer_id, c.name AS customer_name,
                 c.is_help_desk AS customer_is_help_desk,
-                r.id AS requester_id, r.email AS requester_email, r.name AS requester_name,
+                r.id AS requester_id, ticket_requester_address(t.id) AS requester_address,
+                r.name AS requester_name,
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
+                r.departed_at IS NOT NULL AS requester_departed,
                 a.id AS assignee_id, a.name AS assignee_name, t.created_at, t.updated_at
          FROM tickets t
          JOIN customers c ON c.id = t.customer_id
@@ -564,9 +731,9 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
     let messages: Vec<MessageEntry> = sqlx::query_as(
         "SELECT m.id, m.direction, m.from_address, m.from_name, m.to_address,
                 a.name AS author_name, m.subject, m.body_text, m.created_at, m.sent_at, m.last_error,
-                (m.direction = 'outbound' AND m.sent_at IS NULL AND m.send_attempts >= $2) AS gave_up
+                message_gave_up(m, $2) AS gave_up
          FROM messages m LEFT JOIN agents a ON a.id = m.author_id
-         WHERE m.ticket_id = $1",
+         WHERE m.ticket_id = $1 AND m.announcement_id IS NULL",
     )
     .bind(row.id)
     .bind(crate::outbound::MAX_ATTEMPTS)
@@ -580,6 +747,8 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
     .bind(row.id)
     .fetch_all(db)
     .await?;
+    // An announcement's messages are listed as the announcement, with its recipients.
+    let announcements = crate::announcements::of_ticket(db, row.id).await?;
     let mut timeline: Vec<(OffsetDateTime, TimelineEntry)> = messages
         .into_iter()
         .map(|m| (m.created_at, TimelineEntry::Message(m)))
@@ -588,11 +757,18 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
                 .into_iter()
                 .map(|n| (n.created_at, TimelineEntry::Note(n))),
         )
+        .chain(
+            announcements
+                .into_iter()
+                .map(|a| (a.created_at, TimelineEntry::Announcement(a))),
+        )
         .collect();
     timeline.sort_by_key(|(at, _)| *at);
     let (assets, services) = crate::catalog::ticket_links(db, row.id).await?;
     let (parent, children) = crate::parents::related(db, row.id).await?;
     let proposals = crate::proposals::open_on_ticket(db, row.id).await?;
+    let recipient = crate::requesters::recipient(&mut *db.acquire().await?, row.id).await?;
+    let key_requesters = crate::key_requesters::of_customer(db, row.customer_id).await?;
 
     Ok(TicketDetail {
         id: row.id,
@@ -605,12 +781,22 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
             name: row.customer_name,
             is_help_desk: row.customer_is_help_desk,
         },
-        requester: row.requester_id.map(|id| Requester {
-            id,
-            email: row.requester_email.unwrap_or_default(),
-            name: row.requester_name,
-            ticket_count: row.requester_tickets.unwrap_or(1),
-        }),
+        requester: row
+            .requester_id
+            .zip(recipient)
+            .map(|(id, recipient)| Requester {
+                id,
+                email: row.requester_address.unwrap_or_default(),
+                addresses: recipient.addresses,
+                last_picked: recipient
+                    .last_picked
+                    .filter(|_| recipient.wrote_from.is_none()),
+                reply_to: recipient.wrote_from,
+                name: row.requester_name,
+                ticket_count: row.requester_tickets.unwrap_or(1),
+                departed: row.requester_departed.unwrap_or(false),
+            }),
+        key_requesters: Some(key_requesters),
         assignee: row.assignee_id.map(|id| Party {
             id,
             name: row.assignee_name.unwrap_or_default(),
@@ -646,6 +832,7 @@ mod tests {
             n,
             a,
             "Please restart it.",
+            None,
             TicketState::Waiting,
         )
         .await
@@ -673,13 +860,89 @@ mod tests {
         assert_eq!(state(&db, n).await, "waiting");
     }
 
+    /// The outbound messages on the ticket: to whom, oldest first.
+    async fn sent_to(db: &PgPool, number: i64) -> Vec<String> {
+        detail(db, number)
+            .await
+            .unwrap()
+            .timeline
+            .into_iter()
+            .filter_map(|entry| match entry {
+                TimelineEntry::Message(m) if m.direction == Direction::Outbound => m.to_address,
+                _ => None,
+            })
+            .collect()
+    }
+
     #[sqlx::test]
-    async fn a_ticket_without_requester_cannot_be_replied_to(db: PgPool) {
+    async fn a_ticket_with_neither_requester_nor_key_requesters_cannot_be_replied_to(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
+        crate::key_requesters::mark(&db, ivo, None).await.unwrap();
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
-        let result = reply(&db, &sender(), n, a, "Hello", TicketState::Waiting).await;
-        assert!(matches!(result, Err(Error::Rule(_))));
+        let Err(Error::Rule(why)) =
+            reply(&db, &sender(), n, a, "Hello", None, TicketState::Waiting).await
+        else {
+            panic!("a reply to nobody");
+        };
+        assert!(why.contains("key requester"), "{why}");
+        assert_eq!(sent_to(&db, n).await, Vec::<String>::new());
+    }
+
+    /// On a ticket without a requester, a reply goes to every key requester of the ticket's
+    /// customer, each at their contact address and in a message of their own; the ticket stays
+    /// without a requester.
+    #[sqlx::test]
+    async fn a_reply_without_a_requester_goes_to_every_key_requester(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        crate::requesters::add_address(&db, ada, "ada@home.test")
+            .await
+            .unwrap();
+        let lena = testing::requester(&db, c, "lena@brightfield.test").await;
+        testing::requester(&db, c, "nora@brightfield.test").await;
+        let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
+        for (key, contact) in [(ada, Some("ada@home.test")), (lena, None), (ivo, None)] {
+            crate::key_requesters::mark(&db, key, contact)
+                .await
+                .unwrap();
+        }
+        let a = testing::agent(&db, "marco@northgate.test").await;
+        let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
+
+        let Err(Error::Rule(_)) = reply(
+            &db,
+            &sender(),
+            n,
+            a,
+            "Hello",
+            Some("ada@brightfield.test"),
+            TicketState::Waiting,
+        )
+        .await
+        else {
+            panic!("an address was picked among the key requesters");
+        };
+        reply(
+            &db,
+            &sender(),
+            n,
+            a,
+            "We are on it.",
+            None,
+            TicketState::Waiting,
+        )
+        .await
+        .unwrap();
+        let mut to = sent_to(&db, n).await;
+        to.sort();
+        assert_eq!(to, ["ada@home.test", "lena@brightfield.test"]);
+        let ticket = detail(&db, n).await.unwrap();
+        assert!(ticket.requester.is_none());
+        assert_eq!(ticket.state, TicketState::Waiting);
     }
 
     #[sqlx::test]
@@ -696,7 +959,7 @@ mod tests {
         ));
         assert!(matches!(assign(&db, n, Some(a)).await, Err(Error::Rule(_))));
         assert!(matches!(
-            reply(&db, &sender(), n, a, "Hi", TicketState::Waiting).await,
+            reply(&db, &sender(), n, a, "Hi", None, TicketState::Waiting).await,
             Err(Error::Rule(_))
         ));
         assert_eq!(state(&db, n).await, "closed");
@@ -715,6 +978,7 @@ mod tests {
             n,
             a,
             "We will look at it.",
+            None,
             TicketState::Open,
         )
         .await
@@ -729,6 +993,7 @@ mod tests {
                 TimelineEntry::Message(m) if m.direction == Direction::Inbound => "in",
                 TimelineEntry::Message(_) => "out",
                 TimelineEntry::Note(_) => "note",
+                TimelineEntry::Announcement(_) => "announcement",
             })
             .collect();
         assert_eq!(kinds, ["in", "note", "out"]);
@@ -844,6 +1109,42 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn no_ticket_is_opened_by_hand_for_a_departed_requester(db: PgPool) {
+        let brightfield = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let a = testing::agent(&db, "marco@northgate.test").await;
+        let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
+        crate::requesters::depart(&db, ada).await.unwrap();
+
+        let Err(Error::Rule(why)) = open(
+            &db,
+            brightfield,
+            "Phone: VPN down",
+            Some("ada@brightfield.test"),
+            None,
+            a,
+        )
+        .await
+        else {
+            panic!("a ticket opened for a departed requester");
+        };
+        assert!(why.contains("departed"), "{why}");
+
+        let n = open(
+            &db,
+            harbor,
+            "Phone: VPN down",
+            Some("ada@brightfield.test"),
+            None,
+            a,
+        )
+        .await
+        .unwrap();
+        let requester = detail(&db, n).await.unwrap().requester.unwrap();
+        assert_ne!(requester.id, ada, "the address passed to a new requester");
+    }
+
+    #[sqlx::test]
     async fn an_empty_note_is_refused(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let a = testing::agent(&db, "marco@northgate.test").await;
@@ -852,6 +1153,488 @@ mod tests {
             add_note(&db, n, a, "   ").await,
             Err(Error::Rule(_))
         ));
+    }
+
+    /// A key requester unmarked after the recipients were read, by code that does not hold their
+    /// lock, is refused as a change to reload, not as a failure of the help desk.
+    #[sqlx::test]
+    async fn a_recipient_who_stopped_being_key_is_a_conflict(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let lena = testing::requester(&db, c, "lena@brightfield.test").await;
+        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        let a = testing::agent(&db, "marco@northgate.test").await;
+        let n = testing::ticket(&db, c, None, "n1@brightfield.test").await;
+
+        let mut tx = db.begin().await.unwrap();
+        let (ticket, _) = lock(&mut tx, n).await.unwrap();
+        let outgoing = Outgoing::on(&mut tx, ticket, a, "We are on it.")
+            .await
+            .unwrap();
+        crate::key_requesters::unmark(&db, lena).await.unwrap();
+        let Err(Error::Rule(why)) = outgoing
+            .queue(&mut tx, &sender(), "lena@brightfield.test")
+            .await
+        else {
+            panic!("queued to someone who is no longer a key requester");
+        };
+        assert!(why.contains("reload"), "{why}");
+    }
+
+    /// The database sends a message on a ticket only to its requester or to a key requester of its
+    /// customer, at their contact address, also when the code is bypassed; a ticket with neither
+    /// gets none.
+    #[sqlx::test]
+    async fn the_database_writes_only_to_the_requester_or_key_requesters(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        let lena = testing::requester(&db, c, "lena@brightfield.test").await;
+        crate::requesters::add_address(&db, lena, "lena@home.test")
+            .await
+            .unwrap();
+        crate::key_requesters::mark(&db, lena, Some("lena@home.test"))
+            .await
+            .unwrap();
+        let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
+        crate::key_requesters::mark(&db, ivo, None).await.unwrap();
+        let a = testing::agent(&db, "marco@northgate.test").await;
+        let hers = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        let none = testing::ticket(&db, c, None, "n1@brightfield.test").await;
+        let send = |number: i64, to: &'static str| {
+            let db = db.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO messages (id, ticket_id, direction, from_address, to_address,
+                                           author_id, subject, body_text)
+                     SELECT $1, id, 'outbound', 'helpdesk@helpdesk.test', $3, $4, 'Re: x', 'Hi.'
+                     FROM tickets WHERE number = $2",
+                )
+                .bind(Uuid::new_v4())
+                .bind(number)
+                .bind(to)
+                .bind(a)
+                .execute(&db)
+                .await
+                .is_ok()
+            }
+        };
+
+        assert!(send(hers, "ada@brightfield.test").await);
+        assert!(send(hers, "lena@home.test").await, "a key requester");
+        assert!(send(none, "lena@home.test").await);
+        assert!(
+            !send(none, "lena@brightfield.test").await,
+            "not the contact address"
+        );
+        assert!(
+            !send(none, "ivo@harbor.test").await,
+            "another customer's key requester"
+        );
+        assert!(
+            !send(none, "someone@elsewhere.test").await,
+            "an address of nobody"
+        );
+    }
+
+    /// The names of the sites the ticket is at, in order.
+    async fn at(db: &PgPool, number: i64) -> Vec<String> {
+        let ticket = detail(db, number).await.unwrap().id;
+        sites(db, &[ticket])
+            .await
+            .unwrap()
+            .remove(&ticket)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
+    }
+
+    /// A site of the customer, by name.
+    async fn site(db: &PgPool, customer: Uuid, name: &str) -> Uuid {
+        crate::sites::create(db, customer, name, "Via dei Tigli 1")
+            .await
+            .unwrap()
+    }
+
+    /// Puts the requester at `site`, or at none.
+    async fn put_at(db: &PgPool, requester: Uuid, site: Option<Uuid>) {
+        let details = crate::requesters::RequesterDetails {
+            site_id: site,
+            ..Default::default()
+        };
+        crate::requesters::update(db, requester, &details)
+            .await
+            .unwrap();
+    }
+
+    /// A ticket that links assets is at the sites where they are: a laptop at its holder's site,
+    /// a printer at its own, whatever its holder; its requester's site does not count.
+    #[sqlx::test]
+    async fn a_ticket_is_at_the_sites_of_its_assets(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let warehouse = site(&db, c, "Warehouse").await;
+        let depot = site(&db, c, "Depot").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(lab)).await;
+        let lena = testing::requester(&db, c, "lena@brightfield.test").await;
+        put_at(&db, lena, Some(head)).await;
+        let laptop = crate::asset_kinds::create(&db, "Laptop", true)
+            .await
+            .unwrap();
+        let printer = crate::asset_kinds::create(&db, "Printer", false)
+            .await
+            .unwrap();
+        let pc = crate::catalog::create_asset(
+            &db,
+            c,
+            &testing::asset_details(laptop, "PC-0042", None, Some(depot), Some(ada)),
+        )
+        .await
+        .unwrap();
+        let printer_2f = crate::catalog::create_asset(
+            &db,
+            c,
+            &testing::asset_details(printer, "Printer 2F", None, Some(warehouse), Some(ada)),
+        )
+        .await
+        .unwrap();
+        let n = testing::ticket(&db, c, Some(lena), "a1@brightfield.test").await;
+        for asset in [printer_2f, pc] {
+            crate::catalog::link_asset(&db, n, asset, true)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(at(&db, n).await, ["Lab", "Warehouse"]);
+    }
+
+    /// A ticket that links no asset is at its requester's site; without a requester it is at none,
+    /// and so is one whose assets are at no site, whatever its requester.
+    #[sqlx::test]
+    async fn a_ticket_without_assets_is_at_its_requester_s_site(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let head = site(&db, c, "Head office").await;
+        let lena = testing::requester(&db, c, "lena@brightfield.test").await;
+        put_at(&db, lena, Some(head)).await;
+        let hers = testing::ticket(&db, c, Some(lena), "a1@brightfield.test").await;
+        let nobody = testing::ticket(&db, c, None, "a2@brightfield.test").await;
+        let with_asset = testing::ticket(&db, c, Some(lena), "a3@brightfield.test").await;
+        let pc = testing::asset(&db, c, "Laptop", "PC-0042").await;
+        crate::catalog::link_asset(&db, with_asset, pc, true)
+            .await
+            .unwrap();
+
+        assert_eq!(at(&db, hers).await, ["Head office"]);
+        assert_eq!(at(&db, nobody).await, Vec::<String>::new());
+        assert_eq!(
+            at(&db, with_asset).await,
+            Vec::<String>::new(),
+            "its asset is at no site"
+        );
+    }
+
+    /// A closed ticket stays at the sites it was at when it was closed, whatever happens to its
+    /// assets and its requester afterwards, while one still open follows them.
+    #[sqlx::test]
+    async fn a_closed_ticket_keeps_its_sites(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(head)).await;
+        let laptop = crate::asset_kinds::create(&db, "Laptop", true)
+            .await
+            .unwrap();
+        let pc = crate::catalog::create_asset(
+            &db,
+            c,
+            &testing::asset_details(laptop, "PC-0042", None, None, Some(ada)),
+        )
+        .await
+        .unwrap();
+        let by_asset = testing::ticket(&db, c, None, "a1@brightfield.test").await;
+        crate::catalog::link_asset(&db, by_asset, pc, true)
+            .await
+            .unwrap();
+        let by_requester = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
+        let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
+        let resolved = testing::ticket(&db, c, Some(ada), "a4@brightfield.test").await;
+        set_state(&db, resolved, TicketState::Resolved)
+            .await
+            .unwrap();
+        for n in [by_asset, by_requester] {
+            set_state(&db, n, TicketState::Closed).await.unwrap();
+        }
+
+        put_at(&db, ada, Some(lab)).await;
+        assert_eq!(at(&db, open).await, ["Lab"], "an open ticket follows");
+        assert_eq!(at(&db, resolved).await, ["Lab"], "so does a resolved one");
+        crate::catalog::update_asset(
+            &db,
+            pc,
+            &testing::asset_details(laptop, "PC-0042", None, Some(lab), None),
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, head).await.unwrap();
+        for n in [by_asset, by_requester] {
+            assert_eq!(at(&db, n).await, ["Head office"], "ticket {n}");
+        }
+    }
+
+    /// The database keeps the sites of a closed ticket also when the code is bypassed: closing it
+    /// keeps them, closing it again changes nothing, and one that stops being closed follows the
+    /// rule again.
+    #[sqlx::test]
+    async fn the_database_keeps_the_sites_of_closed_tickets(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(head)).await;
+        let n = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        let set_state_raw = |state: &'static str| {
+            let db = db.clone();
+            async move {
+                sqlx::query("UPDATE tickets SET state = $2 WHERE number = $1")
+                    .bind(n)
+                    .bind(state)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+        };
+
+        set_state_raw("closed").await;
+        put_at(&db, ada, Some(lab)).await;
+        assert_eq!(at(&db, n).await, ["Head office"]);
+        set_state_raw("closed").await;
+        assert_eq!(at(&db, n).await, ["Head office"], "closed again");
+        set_state_raw("open").await;
+        assert_eq!(at(&db, n).await, ["Lab"], "no longer closed");
+        put_at(&db, ada, None).await;
+        set_state_raw("closed").await;
+        put_at(&db, ada, Some(lab)).await;
+        assert_eq!(at(&db, n).await, Vec::<String>::new(), "closed at no site");
+    }
+
+    /// A requester identified with the wrong customer moves with all their tickets, closed ones
+    /// included. The sites a closed ticket was kept at are its old customer's, so they go, as its
+    /// assets do: it is at no site. The others follow the rule, and the requester leaves their site.
+    #[sqlx::test]
+    async fn a_closed_ticket_moved_with_its_requester_leaves_its_sites(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(head)).await;
+        let printer = testing::asset_kind(&db, "Printer").await;
+        let printer_2f = crate::catalog::create_asset(
+            &db,
+            c,
+            &testing::asset_details(printer, "Printer 2F", None, Some(lab), None),
+        )
+        .await
+        .unwrap();
+        let by_requester = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        let by_asset = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
+        crate::catalog::link_asset(&db, by_asset, printer_2f, true)
+            .await
+            .unwrap();
+        for n in [by_requester, by_asset] {
+            set_state(&db, n, TicketState::Closed).await.unwrap();
+        }
+        let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
+
+        crate::requesters::move_to_customer(&db, ada, harbor)
+            .await
+            .unwrap();
+        for n in [by_requester, by_asset, open] {
+            assert_eq!(at(&db, n).await, Vec::<String>::new(), "ticket {n}");
+        }
+    }
+
+    /// The database keeps the sites a ticket was closed at only for a closed ticket, and only sites
+    /// of its own customer, also when the code is bypassed: a ticket moved to another customer
+    /// leaves them.
+    #[sqlx::test]
+    async fn the_database_keeps_only_sites_of_the_customer_of_a_closed_ticket(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let quay = site(&db, harbor, "Quay office").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(head)).await;
+        let closed = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        set_state(&db, closed, TicketState::Closed).await.unwrap();
+        let open = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
+        let keep = |number: i64, customer: Uuid, site: Uuid| {
+            let db = db.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO closed_ticket_sites (ticket_id, customer_id, site_id)
+                     SELECT id, $2, $3 FROM tickets WHERE number = $1",
+                )
+                .bind(number)
+                .bind(customer)
+                .bind(site)
+                .execute(&db)
+                .await
+            }
+        };
+
+        assert!(keep(open, c, lab).await.is_err(), "a ticket not closed");
+        assert!(
+            keep(closed, harbor, quay).await.is_err(),
+            "a site of another customer than the ticket's"
+        );
+        assert!(
+            keep(closed, c, quay).await.is_err(),
+            "a site of another customer"
+        );
+        assert_eq!(at(&db, closed).await, ["Head office"]);
+
+        sqlx::query("UPDATE tickets SET customer_id = $2, requester_id = NULL WHERE number = $1")
+            .bind(closed)
+            .bind(harbor)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(at(&db, closed).await, Vec::<String>::new(), "moved");
+    }
+
+    /// A requester moved while one of their tickets is being closed waits for the close, then
+    /// takes the ticket along without the sites it was just closed at.
+    #[sqlx::test]
+    async fn a_requester_moved_while_their_ticket_closes_takes_it_without_its_sites(db: PgPool) {
+        tokio::time::timeout(std::time::Duration::from_secs(30), moved_while_closing(db))
+            .await
+            .expect("the statements did not end in time");
+    }
+
+    async fn moved_while_closing(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let head = site(&db, c, "Head office").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(head)).await;
+        let n = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+
+        let mut closing = db.begin().await.unwrap();
+        sqlx::query("UPDATE tickets SET state = 'closed' WHERE number = $1")
+            .bind(n)
+            .execute(&mut *closing)
+            .await
+            .unwrap();
+        let other = db.clone();
+        let moving =
+            tokio::spawn(
+                async move { crate::requesters::move_to_customer(&other, ada, harbor).await },
+            );
+        assert!(
+            testing::some_statement_waits_for_a_lock(&db).await,
+            "the move did not wait for the close"
+        );
+        assert!(!moving.is_finished(), "the move ended before the close");
+        closing.commit().await.unwrap();
+        moving.await.unwrap().unwrap();
+        assert_eq!(state(&db, n).await, "closed");
+        assert_eq!(at(&db, n).await, Vec::<String>::new());
+    }
+
+    /// Closing a ticket reads where its assets are without waiting for a change being made to them,
+    /// which locks them before any ticket: the ticket is closed where they were before that change.
+    #[sqlx::test]
+    async fn closing_does_not_wait_for_an_asset_being_moved(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let printer = testing::asset_kind(&db, "Printer").await;
+        let printer_2f = crate::catalog::create_asset(
+            &db,
+            c,
+            &testing::asset_details(printer, "Printer 2F", None, Some(head), None),
+        )
+        .await
+        .unwrap();
+        let n = testing::ticket(&db, c, None, "a1@brightfield.test").await;
+        crate::catalog::link_asset(&db, n, printer_2f, true)
+            .await
+            .unwrap();
+
+        let mut moving = db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM assets WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(printer_2f)
+            .execute(&mut *moving)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE assets SET site_id = $2 WHERE id = $1")
+            .bind(printer_2f)
+            .bind(lab)
+            .execute(&mut *moving)
+            .await
+            .unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            set_state(&db, n, TicketState::Closed),
+        )
+        .await
+        .expect("closing waited for the asset")
+        .unwrap();
+        moving.commit().await.unwrap();
+        assert_eq!(at(&db, n).await, ["Head office"]);
+    }
+
+    /// The tickets already closed when the sites of tickets came in stay at the sites they were at
+    /// then, by their assets or their requester.
+    #[sqlx::test(migrations = false)]
+    async fn tickets_closed_before_keep_the_sites_they_had(db: PgPool) {
+        let migrator = sqlx::migrate!();
+        let this = migrator
+            .iter()
+            .find(|m| &*m.description == "ticket sites")
+            .unwrap()
+            .version;
+        migrator.run_to(this - 1, &db).await.unwrap();
+        let c = testing::customer(&db, "Brightfield").await;
+        let head = site(&db, c, "Head office").await;
+        let lab = site(&db, c, "Lab").await;
+        let ada = testing::requester(&db, c, "ada@brightfield.test").await;
+        put_at(&db, ada, Some(head)).await;
+        let printer = testing::asset_kind(&db, "Printer").await;
+        let printer_2f = crate::catalog::create_asset(
+            &db,
+            c,
+            &testing::asset_details(printer, "Printer 2F", None, Some(lab), None),
+        )
+        .await
+        .unwrap();
+        let by_asset = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        crate::catalog::link_asset(&db, by_asset, printer_2f, true)
+            .await
+            .unwrap();
+        let by_requester = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
+        let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
+        for n in [by_asset, by_requester] {
+            set_state(&db, n, TicketState::Closed).await.unwrap();
+        }
+
+        migrator.run(&db).await.unwrap();
+        put_at(&db, ada, Some(lab)).await;
+        crate::catalog::update_asset(
+            &db,
+            printer_2f,
+            &testing::asset_details(printer, "Printer 2F", None, Some(head), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(at(&db, by_asset).await, ["Lab"]);
+        assert_eq!(at(&db, by_requester).await, ["Head office"]);
+        assert_eq!(at(&db, open).await, ["Lab"]);
     }
 
     #[test]

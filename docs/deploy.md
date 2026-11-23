@@ -36,6 +36,7 @@ The chart never holds secrets; it refers to Secrets you create in the release's 
 | database | `uri`: `postgres://user:password@host:5432/db` | only with `postgresql.enabled=false`; set `core.database.existingSecret` (and `secretKey`) |
 | mail | `imap-url`, `smtp-url` | real mail: `core.mail.imap.existingSecret`, `core.mail.smtp.existingSecret` (may be the same Secret) |
 | mail CA | `ca.crt` | mail servers with a private certificate authority: `core.mail.ca.existingSecret` |
+| identity provider | `client-secret` | signing in through OpenID Connect: `core.oidc.existingSecret` (see [Signing in through an identity provider](#signing-in-through-an-identity-provider)) |
 | Assistant | `token`, `event-secret`, and `api-key` for a hosted model | `assistant.secret.existingSecret`, after registering the add-on |
 | backup storage | `ACCESS_KEY_ID`, `ACCESS_SECRET_KEY` | object-store backups: `postgresql.backup.objectStore.credentialsSecret` |
 
@@ -76,8 +77,10 @@ small staging install with the test mail server. The most common settings:
 |---|---|
 | `core.image.tag` | The version to run (default: the chart's `appVersion`). |
 | `core.mail.from`, `core.mail.fromName` | The help desk's own address and display name, for replies. |
+| `core.publicUrl`, `core.oidc.*` | Signing in through an OpenID Connect identity provider (see [Signing in through an identity provider](#signing-in-through-an-identity-provider)). |
 | `core.mail.imap/smtp.existingSecret` | The mail Secrets above. |
 | `ingress.*` | Host, class, annotations and TLS (see [HTTPS](#https)). |
+| `core.signIn.*` | Failed sign-in limits and trusted proxies (see [Failed sign-ins](#failed-sign-ins)). |
 | `dumps.*` | Scheduled database dumps to a volume (see [Backups](#backups)). |
 | `postgresql.*` | Instances, storage size and class, backups. |
 | `assistant.*` | See [The Assistant](#the-assistant). |
@@ -102,6 +105,40 @@ The Ingress always lists its host for TLS when `ingress.tls.enabled` is true (th
 To send plain HTTP to HTTPS with ingress-nginx, add the annotation
 `nginx.ingress.kubernetes.io/force-ssl-redirect: "true"`.
 
+### Failed sign-ins
+
+Repeated failed sign-ins are slowed, then refused for a while, per account and per address, so
+that guessing at the sign-in page cannot lock a person out of their organization's
+directory once agents sign in through it. After `core.signIn.failures` failures
+(`HD_SIGN_IN_FAILURES`, default 5) within `core.signIn.windowSeconds`
+(`HD_SIGN_IN_WINDOW_SECONDS`, default 900, that is 15 minutes), the next four attempts wait 1, 2,
+4 and 8 seconds before the password is checked, and attempts after those are refused without
+checking it until a window has passed since the last failure. The sign-in page then says to try
+again later. At most `failures` + 4 passwords are checked per account within a window: keep that
+below the directory's own lockout threshold.
+
+A sign-in counts under the address of the connection it comes on. Behind the chart's Ingress
+every connection comes from the ingress controller, which passes the browser's address on in
+`X-Forwarded-For`; the core believes that header only from the proxies listed in
+`core.signIn.trustedProxies` (`HD_TRUSTED_PROXIES`, addresses or networks separated by commas).
+With the list empty, the header is ignored and every agent is counted under the controller's
+address, so that a handful of failures by anyone (nine with the defaults) refuse everyone for a
+while. List the addresses the ingress controller's pods connect from, usually the cluster's pod
+network:
+
+```yaml
+core:
+  signIn:
+    trustedProxies:
+      - 10.0.0.0/8          # your cluster's pod network
+```
+
+The core reads the header from the right and takes the first address that is not a trusted
+proxy; what the browser itself wrote on the left is never believed. With a load balancer in front
+of the ingress controller that adds to `X-Forwarded-For` too, list its addresses as well, and
+make sure the ingress controller passes on what the load balancer added. List only proxies that
+you run: anything that connects from a listed address can say it is anyone.
+
 ## First steps
 
 The `hd` command runs inside the core's pod, with the pod's database settings:
@@ -115,7 +152,8 @@ kubectl -n helpdesk exec deploy/hd-core -- hd agent add agent@example.com --name
 ```
 
 To choose the password yourself instead, pass it through the environment of the command:
-`kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …`. Customers,
+`kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …` (at least 12
+characters). Customers,
 their domains, assets and services can then be managed in the UI, and so can agents and roles,
 under Administration.
 
@@ -142,6 +180,337 @@ The core always keeps one active agent with the Administrator role. If nobody wh
 in has it, `hd agent set-role <e-mail> Administrator` gives it back; the command line is not
 limited by roles. Upgrading from a version without roles makes every existing agent an
 Administrator.
+
+### Signing in through an identity provider
+
+Agents can sign in through the organization's OpenID Connect identity provider (such as
+Keycloak, Authentik or Google) next to their local password
+([ADR 0008](adr/0008-identity-providers-authenticate-the-product-authorizes.md)). The sign-in
+page then shows a "Sign in with …" button. Without an [authorized group](#the-authorized-group)
+only existing agents sign in this way: someone the provider knows who is not an agent of the help
+desk is refused. With one, only the provider's users in that group sign in, and someone in it who
+is not an agent yet becomes one at their first sign-in.
+
+At the provider, register a confidential client for the help desk (authorization code flow; the
+core uses PKCE with S256) with the redirect URI `<public URL>/api/session/identity-provider/callback`,
+such as `https://helpdesk.example.com/api/session/identity-provider/callback`. Put its secret in a
+Secret:
+
+```sh
+kubectl -n helpdesk create secret generic hd-oidc --from-literal=client-secret='…'
+```
+
+and set the values:
+
+```yaml
+core:
+  publicUrl: https://helpdesk.example.com   # empty: https:// and ingress.host
+  oidc:
+    issuer: https://login.example.com/realms/staff
+    clientId: helpdesk
+    existingSecret: hd-oidc
+    label: Northgate                        # the button reads "Sign in with Northgate"
+    sessionHours: 12
+    authorizedGroup: helpdesk-agents        # empty: only existing agents sign in
+    groupClaim: groups
+```
+
+Outside the chart the same settings are environment variables: `HD_OIDC_ISSUER`,
+`HD_OIDC_CLIENT_ID`, `HD_OIDC_CLIENT_SECRET` or `HD_OIDC_CLIENT_SECRET_FILE` (a file holding
+the secret, such as a mounted Secret), `HD_PUBLIC_URL`, `HD_OIDC_LABEL` (default `OpenID
+Connect`), `HD_OIDC_SESSION_HOURS` (default 12, at most 24), `HD_OIDC_AUTHORIZED_GROUP` (none by
+default) and `HD_OIDC_GROUP_CLAIM` (default `groups`). The issuer and the public URL
+must be `https://` addresses; `http://` is accepted only for a server on the core's own machine
+(`localhost` or a loopback address), as for the mail servers. Without an issuer, client id and
+secret nothing changes; with only some of them, or an authorized group without them, the core
+does not start, and says which are missing (the chart already refuses an issuer without a public
+URL). The core reads the provider's configuration and keys when an agent signs in, not at
+startup, so a provider that is down does not keep the core or local passwords from working.
+
+#### Checking the identity provider
+
+`hd sign-in check` says whether the configured provider answers and accepts the client, before
+any agent tries to sign in. It reads the same settings as the core, needs no database, and is run
+where the core runs:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in check
+```
+
+It reads the provider's configuration and keys from `<issuer>/.well-known/openid-configuration`
+as a sign-in does, then asks the provider's token endpoint, with the client id and secret, to
+exchange a code the provider never issued. A provider that accepts the client refuses only the
+code (`invalid_grant`), and the check passes; the provider may log that refusal as a failed
+sign-in. This relies on the provider checking the client before the code, as Keycloak does; it
+has been tried against Keycloak only, and a provider that checks the code first would refuse it
+the same way whatever the secret, so with another provider a passed check is confirmed by
+signing in once. The check fails, exits with 1 and says which of these it found:
+
+- the provider cannot be reached at the issuer (the reason follows: connection refused, a name
+  that does not resolve, a timeout, a certificate the core does not trust);
+- no OpenID Connect configuration at the issuer, such as a realm that does not exist;
+- a wrong issuer: the provider names its issuer otherwise, and `issuer` must match it exactly,
+  trailing slash included;
+- the client rejected (`invalid_client` or `unauthorized_client`): a wrong client id or secret, or
+  a client not allowed to use the authorization code flow;
+- an answer that says neither that the provider accepts the client nor that it rejects it, shown
+  as the provider gave it.
+
+It also exits with 1, saying so, when no identity provider is configured, or with only some of
+its settings. The client secret is never printed. The check does not use the client credentials
+grant, which a sign-in client usually may not use. It does not check that the provider accepts the
+redirect URI, nor what its ID tokens hold (the e-mail, whether it is verified, the authorized
+group's claim): signing in once shows those.
+
+Anyone can open the sign-in through the provider, so at most 20 sign-ins may be under way from
+one address at a time (the address is taken as for [failed sign-ins](#failed-sign-ins), so set
+`core.signIn.trustedProxies` behind a proxy); beyond that the core answers 429 with
+`Retry-After` until one ends. A sign-in ends when the agent comes back from the provider, or
+after 10 minutes.
+
+How the provider's sign-in finds the agent:
+
+- With an authorized group, only someone in it goes further, at every sign-in: anyone else is
+  refused, even an agent.
+- The first time, by e-mail, and only when the provider says the address is verified (the
+  `email_verified` claim of the ID token; the core asks for the `openid`, `email` and `profile`
+  scopes). The identity is then linked to that agent. A provider that does not send
+  `email_verified: true` in the ID token links no existing agent: check that yours does.
+- The first time, when no agent has the address and the person is in the authorized group: they
+  become an agent with the default role (never the Administrator role, not even on an
+  installation without agents), linked to the identity and without a local password, with the
+  name and e-mail the provider sends (the e-mail, verified or not, names them when there is no
+  name). Without an e-mail there is nobody to link and nothing to make an agent with. Add the
+  first agent with `hd agent add` before anyone signs in: once an agent exists, `hd agent add`
+  gives the default role too, and `hd agent set-role <e-mail> Administrator` hands out the
+  Administrator role.
+- From then on, by the provider's stable identifier (`sub`), even after the address changed
+  there. The agent's name and e-mail follow the provider at every sign-in, the e-mail whether or
+  not the provider says it is verified (that matters only the first time). When the provider
+  sends no name or no e-mail, the agent keeps the one they have. A linked agent's name and e-mail
+  cannot be edited in the help desk.
+- Refused, with the reason on the sign-in page: someone not in the authorized group, a missing
+  e-mail or an unverified one with no link yet (an unverified address never picks an existing
+  agent), someone who is not an agent while no authorized group is set, a deactivated agent
+  found by their link or address (signing in never reactivates one, nor makes a new agent in
+  their place; but see [the authorized group](#the-authorized-group)), and an e-mail, verified
+  or not, that belongs to another agent, including the first time an agent already linked to
+  another identity of the provider.
+
+A session opened through the provider lasts `sessionHours`, so that an account disabled there
+loses access within hours; one opened with a local password lasts 14 days. Signing out ends the
+help desk's session only, not the one at the provider. Existing agents keep their local password
+when they are linked. Agents made by a first sign-in have none: while local sign-in is on, a
+password typed for them on the sign-in page is refused as a wrong one is (and counts as a
+[failed sign-in](#failed-sign-ins)), and `hd agent set-password` or Administration can give them
+one.
+
+#### The authorized group
+
+`authorizedGroup` (`HD_OIDC_AUTHORIZED_GROUP`) is a value the provider sends in the ID token
+claim `groupClaim` (`HD_OIDC_GROUP_CLAIM`, default `groups`) for those who may sign in. The claim
+must be in the ID token itself, at its top level, as a list of strings or a single string; the
+value is compared exactly, case included. A token without the claim, or without the value in it,
+is refused. Being in the group says who may enter, not what they may do: an agent's role is
+always managed in the help desk ([ADR 0007](adr/0007-roles-and-permissions.md)), and no group of
+the provider maps to a role.
+
+The authorized group applies to signing in through the provider only. An agent with a local
+password still signs in with it, in the group or not: deactivate an agent to keep them out, or
+[switch local sign-in off](#switching-local-sign-in-off) (`hd sign-in local off`) so that
+everyone signs in through the provider, where the group decides.
+
+The group, not deactivation, is what keeps someone out of the provider's sign-in for good. A new
+agent takes the address the provider sends, verified or not (with Entra ID always unverified,
+since it sends no `email_verified`; guest users included). A deactivated agent is found by their
+link, or, if they never signed in through the provider, by their address; if neither matches any
+more (they were never linked and their address changed at the provider), someone in the group
+comes back as a new agent. When someone leaves the help desk, remove them from the group at the
+provider as well as deactivating their agent.
+
+With Keycloak, add a "Group Membership" mapper to the client with the token claim name
+`groups`, "Full group path" off and "Add to ID token" on; `authorizedGroup` is then the group's
+name.
+
+#### Microsoft Entra ID
+
+The recommended setup sends an app role in the `roles` claim rather than the group in `groups`:
+`groups` carries the groups' object IDs rather than their names, needs a groups claim configured
+on the app, and is left out of the token for users in many groups, so the authorized group could
+go missing for exactly those users. An app role is in the ID token whenever it is assigned.
+
+1. In App registrations, register the help desk (accounts in this organizational directory only)
+   with a Web redirect URI `<public URL>/api/session/identity-provider/callback`, and create a
+   client secret under Certificates & secrets for the `hd-oidc` Secret.
+2. Under App roles, create a role for users and groups, such as "Help desk agent" with the value
+   `Helpdesk.Agent`.
+3. In Enterprise applications, open the help desk and assign the role to the group of agents
+   under Users and groups (assigning groups needs Entra ID P1 or P2; otherwise assign users).
+   Only the group's direct members get the role: nested groups do not count. Setting
+   "Assignment required" under Properties also keeps everyone else from signing in at Entra ID.
+4. Set the values:
+
+```yaml
+core:
+  oidc:
+    issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+    clientId: <application (client) id>
+    existingSecret: hd-oidc
+    label: Microsoft
+    authorizedGroup: Helpdesk.Agent
+    groupClaim: roles
+```
+
+Entra ID sends the `email` claim for the `email` scope the core asks for, for users with an
+address. Its ID tokens carry no `email_verified` claim, though, so no existing agent is linked by
+e-mail: people in the group become new agents at their first sign-in, and one whose address an
+existing agent already has is refused (`email_not_verified`) until that agent's address changes.
+That includes the first Administrator: before
+[switching local sign-in off](#switching-local-sign-in-off), give the Administrator role to an
+agent made by a first sign-in (`hd agent set-role <e-mail> Administrator`).
+
+#### Switching local sign-in off
+
+Once agents sign in through the provider, local passwords can be switched off for the whole
+installation, so that the provider decides who comes in. Whether local sign-in is on is kept in
+the database, not in the deployment, and changed with `hd`:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local off   # agents sign in through the provider only
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local       # says whether it is on or off
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local on    # local passwords work again
+```
+
+Switching it off ends every session opened with a local password, at once; sessions opened
+through the provider go on. From then on the sign-in page shows only the "Sign in with …" button,
+and the API refuses every local password, right or wrong, with 403 before checking it (nothing is
+counted as a failed sign-in). It is refused while no identity provider is configured: `hd` reads
+the provider's settings from its environment, so run it in the core's container as above, where
+the chart sets them. Make sure an agent with the Administrator role can sign in through the provider
+before switching it off; [`hd sign-in check`](#checking-the-identity-provider) first tells whether
+the provider answers and accepts the client. Agents keep their local passwords, unused while it is off.
+
+The command line can always switch local sign-in back on: it needs nothing but the database. If
+the provider cannot be reached, or its settings were removed, while local sign-in is off:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local on
+kubectl -n helpdesk exec deploy/hd-core -- hd agent set-password agent@example.com   # generated and printed
+```
+
+and that agent signs in with the password. The core starts even with local sign-in off and no
+identity provider configured, so that `hd` can be run in its container; it then logs an error, and
+the sign-in page says that nobody can sign in until local sign-in is switched back on. A provider
+configured in part, or a client secret file that cannot be read, still stops the core: fix or
+remove those settings first, then switch local sign-in on. When the core starts with local
+sign-in off, it also ends any session opened with a local password that is still there.
+
+### Importing customers, sites, requesters and assets
+
+Customers, their sites, their requesters and their assets can be imported from CSV files, in
+the UI (Customers, then Import from CSV files) by an agent who manages customers, or with
+`hd import`; an assets file also needs managing the catalog, and without it the whole import is
+refused. Each kind has its own file, in UTF-8 (Excel: "CSV UTF-8"), separated by commas or
+semicolons, with a header row of the column names below in any order. The files of one import
+are taken customers first, then sites, then requesters, then assets, so that a row can refer to
+something an earlier file creates. Every import first shows what it would create, update and
+leave out; nothing changes until it is applied (the Import button, or `--apply`), and applying
+checks every row again.
+
+A filled cell sets a value and an empty one leaves it; an import never deletes, retires or
+offboards anything, never marks a requester departed, never brings an offboarded customer, a
+retired site, a departed requester or a retired asset back, and never changes an asset an
+add-on is the source of. A row that breaks a rule is left out with its reason, as are the
+sites, requesters and assets whose customer row is left out, the requesters and assets whose
+site row is left out, and the assets whose holder's row is left out; the other rows are
+imported. The rows left out come back as a file with
+the same columns and an `error` column giving the reason, ready to correct and import again (an
+`error` column is ignored on import). A column without a name is ignored when all its cells are
+empty, as in the columns spreadsheets write after the last one. A file with an unknown or
+missing column, a file that is not UTF-8, or more than 5,000 rows in a file stops the whole
+import before anything changes. In the UI, the files of one import travel in one JSON request
+of at most 10 MiB, so their CSV text together must be somewhat smaller: quotes, line ends and
+non-ASCII characters take more room once encoded as JSON.
+
+Customers file. A customer is recognised by its external reference, else by its name, ignoring
+case; a row that could be two customers (two names that differ only in case, or a reference
+naming one customer and a name naming another) is left out, and a customer is imported once
+per file.
+
+| Column | Meaning |
+|---|---|
+| `name` | The customer's name. The column is required; a new customer needs a value. |
+| `external_system`, `external_name` | An external reference: a system, such as a monitoring tool, and the name it uses for the customer. Both or neither. It recognises the customer; one no customer has is added to the customer of the row. |
+| `legal_name` | The legal name. |
+| `tax_id`, `tax_country` | The tax identifier and its country (ISO 3166-1 alpha-2, such as `IT`); one always comes with the other. |
+| `address` | The postal address; it can span several lines inside quotes. |
+| `phone` | A phone number. |
+| `website` | An `http` or `https` address; `https://` is added when there is none. |
+| `notes` | Internal notes; a filled cell replaces the notes there. |
+
+Sites file. It is taken after the customers file, so that a site can be at a customer that file
+creates. A site is recognised by its name within its customer, ignoring case; a name that only a
+retired site has is left out.
+
+| Column | Meaning |
+|---|---|
+| `customer` | The site's customer, by name. |
+| `customer_external_system`, `customer_external_name` | Or the customer by one of its external references. A sites file has the `customer` column, these two, or all three. |
+| `name` | The site's name. Required. |
+| `address` | The site's address. The column is required; a new site needs a value. |
+
+Requesters file. A requester is recognised by any of their e-mail addresses, and is imported
+once per file. A row is about one requester of its customer who has not departed, or about a
+new one when none of its addresses belongs to anyone. It is left out when an address belongs to
+a requester of another customer (departed or not), or to a requester who has departed, or when
+its addresses belong to two requesters: an import moves, merges and brings back no one, and
+takes no address from anyone. Those are done on the requester's page.
+
+| Column | Meaning |
+|---|---|
+| `customer` | The requester's customer, by name. It must exist, or be created by the customers file, and not be offboarded. |
+| `customer_external_system`, `customer_external_name` | Or the customer by one of its external references. A requesters file has the `customer` column, these two, or all three. |
+| `email_addresses` | The requester's e-mail addresses, separated by commas, semicolons, spaces or line ends. Required. Those the requester does not have are added; none is taken away. |
+| `name` | The requester's name. |
+| `phone_numbers` | Phone numbers, separated by semicolons or line ends. Those the requester does not have are added; none is taken away. |
+| `job_title` | The job title. |
+| `site` | The requester's site, by name: one of their customer's sites, existing or created by the sites file, and not retired. |
+| `notes` | Internal notes; a filled cell replaces the notes there. |
+
+Assets file. An asset is recognised by its serial number within its customer, else by its name
+within its customer, ignoring case, and is imported once per file. A row is about one asset
+entered by hand and not retired, or about a new one when nothing matches. It is left out when it
+matches an asset an add-on is the source of (even when it would change nothing: only the add-on
+changes it), a retired asset (an active asset with its serial number or name comes first; a name
+that only a retired asset has is not given to a new one), or two assets (two active ones with
+its serial number, or, when its serial number matches none, two with its name); and when it is
+recognised by its name while that asset has another serial number, since an import replaces no
+serial number. Those are done on the asset's page.
+
+| Column | Meaning |
+|---|---|
+| `customer` | The asset's customer, by name. It must exist, or be created by the customers file, and not be offboarded. |
+| `customer_external_system`, `customer_external_name` | Or the customer by one of its external references. An assets file has the `customer` column, these two, or all three. |
+| `name` | The asset's name. The column is required; a new asset needs a value. |
+| `serial_number` | The serial number. It recognises the asset; one recognised by its name that has none gets it. |
+| `kind` | The asset kind, by name, ignoring case: one of the list the help desk manages (Administration, Asset kinds). The column is required; a new asset needs a value. |
+| `site` | The asset's own site, by name: one of its customer's sites, existing or created by the sites file, and not retired. |
+| `holder` | The requester the asset is given to, by one of their e-mail addresses: a requester of its customer, existing or created by the requesters file, who has not departed. |
+
+From the command line, inside the core's pod, whose file system is read-only, a file is read
+from standard input:
+
+```sh
+kubectl -n helpdesk exec -i deploy/hd-core -- hd import --customers - < customers.csv          # preview
+kubectl -n helpdesk exec -i deploy/hd-core -- hd import --customers - --apply < customers.csv  # import
+```
+
+The command lists every row with what it does, or why it is left out. Run on a machine with
+access to the database, `hd import --customers customers.csv --sites sites.csv --requesters
+requesters.csv --assets assets.csv` takes the four files in one import and writes the rows left
+out to `customers-left-out.csv`, `sites-left-out.csv`, `requesters-left-out.csv` and
+`assets-left-out.csv` beside them (or into `--left-out DIR`); it refuses to write one over a
+file it imports. `hd import --help` describes the columns too.
 
 ## The Assistant
 
@@ -263,7 +632,7 @@ leaves the kept cluster in place.
 ## Upgrades
 
 ```sh
-helm upgrade hd deploy/chart -n helpdesk -f my-values.yaml --set core.image.tag=0.2.0
+helm upgrade hd deploy/chart -n helpdesk -f my-values.yaml --set core.image.tag=0.3.0
 ```
 
 The core is stopped, then started with the new version, which applies its migrations before

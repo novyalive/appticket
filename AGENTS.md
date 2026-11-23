@@ -16,8 +16,9 @@
 - **Domain language** is in `GLOSSARY.md`, the rules the schema must respect in
   `docs/domain-rules.md`, and decisions with their reasons in `docs/adr/`. Use the glossary's terms
   in code, docs and UI source strings.
-- **A ticket refers to assets in a thin catalog the core owns;** add-ons can feed and enrich it
-  ([ADR 0002](docs/adr/0002-core-owns-a-thin-asset-catalog.md)). What the help desk provides to
+- **A ticket refers to assets in a catalog the core owns,** with what the help desk needs without
+  add-ons (kind, site, holder); add-ons feed it and supply live details
+  ([ADR 0002](docs/adr/0002-core-owns-the-asset-catalog.md)). What the help desk provides to
   several customers is a service, not an asset
   ([ADR 0003](docs/adr/0003-services-are-not-assets.md)).
 - **Stack:** Rust core (Tokio, axum, sqlx) on PostgreSQL, TypeScript UI (React, Vite) over a REST
@@ -27,10 +28,20 @@
   actions through the core's API, reads with a short timeout; no message broker
   ([ADR 0005](docs/adr/0005-add-on-communication.md)).
 - **Add-ons** live in `addons/` (the Assistant: [ADR 0006](docs/adr/0006-assistant.md)) and are
-  built on the Rust SDK in `sdk/rust`; their contract with the core is `sdk/README.md`. The
+  built on the Rust SDK in `sdk/rust`; their contract with the core is `sdk/README.md`.
+  Monitoring add-ons open tickets by explicit rules, while the Assistant only proposes
+  ([ADR 0010](docs/adr/0010-monitoring-add-ons-open-tickets-by-explicit-rules.md)). The
   workspace has several binaries: run the core with `cargo run -p hd-core -- …`.
+- **Agents have one role each;** the product defines the permissions, the help desk the roles,
+  and every request that changes something checks its permission
+  ([ADR 0007](docs/adr/0007-roles-and-permissions.md)).
+- **Installs** use the Helm chart or Compose, with the database standalone (the default),
+  through CloudNativePG (chart only) or external
+  ([ADR 0009](docs/adr/0009-two-ways-to-install-three-ways-to-get-the-database.md)).
 - **Local development** runs PostgreSQL and a test mail server (GreenMail) in containers with
-  Podman. Agents sign in with e-mail and password managed by the core; OIDC comes later.
+  Podman. Agents sign in with e-mail and password managed by the core; OpenID Connect and LDAP
+  are planned, with the identity provider authenticating and the product authorizing
+  ([ADR 0008](docs/adr/0008-identity-providers-authenticate-the-product-authorizes.md)).
 
 ## Clean repository
 
@@ -42,3 +53,20 @@ noreply address.
 `scripts/scan-clean.sh` enforces this; the hooks in `.githooks/` run it on every commit, commit
 message and push (enable them with `git config core.hooksPath .githooks`). When it reports a hit,
 rewrite the content. Widening its allowlists is the maintainer's call.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on this repository, handled with the `gh` CLI. See
+`docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical roles use their default names (`needs-triage`, `needs-info`,
+`ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md`, `docs/domain-rules.md` and `docs/adr/` at the repo root. See
+`docs/agents/domain.md`.

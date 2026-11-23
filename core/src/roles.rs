@@ -30,7 +30,8 @@ pub enum Permission {
     /// Opening a ticket from an inbox message, attaching it to a ticket or discarding it.
     #[serde(rename = "inbox.triage")]
     SortInbox,
-    /// Adding, renaming and offboarding customers, their domains and requesters.
+    /// Adding customers, correcting their details, offboarding them and bringing them back; their
+    /// domains, sites, external references and requesters.
     #[serde(rename = "customers.manage")]
     ManageCustomers,
     /// Adding, changing and retiring assets and services.
@@ -45,7 +46,7 @@ pub enum Permission {
     /// Switching add-ons on and off, seeing their events.
     #[serde(rename = "addons.manage")]
     ManageAddons,
-    /// Seeing the state of reading and sending mail.
+    /// Seeing the state of reading and sending mail, and of the identity provider.
     #[serde(rename = "mail.view")]
     ViewMail,
 }
