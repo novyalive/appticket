@@ -2,7 +2,16 @@ name: Release
 
 # A version tag (v1.2.3) builds both images and publishes them to the GitHub Container Registry
 # as ghcr.io/novyalive/hd-core and ghcr.io/novyalive/hd-assistant, tagged with the version and,
-# for a final (not pre-release) version, `latest`.
+# for a final (not pre-release) version, `latest`; then it publishes the Helm chart with the same
+# version as oci://ghcr.io/novyalive/charts/hd; and last it creates the tag's GitHub release, a
+# pre-release for a pre-release version, with the Compose install's archive attached,
+# hd-compose-1.2.3.tar.gz and its SHA-256 checksum, whose compose.yaml names the images of the
+# version (scripts/package-compose.sh, whose archive CI tests and installs on every pull request).
+#
+# Nothing is published unless the tag agrees with the chart's version in deploy/chart/Chart.yaml:
+# v1.2.3 needs 1.2.3 there, and a pre-release such as v1.2.3-rc.1 needs 1.2.3-rc.1 or 1.2.3
+# (scripts/publish-chart.sh, which CI runs against a throwaway registry on every pull request),
+# and unless the Compose archive is built.
 on:
   push:
     tags: ["v*"]
@@ -12,7 +21,32 @@ permissions:
   packages: write
 
 jobs:
+  tag-agrees-with-chart:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: The tag agrees with the chart's version
+        run: bash scripts/publish-chart.sh --check "${GITHUB_REF_NAME#v}"
+
+  # Built before anything is published, and kept for the release, which is created last.
+  compose-archive:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the Compose install's archive
+        run: bash scripts/package-compose.sh "${GITHUB_REF_NAME#v}" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compose-archive
+          path: dist/
+          if-no-files-found: error
+
   images:
+    needs: [tag-agrees-with-chart, compose-archive]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -63,3 +97,46 @@ jobs:
           labels: ${{ steps.assistant.outputs.labels }}
           cache-from: type=gha,scope=hd
           cache-to: type=gha,scope=hd,mode=max
+
+  # After the images, which the chart runs by default: a chart is never published without them.
+  chart:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v5
+      - name: Sign in to the registry
+        run: helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the chart
+        run: bash scripts/publish-chart.sh "${GITHUB_REF_NAME#v}" oci://ghcr.io/novyalive/charts
+
+  # Last, once the images and the chart are published: the GitHub release of the tag, with the
+  # Compose archive. A pre-release version (1.2.3-rc.1) is a pre-release here too, as it has no
+  # `latest` image; GitHub marks a new final release Latest, as the images are tagged `latest`.
+  # When the release is already there, from an earlier run of this job or made by hand, the
+  # archive is uploaded to it again, replacing the one of the same name, and the release is left
+  # as it is: a re-run succeeds.
+  release:
+    needs: [compose-archive, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: compose-archive
+          path: dist
+      - name: Create the GitHub release, or upload the archive to it
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            exit 0
+          fi
+          prerelease=()
+          case "${GITHUB_REF_NAME#v}" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes "${prerelease[@]}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,143 +1,74 @@
-# Deploying to Kubernetes
+# Deploying the help desk
 
-The help desk ships as two container images and a Helm chart:
+The help desk ships as two container images, a Helm chart and an archive for Compose:
 
 | | |
 |---|---|
 | `ghcr.io/novyalive/hd-core` | The core: API, the agents' UI (served by the core itself), mail reading and sending, add-on events. Runs `hd serve`; any other `hd` command runs the same way. |
 | `ghcr.io/novyalive/hd-assistant` | The Assistant add-on (optional). |
-| `deploy/chart` | The Helm chart `hd`: both components, an optional PostgreSQL cluster through CloudNativePG, optional backups, an optional test mail server for staging. |
+| `oci://ghcr.io/novyalive/charts/hd` | The Helm chart `hd` (its source is `deploy/chart`): both components, the database in one of three modes (a PostgreSQL the chart runs itself, a PostgreSQL cluster through CloudNativePG, or one of your own), backups, an optional test mail server for staging. |
+| `hd-compose-1.2.3.tar.gz` | The Compose install for a single host (its source is `deploy/compose`), attached to the GitHub release of each version with its SHA-256 checksum (`hd-compose-1.2.3.tar.gz.sha256`): it unpacks into `hd-compose-1.2.3/`, whose `compose.yaml` runs the images of that version. |
 
 The images are published by `.github/workflows/release.yml` when a version tag (`v1.2.3`) is
 pushed: tagged with the version and, for a final version, `latest`. Both are built from
 `deploy/Dockerfile` (`--target core` / `--target assistant`), run as the non-root user 10001 and
-stop cleanly on SIGTERM.
+stop cleanly on SIGTERM. The same workflow then publishes the chart with the tag's version
+(`1.2.3`, or `1.2.3-rc.1` for a pre-release), and last creates the tag's GitHub release, a
+pre-release for a pre-release version, with the Compose archive attached. It publishes nothing
+when the tag disagrees with the version in `deploy/chart/Chart.yaml`, or when the archive cannot
+be built.
 
-## Prerequisites
+## Where to install
 
-- Kubernetes 1.27 or later, Helm 3.
-- The CloudNativePG operator, unless you bring your own PostgreSQL (`postgresql.enabled=false`).
-- An ingress controller and TLS for the agents' UI: the sign-in cookie is marked `Secure`, so the
-  UI works only over HTTPS (or through a port-forward to `localhost`). A certificate of your own, or
-  the ingress controller's default certificate (see [HTTPS](#https)).
-- For backups, a StorageClass for the database dumps (see [Backups](#backups)); for CloudNativePG's
-  own backups, a CSI driver with a `VolumeSnapshotClass` or S3-compatible storage with the Barman
-  Cloud plugin.
-- For real mail: an IMAP mailbox and an SMTP server reachable over TLS (`imaps://`, `smtps://` or
-  `smtp://…?tls=required`). Plain `imap://`/`smtp://` are accepted only for a server on the core's
-  own host, which is how the staging test mail server works.
+- **On Kubernetes**, with the Helm chart: [Installing on Kubernetes](kubernetes.md) gives the
+  prerequisites, the three database modes and how to choose one, the Secrets, the install itself,
+  backups, upgrades, and moving from one database mode to another.
+- **On a single host**, with Docker Compose or Podman: [Installing with Compose](compose.md) gives
+  the install from the release's archive, with its own PostgreSQL or an existing one, HTTPS,
+  backups, upgrades, a restore, and moving to Kubernetes.
+- **On a PostgreSQL database of your own**, whatever the install:
+  [Running on a PostgreSQL database of your own](external-database.md) says what the DBA creates,
+  how the core connects and protects the connection, and how secrets are read from files.
 
-## Secrets to create
+The sections below are the same wherever the help desk runs. Their commands are shown for the
+Kubernetes install, with the release `hd` in the namespace `helpdesk`, where `hd` runs inside the
+core's pod (`kubectl -n helpdesk exec deploy/hd-core -- hd …`), and their settings as values of
+the chart beside the environment variables they set. How they read with Compose is in
+[First steps](compose.md#first-steps) of the Compose guide.
 
-The chart never holds secrets; it refers to Secrets you create in the release's namespace.
+## Behind a reverse proxy
 
-| Secret | Keys | When |
-|---|---|---|
-| database | `uri`: `postgres://user:password@host:5432/db` | only with `postgresql.enabled=false`; set `core.database.existingSecret` (and `secretKey`) |
-| mail | `imap-url`, `smtp-url` | real mail: `core.mail.imap.existingSecret`, `core.mail.smtp.existingSecret` (may be the same Secret) |
-| mail CA | `ca.crt` | mail servers with a private certificate authority: `core.mail.ca.existingSecret` |
-| identity provider | `client-secret` | signing in through OpenID Connect: `core.oidc.existingSecret` (see [Signing in through an identity provider](#signing-in-through-an-identity-provider)) |
-| Assistant | `token`, `event-secret`, and `api-key` for a hosted model | `assistant.secret.existingSecret`, after registering the add-on |
-| backup storage | `ACCESS_KEY_ID`, `ACCESS_SECRET_KEY` | object-store backups: `postgresql.backup.objectStore.credentialsSecret` |
+The core serves the agents' UI and the API over plain HTTP. HTTPS is the job of a reverse proxy
+in front of it: the ingress controller on Kubernetes ([HTTPS](kubernetes.md#https)), the proxy
+the host has with Compose, or Caddy of the Compose install
+([deploy/compose/reverse-proxy.md](../deploy/compose/reverse-proxy.md)). Whatever the proxy:
 
-For example, the mail Secret:
+- It serves HTTPS at the address of `HD_PUBLIC_URL`, the `https://` address agents open, with no
+  path, which the identity provider sends agents back to. It passes every request on, the UI and
+  `/api/` alike. The session cookie is marked `Secure`, so browsers keep it only over HTTPS (or
+  for `http://localhost`).
+- It adds the browser's address on the right of `X-Forwarded-For`. That is the only header the
+  core reads from a proxy: it reads neither `Host` nor `X-Forwarded-Proto`, `X-Forwarded-Host` or
+  `Forwarded`, does not check `Origin`, and uses no WebSocket.
+- It accepts requests of up to 10 MiB, the size of an
+  [import](#importing-customers-sites-requesters-and-assets). nginx and ingress-nginx accept 1 MiB
+  unless told otherwise (`client_max_body_size`, the annotation
+  `nginx.ingress.kubernetes.io/proxy-body-size`).
 
-```sh
-kubectl -n helpdesk create secret generic hd-mail \
-  --from-literal=imap-url='imaps://helpdesk%40example.com:PASSWORD@imap.example.com/INBOX' \
-  --from-literal=smtp-url='smtps://helpdesk%40example.com:PASSWORD@smtp.example.com'
-```
+### Trusted proxies
 
-Percent-encode `@`, `/` and `:` inside the user name or password.
-
-With `postgresql.enabled=true` (the default) nothing is needed for the database: CloudNativePG
-creates the Secret `<name>-db-app` (`hd-db-app` for a release named `hd`) and the core reads its
-`uri`.
-
-## Install
-
-```sh
-helm install hd deploy/chart -n helpdesk --create-namespace -f my-values.yaml
-```
-
-The chart runs the images of its `appVersion` unless `core.image.tag` and
-`assistant.image.tag` say otherwise: a release must have been published (a `v…` tag pushed) for
-that tag to exist. A package published to GitHub's container registry starts out private: make
-it public in the package settings once (it cannot be made private again), or create a registry
-Secret and list it in `imagePullSecrets`.
-
-The examples on this page use the release name `hd` and the namespace `helpdesk`: the chart
-names its objects after the release (`hd-core`, `hd-assistant`, `hd-db`), and a release whose name
-does not contain `hd` gets `<release>-hd-…` instead.
-
-`deploy/chart/values.yaml` documents every value; `deploy/chart/values-staging.example.yaml` is a
-small staging install with the test mail server. The most common settings:
-
-| Value | Meaning |
-|---|---|
-| `core.image.tag` | The version to run (default: the chart's `appVersion`). |
-| `core.mail.from`, `core.mail.fromName` | The help desk's own address and display name, for replies. |
-| `core.publicUrl`, `core.oidc.*` | Signing in through an OpenID Connect identity provider (see [Signing in through an identity provider](#signing-in-through-an-identity-provider)). |
-| `core.mail.imap/smtp.existingSecret` | The mail Secrets above. |
-| `ingress.*` | Host, class, annotations and TLS (see [HTTPS](#https)). |
-| `core.signIn.*` | Failed sign-in limits and trusted proxies (see [Failed sign-ins](#failed-sign-ins)). |
-| `dumps.*` | Scheduled database dumps to a volume (see [Backups](#backups)). |
-| `postgresql.*` | Instances, storage size and class, backups. |
-| `assistant.*` | See [The Assistant](#the-assistant). |
-| `greenmail.enabled` | The staging test mail server. |
-| `networkPolicy.enabled` | Ingress NetworkPolicies; list the ingress controller's namespace in `networkPolicy.coreFrom`. |
-
-On a first install the core waits and restarts until CloudNativePG has created the database and
-its Secret, usually within a minute or two. The core applies database migrations when it starts. It runs as one replica and is replaced, not
-rolled, on upgrade: it reads the mailbox and sends the outbox, and two cores at once would do both
-twice. Its readiness follows `/api/health` (unready while the database is unreachable); liveness
-only checks that the port answers.
-
-### HTTPS
-
-The Ingress always lists its host for TLS when `ingress.tls.enabled` is true (the default):
-
-- with `ingress.tls.secretName` empty, the ingress controller serves its default certificate,
-  which suits a staging install where agents accept that certificate;
-- with a TLS Secret named there, or one created by cert-manager through an annotation in
-  `ingress.annotations`, the controller serves that certificate.
-
-To send plain HTTP to HTTPS with ingress-nginx, add the annotation
-`nginx.ingress.kubernetes.io/force-ssl-redirect: "true"`.
-
-### Failed sign-ins
-
-Repeated failed sign-ins are slowed, then refused for a while, per account and per address, so
-that guessing at the sign-in page cannot lock a person out of their organization's
-directory once agents sign in through it. After `core.signIn.failures` failures
-(`HD_SIGN_IN_FAILURES`, default 5) within `core.signIn.windowSeconds`
-(`HD_SIGN_IN_WINDOW_SECONDS`, default 900, that is 15 minutes), the next four attempts wait 1, 2,
-4 and 8 seconds before the password is checked, and attempts after those are refused without
-checking it until a window has passed since the last failure. The sign-in page then says to try
-again later. At most `failures` + 4 passwords are checked per account within a window: keep that
-below the directory's own lockout threshold.
-
-A sign-in counts under the address of the connection it comes on. Behind the chart's Ingress
-every connection comes from the ingress controller, which passes the browser's address on in
-`X-Forwarded-For`; the core believes that header only from the proxies listed in
-`core.signIn.trustedProxies` (`HD_TRUSTED_PROXIES`, addresses or networks separated by commas).
-With the list empty, the header is ignored and every agent is counted under the controller's
-address, so that a handful of failures by anyone (nine with the defaults) refuse everyone for a
-while. List the addresses the ingress controller's pods connect from, usually the cluster's pod
-network:
-
-```yaml
-core:
-  signIn:
-    trustedProxies:
-      - 10.0.0.0/8          # your cluster's pod network
-```
+A failed sign-in counts under the address of the connection it comes on, which behind a proxy is
+the proxy's: with no proxy trusted, a handful of failures by anyone (nine with the defaults)
+refuse every agent for a while ([Failed sign-ins](kubernetes.md#failed-sign-ins)).
+`HD_TRUSTED_PROXIES` lists the proxies whose `X-Forwarded-For` the core believes, as addresses or
+networks separated by commas (`192.0.2.10, 198.51.100.0/24`); empty, it believes none.
 
 The core reads the header from the right and takes the first address that is not a trusted
 proxy; what the browser itself wrote on the left is never believed. With a load balancer in front
-of the ingress controller that adds to `X-Forwarded-For` too, list its addresses as well, and
-make sure the ingress controller passes on what the load balancer added. List only proxies that
-you run: anything that connects from a listed address can say it is anyone.
+of the proxy that adds to `X-Forwarded-For` too, list its addresses as well, and make sure the
+proxy passes on what the load balancer added. List only proxies that you run: anything that
+connects from a listed address can write `X-Forwarded-For`, and so get round the limit per
+address. The limit per account still holds.
 
 ## First steps
 
@@ -153,9 +84,9 @@ kubectl -n helpdesk exec deploy/hd-core -- hd agent add agent@example.com --name
 
 To choose the password yourself instead, pass it through the environment of the command:
 `kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …` (at least 12
-characters). Customers,
-their domains, assets and services can then be managed in the UI, and so can agents and roles,
-under Administration.
+characters), or name a file holding it with `HD_AGENT_PASSWORD_FILE` or `--password-file`.
+Customers, their domains, assets and services can then be managed in the UI, and so can agents and
+roles, under Administration.
 
 ### Agents and roles
 
@@ -171,7 +102,7 @@ hd role add "Front desk" --permission inbox.triage --permission tickets.work
 hd role default "Front desk"             # the role new agents get
 hd agent add bo@example.com --name "Bo" --role "Front desk"
 hd agent set-role bo@example.com Administrator
-hd agent set-password bo@example.com     # generated and printed, or from HD_AGENT_PASSWORD
+hd agent set-password bo@example.com     # generated and printed, or from HD_AGENT_PASSWORD(_FILE)
 hd agent deactivate bo@example.com       # cannot sign in; their open tickets are unassigned
 hd agent reactivate bo@example.com
 ```
@@ -263,9 +194,9 @@ redirect URI, nor what its ID tokens hold (the e-mail, whether it is verified, t
 group's claim): signing in once shows those.
 
 Anyone can open the sign-in through the provider, so at most 20 sign-ins may be under way from
-one address at a time (the address is taken as for [failed sign-ins](#failed-sign-ins), so set
-`core.signIn.trustedProxies` behind a proxy); beyond that the core answers 429 with
-`Retry-After` until one ends. A sign-in ends when the agent comes back from the provider, or
+one address at a time (the address is taken as for
+[failed sign-ins](kubernetes.md#failed-sign-ins), so set `core.signIn.trustedProxies` behind a
+proxy); beyond that the core answers 429 with `Retry-After` until one ends. A sign-in ends when the agent comes back from the provider, or
 after 10 minutes.
 
 How the provider's sign-in finds the agent:
@@ -302,8 +233,8 @@ loses access within hours; one opened with a local password lasts 14 days. Signi
 help desk's session only, not the one at the provider. Existing agents keep their local password
 when they are linked. Agents made by a first sign-in have none: while local sign-in is on, a
 password typed for them on the sign-in page is refused as a wrong one is (and counts as a
-[failed sign-in](#failed-sign-ins)), and `hd agent set-password` or Administration can give them
-one.
+[failed sign-in](kubernetes.md#failed-sign-ins)), and `hd agent set-password` or Administration
+can give them one.
 
 #### The authorized group
 
@@ -550,92 +481,3 @@ mail goes to a model service outside its pod's host; with a self-hosted model us
 time by default (`model.concurrency`). Its README (`addons/assistant/README.md`) describes every
 setting.
 
-## Staging with the test mail server
-
-With `greenmail.enabled=true`, a GreenMail test server runs next to the core in the same pod, and
-the core reads and sends through it unless mail Secrets are set. It accepts any mail and keeps it
-in one mailbox (`helpdesk@helpdesk.test` by default); nothing leaves it. To send a test mail:
-
-```sh
-kubectl -n helpdesk port-forward svc/hd-greenmail 3025:3025
-curl smtp://127.0.0.1:3025 --mail-from ada@customer.example.com \
-  --mail-rcpt helpdesk@helpdesk.test -T message.eml
-```
-
-A sender whose domain belongs to a customer opens a ticket; any other sender lands in the inbox.
-
-GreenMail keeps mail in memory only: a restart of the core's pod empties the test mailbox, and the
-core's next read starts over with the mail that arrives afterwards. It is for trying the help desk
-out, not for keeping anything.
-
-## Backups
-
-Two independent kinds, both off by default.
-
-### Database dumps
-
-With `dumps.enabled=true`, a CronJob runs `pg_dump` on `dumps.schedule` (five-field cron, the
-cluster's time zone; default every day at 02:30). It writes a compressed dump in PostgreSQL's custom
-format to a volume, and keeps the latest `dumps.keep` (default 7). It needs no object storage and
-works with the CloudNativePG cluster or an external database; the volume (`dumps.storage.size`,
-`storageClass`, or `existingClaim`) is kept on `helm uninstall`. Keep the job's image
-(`dumps.image.tag`) at the database's major version or newer.
-
-To take one now and to list the dumps:
-
-```sh
-kubectl -n helpdesk create job --from=cronjob/hd-dumps hd-dump-now
-kubectl -n helpdesk logs job/hd-dump-now
-```
-
-To restore, stop the core, restore the chosen dump into the database with `pg_restore` from a pod
-that mounts the dumps volume (for example `pg_restore --clean --if-exists --no-owner
---dbname="$DATABASE_URL" /dumps/hd-<date>.dump`), then start the core again:
-
-```sh
-kubectl -n helpdesk scale deploy/hd-core --replicas=0
-# … run pg_restore …
-kubectl -n helpdesk scale deploy/hd-core --replicas=1
-```
-
-A dump is as old as its schedule: anything after the last dump is lost on restore. Copy the
-dumps off the cluster too if the cluster's storage is the only place they live.
-
-### CloudNativePG backups
-
-For clusters with object storage or volume snapshots, CloudNativePG's own backups give
-point-in-time recovery. Turn them on with `postgresql.backup.enabled=true` and one method:
-
-- `method: volumeSnapshot` — CSI volume snapshots of the database volume, on the schedule in
-  `postgresql.backup.schedule`. Set `volumeSnapshot.className` to your `VolumeSnapshotClass`
-  (required). Snapshots stay in the cluster's storage: good for quick restores, not a copy
-  elsewhere.
-- `method: objectStore` — base backups and continuous WAL archiving to S3-compatible storage
-  through the Barman Cloud plugin, which must be installed next to the CloudNativePG operator (the
-  operator's own `barmanObjectStore` support is deprecated and removed in its 1.32). Set
-  `objectStore.destinationPath` (`s3://bucket/path/`), `endpointURL` for services other than AWS,
-  `credentialsSecret` and `retentionPolicy` (for example `30d`).
-
-The schedule has six fields, seconds first: `"0 0 2 * * *"` is every day at 02:00. An on-demand
-backup can be taken with a CloudNativePG `Backup` resource for the cluster `<release>-db`.
-Restoring means creating a new cluster that bootstraps from the backup (CloudNativePG's
-`bootstrap.recovery`), then pointing the core at it with `core.database.existingSecret`.
-
-## Uninstalling
-
-`helm uninstall` removes the core, the Assistant and the rest, but leaves the database cluster
-(`postgresql.keepOnUninstall`, true by default) so that its data survives; installing again with
-the same release name takes it back. To delete the data too, delete the cluster by hand
-(`kubectl -n helpdesk delete cluster hd-db`). Turning `postgresql.enabled` off in an upgrade also
-leaves the kept cluster in place.
-
-## Upgrades
-
-```sh
-helm upgrade hd deploy/chart -n helpdesk -f my-values.yaml --set core.image.tag=0.3.1
-```
-
-The core is stopped, then started with the new version, which applies its migrations before
-serving: expect a short pause for agents and mail (mail waits in the mailbox and is read on
-start). Take a backup before upgrading across versions with migrations. The Assistant can be
-upgraded on its own; events wait in the core while it restarts.

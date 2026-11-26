@@ -15,6 +15,7 @@ mod auth;
 mod catalog;
 mod cli;
 mod customers;
+mod database;
 mod drafts;
 mod error;
 mod external_references;
@@ -30,9 +31,11 @@ mod mail_status;
 mod oidc;
 mod outbound;
 mod parents;
+mod postgres_version;
 mod proposals;
 mod requesters;
 mod roles;
+mod secret;
 mod sign_in_limits;
 mod sites;
 #[cfg(test)]
@@ -43,9 +46,8 @@ mod triage;
 #[derive(Parser)]
 #[command(about = "Help desk core")]
 struct Cli {
-    /// PostgreSQL connection string.
-    #[arg(long, env = "HD_DATABASE_URL", global = true)]
-    database_url: Option<String>,
+    #[command(flatten)]
+    database: database::Settings,
 
     #[command(subcommand)]
     command: Command,
@@ -58,15 +60,10 @@ enum Command {
         /// Address the HTTP API listens on.
         #[arg(long, env = "HD_LISTEN", default_value = "127.0.0.1:8080")]
         listen: SocketAddr,
-        /// Mailbox to read, as imaps://user:password@host[:port]/MAILBOX (imap:// only for a
-        /// server on this machine). Without it no mail is read.
-        #[arg(long, env = "HD_IMAP_URL")]
-        imap_url: Option<String>,
-        /// Server that sends replies: smtps://user:password@host[:port] or
-        /// smtp://user:password@host[:port]?tls=required (plain smtp:// only for a server on this
-        /// machine). Without it replies wait in the outbox.
-        #[arg(long, env = "HD_SMTP_URL")]
-        smtp_url: Option<String>,
+        #[command(flatten)]
+        imap_url: secret::ImapUrl,
+        #[command(flatten)]
+        smtp_url: secret::SmtpUrl,
         /// PEM file of extra certificate authorities to trust for the mail servers.
         #[arg(long, env = "HD_MAIL_CA_FILE")]
         mail_ca_file: Option<std::path::PathBuf>,
@@ -160,14 +157,13 @@ async fn main() -> anyhow::Result<()> {
         }
         command => command,
     };
-    let database_url = cli
-        .database_url
-        .context("set HD_DATABASE_URL or pass --database-url")?;
+    let database = cli.database.connect_options()?;
     let db = PgPoolOptions::new()
         .max_connections(10)
-        .connect(&database_url)
+        .connect_with(database)
         .await
         .context("connecting to the database")?;
+    postgres_version::check(&db).await?;
     sqlx::migrate!()
         .run(&db)
         .await
@@ -176,7 +172,7 @@ async fn main() -> anyhow::Result<()> {
     match command {
         Command::Migrate | Command::Openapi => Ok(()),
         Command::Customer(command) => cli::customer(&db, command).await,
-        Command::Agent(command) => cli::agent(&db, command, cli::password_from_env()).await,
+        Command::Agent(command) => cli::agent(&db, command).await,
         Command::Role(command) => cli::role(&db, command).await,
         Command::Addon(command) => cli::addon(&db, command).await,
         Command::SignIn(command) => cli::sign_in(&db, command, &mut std::io::stdout()).await,
@@ -228,7 +224,7 @@ async fn main() -> anyhow::Result<()> {
                 tracing::warn!("HD_MAIL_FROM is not set: agents cannot reply");
             }
             let mut mail = mail_status::MailStatus::default();
-            match imap_url {
+            match imap_url.read()? {
                 Some(url) => {
                     let mut config = imap::MailboxConfig::from_url(&url, mail_ca_file.clone())?;
                     config.import_existing = imap_import_existing;
@@ -247,7 +243,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => tracing::warn!("HD_IMAP_URL is not set: no mail will be read"),
             }
-            match smtp_url {
+            match smtp_url.read()? {
                 Some(url) => {
                     let transport = outbound::transport(&url, mail_ca_file.as_ref())?;
                     let tracker = outbound::tracker(&url)?;
@@ -282,6 +278,307 @@ async fn main() -> anyhow::Result<()> {
                 identity_provider_activity,
             };
             http::serve(state, listen, web_dir).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{CommandFactory, FromArgMatches};
+
+    use super::{Cli, Command};
+    use crate::cli::{AddonCommand, AgentCommand, CustomerCommand, RoleCommand};
+    use crate::database::Database;
+
+    /// The command line `args` give, with the environment of the tests (such as CI's
+    /// HD_DATABASE_URL) left out.
+    fn parse(args: &[&str]) -> anyhow::Result<Cli> {
+        let mut command = Cli::command();
+        let ids: Vec<_> = command
+            .get_arguments()
+            .filter(|arg| arg.get_env().is_some())
+            .map(|arg| arg.get_id().clone())
+            .collect();
+        for id in ids {
+            command = command.mut_arg(id, |arg| arg.env(None::<&'static str>));
+        }
+        let matches = command.try_get_matches_from(args)?;
+        Ok(Cli::from_arg_matches(&matches)?)
+    }
+
+    /// The database `args` give on the command line, with the environment of the tests left out.
+    fn database(args: &[&str]) -> anyhow::Result<Database> {
+        parse(args)?.database.read()
+    }
+
+    const DATABASE_URL: &str = "postgres://helpdesk:secret@db.example.com/helpdesk";
+
+    #[test]
+    fn a_customer_keeps_its_name_beside_a_database_url() {
+        let cli = parse(&[
+            "hd",
+            "--database-url",
+            DATABASE_URL,
+            "customer",
+            "add",
+            "Northgate Studio",
+        ])
+        .unwrap();
+        let Command::Customer(CustomerCommand::Add { name, .. }) = cli.command else {
+            panic!("not `customer add`");
+        };
+        assert_eq!(name, "Northgate Studio");
+        assert_eq!(
+            cli.database.read().unwrap(),
+            Database::Url(DATABASE_URL.to_owned())
+        );
+    }
+
+    #[test]
+    fn an_agent_keeps_its_name_beside_a_database_url() {
+        let cli = parse(&[
+            "hd",
+            "--database-url",
+            DATABASE_URL,
+            "agent",
+            "add",
+            "ada@example.com",
+            "--name",
+            "Ada Agent",
+        ])
+        .unwrap();
+        let Command::Agent(AgentCommand::Add { email, name, .. }) = cli.command else {
+            panic!("not `agent add`");
+        };
+        assert_eq!(
+            (email.as_str(), name.as_str()),
+            ("ada@example.com", "Ada Agent")
+        );
+        assert_eq!(
+            cli.database.read().unwrap(),
+            Database::Url(DATABASE_URL.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_role_keeps_its_name_beside_a_database_url() {
+        let cli = parse(&[
+            "hd",
+            "role",
+            "rename",
+            "Front Desk",
+            "First Line",
+            "--database-url",
+            DATABASE_URL,
+        ])
+        .unwrap();
+        let Command::Role(RoleCommand::Rename { name, new_name }) = cli.command else {
+            panic!("not `role rename`");
+        };
+        assert_eq!(
+            (name.as_str(), new_name.as_str()),
+            ("Front Desk", "First Line")
+        );
+        assert_eq!(
+            cli.database.read().unwrap(),
+            Database::Url(DATABASE_URL.to_owned())
+        );
+    }
+
+    #[test]
+    fn an_addon_keeps_its_name_beside_a_database_url() {
+        let cli = parse(&[
+            "hd",
+            "--database-url",
+            DATABASE_URL,
+            "addon",
+            "enable",
+            "probe-monitor",
+        ])
+        .unwrap();
+        let Command::Addon(AddonCommand::Enable { name }) = cli.command else {
+            panic!("not `addon enable`");
+        };
+        assert_eq!(name, "probe-monitor");
+        assert_eq!(
+            cli.database.read().unwrap(),
+            Database::Url(DATABASE_URL.to_owned())
+        );
+    }
+
+    /// Checks that the help of `command` and of every command under it lists each of `options`.
+    fn help_lists(command: &mut clap::Command, path: &str, options: &[String]) {
+        let help = command.render_help().to_string();
+        for option in options {
+            assert!(
+                help.contains(option),
+                "`{path} --help` lacks {option}:\n{help}"
+            );
+        }
+        // Clap's own `help` command prints the others' help and takes no options.
+        for subcommand in command
+            .get_subcommands_mut()
+            .filter(|subcommand| subcommand.get_name() != "help")
+        {
+            let path = format!("{path} {}", subcommand.get_name());
+            help_lists(subcommand, &path, options);
+        }
+    }
+
+    #[test]
+    fn every_command_lists_the_database_options_in_its_help() {
+        let mut command = Cli::command();
+        command.build();
+        let options: Vec<String> = command
+            .get_arguments()
+            .filter(|arg| arg.is_global_set())
+            .filter_map(|arg| arg.get_long())
+            // Each takes a value: `--database-url <` is not found in `--database-url-file <`.
+            .map(|long| format!("--{long} <"))
+            .collect();
+        assert!(
+            options.iter().any(|o| o == "--database-name <"),
+            "{options:?}"
+        );
+        help_lists(&mut command, "hd", &options);
+    }
+
+    #[test]
+    fn the_separate_database_parameters_are_options_of_every_command() {
+        assert_eq!(
+            database(&[
+                "hd",
+                "role",
+                "list",
+                "--database-host",
+                "db.example.com",
+                "--database-port",
+                "6543",
+                "--database-name",
+                "helpdesk",
+                "--database-user",
+                "helpdesk_core",
+                "--database-password",
+                "p@ss/w:rd",
+            ])
+            .unwrap(),
+            Database::Parameters {
+                host: "db.example.com".to_owned(),
+                port: 6543,
+                name: "helpdesk".to_owned(),
+                user: "helpdesk_core".to_owned(),
+                password: "p@ss/w:rd".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_database_url_option_with_a_separate_parameter_is_refused_naming_both() {
+        let error = database(&[
+            "hd",
+            "--database-url",
+            "postgres://helpdesk:secret@db.example.com/helpdesk",
+            "migrate",
+            "--database-port",
+            "5432",
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("HD_DATABASE_URL") && error.contains("HD_DATABASE_PORT"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn database_options_given_in_part_are_refused_naming_what_is_missing() {
+        let error = database(&[
+            "hd",
+            "--database-host",
+            "db.example.com",
+            "migrate",
+            "--database-user",
+            "helpdesk_core",
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("HD_DATABASE_NAME") && error.contains("HD_DATABASE_PASSWORD"),
+            "{error}"
+        );
+        for given in ["HD_DATABASE_HOST", "HD_DATABASE_USER", "HD_DATABASE_PORT"] {
+            assert!(!error.contains(given), "{given}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_database_password_option_and_its_file_together_are_refused() {
+        let error = database(&[
+            "hd",
+            "migrate",
+            "--database-host",
+            "db.example.com",
+            "--database-name",
+            "helpdesk",
+            "--database-user",
+            "helpdesk_core",
+            "--database-password",
+            "p@ss/w:rd",
+            "--database-password-file",
+            "database-password",
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("HD_DATABASE_PASSWORD ") && error.contains("HD_DATABASE_PASSWORD_FILE"),
+            "{error}"
+        );
+    }
+
+    /// The secrets of every command, by variable, each checked to have its `_FILE` variant.
+    fn secrets(command: &clap::Command, path: &str, found: &mut Vec<String>) {
+        let variables: Vec<String> = command
+            .get_arguments()
+            .filter_map(|arg| arg.get_env())
+            .map(|env| env.to_string_lossy().into_owned())
+            .collect();
+        for arg in command.get_arguments() {
+            let Some(env) = arg.get_env().filter(|_| arg.is_hide_env_values_set()) else {
+                continue;
+            };
+            let variable = env.to_string_lossy().into_owned();
+            assert!(
+                variables.contains(&format!("{variable}_FILE")),
+                "`{path}` reads the secret {variable} but not {variable}_FILE"
+            );
+            found.push(variable);
+        }
+        for subcommand in command.get_subcommands() {
+            secrets(
+                subcommand,
+                &format!("{path} {}", subcommand.get_name()),
+                found,
+            );
+        }
+    }
+
+    #[test]
+    fn every_secret_can_be_read_from_a_file() {
+        let mut found = Vec::new();
+        secrets(&Cli::command(), "hd", &mut found);
+        // A secret missing here is one the walk above no longer sees: its value is not hidden.
+        for secret in [
+            "HD_DATABASE_URL",
+            "HD_DATABASE_PASSWORD",
+            "HD_IMAP_URL",
+            "HD_SMTP_URL",
+            "HD_AGENT_PASSWORD",
+            "HD_OIDC_CLIENT_SECRET",
+        ] {
+            assert!(
+                found.iter().any(|f| f == secret),
+                "{secret} is not a secret: {found:?}"
+            );
         }
     }
 }

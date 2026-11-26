@@ -1,10 +1,30 @@
-{{- if .Values.dumps.enabled }}
+{{- if include "hd.dumpsEnabled" . }}
 {{- $d := .Values.dumps }}
-{{- $name := printf "%s-dumps" (include "hd.fullname" .) | trunc 52 | trimSuffix "-" }}
+{{- $databaseSource := include "hd.databaseSource" . }}
+{{- /* The database as separate parameters: pg_dump gets them as its own variables. */}}
+{{- $parameters := include "hd.databaseParameters" . | fromYaml }}
+{{- /*
+An external database is reached over TLS as the core reaches it, as far as the image allows: it
+holds no public authorities, so pg_dump verifies the server's certificate against the authority
+of core.database.ca, and without one requires TLS where the core verifies.
+*/}}
+{{- $externalDatabase := hasPrefix "external" $databaseSource }}
+{{- $db := .Values.core.database }}
+{{- $caSecret := ternary $db.ca.existingSecret "" $externalDatabase }}
+{{- $sslMode := $db.sslMode | default "verify-full" }}
+{{- if and (not $caSecret) (has $sslMode (list "verify-full" "verify-ca")) }}
+{{- $sslMode = "require" }}
+{{- end }}
+{{- /* The chart's own PostgreSQL serves no TLS: said explicitly, as for the core. */}}
+{{- if eq $databaseSource "standalone" }}
+{{- $sslMode = "disable" }}
+{{- end }}
+{{- $name := include "hd.dumpsName" . }}
 {{- $claim := $d.storage.existingClaim | default $name }}
 {{- if lt (int $d.keep) 1 }}
 {{- fail "dumps.keep must be 1 or more" }}
 {{- end }}
+{{- include "hd.requireStringTag" (dict "name" "dumps.image.tag" "tag" $d.image.tag) }}
 {{- if not $d.storage.existingClaim }}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -42,6 +62,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 1
+      # A dump that does not end in time fails, and the next one runs: one whose pod cannot start
+      # would otherwise hold back every later dump (concurrencyPolicy: Forbid).
+      activeDeadlineSeconds: {{ int $d.activeDeadlineSeconds }}
       template:
         metadata:
           labels:
@@ -53,18 +76,68 @@ spec:
           imagePullSecrets:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- $security := include "hd.podSecurityContext" . | fromYaml }}
+          {{- if include "hd.databaseMountsDumps" . }}
+          {{- /*
+          The volume's group is the one of the chart's own PostgreSQL, which mounts it too: with
+          another, each pod would hand the volume to its own group at every start, and a dump
+          running then could lose the right to write.
+          */}}
+          {{- $_ := set $security "fsGroup" 999 }}
+          {{- end }}
           securityContext:
-            {{- include "hd.podSecurityContext" . | nindent 12 }}
+            {{- toYaml $security | nindent 12 }}
+          {{- if include "hd.databaseMountsDumps" . }}
+          # On the node of the chart's own PostgreSQL, which mounts the same ReadWriteOnce claim,
+          # with its tolerations to reach that node.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "hd.selectorLabels" (dict "root" . "component" "postgresql") | nindent 22 }}
+          {{- with .Values.postgresql.standalone.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- end }}
           containers:
             - name: pg-dump
               image: {{ printf "%s:%s" $d.image.repository $d.image.tag }}
               imagePullPolicy: {{ $d.image.pullPolicy }}
               env:
+                {{- if $parameters }}
+                # The connection parameters pg_dump reads by itself.
+                - name: PGHOST
+                  value: {{ $parameters.host | quote }}
+                - name: PGPORT
+                  value: {{ $parameters.port | toString | quote }}
+                - name: PGDATABASE
+                  value: {{ $parameters.name | quote }}
+                - name: PGUSER
+                  value: {{ $parameters.user | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $parameters.secret }}
+                      key: {{ $parameters.key }}
+                {{- else }}
                 - name: DATABASE_URL
                   valueFrom:
                     secretKeyRef:
                       name: {{ include "hd.databaseSecret" . }}
-                      key: {{ .Values.core.database.secretKey }}
+                      key: {{ $db.secretKey }}
+                {{- end }}
+                {{- if ne $databaseSource "cloudnativepg" }}
+                {{- /* A URL that carries its own sslmode keeps it: pg_dump prefers it to this. */}}
+                - name: PGSSLMODE
+                  value: {{ $sslMode | quote }}
+                {{- end }}
+                {{- if $caSecret }}
+                - name: PGSSLROOTCERT
+                  value: "/etc/hd/database-ca/ca.crt"
+                {{- end }}
                 - name: KEEP
                   value: {{ $d.keep | quote }}
               command: ["/bin/sh", "-c"]
@@ -73,7 +146,7 @@ spec:
                   set -eu
                   name="hd-$(date -u +%Y%m%dT%H%M%SZ).dump"
                   # Written under a temporary name: an interrupted dump never counts as one.
-                  pg_dump --dbname="$DATABASE_URL" --format=custom --no-owner \
+                  pg_dump {{ if not $parameters }}--dbname="$DATABASE_URL" {{ end }}--format=custom --no-owner \
                     --file="/dumps/$name.partial"
                   mv "/dumps/$name.partial" "/dumps/$name"
                   ls -1t /dumps/hd-*.dump | tail -n +$((KEEP + 1)) | while read -r old; do
@@ -89,8 +162,22 @@ spec:
               volumeMounts:
                 - name: dumps
                   mountPath: /dumps
+                {{- if $caSecret }}
+                - name: database-ca
+                  mountPath: /etc/hd/database-ca
+                  readOnly: true
+                {{- end }}
           volumes:
             - name: dumps
               persistentVolumeClaim:
                 claimName: {{ $claim }}
+            {{- if $caSecret }}
+            # Only the certificate, as for the core.
+            - name: database-ca
+              secret:
+                secretName: {{ $caSecret }}
+                items:
+                  - key: {{ $db.ca.secretKey }}
+                    path: ca.crt
+            {{- end }}
 {{- end }}

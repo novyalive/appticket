@@ -8,13 +8,13 @@
 core:
   image:
     # A released version, or `latest` while trying things out.
-    tag: "0.3.1"
+    tag: "0.4.0"
   mail:
     # The test mail server below provides the mailbox; the replies come from its address.
     pollSeconds: 5
   signIn:
     # The addresses the ingress controller connects from, so that failed sign-ins count per
-    # address rather than all under the controller (docs/deploy.md, "Failed sign-ins").
+    # address rather than all under the controller (docs/kubernetes.md, "Failed sign-ins").
     trustedProxies:
       - 10.0.0.0/8                         # your cluster's pod network
 
@@ -32,7 +32,10 @@ ingress:
     secretName: ""
 
 postgresql:
-  enabled: true
+  # A cluster through the CloudNativePG operator, which the lab cluster runs. Said here because
+  # the chart's default is standalone (its own PostgreSQL, with no operator), and because the
+  # chart refuses any other mode once this cluster exists.
+  mode: cloudnativepg
   instances: 1
   storage:
     size: 2Gi
