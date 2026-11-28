@@ -14,20 +14,40 @@ use uuid::Uuid;
 use crate::error::{Error, Result, rule};
 
 /// Event kinds the core records.
-pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED];
+pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED, TICKET_STATE_CHANGED];
 /// A message arrived and was routed to a ticket or to the inbox.
 pub const MESSAGE_RECEIVED: &str = "message.received";
-/// An agent opened a ticket, by hand or from an inbox message.
+/// An agent opened a ticket, by hand or from an inbox message, or an add-on opened one.
 pub const TICKET_OPENED: &str = "ticket.opened";
+/// A ticket's state changed: [`crate::tickets::TicketStateChanged`].
+pub const TICKET_STATE_CHANGED: &str = "ticket.state_changed";
 
 /// What an add-on's token may do.
-pub const SCOPES: &[&str] = &[DIRECTORY_READ, TICKETS_READ, PROPOSALS_WRITE];
+pub const SCOPES: &[&str] = &[
+    DIRECTORY_READ,
+    TICKETS_READ,
+    PROPOSALS_WRITE,
+    CATALOG_WRITE,
+    TICKETS_WRITE,
+    NAMES_WRITE,
+    CONFLICTS_WRITE,
+];
 /// Read customers and their assets.
 pub const DIRECTORY_READ: &str = "directory:read";
 /// Read tickets.
 pub const TICKETS_READ: &str = "tickets:read";
 /// Make proposals.
 pub const PROPOSALS_WRITE: &str = "proposals:write";
+/// Create, update and retire the assets the add-on is the source of.
+pub const CATALOG_WRITE: &str = "catalog:write";
+/// Open tickets without a requester, add notes to tickets and resolve the tickets it opened.
+pub const TICKETS_WRITE: &str = "tickets:write";
+/// Replace the name list of the add-on's system, which customers' external references are
+/// picked from.
+pub const NAMES_WRITE: &str = "names:write";
+/// Replace the list of conflicts the add-on reports, which those who manage add-ons read in its
+/// state.
+pub const CONFLICTS_WRITE: &str = "conflicts:write";
 
 /// After this many failed attempts a delivery stops being retried.
 pub const MAX_ATTEMPTS: i32 = 12;
@@ -139,6 +159,20 @@ pub struct AddonRow {
     pub last_error: Option<String>,
 }
 
+/// An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its
+/// system no external reference covers and the conflicts it reports.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct AddonState {
+    #[serde(flatten)]
+    pub addon: AddonRow,
+    /// The name list the add-on last sent, with the names no external reference covers; none
+    /// until it sends one.
+    pub names: Option<crate::name_lists::NameListState>,
+    /// The conflicts the add-on last reported; none until it reports any.
+    pub conflicts: Option<crate::conflicts::ConflictList>,
+}
+
+/// Every add-on with its deliveries.
 pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
     Ok(sqlx::query_as(
         "SELECT a.name, a.url, a.events, a.scopes, a.enabled,
@@ -153,6 +187,21 @@ pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
     )
     .fetch_all(db)
     .await?)
+}
+
+/// Every add-on with its deliveries and its state.
+pub async fn states(db: &PgPool) -> Result<Vec<AddonState>> {
+    let addons = list(db).await?;
+    let mut names = crate::name_lists::states(db).await?;
+    let mut conflicts = crate::conflicts::lists(db).await?;
+    Ok(addons
+        .into_iter()
+        .map(|addon| AddonState {
+            names: names.remove(&addon.name),
+            conflicts: conflicts.remove(&addon.name),
+            addon,
+        })
+        .collect())
 }
 
 /// Records an event in the caller's transaction, for every add-on that receives its kind.
@@ -225,6 +274,35 @@ struct Due {
     attempts: i32,
 }
 
+/// The data of an event as `addon` receives it. The event keeps what every add-on receives; what
+/// only some add-ons may read is added here, for each of them: a `ticket.state_changed` about a
+/// ticket the add-on opened with a ticket reference carries it. It is the same on every attempt,
+/// since a ticket keeps its reference.
+async fn data_for(
+    tx: &mut Transaction<'_, Postgres>,
+    addon: Uuid,
+    kind: &str,
+    mut data: Value,
+) -> anyhow::Result<Value> {
+    if kind == TICKET_STATE_CHANGED
+        && let Some(fields) = data.as_object_mut()
+        && let Some(number) = fields.get("ticket_number").and_then(Value::as_i64)
+    {
+        let reference: Option<String> = sqlx::query_scalar(
+            "SELECT addon_reference FROM tickets
+             WHERE number = $1 AND opened_by_addon_id = $2 AND addon_reference IS NOT NULL",
+        )
+        .bind(number)
+        .bind(addon)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(reference) = reference {
+            fields.insert("reference".into(), Value::String(reference));
+        }
+    }
+    Ok(data)
+}
+
 /// Delivers every due event to enabled add-ons, one transaction each. Returns how many arrived.
 pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Result<usize> {
     let mut delivered = 0;
@@ -248,11 +326,12 @@ pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Resul
         let Some(due) = due else {
             return Ok(delivered);
         };
+        let data = data_for(&mut tx, due.addon_id, &due.kind, due.data).await?;
         let body = serde_json::to_vec(&Envelope {
             id: due.event_id,
             kind: &due.kind,
             created_at: due.created_at,
-            data: &due.data,
+            data: &data,
         })?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let outcome = client
@@ -314,6 +393,7 @@ pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Resul
 /// An add-on calling the core with its token.
 #[derive(Debug, Clone)]
 pub struct Caller {
+    pub id: Uuid,
     pub name: String,
     pub scopes: Vec<String>,
 }
@@ -331,12 +411,12 @@ impl Caller {
 
 /// The enabled add-on a token belongs to.
 pub async fn caller(db: &PgPool, token: &str) -> Result<Option<Caller>> {
-    let row: Option<(String, Vec<String>)> =
-        sqlx::query_as("SELECT name, scopes FROM addons WHERE token_hash = $1 AND enabled")
+    let row: Option<(Uuid, String, Vec<String>)> =
+        sqlx::query_as("SELECT id, name, scopes FROM addons WHERE token_hash = $1 AND enabled")
             .bind(token_hash(token))
             .fetch_optional(db)
             .await?;
-    Ok(row.map(|(name, scopes)| Caller { name, scopes }))
+    Ok(row.map(|(id, name, scopes)| Caller { id, name, scopes }))
 }
 
 #[cfg(test)]

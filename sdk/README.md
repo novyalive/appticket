@@ -61,12 +61,91 @@ A message arrived and the core routed it to a ticket or to the inbox.
 
 ### `ticket.opened`
 
-An agent opened a ticket, by hand or from an inbox message. (A ticket opened by an incoming message
-is announced by that message's `message.received`, with its `ticket_number`.)
+An agent opened a ticket, by hand or from an inbox message, or an add-on opened one with
+`POST /api/addon/tickets`. (A ticket opened by an incoming message is announced by that message's
+`message.received`, with its `ticket_number`.)
 
 | Field | Meaning |
 |---|---|
 | `ticket_number` | The new ticket. |
+
+### `ticket.state_changed`
+
+A ticket moved from one state to another (`open`, `waiting`, `resolved`, `closed`), recorded in
+the same transaction as the change. A move that leaves the state as it was sends nothing, and a
+closed ticket never moves again.
+
+```json
+{ "ticket_number": 42, "old_state": "waiting", "new_state": "open",
+  "changed_by": { "kind": "agent", "agent": { "id": "…", "name": "Marco Bellini" } } }
+```
+
+| Field | Meaning |
+|---|---|
+| `ticket_number` | The ticket. |
+| `old_state`, `new_state` | The state it left and the state it is in now; never the same. |
+| `changed_by` | Who or what changed it, by `kind`. |
+| `reference` | Your ticket reference, when you opened the ticket with one (see [Tickets](#tickets)); left out otherwise, and never sent to other add-ons. |
+
+| `kind` | When | Other fields |
+|---|---|---|
+| `agent` | An agent moved the ticket by hand, with a reply (to the state they picked), by attaching an inbox message to it (which reopens a waiting or resolved ticket), or by resolving the children of a parent ticket (one event per child that changed). | `agent`: the agent's `id` and `name`. |
+| `message` | A received message joined the ticket and reopened it. Its sender is not always the ticket's requester: a key requester's answer, for one, joins the ticket too. | `message_id`: the message, which `message.received` announces too. |
+| `addon` | An add-on resolved a ticket it opened, with `POST /api/addon/tickets/{number}/resolve`; `new_state` is then `resolved`. | `addon`: the add-on's name, as in `opened_by_addon`. |
+
+More kinds may come: skip a `kind` you do not know. Receiving the event needs no scope; reading
+the ticket afterwards needs `tickets:read`. A ticket being opened is no change of state: it is
+announced by `ticket.opened` or `message.received`.
+
+## Live details: core to add-on
+
+Whenever agents look at an asset, on a customer's assets or on a ticket, the core asks the add-on
+the asset comes from (its source) and each add-on linked to it for the asset's live details, each
+with its own reference for it:
+
+```
+GET <url>/assets/{reference}
+```
+
+The reference is percent-encoded as one path segment, so `host 10/42` arrives as
+`/assets/host%2010%2F42`. The request carries `hd-timestamp` and `hd-signature`, made as for
+events but over `GET /assets/<reference>`, with the reference as the add-on gave it (not
+percent-encoded), in place of a body: check them before answering. The add-on answers 200 with:
+
+```json
+{ "state": "warning",
+  "fields": [{ "label": { "en": "Disk /var", "it": "Disco /var" }, "value": "91% full" },
+             { "label": "Uptime", "value": "12 days" }],
+  "links": [{ "label": { "en": "Open in Watchtower" },
+              "url": "https://watchtower.example.com/hosts/1042" }] }
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `ok`, `warning` or `problem`: how the asset is doing in the add-on's system. |
+| `fields` | Up to 20 values (at most 500 characters each), each with its `label`. Optional. |
+| `links` | Up to 10 `http` or `https` links (at most 2000 characters each) into the add-on's system, each with its `label`. Optional. |
+
+A `label` (at most 100 characters) is written in every language of the agents' UI, as a
+rationale is (`GET /api/addon/whoami` lists them); a single string is taken as English. Agents
+read the label in their language; when it is missing, in English; and only when both are
+missing, in the first language the add-on gave. They see the fields, state and links beside the
+asset.
+
+An add-on answers for every asset it supplies or is linked to. The core
+asks every add-on at once, at most 8 reads of one add-on at a time, the others waiting their
+turn, and all of them end within one deadline 2 seconds after the agents' page asked, whatever
+is still under way, so one slow add-on holds nothing else up. When the add-on does not answer by
+then, answers any other status (404 included), or answers anything that does not keep to the
+above as a whole (an unknown state, too many fields, a link to another scheme, more than 64 KiB),
+agents see its details as unavailable, and the core's log says why. The core does not follow
+redirects, since the signature is for the add-on's own URL. A switched-off add-on is not asked:
+its details are unavailable. Answer from what the add-on already knows rather than asking its
+own system on every read.
+
+Retired assets and the assets of offboarded customers are not asked about. Being asked needs no
+scope. A linked add-on is asked with the reference it was linked by, the one its link proposal
+carried.
 
 ## Calls: add-on to core
 
@@ -78,11 +157,23 @@ sentence saying which scope is missing.
 |---|---|---|
 | `GET /api/addon/whoami` | none | The add-on's name, scopes and the languages of the agents' UI. |
 | `GET /api/addon/customers` | `directory:read` | Customers that can get tickets, with their mail domains and external references. |
+| `GET /api/addon/external-references/offboarded` | `directory:read` | The external references of offboarded customers, without the customers. |
 | `GET /api/addon/customers/{id}/assets` | `directory:read` | A customer's active assets. |
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals; internal notes and announcements are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, and whether an agent has worked on it; internal notes and announcements are never given to add-ons. |
+| `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
+| `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
+| `POST /api/addon/assets` | `catalog:write` | Creates an asset of a customer known by the add-on's reference, or updates the one the add-on supplied with that reference; proposes a link instead when the customer already has a matching asset. |
+| `PUT /api/addon/assets/{id}` | `catalog:write` | Updates an asset the add-on is the source of. |
+| `POST /api/addon/assets/{id}/retire` | `catalog:write` | Retires an asset the add-on is the source of. |
+| `POST /api/addon/assets/{id}/unlink` | `catalog:write` | Unlinks the add-on from an asset it is linked to, which stays as it was. |
+| `POST /api/addon/tickets` | `tickets:write` | Opens a ticket without a requester for a customer, or answers the one the add-on opened before with the same ticket reference. |
+| `POST /api/addon/tickets/{number}/notes` | `tickets:write` | Adds an internal note to a ticket. |
+| `POST /api/addon/tickets/{number}/resolve` | `tickets:write` | Resolves a ticket the add-on opened. |
+| `PUT /api/addon/names` | `names:write` | Replaces the name list of the add-on's system, which agents pick customers' external references from. |
+| `PUT /api/addon/conflicts` | `conflicts:write` | Replaces the list of conflicts the add-on reports, which those who manage add-ons read in its state. |
 
 A requester has one or more e-mail addresses, each belonging to exactly one requester. A ticket's
 `requester` carries them all in `addresses`, the first registered first; `reply_to` is the address
@@ -93,18 +184,190 @@ written on it; `last_picked` is then the address an agent picked for the last re
 
 An asset, in a customer's asset list, has its `kind` (a name from the help desk's list of asset
 kinds) and `name`, its `serial_number` and its own `site` (`{"id", "name"}`, one of its customer's
-sites) when it has them, and `source_addon`, the add-on it came from, if any. Add-ons are not told
-its holder, the requester it has been given to, nor the site it is at through them.
+sites) when it has them, `source_addon`, the add-on it came from, if any, and `linked_addons`, the
+names of the other add-ons linked to it (see [Linked add-ons](#linked-add-ons)), with
+`reference`, the add-on's own reference for it, when the add-on reading it is its source or linked
+to it; another add-on's reference is not given. Add-ons are not told its holder, the requester it
+has been given to, nor the site it is at through them.
 
 A customer's `external_references` are the names other systems use for it, each a `system` and a
 `name` in it, such as a group in a monitoring tool: `[{"system": "Watchtower", "name":
 "Brightfield/Offices"}]`. A customer can have several in the same system, and a name names exactly
 one customer within its system. The core compares systems and names ignoring case, so an add-on
-looking up a name of its own system should too. Agents who manage customers set them; add-ons only
-read them. Offboarded customers are not listed, and neither are their references.
+looking up a name of its own system should too. Agents who manage customers set them, picking
+from the names the add-on lists in a system it lists them for (see
+[Names of the add-on's system](#names-of-the-add-ons-system)); add-ons only read them. Offboarded
+customers are not listed, and neither are their references there;
+`GET /api/addon/external-references/offboarded` gives those references alone, as `system` and
+`name`, without saying whose they are, since a name an offboarded customer has stays covered and
+nothing of it is imported (see below).
 
 The full request and response shapes are in the core's OpenAPI specification
-(`hd openapi`, or `/api/openapi.json` on a running core).
+(`hd openapi`, or `/api/openapi.json` on a running core), which also describes the body of
+`ticket.state_changed` and the read of live details (`live_details`) among its `webhooks`.
+
+### Supplying assets
+
+An add-on such as an inventory or monitoring integration supplies the assets of its system to the
+help desk's catalog. It is their source: only it changes what it supplied, and it changes nothing
+else.
+
+```json
+{ "reference": "host-1042", "customer_id": "…", "kind": "Laptop", "name": "PC-0042",
+  "serial_number": "SN-0042", "site": "Head office" }
+```
+
+- `reference` is the add-on's own identifier for the asset, such as a host's id in its system,
+  compared exactly once trimmed. `POST /api/addon/assets` with a reference the add-on has not
+  given before creates the asset (201); with one it has, it updates that asset instead (200), so
+  the add-on can send its whole inventory again safely. A reference names one asset of one
+  customer for good: an asset never changes customer, and the core refuses (409) a reference of
+  another customer's asset.
+- `kind` is the name of an asset kind of the help desk's list and `site` the name of one of the
+  customer's active sites, both compared ignoring case; the add-on maps its own kinds and places
+  to them in its configuration. An unknown kind, or a site that is not one of the customer's
+  active sites, is refused (409) with a sentence saying which.
+- Each call sends the whole asset: a `serial_number` or `site` left out is cleared. The answer is
+  the asset as add-ons read it, with its `id` and `reference`.
+- `PUT /api/addon/assets/{id}` updates an asset by its id, with the same fields but `reference`
+  and `customer_id`; `POST /api/addon/assets/{id}/retire` retires it when it leaves the add-on's
+  system (204, also when it is already retired). A retired asset stays on its tickets and loses
+  its holder. Supplying it again with its reference (`POST`) brings it back; updating it by its
+  id is refused (409), since what the add-on sends then may be older than the retirement.
+- An add-on never gives an asset a holder: a `holder_id` or `holder` is refused (409). Agents
+  choose the holder, and supplying the asset again leaves it. An asset entered by hand or
+  supplied by another add-on, or one of an offboarded customer, is refused (409) by both calls.
+
+Agents see which add-on an asset comes from; they still give it a holder, but do not change its
+kind, name, serial number or site, nor retire it.
+
+### Link proposals
+
+When `POST /api/addon/assets` would create an asset (a reference the add-on has not given before)
+and the customer already has an active asset with the same serial number or the same name, both
+compared ignoring case, entered by hand or supplied by another add-on, the core does not create a
+second one. It records a link proposal, that the add-on's asset is that existing one, and answers
+202 with it:
+
+```json
+{ "id": "…", "addon": "watchtower", "reference": "host-1042", "customer_id": "…",
+  "name": "PC-0042", "serial_number": "SN-0042", "matched_by": "serial_number",
+  "asset_id": "…", "asset_name": "PC-0042", "created_at": "2026-11-27T09:00:00Z" }
+```
+
+- `asset_id` and `asset_name` name the asset that matched, and `matched_by` says by what:
+  `serial_number` or `name`. When one asset has the serial number and another the name, the serial
+  number decides; among several, the oldest asset is proposed.
+- The add-on's own assets never match: two assets with the same name in the add-on's system are
+  two assets. Retired assets and assets of other customers do not match either.
+- Sending the asset again while the proposal is open records no second proposal: the answer is
+  the same proposal, still 202, now with the `name` and `serial_number` just sent, so that agents
+  compare what the add-on sends now. It stays open, proposing the same asset, even when that asset
+  was renamed or retired meanwhile: an agent decides. The reference stays with its customer
+  meanwhile: sending it for another customer is refused (409).
+- Agents who manage the catalog see the proposal on the customer's assets and accept or discard
+  it. Once discarded, the add-on's next attempt with that reference creates its own asset (201),
+  and later ones update it as usual. Once accepted, the add-on is linked to the asset that matched,
+  with that reference (see below). Updating an asset by its id (`PUT`) never proposes a link.
+- An asset the add-on is linked to matches none of its other references, as its own assets do not.
+  Agents cannot accept a proposal on an asset retired meanwhile, nor a second proposal of the same
+  add-on on an asset it is already linked to; they discard it instead.
+
+### Linked add-ons
+
+An asset has at most one source and can be linked to any number of other add-ons, each with its
+own reference to it, such as a server one integration monitors and another reaches remotely. A
+linked add-on changes nothing of the asset: it only supplies live details and links.
+
+- From then on the add-on's reference reaches the linked asset. `POST /api/addon/assets` with it
+  answers 200 with the asset, changing nothing, when it sends what the asset has: its kind, name,
+  serial number and site, names and serial numbers compared ignoring case as when they matched,
+  so that sending again what produced the proposal is safe. Any other change is refused (409), and
+  so is one sent with `PUT /api/addon/assets/{id}`. It never brings back a retired asset: only its
+  source does. Once the asset is retired, `POST` answers it as it is, retired (`retired_at` set),
+  whatever the add-on sends, so that the add-on, which no longer finds it in the customer's asset
+  list, learns it is retired and unlinks itself. An add-on whose own name for the asset differs (when the serial number matched)
+  should leave the assets it is linked to out of its inventory, recognising them in a customer's
+  asset list by its `reference` when it is not their `source_addon`.
+- `POST /api/addon/assets/{id}/retire` is refused (409) to a linked add-on. When the asset leaves
+  its system it unlinks itself with `POST /api/addon/assets/{id}/unlink` (204, also when it has
+  already unlinked itself): the asset stays as it was, and the reference no longer reaches it. An
+  add-on that never was linked to the asset is refused (409), its source included, and so is an
+  asset of an offboarded customer.
+- After unlinking, the add-on's next attempt with that reference is treated as new: when the asset
+  still matches, the core records a new link proposal for the agents.
+
+### Names of the add-on's system
+
+An add-on with `names:write`, such as a monitoring integration, sends its name list: the names of
+its system that a customer can be known by there, such as its host groups, so that agents who
+manage customers pick a customer's external references from them rather than typing them:
+
+```json
+{ "system": "Watchtower",
+  "names": [{ "name": "Brightfield" },
+            { "name": "Brightfield/Offices", "parent": "Brightfield" },
+            { "name": "Harbor Lane" }] }
+```
+
+- `PUT /api/addon/names` sends the whole list, under `system`, the name of the add-on's system as
+  external references name it; the core keeps the latest list (204), also while the add-on is
+  switched off, so that agents still pick from it. Send it again whenever the names change.
+- A name appears once in the list, compared ignoring case, and `parent`, when given, is the name
+  it is nested in, another of the list's. Trimmed, a name is at most 255 characters and the
+  system's name at most 100, neither blank nor with control characters; a list holds at most
+  10000 names, in at most 21 MiB of JSON, which the largest list fits with its names written as
+  UTF-8 rather than `\u` escapes (a larger body is refused with 413).
+- A name twice, a `parent` the list does not name, a name nested in itself, however far up, or a
+  name or system that does not fit the above refuses the whole list (409) with a sentence naming
+  it, and the list before stays.
+- A system's names come from one add-on: a `system` another add-on lists, compared ignoring case,
+  is refused (409).
+- In that system, agents add a customer's external reference by picking one of the names, spelled
+  as the list spells it and the system; a name that is already an external reference of a
+  customer cannot be picked for another, while the names nested in it, and the one it is nested
+  in, still can. Agents cannot add a name the list does not have, by hand or by importing it.
+- Replacing the list never changes the customers' external references: one whose name leaves the
+  list, or one typed by hand before the add-on listed its names, stays, and add-ons still read it
+  in `GET /api/addon/customers`.
+- Sending the list under another `system` renames nothing: the references picked under the old
+  name stay in the old system, which no add-on lists any more, so agents may type names there
+  again, and the add-on does not find them under the new name. Agents pick the names again in
+  the new system, and remove the old references once they no longer need them.
+- An external reference covers the names nested in it too, unless one of them is an external
+  reference of another customer, which then covers it and the names nested in it. The add-on's
+  state, where those who manage add-ons see them, lists the names of its latest list that no
+  external reference covers, so that agents give them a customer. A name an offboarded customer
+  has is covered, and so are the names nested in it, even inside an active customer's name:
+  import nothing of them for either customer. The add-on reads those names with
+  `GET /api/addon/external-references/offboarded`, and finds who covers each of its names as the
+  core does: its own external reference, else that of the nearest name it is nested in.
+
+### Conflicts
+
+An add-on with `conflicts:write` reports what of its system it does not import because no
+external reference covers it or two do, such as a host in two groups that two customers have,
+each with a sentence those who manage add-ons can act on:
+
+```json
+{ "conflicts": [
+    { "sentence": { "en": "The host db-03 is in Brightfield and Harbor Lane, which two customers have: it is not imported.",
+                    "it": "L'host db-03 è in Brightfield e Harbor Lane, che due clienti hanno: non è importato." } },
+    { "sentence": "The host web-07 is in no group a customer has: it is not imported." } ] }
+```
+
+- `PUT /api/addon/conflicts` sends the whole list; the core keeps the latest one (204) and shows
+  it in the add-on's state, in the order sent, also while the add-on is switched off. Send it
+  again whenever the conflicts change, and an empty list once there are none.
+- A `sentence` is written in every language of the agents' UI, as a rationale is
+  (`GET /api/addon/whoami` lists them); a single string is taken as English. Those who manage
+  add-ons read it in their language, else in English, else in the first language given.
+- Trimmed, a sentence is at most 500 characters in each of at most 4 languages, without control
+  characters; empty ones are dropped, and at least one is left. A list holds at most 1000
+  conflicts, in at most 8 MiB of JSON, which the largest list fits written as UTF-8 rather than
+  `\u` escapes (a larger body is refused with 413).
+- A conflict that does not fit the above refuses the whole list (409) with a sentence naming it,
+  and the list before stays.
 
 ### Proposals
 
@@ -134,3 +397,72 @@ not in the agents'.
 A new proposal replaces the open one of the same kind on the same message or ticket. The core
 refuses (409) a proposal that does not apply any more: a message already out of the inbox, a closed
 ticket, an asset of another customer. Nothing takes effect until an agent accepts it.
+
+### Tickets
+
+An add-on with `tickets:write`, such as a monitoring integration, opens tickets by itself
+([ADR 0010](../docs/adr/0010-monitoring-add-ons-open-tickets-by-explicit-rules.md)). A ticket is for
+an active customer and has no requester, so the agents' replies on it go to the customer's key
+requesters:
+
+```json
+{ "customer_id": "…", "title": "SRV-01: disk almost full",
+  "description": "Disk /var is 97% full since 03:10.", "priority": "high",
+  "asset_ids": ["…"], "service_ids": ["…"], "reference": "4711" }
+```
+
+`description` is optional and becomes the ticket's first internal note, by the add-on: agents read
+it, the customer never does. `priority` is `low`, `normal` (when omitted), `high` or `urgent`.
+`asset_ids` are active assets of the customer, `service_ids` active services it uses, both
+optional. The core answers 201 with the ticket's `number`, or refuses the whole ticket (409) with a
+sentence naming what does not fit: an offboarded customer, an asset of another customer, a retired
+asset or service, a service the customer does not use. A customer, asset or service that does not
+exist is not found (404), as when an agent links it.
+
+`reference` is optional: the add-on's ticket reference, its own name for the ticket, such as the
+id of the problem of its system the ticket is about. It names that ticket for good, so the add-on
+can retry, or catch up after being down, without opening a second ticket: opening again with a
+ticket reference it gave before opens nothing and answers 200 (not 201) with the `number` of the
+ticket opened then, in any state, closed included, and changes nothing on it, whatever else the
+request says. An open that comes while another with the same ticket reference is still under way
+waits for it and is answered the same way, one 201 and one 200, even when the rest of what it sends
+would be refused on its own. A ticket reference is at most 255 characters once trimmed, neither
+blank nor with control characters, and is compared exactly (case counts); one that does not fit
+is refused (409) with a sentence. Ticket references are each add-on's own: another add-on can give
+the same one to a ticket of its own. Without one, every call opens a new ticket.
+
+The add-on finds its tickets by ticket reference.
+`GET /api/addon/tickets/by-reference?reference=…` answers the ticket it opened with that ticket
+reference, in any state, as `GET /api/addon/tickets/{number}` does; one it never gave, another
+add-on's included, is not found (404). `GET /api/addon/tickets/opened` lists every ticket it opened
+that is not closed, with or without a ticket reference, most recent first and without the limit of
+the other ticket lists. Both need `tickets:read`. The add-on's own reads of a ticket it opened with
+a ticket reference, those ticket lists included, and the `ticket.state_changed` events it receives
+about it carry it as `reference`; other add-ons and agents never read it.
+
+`POST /api/addon/tickets/{number}/notes` with `{"body": "…"}` adds an internal note to any ticket,
+closed ones too. Agents see the add-on as the author of the ticket and of its notes; a ticket read
+with `tickets:read` names the add-on that opened it in `opened_by_addon`. Notes are still never
+given to add-ons, theirs included.
+
+`POST /api/addon/tickets/{number}/resolve` resolves a ticket the add-on opened, open or waiting
+(204), such as when the problem it was opened for recovers; `ticket.state_changed` then names the
+add-on in `changed_by`. Resolving a ticket already resolved changes nothing and sends no event
+(204 again). A ticket an agent opened, one a message opened and one another add-on opened are
+refused (409), and so is a closed one; a ticket that does not exist is not found (404). As for an
+agent's resolution, a message that joins the ticket reopens it.
+
+The core does not refuse a ticket an agent has worked on: whether to resolve it then is the
+add-on's rule ([ADR 0010](../docs/adr/0010-monitoring-add-ons-open-tickets-by-explicit-rules.md):
+by default, only when no agent has). So that it can tell, a ticket read with `tickets:read` says
+`worked_on_by_agent`: `true` once an agent has been its assignee, written a reply (sent or still
+in the outbox), a note or an announcement on it, or changed it by hand: its state (even to the
+one it had, as when attaching an inbox message to it), priority, assets or services or customer,
+or a child attached to or detached from it, or it to or from a parent. It stays `true`, also once
+the agent is unassigned or the ticket resolved again. Notes of add-ons, the opener's description included, and messages received
+do not count, and the notes themselves are still not given. Read the ticket just before resolving
+it: an agent may pick it up in between, so an add-on that needs both calls holds both scopes,
+`tickets:read` and `tickets:write`.
+
+An add-on never replies, assigns, or changes anything else on a ticket: its token opens none of
+the agents' calls.

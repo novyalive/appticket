@@ -126,6 +126,7 @@ export interface Messages {
   "ticket.assignee": { plural: false; placeholders: never; tags: never }
   "ticket.unassigned": { plural: false; placeholders: never; tags: never }
   "ticket.opened": { plural: false; placeholders: never; tags: never }
+  "ticket.openedByAddon": { plural: false; placeholders: "addon"; tags: never }
   "ticket.confirmClose": { plural: false; placeholders: "number"; tags: never }
   "ticket.moved": { plural: false; placeholders: never; tags: never }
   "ticket.movedWithRequester": { plural: true; placeholders: "count"; tags: never }
@@ -133,6 +134,7 @@ export interface Messages {
   "ticket.emptyTimeline": { plural: false; placeholders: never; tags: never }
   "ticket.closedNotice": { plural: false; placeholders: never; tags: never }
   "entry.note": { plural: false; placeholders: never; tags: never }
+  "entry.byAddon": { plural: false; placeholders: "addon"; tags: never }
   "entry.outgoing": { plural: false; placeholders: never; tags: never }
   "entry.incoming": { plural: false; placeholders: never; tags: never }
   "entry.to": { plural: false; placeholders: "address"; tags: never }
@@ -382,6 +384,11 @@ export interface Messages {
   "externalReferences.name": { plural: false; placeholders: never; tags: never }
   "externalReferences.add": { plural: false; placeholders: never; tags: never }
   "externalReferences.removeNamed": { plural: false; placeholders: "name" | "system"; tags: never }
+  "externalReferences.chooseName": { plural: false; placeholders: never; tags: never }
+  "externalReferences.nameOf": { plural: false; placeholders: "customer" | "name"; tags: never }
+  "externalReferences.nameOfThisCustomer": { plural: false; placeholders: "name"; tags: never }
+  "externalReferences.listedBy": { plural: false; placeholders: "addon" | "system" | "time"; tags: never }
+  "externalReferences.listedNone": { plural: false; placeholders: "addon" | "system" | "time"; tags: never }
   "assets.title": { plural: false; placeholders: never; tags: never }
   "assets.hint": { plural: false; placeholders: never; tags: never }
   "assets.empty": { plural: false; placeholders: never; tags: never }
@@ -404,6 +411,28 @@ export interface Messages {
   "assets.retired": { plural: false; placeholders: "date"; tags: never }
   "assets.confirmRetire": { plural: false; placeholders: "name"; tags: never }
   "assets.confirmRetireHeld": { plural: false; placeholders: "holder" | "name"; tags: never }
+  "assets.fromAddon": { plural: false; placeholders: "addon"; tags: never }
+  "assets.setHolder": { plural: false; placeholders: never; tags: never }
+  "assets.setHolderNamed": { plural: false; placeholders: "name"; tags: never }
+  "assets.suppliedHint": { plural: false; placeholders: never; tags: never }
+  "assets.linkProposals": { plural: false; placeholders: never; tags: never }
+  "assets.linkedAddon": { plural: false; placeholders: "addon"; tags: never }
+  "assets.linkedHint": { plural: false; placeholders: never; tags: never }
+  "assets.linkProposalsHint": { plural: false; placeholders: never; tags: never }
+  "assets.linkProposal": { plural: false; placeholders: "addon" | "asset" | "name" | "reference"; tags: "strong" }
+  "assets.sameSerialNumber": { plural: false; placeholders: "serialNumber"; tags: never }
+  "assets.sameName": { plural: false; placeholders: never; tags: never }
+  "assets.acceptLink": { plural: false; placeholders: never; tags: never }
+  "assets.acceptLinkNamed": { plural: false; placeholders: "name"; tags: never }
+  "assets.confirmAcceptLink": { plural: false; placeholders: "addon" | "asset" | "reference"; tags: never }
+  "assets.discardLink": { plural: false; placeholders: never; tags: never }
+  "assets.discardLinkNamed": { plural: false; placeholders: "name"; tags: never }
+  "assets.confirmDiscardLink": { plural: false; placeholders: "addon" | "asset" | "name"; tags: never }
+  "liveDetails.asking": { plural: false; placeholders: "addon"; tags: never }
+  "liveDetails.unavailable": { plural: false; placeholders: "addon"; tags: never }
+  "liveDetails.ok": { plural: false; placeholders: never; tags: never }
+  "liveDetails.warning": { plural: false; placeholders: never; tags: never }
+  "liveDetails.problem": { plural: false; placeholders: never; tags: never }
   "kinds.title": { plural: false; placeholders: never; tags: never }
   "kinds.hint": { plural: false; placeholders: never; tags: never }
   "kinds.empty": { plural: false; placeholders: never; tags: never }
@@ -574,6 +603,12 @@ export interface Messages {
   "addons.on": { plural: false; placeholders: never; tags: never }
   "addons.off": { plural: false; placeholders: never; tags: never }
   "addons.lastError": { plural: false; placeholders: "error"; tags: never }
+  "addons.uncovered": { plural: true; placeholders: "count" | "system" | "time"; tags: never }
+  "addons.uncoveredHint": { plural: false; placeholders: never; tags: never }
+  "addons.allCovered": { plural: false; placeholders: "system" | "time"; tags: never }
+  "addons.conflicts": { plural: true; placeholders: "count" | "time"; tags: never }
+  "addons.conflictsHint": { plural: false; placeholders: never; tags: never }
+  "addons.noConflicts": { plural: false; placeholders: "time"; tags: never }
   "addons.register": { plural: false; placeholders: never; tags: "code" }
   "mail.hint": { plural: false; placeholders: never; tags: never }
   "mail.reading": { plural: false; placeholders: never; tags: never }

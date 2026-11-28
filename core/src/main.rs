@@ -7,13 +7,16 @@ use clap::{Parser, Subcommand};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
+mod addon_tickets;
 mod addons;
 mod agents;
 mod announcements;
 mod asset_kinds;
+mod asset_link_proposals;
 mod auth;
 mod catalog;
 mod cli;
+mod conflicts;
 mod customers;
 mod database;
 mod drafts;
@@ -25,9 +28,12 @@ mod identities;
 mod imap;
 mod import;
 mod key_requesters;
+mod linked_addons;
+mod live_details;
 mod local_sign_in;
 mod mail;
 mod mail_status;
+mod name_lists;
 mod oidc;
 mod outbound;
 mod parents;
@@ -36,8 +42,10 @@ mod proposals;
 mod requesters;
 mod roles;
 mod secret;
+mod sentences;
 mod sign_in_limits;
 mod sites;
+mod supplied_assets;
 #[cfg(test)]
 mod testing;
 mod tickets;
@@ -276,6 +284,7 @@ async fn main() -> anyhow::Result<()> {
                 trusted_proxies,
                 identity_provider,
                 identity_provider_activity,
+                addon_client: live_details::http_client()?,
             };
             http::serve(state, listen, web_dir).await
         }

@@ -38,6 +38,17 @@ A name another system uses for a customer, such as a group in a monitoring tool;
 have several in the same system, and each one names exactly one customer.
 _Avoid_: External ID, external code, mapping
 
+**Name list**:
+The names of its system that an add-on lists, such as a monitoring tool's host groups, with how
+they nest; agents pick a customer's external references in that system from the latest one.
+_Avoid_: Group list, catalog of names, mapping table
+
+**Conflict**:
+Something of an add-on's system that the add-on does not import because no external reference
+covers it or two do, such as a host in groups of two customers; the add-on reports it with a
+sentence those who manage add-ons can act on, and the add-on's state shows the latest list.
+_Avoid_: Import error, clash, mapping error
+
 **Requester**:
 A person, belonging to exactly one customer, who asks the help desk for assistance.
 _Avoid_: User, contact, end user
@@ -96,6 +107,13 @@ A ticket of the help desk's own organization that tracks one failure affecting s
 and each customer's ticket attached to it.
 _Avoid_: Major incident, problem, master ticket
 
+**Ticket reference**:
+The add-on's own name for a ticket it opens, such as the id of the alert's problem in the
+monitoring system; it names that ticket for good, so opening again with it opens no second ticket,
+and only that add-on reads it. Not an External reference (a customer's name in another system),
+nor the reference a source knows an asset by.
+_Avoid_: External ID, problem ID, correlation key
+
 **Priority**:
 How soon a ticket needs attention: low, normal, high or urgent.
 _Avoid_: Severity, urgency, importance
@@ -136,8 +154,21 @@ _Avoid_: Configuration item, CI, device, item, target
 
 **Source**:
 The add-on an asset comes from; only its source changes what it supplied, while other add-ons
-linked to the asset only show their live details.
+linked to the asset only show their live details. The source identifies the asset by a reference
+of its own, which is not an External reference (a customer's name in another system).
 _Avoid_: Origin, owner, provider
+
+**Live details**:
+What an add-on says of an asset now, asked when agents look at it and never stored: a state (ok,
+warning or problem), a few labelled values and links into the add-on's system; unavailable when
+the add-on does not answer in time.
+_Avoid_: Status, telemetry, live data
+
+**Link proposal**:
+A proposal, recorded by the core, that an asset an add-on would create is one its customer already
+has, with the same name or serial number; agents who manage the catalog accept it, linking the
+add-on to that asset, or discard it.
+_Avoid_: Match, duplicate, merge request
 
 **Alert**:
 A problem that a monitoring add-on reports on an asset; it opens a ticket of the asset's customer

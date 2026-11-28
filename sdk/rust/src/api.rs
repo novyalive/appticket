@@ -57,6 +57,88 @@ pub struct Asset {
     /// through them.
     #[serde(default)]
     pub site: Option<SiteRef>,
+    /// The add-on it came from, when an add-on supplies it.
+    #[serde(default)]
+    pub source_addon: Option<String>,
+    /// The add-on's own reference for it, when the add-on reading it is its source or linked to it.
+    #[serde(default)]
+    pub reference: Option<String>,
+    /// The other add-ons linked to it, by name, besides its source: they change nothing of it and
+    /// only supply live details and links. Empty from a core that predates linked add-ons.
+    #[serde(default)]
+    pub linked_addons: Vec<String>,
+    /// When it was retired. A customer's asset list holds only active assets; supplying an asset
+    /// can answer a retired one, such as one the add-on is linked to that its source retired.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub retired_at: Option<OffsetDateTime>,
+}
+
+/// What an add-on supplies of an asset it is the source of (scope `catalog:write`): everything but
+/// its customer, which never changes, and its holder, whom agents choose. What is left out is
+/// cleared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppliedDetails {
+    /// The name of an asset kind of the help desk's list, compared ignoring case: the add-on maps
+    /// its own kinds to that list.
+    pub kind: String,
+    pub name: String,
+    pub serial_number: Option<String>,
+    /// The name of one of the customer's active sites, compared ignoring case.
+    pub site: Option<String>,
+}
+
+/// An asset of a customer as the add-on supplies it, known by the add-on's own reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppliedAsset {
+    /// The add-on's own identifier for the asset, such as a host's id in its system: the same
+    /// reference always names the same asset, of the same customer.
+    pub reference: String,
+    pub customer_id: Uuid,
+    #[serde(flatten)]
+    pub details: SuppliedDetails,
+}
+
+/// What supplying an asset did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Supplied {
+    /// The asset as the core stored it: created (201), or the one the add-on supplied before with
+    /// that reference updated (200), or the one it is linked to by that reference, unchanged (200;
+    /// its `source_addon` is then another add-on or none).
+    Asset { asset: Asset, created: bool },
+    /// Nothing was created (202): the customer already has an asset with the same serial number or
+    /// name, and the core proposes to the agents that the add-on's asset is that one.
+    LinkProposed(LinkProposal),
+}
+
+/// A proposal, waiting for the agents, that the asset an add-on would create is one its customer
+/// already has, entered by hand or supplied by another add-on. Supplying the asset again while it
+/// is open answers the same proposal, with the name and serial number just sent; once agents
+/// discard it, the next attempt creates the asset, and once they accept it, the add-on is linked to
+/// the asset that matched and its reference reaches that asset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkProposal {
+    pub id: Uuid,
+    /// The add-on's reference for the asset it would supply.
+    pub reference: String,
+    pub customer_id: Uuid,
+    /// The name and serial number the add-on sent.
+    pub name: String,
+    #[serde(default)]
+    pub serial_number: Option<String>,
+    /// What the two assets have in common.
+    pub matched_by: MatchedBy,
+    /// The asset it matched, and that asset's name.
+    pub asset_id: Uuid,
+    pub asset_name: String,
+}
+
+/// What an asset an add-on would create has in common with one its customer already has: the
+/// serial number decides over the name, both compared ignoring case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedBy {
+    SerialNumber,
+    Name,
 }
 
 /// A site of a customer, by id and name.
@@ -106,7 +188,8 @@ impl Priority {
     }
 }
 
-/// A ticket that is not closed, as listed by `GET /api/addon/tickets`.
+/// A ticket that is not closed, as listed by `GET /api/addon/tickets` and
+/// `GET /api/addon/tickets/opened`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketSummary {
     pub number: i64,
@@ -118,8 +201,16 @@ pub struct TicketSummary {
     /// one an agent last picked there, else the first they registered.
     #[serde(default)]
     pub requester_email: Option<String>,
+    /// The add-on's ticket reference, when it opened it with one; never another
+    /// add-on's.
+    #[serde(default)]
+    pub reference: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+}
+
+fn worked_on_unless_said() -> bool {
+    true
 }
 
 /// A ticket with its conversation, as `GET /api/addon/tickets/{number}` answers it.
@@ -132,6 +223,22 @@ pub struct Ticket {
     pub customer: TicketCustomer,
     #[serde(default)]
     pub requester: Option<Requester>,
+    /// The add-on that opened the ticket, by name, when an add-on did.
+    #[serde(default)]
+    pub opened_by_addon: Option<String>,
+    /// The add-on's ticket reference, when it opened it with one; never another
+    /// add-on's.
+    #[serde(default)]
+    pub reference: Option<String>,
+    /// Whether an agent has worked on the ticket: once they have been its assignee, written a
+    /// reply, a note or an announcement on it, or changed it by hand (its state, even to the one
+    /// it had, as when attaching an inbox message to it; its priority, links or customer; a child
+    /// attached to or detached from it, or it to or from a parent), and so for good; notes of
+    /// add-ons and messages received do not count. The notes themselves are never given to
+    /// add-ons. True from a core that does not say, so that an add-on resolving only tickets
+    /// nobody worked on leaves them alone.
+    #[serde(default = "worked_on_unless_said")]
+    pub worked_on_by_agent: bool,
     /// Assets already linked to the ticket.
     #[serde(default)]
     pub assets: Vec<LinkedAsset>,
@@ -263,6 +370,9 @@ mod tests {
 
         let bare = asset(serde_json::json!({"serial_number": null, "site": null})).unwrap();
         assert_eq!((bare.serial_number, bare.site), (None, None));
+        let retired = asset(serde_json::json!({"retired_at": "2026-11-27T09:00:00Z"})).unwrap();
+        assert!(retired.retired_at.is_some());
+        assert!(bare.retired_at.is_none());
         let older = asset(serde_json::json!({})).unwrap();
         assert_eq!(
             (older.serial_number, older.site),

@@ -26,6 +26,9 @@ use crate::sign_in_limits::{Guarded, SignInLimits};
 use client_address::ClientAddress;
 
 mod addon;
+mod addon_catalog;
+mod addon_conflicts;
+mod addon_names;
 mod admin;
 mod catalog;
 mod client_address;
@@ -42,11 +45,129 @@ pub use identity_provider::connect as connect_identity_provider;
 pub use web::with_web;
 
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Help desk core API",
-    description = "API of the help desk core."
-))]
+#[openapi(
+    info(
+        title = "Help desk core API",
+        description = "API of the help desk core."
+    ),
+    components(schemas(TicketStateChangedEvent, crate::live_details::LiveDetails))
+)]
 struct ApiDoc;
+
+/// The body of a `ticket.state_changed` delivery to an add-on.
+#[derive(ToSchema)]
+#[allow(dead_code)] // Only describes the body in the specification.
+struct TicketStateChangedEvent {
+    /// The same on every retry: skip an id already handled.
+    id: Uuid,
+    /// `ticket.state_changed`.
+    kind: String,
+    created_at: time::OffsetDateTime,
+    data: crate::tickets::TicketStateChanged,
+}
+
+/// The specification with the events the core sends to add-ons as webhooks (sdk/README.md).
+fn with_events(mut spec: utoipa::openapi::OpenApi) -> utoipa::openapi::OpenApi {
+    use utoipa::openapi::{
+        ContentBuilder, HttpMethod, PathItem, PathsBuilder, Ref, Required, Response,
+        path::OperationBuilder, request_body::RequestBodyBuilder,
+    };
+    let operation = OperationBuilder::new()
+        .summary(Some("A ticket's state changed"))
+        .description(Some(
+            "Sent as `POST <url>/events` to the add-ons registered for `ticket.state_changed`, \
+             signed with the add-on's event secret and retried until the add-on answers 2xx.",
+        ))
+        .request_body(Some(
+            RequestBodyBuilder::new()
+                .content(
+                    "application/json",
+                    ContentBuilder::new()
+                        .schema(Some(Ref::from_schema_name("TicketStateChangedEvent")))
+                        .build(),
+                )
+                .required(Some(Required::True))
+                .build(),
+        ))
+        .response(
+            "2XX",
+            Response::new("Delivered: the core does not send it again."),
+        )
+        .build();
+    spec.webhooks = Some(
+        PathsBuilder::new()
+            .path(
+                crate::addons::TICKET_STATE_CHANGED,
+                PathItem::new(HttpMethod::Post, operation),
+            )
+            .path(
+                "live_details",
+                PathItem::new(HttpMethod::Get, live_details()),
+            )
+            .build(),
+    );
+    spec
+}
+
+/// The read the core makes of an add-on for an asset's live details (sdk/README.md).
+fn live_details() -> utoipa::openapi::path::Operation {
+    use utoipa::openapi::{
+        ContentBuilder, Ref, Required, Response,
+        path::{OperationBuilder, ParameterBuilder, ParameterIn},
+        schema::{ObjectBuilder, Type},
+    };
+    let parameter = |name: &str, place: ParameterIn, description: &str| {
+        ParameterBuilder::new()
+            .name(name)
+            .parameter_in(place)
+            .required(Required::True)
+            .description(Some(description))
+            .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+            .build()
+    };
+    OperationBuilder::new()
+        .summary(Some("The live details of an asset"))
+        .description(Some(format!(
+            "Asked as `GET <url>/assets/{{reference}}` of the source of an asset and of each \
+             add-on linked to it, each with its own reference for the asset, whenever agents look \
+             at the asset; at most {} reads \
+             of one add-on at once. The core waits {} seconds at most; an add-on that does not \
+             answer in time, answers another status (404 too) or something that is not live \
+             details has its details shown as unavailable. A label may also be a single string, \
+             taken as English.",
+            crate::live_details::READS_PER_ADDON,
+            crate::live_details::TIMEOUT.as_secs(),
+        )))
+        .parameter(parameter(
+            "reference",
+            ParameterIn::Path,
+            "The add-on's reference for the asset, percent-encoded as one path segment.",
+        ))
+        .parameter(parameter(
+            crate::addons::HEADER_TIMESTAMP,
+            ParameterIn::Header,
+            "Seconds since the Unix epoch when the core asked.",
+        ))
+        .parameter(parameter(
+            crate::addons::HEADER_SIGNATURE,
+            ParameterIn::Header,
+            "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets/<reference>`, \
+             the reference not percent-encoded, keyed with the add-on's event secret.",
+        ))
+        .response(
+            "200",
+            Response::builder()
+                .description("The asset's live details.")
+                .content(
+                    "application/json",
+                    ContentBuilder::new()
+                        .schema(Some(Ref::from_schema_name("LiveDetails")))
+                        .build(),
+                )
+                .build(),
+        )
+        .build()
+}
 
 /// What every handler can reach.
 #[derive(Clone)]
@@ -64,12 +185,15 @@ pub struct AppState {
     pub identity_provider: Option<Arc<crate::oidc::Provider>>,
     /// What signing in through the identity provider last did, when one is configured.
     pub identity_provider_activity: Option<crate::mail_status::Tracker>,
+    /// The client the core asks add-ons for the live details of assets with.
+    pub addon_client: reqwest::Client,
 }
 
 #[cfg(test)]
 impl AppState {
     pub fn for_tests(db: &PgPool) -> AppState {
         AppState {
+            addon_client: crate::live_details::http_client().expect("an HTTP client"),
             db: db.clone(),
             sender: Some(crate::testing::sender()),
             mail: MailStatus::default(),
@@ -136,7 +260,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 }
 
 fn api_router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::with_openapi(ApiDoc::openapi())
+    OpenApiRouter::with_openapi(with_events(ApiDoc::openapi()))
         .routes(routes!(health))
         .routes(routes!(current_session, sign_in, sign_out))
         .routes(routes!(change_password))

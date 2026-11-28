@@ -3,7 +3,9 @@ import type { components } from './schema'
 
 type Schemas = components['schemas']
 export type Activity = Schemas['Activity']
-export type AddonRow = Schemas['AddonRow']
+export type AddonState = Schemas['AddonState']
+export type NameListState = Schemas['NameListState']
+export type ConflictList = Schemas['ConflictList']
 export type Agent = Schemas['Agent']
 export type AgentAccount = Schemas['AgentAccount']
 export type AgentEntry = Schemas['AgentEntry']
@@ -11,6 +13,8 @@ export type Announcement = Schemas['Announcement']
 export type Asset = Schemas['Asset']
 export type AssetFields = Schemas['AssetFields']
 export type AssetKind = Schemas['AssetKind']
+export type AssetLinkProposal = Schemas['AssetLinkProposal']
+export type AssetLiveDetails = Schemas['AssetLiveDetails']
 export type CustomerDetail = Schemas['CustomerDetail']
 export type CustomerEntry = Schemas['CustomerEntry']
 export type CustomerSummary = Schemas['CustomerSummary']
@@ -26,6 +30,7 @@ export type InboxMessage = Schemas['InboxMessage']
 export type MailState = Schemas['MailState']
 export type Moved = Schemas['Moved']
 export type MovePreview = Schemas['MovePreview']
+export type NameList = Schemas['NameList']
 export type Permission = Schemas['Permission']
 export type Priority = Schemas['Priority']
 export type Proposal = Schemas['ProposalView']
@@ -390,6 +395,11 @@ export function listExternalSystems(): Promise<string[]> {
   return json('GET', '/api/external-references/systems')
 }
 
+/** The latest list of names each add-on sent of its system, with the customer each name names. */
+export function listNameLists(): Promise<NameList[]> {
+  return json('GET', '/api/external-references/names')
+}
+
 /** What importing `files` would create, update and leave out; nothing changes. */
 export function previewImport(files: ImportFile[]): Promise<ImportReport> {
   const request: Schemas['ImportRequest'] = { files }
@@ -529,6 +539,35 @@ export async function retireAsset(id: string): Promise<void> {
   await call('POST', `${assetPath(id)}/retire`)
 }
 
+/**
+ * The live details of the customer's active assets, asked now of the source of each and the
+ * add-ons linked to it: the
+ * core waits up to 2 seconds for them, so they may come after the assets themselves.
+ */
+export function listCustomerAssetLiveDetails(customerId: string): Promise<AssetLiveDetails[]> {
+  return json('GET', `${customerPath(customerId)}/assets/live-details`)
+}
+
+/** The live details of the ticket's active assets, asked as a customer's are. */
+export function listTicketAssetLiveDetails(number: number): Promise<AssetLiveDetails[]> {
+  return json('GET', `${ticketPath(number)}/assets/live-details`)
+}
+
+/** The open link proposals on the customer's assets, oldest first. */
+export function listAssetLinkProposals(customerId: string): Promise<AssetLinkProposal[]> {
+  return json('GET', `${customerPath(customerId)}/asset-link-proposals`)
+}
+
+/** Accepts a link proposal: the add-on is linked to the asset it matched, with its reference. */
+export async function acceptAssetLinkProposal(id: string): Promise<void> {
+  await call('POST', `/api/asset-link-proposals/${encodeURIComponent(id)}/accept`)
+}
+
+/** Discards a link proposal: the add-on's next attempt with its reference creates its own asset. */
+export async function discardAssetLinkProposal(id: string): Promise<void> {
+  await call('POST', `/api/asset-link-proposals/${encodeURIComponent(id)}/discard`)
+}
+
 /** The services the customer uses. */
 export function listCustomerServices(id: string): Promise<Service[]> {
   return json('GET', `${customerPath(id)}/services`)
@@ -654,7 +693,7 @@ export async function makeDefaultRole(id: string): Promise<void> {
   await call('POST', `${rolePath(id)}/default`)
 }
 
-export function listAddons(): Promise<AddonRow[]> {
+export function listAddons(): Promise<AddonState[]> {
   return json('GET', '/api/admin/addons')
 }
 

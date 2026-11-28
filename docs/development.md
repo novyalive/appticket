@@ -27,6 +27,18 @@ Lena, Otto and Piet are in the group `helpdesk-agents`, which the client sends i
 `groups` claim; Nadia is not.
 These are for development and CI only. `podman compose up -d keycloak` starts it alone.
 
+A test Zabbix 7.0, for the Zabbix add-on, starts only with its profile:
+
+```sh
+podman compose --profile zabbix up -d    # its frontend and API on 127.0.0.1:55180
+```
+
+Its server, frontend and database are three containers (`zabbix-server`, `zabbix-web`,
+`zabbix-db`); at the first start the server sets up the database, which takes a minute or two
+before the API answers. Sign in as `Admin` with the password `zabbix`. Nothing is kept once the
+containers are removed with `podman compose --profile zabbix rm -sfv zabbix-web zabbix-server
+zabbix-db` (not `down -v`, which would also remove the help desk's own database volume).
+
 ## Configuration
 
 Create `.env` at the repository root (it is ignored by git):
@@ -155,12 +167,42 @@ often a single GPU shared with other work; a hosted provider gets four.
 `HD_ASSISTANT_MODEL_CONCURRENCY` changes that. A model that thinks before answering can take tens
 of seconds per message, so proposals appear accordingly later.
 
+## The Zabbix add-on
+
+The Zabbix add-on (`addons/zabbix`, details in its README) makes the hosts of the host groups
+customers have into their assets, and the alerts its rules open into tickets. With the test
+Zabbix above, make an API token for `Admin` in its frontend (*Users → API tokens*), then:
+
+```sh
+cargo run -p hd-core -- addon add zabbix --url http://127.0.0.1:8091 \
+  --scope directory:read --scope catalog:write --scope names:write --scope conflicts:write \
+  --scope tickets:read --scope tickets:write --event ticket.state_changed
+cp addons/zabbix/zabbix.example.toml zabbix.toml   # core.url http://127.0.0.1:8080,
+                                                   # zabbix.url http://127.0.0.1:55180
+# in .env: HD_ZABBIX_TOKEN=… and HD_ZABBIX_EVENT_SECRET=… (printed above) and
+# HD_ZABBIX_API_TOKEN=… (Zabbix's)
+cargo run -p hd-zabbix
+```
+
+Its host groups then appear on a customer's page among the names to pick an external reference
+in `Zabbix` from, and the assets of its hosts show their live details from Zabbix. For alerts, add
+a `[webhook]` section with a secret file, listen on an address the Zabbix server's container
+reaches, and import and set up the media type as the add-on's README says (*Alerts*).
+
 ## Tests
 
 ```sh
 cargo test                    # needs the database: each test gets a fresh one from sqlx
-cargo test -- --ignored       # tests that also need the test mail server, Keycloak and the TLS test database
+cargo test -- --ignored       # tests that also need the test mail server, Keycloak, the TLS test
+                              # database and the test Zabbix
 ```
+
+The Zabbix add-on's ignored tests start the core's binary, so build it first
+(`cargo build -p hd-core`), and reach the test Zabbix at `HD_TEST_ZABBIX_URL` (default
+`http://127.0.0.1:55180`); CI runs them in a job of their own. The tests of alerts serve the
+add-on's webhook to the Zabbix server, which reaches them at `HD_TEST_ZABBIX_WEBHOOK_HOST`
+(default `host.docker.internal`); with Podman on Windows or macOS give the host's address as its
+virtual machine sees it (the add-on's README says how).
 
 The help desk supports PostgreSQL 16 and later: CI runs the core's tests on 16 and on 18, the
 version of `compose.yaml`. To run them on 16 locally, start a server of that version on a port of
@@ -191,10 +233,13 @@ Add the two lines to `.env` once: the script writes the same files each time it 
 server again. Without them the test says it is skipped, except in CI, where it fails;
 `CONTAINER_ENGINE=docker` runs the script with Docker, as CI does.
 
-The tests of the separate database parameters (`core/tests/database_parameters.rs`) create a
-PostgreSQL user and a database of their own on the `DATABASE_URL` server and drop them afterwards,
-so the user of `DATABASE_URL` needs to be allowed to create both: `hd`, the test server's user, is a
-PostgreSQL superuser.
+The tests that run the `hd` binary (`core/tests/`) never give it the database of `DATABASE_URL`,
+which is the one the core runs on during development: each creates a database of its own on that
+server and drops it afterwards, also when the test fails, so no test migrates the development
+database to the migrations of the branch it runs from. The tests of the separate database
+parameters (`core/tests/database_parameters.rs`) also create a PostgreSQL user of their own that
+owns it. The user of `DATABASE_URL` therefore needs to be allowed to create both: `hd`, the test
+server's user, is a PostgreSQL superuser.
 
 ## API specification
 

@@ -221,23 +221,86 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   serial number and site, and retiring them when they leave its system), never a holder, an asset
   entered by hand or one another add-on supplied. Customers and requesters supplied by add-ons
   will follow the same rule.
+- An add-on knows each asset it supplies by a reference of its own, which names one asset of one
+  customer for good: supplying an asset with a reference the add-on gave before updates that asset,
+  and brings it back if the add-on retired it; nothing else brings back a retired asset. It names
+  the kind from the help desk's list and the site from the customer's active sites, and changes
+  nothing of an offboarded customer. Agents give a supplied asset a holder, which the add-on
+  supplying it again leaves, but change nothing else its source supplied, nor retire it.
 - An asset has at most one source and can be linked to other add-ons, which only supply live
-  details and links. An add-on that finds an asset matching one it would supply (same name or
-  serial number) proposes the link instead of creating it; accepting needs managing the catalog,
-  and a discarded link lets the add-on create its own asset.
+  details and links. When an add-on would create an asset and its customer already has an active
+  one with the same serial number or name (ignoring case), entered by hand or supplied by another
+  add-on, the core records a link proposal instead of a second asset; the serial number decides
+  over the name. A reference of an add-on has at most one open link proposal. Every agent sees it
+  on the customer's assets; accepting or discarding it needs managing the catalog, and once it is
+  discarded the add-on's next attempt with that reference creates its own asset.
+- Accepting a link proposal links the add-on to that asset, if it is still active, with its
+  reference; an add-on is linked to an asset at most once, and never to one it is the source of.
+  From then on the reference reaches that asset, and any change the add-on sends to its kind,
+  name, serial number or site is refused (names and serial numbers compared ignoring case),
+  unless the asset is retired, which the reference then reaches as it is, so that the add-on
+  unlinks itself. A linked add-on unlinks itself when the asset leaves its
+  system, which never retires the asset; an asset lists its source and its linked add-ons.
 - Agents who manage customers set a customer's external references in an add-on's system,
-  choosing from the names the add-on lists; the add-on only reads them. A name maps its subgroups
-  too, unless a subgroup is mapped to another customer. Anything of the external system that maps
-  to no customer, or to two, is not imported and is listed in the add-on's state.
-- The live details of an asset come from each add-on it is linked to, when the asset is shown;
-  when an add-on does not answer in time they are unavailable, and nothing else changes.
+  choosing from the add-on's name list; the add-on only reads them. The add-on replaces its whole
+  name list, with the nesting of its names (each name once ignoring case, nested in another of
+  the list or at the top, never in itself), under its system's name; the core keeps the latest
+  list, also while the add-on is switched off, and a system's names come from one add-on. In that
+  system a new external reference, typed or imported, is one of the listed names, spelled as the
+  list spells it and its system, and a name that is already an external reference of a customer
+  cannot be picked for another. Replacing the list changes no external reference: those typed by
+  hand before, and those whose name left the list, stay. A list sent under another system's name
+  renames nothing: the references picked before stay under the old name, which no add-on lists
+  any more, so names can be typed there again, and the add-on no longer finds them under its
+  system. An external reference covers the names nested in it too, unless one of them is an
+  external reference of another customer, which then covers it and the names nested in it.
+  Anything of the external system that no external reference covers, or that two cover, is not
+  imported: the add-on reports it as a conflict, with a sentence that those who manage add-ons can
+  act on, replacing its whole list of conflicts. The add-on's state, which only those who manage
+  add-ons read, shows the latest list, also while the add-on is switched off, and the names of its
+  latest name list that no external reference covers. A name an offboarded customer has is
+  covered, and so are the names nested in it, even inside the name of an active customer: they
+  are not listed, and nothing of them is imported for either customer. Add-ons do not read
+  offboarded customers, but read the names they have, without whose they are, so as to import
+  nothing of them.
+- The live details of an asset come from its source and each add-on it is linked to, asked with
+  that add-on's reference when the asset is shown, and only for an active asset of a customer
+  that is not offboarded; when an add-on does not answer within 2 seconds, answers with an error
+  or is switched off, they are unavailable, and nothing else changes or waits for it.
 - An add-on allowed to work tickets opens tickets without a requester for a customer, with a
-  priority, assets and services; it adds notes to any ticket and resolves the tickets it opened.
-  It never replies and changes nothing else on tickets.
+  priority, assets and services; it adds notes to any ticket and resolves the tickets it opened,
+  when they are open or waiting. It never replies and changes nothing else on tickets. It reads
+  whether an agent has worked on a ticket, never the notes themselves: an agent has once they
+  have been its assignee, written a reply, a note or an announcement on it, or changed it by hand:
+  its state (even to the one it had, as when attaching an inbox message to it), priority, links or
+  customer, or a child attached to or detached from it, or it to or from a parent. It stays so,
+  also once they are unassigned. Notes of add-ons and messages received are no work of an agent.
+- An add-on can give a ticket it opens a ticket reference, such as the id of the problem of its
+  system the ticket is about, which names that ticket for good: nothing adds, changes or removes
+  it later. Opening a ticket again with a ticket reference the add-on gave before opens no second
+  ticket, also when two opens come at once: the add-on gets the ticket opened then, in any state,
+  closed included, and nothing on it changes, whatever else it sends. A ticket reference names one
+  ticket of one add-on, and another add-on's ticket references are its own. Only the add-on that
+  gave it reads it, on the ticket and in the changes of its state it is told of; agents and other
+  add-ons do not.
+- Add-ons registered for `ticket.state_changed` are told of every change of a ticket's state,
+  once, with the state it left, the state it reached and who changed it: an agent, a received
+  message that reopened it, or the add-on that resolved a ticket it opened. A move to the state
+  the ticket is already in is no change.
 - An alert opens a ticket of the customer of the asset it is about, only when the monitoring
-  add-on's rules say so, and at most one ticket per problem of the monitoring system. When the
-  problem recovers, the add-on adds a note and resolves the ticket only if no agent has worked on
-  it (no assignee, no reply or note by an agent), unless its rule says otherwise.
+  add-on's rules say so, and at most one ticket per problem of the monitoring system: the add-on
+  gives the ticket the problem's id as its ticket reference. When the problem recovers, the add-on
+  adds a note and resolves the ticket only if no agent has worked on it (as above), unless its
+  rule says otherwise. What the add-on missed, such as while it was down, it catches up on: the
+  problems still active that its rules open get their tickets, and the recoveries of open or
+  waiting tickets that the monitoring system says it did not deliver are handled as above.
+- A monitoring add-on opens at most a safety limit of tickets in a few minutes (by default 20 in
+  5), counting every alert ticket it opens. Reaching it, it opens no more and opens one urgent
+  ticket for the help desk's own organization, saying how many problems it held back and since
+  when, once per time it stops. It resumes only when an agent resolves or closes that ticket, a
+  restart included: meanwhile the problems the rules open get no ticket, while recoveries and
+  updates still add notes to the tickets already opened and resolve them as the rules say. It then
+  opens the tickets of the problems still active that the rules open, under the limit again.
 
 ## Assistant
 

@@ -7,9 +7,301 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
+    "/api/addon/assets": {
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Creates an asset of a customer known by the add-on's reference, or updates the one the add-on\nalready supplied with that reference (bringing it back if it retired it), so that the add-on\ncan send its whole inventory again safely: 201 when created, 200 when updated. Its kind and its\nsite are named; what is left out is cleared, and its holder, whom agents choose, stays.",
+        "description": "When the add-on would create the asset and its customer already has an active one with the same\nserial number, else the same name, both ignoring case, that the add-on is not the source of,\nnothing is created: the answer is 202 with the link proposal recorded for the agents, which\nsays which asset matched. Sending the asset again while the proposal is open answers the same\nproposal, with the name and serial number just sent, even when the asset it matched was renamed\nor retired since; once agents discard it, the next attempt creates the asset.\n\nOnce agents accept it, the add-on is linked to that asset and the reference reaches it: sending\nwhat the asset has answers it with 200 and changes nothing, while any change to its kind, name,\nserial number or site is refused, since only its source changes them. Scope `catalog:write`.",
+        "operationId": "supply_asset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuppliedAsset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonAsset"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonAsset"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A link proposal instead of the asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetLinkProposal"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/assets/{id}": {
+      "put": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Updates an asset the add-on is the source of, as supplying it again does, but refuses a retired\none, which only supplying it again with its reference brings back; an asset entered by\nhand or supplied by another add-on is refused. For an asset the add-on is linked to, sending\nwhat it has changes nothing, and any change is refused. Scope `catalog:write`.",
+        "operationId": "update_supplied_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuppliedUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonAsset"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/assets/{id}/retire": {
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Retires an asset the add-on is the source of, when it leaves the add-on's system: it stays on\nthe tickets that refer to it, gets no new links and loses its holder. Retiring it again changes\nnothing; an asset entered by hand or supplied by another add-on is refused, and an add-on linked\nto an asset unlinks itself instead. Scope `catalog:write`.",
+        "operationId": "retire_supplied_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/assets/{id}/unlink": {
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:\nthe asset stays as it was, retired or not, and the add-on's reference no longer reaches it.\nUnlinking again changes nothing; an add-on that never was linked to the asset is refused, its\nsource included, which retires it instead, as is an asset of an offboarded customer. Scope\n`catalog:write`.",
+        "operationId": "unlink_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/conflicts": {
+      "put": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Replaces the list of conflicts the add-on reports",
+        "description": "Replaces the list of conflicts the add-on reports, such as a host of its system in two groups that two customers have as external references, which it therefore does not import: those who manage add-ons read the latest list in the add-on's state, also while the add-on is switched off, and an empty list says there are none. Each conflict has a sentence those who manage add-ons can act on, one per language of the agents' UI or a single one taken as English, at most 500 characters once trimmed in each of at most 4 languages, without control characters. At most 1000 conflicts, in at most 8 MiB of JSON (413 above), which the largest list fits written as UTF-8. A list with a conflict that does not fit is refused whole, and the list before stays. Scope `conflicts:write`.",
+        "operationId": "replace_conflicts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportedConflicts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the limit"
+          }
+        }
+      }
+    },
     "/api/addon/customers": {
       "get": {
         "tags": [
@@ -157,6 +449,91 @@
         }
       }
     },
+    "/api/addon/external-references/offboarded": {
+      "get": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "The external references of offboarded customers, by system and name, without the customers,\nwhich add-ons do not read: those names stay covered, and so do the names nested in them, even\ninside an active customer's name, so that an add-on imports nothing of them for either\ncustomer. Scope `directory:read`.",
+        "operationId": "offboarded_references",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NameInSystem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/names": {
+      "put": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Replaces the name list of the add-on's system",
+        "description": "Replaces the name list of the add-on's system that agents who manage customers pick external references from, such as its host groups, with their nesting: the core keeps the latest list, also while the add-on is switched off. At most 10000 names, each at most 255 characters once trimmed, the system's name at most 100, neither blank nor with control characters, in at most 21 MiB of JSON (413 above), which the largest list fits written as UTF-8. A list with a name twice (ignoring case), nested in a name it does not list or in itself, or under a system another add-on lists, is refused whole. The customers' external references stay as they are, also those whose name leaves the list. Scope `names:write`.",
+        "operationId": "replace_names",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemNames"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the limit"
+          }
+        }
+      }
+    },
     "/api/addon/proposals": {
       "post": {
         "tags": [
@@ -283,6 +660,174 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Opens a ticket without a requester",
+        "description": "Opens a ticket without a requester for an active customer, with a priority and the customer's active assets and services it is about; replies on it go to the customer's key requesters. The description becomes the ticket's first internal note, by the add-on. An asset or service that does not fit refuses the ticket, with a sentence naming it; one that does not exist is not found. A `reference`, the add-on's ticket reference such as the id of the problem the ticket is about, names the ticket for good: at most 255 characters once trimmed, neither blank nor with control characters, compared exactly. Opening again with a ticket reference the add-on gave before, also while that ticket is still being opened, opens nothing and answers 200 with the number of the ticket opened then, which stays as it is, in any state, whatever else the request says; another add-on's ticket references are its own. Scope `tickets:write`.",
+        "operationId": "open_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddonNewTicket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The number of the ticket the add-on opened before with the same ticket reference, unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonTicketOpened"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "A new ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonTicketOpened"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/tickets/by-reference": {
+      "get": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "The ticket the add-on opened with a ticket reference",
+        "description": "The ticket the add-on opened with this ticket reference, in any state, closed included, as\n`GET /api/addon/tickets/{number}` gives it; not found for a ticket reference the add-on never\ngave, another add-on's included. Scope `tickets:read`.",
+        "operationId": "ticket_by_reference",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "query",
+            "description": "The ticket reference the add-on gave the ticket when it opened it, compared exactly once\ntrimmed.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/tickets/opened": {
+      "get": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "The tickets the add-on opened that are not closed",
+        "description": "Every ticket the add-on opened that is not closed, with its ticket reference when it gave one,\nmost recent first and without a limit: what it needs to pick up its tickets again, such as\nafter a restart. Scope `tickets:read`.",
+        "operationId": "opened_tickets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AddonTicketSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/addon/tickets/{number}": {
@@ -290,7 +835,7 @@
         "tags": [
           "add-ons"
         ],
-        "summary": "A ticket with its messages and links, without internal notes, announcements and its customer's\nkey requesters. Scope `tickets:read`.",
+        "summary": "A ticket with its messages and links, without internal notes, announcements and its customer's\nkey requesters; `worked_on_by_agent` says whether an agent has worked on it all the same, and\n`reference` is given to the add-on that opened it with a ticket reference. Scope\n`tickets:read`.",
         "operationId": "ticket",
         "parameters": [
           {
@@ -309,11 +854,123 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketDetail"
+                  "$ref": "#/components/schemas/AddonTicket"
                 }
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/tickets/{number}/notes": {
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Adds an internal note, seen only by agents, to any ticket, closed ones too; agents see the\nadd-on as its author. Scope `tickets:write`.",
+        "operationId": "add_note",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddonNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/tickets/{number}/resolve": {
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Resolves a ticket the add-on opened, open or waiting; `ticket.state_changed` names the add-on\nas who changed it. A ticket already resolved stays as it is (204 again). A ticket an agent, a\nmessage or another add-on opened is refused, and so is a closed one. Read\n`worked_on_by_agent` on the ticket first: the core does not refuse a ticket an agent has\nworked on, the add-on's rules decide. Scope `tickets:write`.",
+        "operationId": "resolve_ticket",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -378,7 +1035,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Every add-on with its deliveries; never its token or event secret.",
+        "summary": "Every add-on with its deliveries and its state; never its token or event secret.",
         "operationId": "list_addons",
         "responses": {
           "200": {
@@ -387,7 +1044,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/AddonRow"
+                    "$ref": "#/components/schemas/AddonState"
                   }
                 }
               }
@@ -1569,6 +2226,126 @@
         }
       }
     },
+    "/api/asset-link-proposals/{id}/accept": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Accepts an open link proposal: the add-on is linked to the asset it matched, with its\nreference, which from then on reaches that asset without changing anything of it. Refused when\nthe asset was retired meanwhile or the add-on is linked to it already by another reference.\nNeeds managing the catalog; an offboarded customer's proposals are not accepted.",
+        "operationId": "accept_asset_link_proposal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The link proposal",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/asset-link-proposals/{id}/discard": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Discards an open link proposal: the add-on's next attempt with its reference creates its own\nasset. Needs managing the catalog; an offboarded customer's proposals are not discarded.",
+        "operationId": "discard_asset_link_proposal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The link proposal",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assets/{id}": {
       "put": {
         "tags": [
@@ -1900,6 +2677,50 @@
         }
       }
     },
+    "/api/customers/{id}/asset-link-proposals": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "The open link proposals on the customer's assets, oldest first: an add-on would supply an asset\nthat has the same serial number or name as one of them.",
+        "operationId": "customer_asset_link_proposals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetLinkProposal"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/customers/{id}/assets": {
       "get": {
         "tags": [
@@ -2000,6 +2821,59 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/assets/live-details": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "The live details of the customer's active assets, from the source of each and each add-on\nlinked to it, asked when this is read. The add-ons are asked all at once, a few assets at a time each, within one\n2-second deadline; an add-on that does not answer by then, answers anything but its live\ndetails or is switched off has `details` null.",
+        "operationId": "customer_asset_live_details",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetLiveDetails"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2179,7 +3053,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Gives the customer an external reference: a name another system uses for it. A name names\nexactly one customer within its system, ignoring case: one already in use is refused.",
+        "summary": "Gives the customer an external reference: a name another system uses for it. A name names\nexactly one customer within its system, ignoring case: one already in use is refused. In a\nsystem an add-on lists the names of, the name is one of them, and the reference is spelled as\nthe list spells the system and the name.",
         "operationId": "add_external_reference",
         "parameters": [
           {
@@ -2465,6 +3339,38 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/external-references/names": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "The latest list of names each add-on sent of its system, by system, with the customer each\nname is an external reference of. In a system an add-on lists, a new external reference is\none of its names, picked when no other customer has it; references typed by hand before stay.",
+        "operationId": "listed_names",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NameList"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4754,6 +5660,59 @@
         }
       }
     },
+    "/api/tickets/{number}/assets/live-details": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "The live details of the active assets the ticket links, as for a customer's assets.",
+        "operationId": "ticket_asset_live_details",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetLiveDetails"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tickets/{number}/assets/{asset}": {
       "put": {
         "tags": [
@@ -5655,6 +6614,76 @@
       }
     }
   },
+  "webhooks": {
+    "live_details": {
+      "get": {
+        "summary": "The live details of an asset",
+        "description": "Asked as `GET <url>/assets/{reference}` of the source of an asset and of each add-on linked to it, each with its own reference for the asset, whenever agents look at the asset; at most 8 reads of one add-on at once. The core waits 2 seconds at most; an add-on that does not answer in time, answers another status (404 too) or something that is not live details has its details shown as unavailable. A label may also be a single string, taken as English.",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "description": "The add-on's reference for the asset, percent-encoded as one path segment.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hd-timestamp",
+            "in": "header",
+            "description": "Seconds since the Unix epoch when the core asked.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hd-signature",
+            "in": "header",
+            "description": "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets/<reference>`, the reference not percent-encoded, keyed with the add-on's event secret.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The asset's live details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ticket.state_changed": {
+      "post": {
+        "summary": "A ticket's state changed",
+        "description": "Sent as `POST <url>/events` to the add-ons registered for `ticket.state_changed`, signed with the add-on's event secret and retried until the add-on answers 2xx.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketStateChangedEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered: the core does not send it again."
+          }
+        }
+      }
+    }
+  },
   "components": {
     "schemas": {
       "Accepted": {
@@ -5739,7 +6768,8 @@
           "customer_name",
           "kind_id",
           "kind",
-          "name"
+          "name",
+          "linked_addons"
         ],
         "properties": {
           "customer_id": {
@@ -5761,8 +6791,22 @@
             "type": "string",
             "format": "uuid"
           },
+          "linked_addons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The other add-ons linked to it, by name: they change nothing of it, and only supply live\ndetails and links."
+          },
           "name": {
             "type": "string"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your own reference for it, when you are its source or linked to it; another add-on's is not\ngiven."
           },
           "retired_at": {
             "type": [
@@ -5859,6 +6903,77 @@
           }
         }
       },
+      "AddonNewTicket": {
+        "type": "object",
+        "description": "A ticket an add-on opens.",
+        "required": [
+          "customer_id",
+          "title"
+        ],
+        "properties": {
+          "asset_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Active assets of the customer the ticket is about."
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer the ticket is for; an offboarded customer gets no new tickets."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the add-on knows of the problem, such as the alert it saw. It becomes the ticket's\nfirst internal note, by the add-on: seen by agents only, never sent to the customer."
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Priority",
+                "description": "Normal when omitted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The add-on's ticket reference, its own name for the ticket, such as the id of the problem it\nis about, compared exactly once trimmed: it names this ticket for good, and opening again\nwith it answers this ticket, unchanged. Not blank, without control characters, at most 255\ncharacters. Without one, each open opens a new ticket.",
+            "maxLength": 255
+          },
+          "service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Active services the customer uses that the ticket is about."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "AddonNote": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          }
+        }
+      },
       "AddonRow": {
         "type": "object",
         "description": "An add-on as the command line and those who manage add-ons see it; never its secrets.",
@@ -5914,6 +7029,73 @@
           }
         }
       },
+      "AddonState": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AddonRow"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "conflicts": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ConflictList",
+                    "description": "The conflicts the add-on last reported; none until it reports any."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "names": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NameListState",
+                    "description": "The name list the add-on last sent, with the names no external reference covers; none\nuntil it sends one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its\nsystem no external reference covers and the conflicts it reports."
+      },
+      "AddonTicket": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TicketDetail"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Your ticket reference, when you opened the ticket with one; left out otherwise, and never\ngiven to other add-ons."
+              }
+            }
+          }
+        ],
+        "description": "A ticket as an add-on reads it: as agents do, without internal notes, announcements and the\ncustomer's key requesters, and with the add-on's own ticket reference."
+      },
+      "AddonTicketOpened": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "AddonTicketSummary": {
         "type": "object",
         "required": [
@@ -5935,6 +7117,13 @@
           },
           "priority": {
             "$ref": "#/components/schemas/Priority"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your ticket reference, when you opened the ticket with one; another add-on's is not given."
           },
           "requester_email": {
             "type": [
@@ -6186,7 +7375,8 @@
           "kind_id",
           "kind",
           "moves_with_holder",
-          "name"
+          "name",
+          "linked_addons"
         ],
         "properties": {
           "at_site": {
@@ -6230,12 +7420,26 @@
             "type": "string",
             "format": "uuid"
           },
+          "linked_addons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedAddon"
+            },
+            "description": "The other add-ons linked to it, by name, each with the reference it knows it by: they\nchange nothing of it, and only supply live details and links."
+          },
           "moves_with_holder": {
             "type": "boolean",
             "description": "Whether its kind moves with its holder; otherwise it stays at its own site."
           },
           "name": {
             "type": "string"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reference that add-on knows it by, which is not an external reference."
           },
           "retired_at": {
             "type": [
@@ -6266,7 +7470,7 @@
               "string",
               "null"
             ],
-            "description": "The add-on it came from, when an add-on supplies it."
+            "description": "The add-on it came from, when an add-on supplies it: only that add-on changes its kind,\nname, serial number and site, and retires it."
           }
         }
       },
@@ -6348,6 +7552,96 @@
           }
         }
       },
+      "AssetLinkProposal": {
+        "type": "object",
+        "description": "A proposal that the asset an add-on would supply is an asset its customer already has.",
+        "required": [
+          "id",
+          "addon",
+          "reference",
+          "customer_id",
+          "name",
+          "matched_by",
+          "asset_id",
+          "asset_name",
+          "created_at"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string",
+            "description": "The add-on that would supply the asset."
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The asset it matched, of the same customer."
+          },
+          "asset_name": {
+            "type": "string",
+            "description": "That asset's name as it is now."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matched_by": {
+            "$ref": "#/components/schemas/MatchedBy",
+            "description": "What the two assets had in common when the proposal was recorded: when both a serial number\nand a name match, the serial number decides."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name the add-on sent last."
+          },
+          "reference": {
+            "type": "string",
+            "description": "The add-on's own reference for the asset it would supply."
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The serial number the add-on sent last, if any."
+          }
+        }
+      },
+      "AssetLiveDetails": {
+        "type": "object",
+        "description": "The live details one add-on gives of one asset.",
+        "required": [
+          "asset_id",
+          "addon"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string",
+            "description": "The add-on asked."
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LiveDetails",
+                "description": "`null` when they are unavailable: the add-on did not answer in time, answered with an\nerror or with something that is not live details, or is switched off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AssigneeChange": {
         "type": "object",
         "properties": {
@@ -6381,6 +7675,41 @@
         },
         "propertyNames": {
           "type": "string"
+        }
+      },
+      "Conflict": {
+        "type": "object",
+        "description": "A conflict an add-on reports.",
+        "required": [
+          "sentence"
+        ],
+        "properties": {
+          "sentence": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "What is not imported and why, in each language the add-on wrote it in."
+          }
+        }
+      },
+      "ConflictList": {
+        "type": "object",
+        "description": "An add-on's latest list of conflicts, as those who manage add-ons read it in the add-on's state.",
+        "required": [
+          "updated_at",
+          "conflicts"
+        ],
+        "properties": {
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "description": "The conflicts, in the order the add-on sent them."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the add-on last sent the list."
+          }
         }
       },
       "Content": {
@@ -6810,6 +8139,48 @@
             "minimum": 0
           }
         }
+      },
+      "DetailField": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Per language; agents read theirs, else English."
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "DetailLink": {
+        "type": "object",
+        "required": [
+          "label",
+          "url"
+        ],
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Per language; agents read theirs, else English."
+          },
+          "url": {
+            "type": "string",
+            "description": "An `http` or `https` URL in the add-on's system."
+          }
+        }
+      },
+      "DetailState": {
+        "type": "string",
+        "description": "How the asset is doing, as the add-on sees it.",
+        "enum": [
+          "ok",
+          "warning",
+          "problem"
+        ]
       },
       "Direction": {
         "type": "string",
@@ -7241,6 +8612,23 @@
           }
         }
       },
+      "LinkedAddon": {
+        "type": "object",
+        "description": "An add-on linked to an asset, which is not its source, with the reference it knows it by.",
+        "required": [
+          "addon",
+          "reference"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "description": "The add-on's own reference for the asset, which is not an external reference."
+          }
+        }
+      },
       "LinkedAsset": {
         "type": "object",
         "required": [
@@ -7275,6 +8663,63 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ListedName": {
+        "type": "object",
+        "description": "A name of a name list, as agents read it.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "customer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CustomerRef",
+                "description": "The customer that has it as an external reference, compared ignoring case, offboarded\ncustomers included; none when no customer has it. A name a customer has cannot be picked\nagain."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The name, as the add-on spells it."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it is nested in, listed before it; none at the top."
+          }
+        }
+      },
+      "LiveDetails": {
+        "type": "object",
+        "description": "What an add-on says of an asset now.",
+        "required": [
+          "state",
+          "fields",
+          "links"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetailField"
+            }
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetailLink"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/DetailState"
           }
         }
       },
@@ -7317,6 +8762,14 @@
             ]
           }
         }
+      },
+      "MatchedBy": {
+        "type": "string",
+        "description": "What the asset the add-on would supply has in common with the asset it matched.",
+        "enum": [
+          "serial_number",
+          "name"
+        ]
       },
       "MergedRequester": {
         "type": "object",
@@ -7493,6 +8946,71 @@
           }
         }
       },
+      "NameList": {
+        "type": "object",
+        "description": "An add-on's latest name list: the names of its system, as agents read them to pick a\ncustomer's external references.",
+        "required": [
+          "addon",
+          "system",
+          "updated_at",
+          "names"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string",
+            "description": "The add-on that lists them."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedName"
+            },
+            "description": "Every name followed by those nested in it; the names of one level by name, ignoring case\nand accents."
+          },
+          "system": {
+            "type": "string",
+            "description": "The system external references picked from the list are in."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the add-on last sent the list."
+          }
+        }
+      },
+      "NameListState": {
+        "type": "object",
+        "description": "An add-on's latest name list as those who manage add-ons see it in the add-on's state: the names\nagents still have to give a customer.",
+        "required": [
+          "system",
+          "updated_at",
+          "name_count",
+          "uncovered"
+        ],
+        "properties": {
+          "name_count": {
+            "type": "integer",
+            "description": "How many names the list holds.",
+            "minimum": 0
+          },
+          "system": {
+            "type": "string",
+            "description": "The system the list names."
+          },
+          "uncovered": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UncoveredName"
+            },
+            "description": "The names no customer's external reference covers, neither the name's own nor that of a\nname it is nested in: every name followed by those nested in it, as agents read the list."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the add-on last sent the list."
+          }
+        }
+      },
       "NewAddress": {
         "type": "object",
         "required": [
@@ -7614,7 +9132,7 @@
             "description": "For triage: the inbox message."
           },
           "rationale": {
-            "$ref": "#/components/schemas/RationaleInput",
+            "$ref": "#/components/schemas/SentenceInput",
             "description": "Why the add-on suggests it: one sentence per UI language (`{\"en\": \"...\", \"it\": \"...\"}`,\nsee `languages` in whoami), or a single English sentence."
           },
           "ticket_number": {
@@ -7722,15 +9240,21 @@
         "required": [
           "id",
           "author_name",
+          "by_addon",
           "body",
           "created_at"
         ],
         "properties": {
           "author_name": {
-            "type": "string"
+            "type": "string",
+            "description": "The name of the agent who wrote it, or of the add-on."
           },
           "body": {
             "type": "string"
+          },
+          "by_addon": {
+            "type": "boolean",
+            "description": "An add-on wrote it, not an agent."
           },
           "created_at": {
             "type": "string",
@@ -8028,19 +9552,6 @@
           }
         }
       },
-      "RationaleInput": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BTreeMap",
-            "description": "One sentence per language."
-          },
-          {
-            "type": "string",
-            "description": "A single sentence, taken as English."
-          }
-        ],
-        "description": "A rationale as an add-on sends it."
-      },
       "RelatedTicket": {
         "type": "object",
         "required": [
@@ -8062,6 +9573,35 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "ReportedConflict": {
+        "type": "object",
+        "description": "A conflict as the add-on reports it.",
+        "required": [
+          "sentence"
+        ],
+        "properties": {
+          "sentence": {
+            "$ref": "#/components/schemas/SentenceInput",
+            "description": "What is not imported and why, so that those who manage add-ons can act on it: written in\nevery language of the agents' UI, as a rationale is, or a single sentence taken as English."
+          }
+        }
+      },
+      "ReportedConflicts": {
+        "type": "object",
+        "description": "The whole list of the conflicts the add-on reports, as the add-on sends it.",
+        "required": [
+          "conflicts"
+        ],
+        "properties": {
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportedConflict"
+            },
+            "description": "The conflicts, in the order those who manage add-ons read them; none when there are none."
           }
         }
       },
@@ -8430,6 +9970,19 @@
           }
         }
       },
+      "SentenceInput": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "One sentence per language."
+          },
+          {
+            "type": "string",
+            "description": "A single sentence, taken as English."
+          }
+        ],
+        "description": "Sentences as an add-on sends them."
+      },
       "Service": {
         "type": "object",
         "required": [
@@ -8603,6 +10156,134 @@
           }
         }
       },
+      "StateChangedBy": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An agent: by hand, with a reply, by attaching an inbox message to the ticket, or by\nresolving the children of a parent ticket.",
+            "required": [
+              "agent",
+              "kind"
+            ],
+            "properties": {
+              "agent": {
+                "$ref": "#/components/schemas/Party"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "agent"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A received message that joined the ticket and reopened it; `message.received` carries the\nsame `message_id`. Its sender is not always the ticket's requester.",
+            "required": [
+              "message_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "message"
+                ]
+              },
+              "message_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An add-on, by name, that resolved a ticket it opened.",
+            "required": [
+              "addon",
+              "kind"
+            ],
+            "properties": {
+              "addon": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "addon"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who or what changed a ticket's state. More kinds may come: read `kind` and skip the ones you\ndo not know."
+      },
+      "SuppliedAsset": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SuppliedDetails"
+          },
+          {
+            "type": "object",
+            "required": [
+              "reference",
+              "customer_id"
+            ],
+            "properties": {
+              "customer_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The customer that owns the asset; an asset never changes customer."
+              },
+              "reference": {
+                "type": "string",
+                "description": "The add-on's own identifier for the asset, such as a host's id in its system: the same\nreference always names the same asset. Compared exactly, once trimmed."
+              }
+            }
+          }
+        ],
+        "description": "An asset as its source supplies it, known by the add-on's own reference."
+      },
+      "SuppliedDetails": {
+        "type": "object",
+        "description": "What an add-on supplies of an asset: everything but its customer, which never changes, and its\nholder, whom agents choose.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The name of its asset kind, one of the help desk's list, compared ignoring case."
+          },
+          "name": {
+            "type": "string"
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty or left out for none."
+          },
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of one of its customer's active sites, compared ignoring case; empty or left out\nfor none."
+          }
+        }
+      },
+      "SuppliedUpdate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SuppliedDetails"
+          }
+        ],
+        "description": "What an add-on sends to update an asset it is the source of."
+      },
       "Switch": {
         "type": "object",
         "required": [
@@ -8611,6 +10292,46 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "SystemName": {
+        "type": "object",
+        "description": "A name of the add-on's system as the add-on sends it, such as a host group of a monitoring\ntool: trimmed, it is not blank, holds no control character, is no longer than the core takes\nand appears once in the list, ignoring case.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it is nested in, another of the list's, compared ignoring case; none at the top."
+          }
+        }
+      },
+      "SystemNames": {
+        "type": "object",
+        "description": "The whole name list of the add-on's system, as the add-on sends it.",
+        "required": [
+          "system",
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SystemName"
+            },
+            "description": "The names, in any order."
+          },
+          "system": {
+            "type": "string",
+            "description": "The add-on's system, such as a monitoring tool: the external references picked from the\nlist are in it. A system's names come from one add-on, compared ignoring case."
           }
         }
       },
@@ -8645,6 +10366,7 @@
           "state",
           "priority",
           "customer",
+          "worked_on_by_agent",
           "assets",
           "services",
           "children",
@@ -8703,6 +10425,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "opened_by_addon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent\nor a message opened."
+          },
           "parent": {
             "oneOf": [
               {
@@ -8757,6 +10486,10 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "worked_on_by_agent": {
+            "type": "boolean",
+            "description": "Whether an agent has worked on the ticket: once they have been its assignee, written a\nreply, a note or an announcement on it, or changed it by hand (its state, even to the one it\nhad, as when attaching an inbox message to it; its priority, links or customer; a child\nattached to or detached from it, or it to or from a parent). It stays so, also once the\nagent is unassigned. Notes of add-ons and messages received do not count."
           }
         }
       },
@@ -8768,6 +10501,68 @@
           "resolved",
           "closed"
         ]
+      },
+      "TicketStateChanged": {
+        "type": "object",
+        "description": "The data of `ticket.state_changed`.",
+        "required": [
+          "ticket_number",
+          "old_state",
+          "new_state",
+          "changed_by"
+        ],
+        "properties": {
+          "changed_by": {
+            "$ref": "#/components/schemas/StateChangedBy"
+          },
+          "new_state": {
+            "$ref": "#/components/schemas/TicketState",
+            "description": "The state the ticket is in now; never the old one."
+          },
+          "old_state": {
+            "$ref": "#/components/schemas/TicketState",
+            "description": "The state the ticket left."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your ticket reference, when you opened the ticket with one; never sent to other\nadd-ons. The core adds it as it delivers the event and does not keep it in the event."
+          },
+          "ticket_number": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TicketStateChangedEvent": {
+        "type": "object",
+        "description": "The body of a `ticket.state_changed` delivery to an add-on.",
+        "required": [
+          "id",
+          "kind",
+          "created_at",
+          "data"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TicketStateChanged"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The same on every retry: skip an id already handled."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ticket.state_changed`."
+          }
+        }
       },
       "TicketSummary": {
         "type": "object",
@@ -8962,6 +10757,32 @@
             }
           }
         ]
+      },
+      "UncoveredName": {
+        "type": "object",
+        "description": "A name of a name list that no external reference covers.",
+        "required": [
+          "name",
+          "depth"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How deep it is nested: 0 at the top, one more at each level below."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name, as the add-on spells it."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it is nested in; none at the top."
+          }
+        }
       }
     }
   }

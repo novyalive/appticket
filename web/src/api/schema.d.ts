@@ -4,6 +4,125 @@
  */
 
 export interface paths {
+    "/api/addon/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Creates an asset of a customer known by the add-on's reference, or updates the one the add-on
+         *     already supplied with that reference (bringing it back if it retired it), so that the add-on
+         *     can send its whole inventory again safely: 201 when created, 200 when updated. Its kind and its
+         *     site are named; what is left out is cleared, and its holder, whom agents choose, stays.
+         * @description When the add-on would create the asset and its customer already has an active one with the same
+         *     serial number, else the same name, both ignoring case, that the add-on is not the source of,
+         *     nothing is created: the answer is 202 with the link proposal recorded for the agents, which
+         *     says which asset matched. Sending the asset again while the proposal is open answers the same
+         *     proposal, with the name and serial number just sent, even when the asset it matched was renamed
+         *     or retired since; once agents discard it, the next attempt creates the asset.
+         *
+         *     Once agents accept it, the add-on is linked to that asset and the reference reaches it: sending
+         *     what the asset has answers it with 200 and changes nothing, while any change to its kind, name,
+         *     serial number or site is refused, since only its source changes them. Scope `catalog:write`.
+         */
+        post: operations["supply_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/assets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Updates an asset the add-on is the source of, as supplying it again does, but refuses a retired
+         *     one, which only supplying it again with its reference brings back; an asset entered by
+         *     hand or supplied by another add-on is refused. For an asset the add-on is linked to, sending
+         *     what it has changes nothing, and any change is refused. Scope `catalog:write`.
+         */
+        put: operations["update_supplied_asset"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/assets/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retires an asset the add-on is the source of, when it leaves the add-on's system: it stays on
+         *     the tickets that refer to it, gets no new links and loses its holder. Retiring it again changes
+         *     nothing; an asset entered by hand or supplied by another add-on is refused, and an add-on linked
+         *     to an asset unlinks itself instead. Scope `catalog:write`.
+         */
+        post: operations["retire_supplied_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/assets/{id}/unlink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:
+         *     the asset stays as it was, retired or not, and the add-on's reference no longer reaches it.
+         *     Unlinking again changes nothing; an add-on that never was linked to the asset is refused, its
+         *     source included, which retires it instead, as is an asset of an offboarded customer. Scope
+         *     `catalog:write`.
+         */
+        post: operations["unlink_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replaces the list of conflicts the add-on reports
+         * @description Replaces the list of conflicts the add-on reports, such as a host of its system in two groups that two customers have as external references, which it therefore does not import: those who manage add-ons read the latest list in the add-on's state, also while the add-on is switched off, and an empty list says there are none. Each conflict has a sentence those who manage add-ons can act on, one per language of the agents' UI or a single one taken as English, at most 500 characters once trimmed in each of at most 4 languages, without control characters. At most 1000 conflicts, in at most 8 MiB of JSON (413 above), which the largest list fits written as UTF-8. A list with a conflict that does not fit is refused whole, and the list before stays. Scope `conflicts:write`.
+         */
+        put: operations["replace_conflicts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/addon/customers": {
         parameters: {
             query?: never;
@@ -58,6 +177,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/addon/external-references/offboarded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The external references of offboarded customers, by system and name, without the customers,
+         *     which add-ons do not read: those names stay covered, and so do the names nested in them, even
+         *     inside an active customer's name, so that an add-on imports nothing of them for either
+         *     customer. Scope `directory:read`.
+         */
+        get: operations["offboarded_references"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replaces the name list of the add-on's system
+         * @description Replaces the name list of the add-on's system that agents who manage customers pick external references from, such as its host groups, with their nesting: the core keeps the latest list, also while the add-on is switched off. At most 10000 names, each at most 255 characters once trimmed, the system's name at most 100, neither blank nor with control characters, in at most 21 MiB of JSON (413 above), which the largest list fits written as UTF-8. A list with a name twice (ignoring case), nested in a name it does not list or in itself, or under a system another add-on lists, is refused whole. The customers' external references stay as they are, also those whose name leaves the list. Scope `names:write`.
+         */
+        put: operations["replace_names"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/addon/proposals": {
         parameters: {
             query?: never;
@@ -91,6 +252,54 @@ export interface paths {
          */
         get: operations["open_tickets"];
         put?: never;
+        /**
+         * Opens a ticket without a requester
+         * @description Opens a ticket without a requester for an active customer, with a priority and the customer's active assets and services it is about; replies on it go to the customer's key requesters. The description becomes the ticket's first internal note, by the add-on. An asset or service that does not fit refuses the ticket, with a sentence naming it; one that does not exist is not found. A `reference`, the add-on's ticket reference such as the id of the problem the ticket is about, names the ticket for good: at most 255 characters once trimmed, neither blank nor with control characters, compared exactly. Opening again with a ticket reference the add-on gave before, also while that ticket is still being opened, opens nothing and answers 200 with the number of the ticket opened then, which stays as it is, in any state, whatever else the request says; another add-on's ticket references are its own. Scope `tickets:write`.
+         */
+        post: operations["open_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/tickets/by-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The ticket the add-on opened with a ticket reference
+         * @description The ticket the add-on opened with this ticket reference, in any state, closed included, as
+         *     `GET /api/addon/tickets/{number}` gives it; not found for a ticket reference the add-on never
+         *     gave, another add-on's included. Scope `tickets:read`.
+         */
+        get: operations["ticket_by_reference"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/tickets/opened": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tickets the add-on opened that are not closed
+         * @description Every ticket the add-on opened that is not closed, with its ticket reference when it gave one,
+         *     most recent first and without a limit: what it needs to pick up its tickets again, such as
+         *     after a restart. Scope `tickets:read`.
+         */
+        get: operations["opened_tickets"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -107,11 +316,56 @@ export interface paths {
         };
         /**
          * A ticket with its messages and links, without internal notes, announcements and its customer's
-         *     key requesters. Scope `tickets:read`.
+         *     key requesters; `worked_on_by_agent` says whether an agent has worked on it all the same, and
+         *     `reference` is given to the add-on that opened it with a ticket reference. Scope
+         *     `tickets:read`.
          */
         get: operations["ticket"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/tickets/{number}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds an internal note, seen only by agents, to any ticket, closed ones too; agents see the
+         *     add-on as its author. Scope `tickets:write`.
+         */
+        post: operations["add_note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/tickets/{number}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolves a ticket the add-on opened, open or waiting; `ticket.state_changed` names the add-on
+         *     as who changed it. A ticket already resolved stays as it is (204 again). A ticket an agent, a
+         *     message or another add-on opened is refused, and so is a closed one. Read
+         *     `worked_on_by_agent` on the ticket first: the core does not refuse a ticket an agent has
+         *     worked on, the add-on's rules decide. Scope `tickets:write`.
+         */
+        post: operations["resolve_ticket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -142,7 +396,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every add-on with its deliveries; never its token or event secret. */
+        /** Every add-on with its deliveries and its state; never its token or event secret. */
         get: operations["list_addons"];
         put?: never;
         post?: never;
@@ -460,6 +714,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/asset-link-proposals/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accepts an open link proposal: the add-on is linked to the asset it matched, with its
+         *     reference, which from then on reaches that asset without changing anything of it. Refused when
+         *     the asset was retired meanwhile or the add-on is linked to it already by another reference.
+         *     Needs managing the catalog; an offboarded customer's proposals are not accepted.
+         */
+        post: operations["accept_asset_link_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/asset-link-proposals/{id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discards an open link proposal: the add-on's next attempt with its reference creates its own
+         *     asset. Needs managing the catalog; an offboarded customer's proposals are not discarded.
+         */
+        post: operations["discard_asset_link_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}": {
         parameters: {
             query?: never;
@@ -554,6 +850,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/customers/{id}/asset-link-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The open link proposals on the customer's assets, oldest first: an add-on would supply an asset
+         *     that has the same serial number or name as one of them.
+         */
+        get: operations["customer_asset_link_proposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/customers/{id}/assets": {
         parameters: {
             query?: never;
@@ -566,6 +882,28 @@ export interface paths {
         put?: never;
         /** Adds an asset the customer owns, with its serial number, site and holder if given. */
         post: operations["create_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{id}/assets/live-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The live details of the customer's active assets, from the source of each and each add-on
+         *     linked to it, asked when this is read. The add-ons are asked all at once, a few assets at a time each, within one
+         *     2-second deadline; an add-on that does not answer by then, answers anything but its live
+         *     details or is switched off has `details` null.
+         */
+        get: operations["customer_asset_live_details"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -637,7 +975,9 @@ export interface paths {
         put?: never;
         /**
          * Gives the customer an external reference: a name another system uses for it. A name names
-         *     exactly one customer within its system, ignoring case: one already in use is refused.
+         *     exactly one customer within its system, ignoring case: one already in use is refused. In a
+         *     system an add-on lists the names of, the name is one of them, and the reference is spelled as
+         *     the list spells the system and the name.
          */
         post: operations["add_external_reference"];
         delete?: never;
@@ -711,6 +1051,27 @@ export interface paths {
         put?: never;
         /** Adds a site to the customer; the customer's active sites have different names. */
         post: operations["add_site"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/external-references/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The latest list of names each add-on sent of its system, by system, with the customer each
+         *     name is an external reference of. In a system an add-on lists, a new external reference is
+         *     one of its names, picked when no other customer has it; references typed by hand before stay.
+         */
+        get: operations["listed_names"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1380,6 +1741,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tickets/{number}/assets/live-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The live details of the active assets the ticket links, as for a customer's assets. */
+        get: operations["ticket_asset_live_details"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tickets/{number}/assets/{asset}": {
         parameters: {
             query?: never;
@@ -1579,7 +1957,96 @@ export interface paths {
         trace?: never;
     };
 }
-export type webhooks = Record<string, never>;
+export interface webhooks {
+    live_details: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The live details of an asset
+         * @description Asked as `GET <url>/assets/{reference}` of the source of an asset and of each add-on linked to it, each with its own reference for the asset, whenever agents look at the asset; at most 8 reads of one add-on at once. The core waits 2 seconds at most; an add-on that does not answer in time, answers another status (404 too) or something that is not live details has its details shown as unavailable. A label may also be a single string, taken as English.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Seconds since the Unix epoch when the core asked. */
+                    "hd-timestamp": string;
+                    /** @description `sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets/<reference>`, the reference not percent-encoded, keyed with the add-on's event secret. */
+                    "hd-signature": string;
+                };
+                path: {
+                    /** @description The add-on's reference for the asset, percent-encoded as one path segment. */
+                    reference: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The asset's live details. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LiveDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "ticket.state_changed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A ticket's state changed
+         * @description Sent as `POST <url>/events` to the add-ons registered for `ticket.state_changed`, signed with the add-on's event secret and retried until the add-on answers 2xx.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TicketStateChangedEvent"];
+                };
+            };
+            responses: {
+                /** @description Delivered: the core does not send it again. */
+                "2XX": {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export interface components {
     schemas: {
         /** @description What accepting a proposal did. */
@@ -1627,7 +2094,17 @@ export interface components {
             kind: string;
             /** Format: uuid */
             kind_id: string;
+            /**
+             * @description The other add-ons linked to it, by name: they change nothing of it, and only supply live
+             *     details and links.
+             */
+            linked_addons: string[];
             name: string;
+            /**
+             * @description Your own reference for it, when you are its source or linked to it; another add-on's is not
+             *     given.
+             */
+            reference?: string | null;
             /** Format: date-time */
             retired_at?: string | null;
             serial_number?: string | null;
@@ -1654,6 +2131,35 @@ export interface components {
             name: string;
             scopes: string[];
         };
+        /** @description A ticket an add-on opens. */
+        AddonNewTicket: {
+            /** @description Active assets of the customer the ticket is about. */
+            asset_ids?: string[];
+            /**
+             * Format: uuid
+             * @description The customer the ticket is for; an offboarded customer gets no new tickets.
+             */
+            customer_id: string;
+            /**
+             * @description What the add-on knows of the problem, such as the alert it saw. It becomes the ticket's
+             *     first internal note, by the add-on: seen by agents only, never sent to the customer.
+             */
+            description?: string | null;
+            priority?: components["schemas"]["Priority"] | null;
+            /**
+             * @description The add-on's ticket reference, its own name for the ticket, such as the id of the problem it
+             *     is about, compared exactly once trimmed: it names this ticket for good, and opening again
+             *     with it answers this ticket, unchanged. Not blank, without control characters, at most 255
+             *     characters. Without one, each open opens a new ticket.
+             */
+            reference?: string | null;
+            /** @description Active services the customer uses that the ticket is about. */
+            service_ids?: string[];
+            title: string;
+        };
+        AddonNote: {
+            body: string;
+        };
         /** @description An add-on as the command line and those who manage add-ons see it; never its secrets. */
         AddonRow: {
             enabled: boolean;
@@ -1676,12 +2182,37 @@ export interface components {
             scopes: string[];
             url: string;
         };
+        /**
+         * @description An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its
+         *     system no external reference covers and the conflicts it reports.
+         */
+        AddonState: components["schemas"]["AddonRow"] & {
+            conflicts?: components["schemas"]["ConflictList"] | null;
+            names?: components["schemas"]["NameListState"] | null;
+        };
+        /**
+         * @description A ticket as an add-on reads it: as agents do, without internal notes, announcements and the
+         *     customer's key requesters, and with the add-on's own ticket reference.
+         */
+        AddonTicket: components["schemas"]["TicketDetail"] & {
+            /**
+             * @description Your ticket reference, when you opened the ticket with one; left out otherwise, and never
+             *     given to other add-ons.
+             */
+            reference?: string | null;
+        };
+        AddonTicketOpened: {
+            /** Format: int64 */
+            number: number;
+        };
         AddonTicketSummary: {
             /** Format: uuid */
             customer_id: string;
             /** Format: int64 */
             number: number;
             priority: components["schemas"]["Priority"];
+            /** @description Your ticket reference, when you opened the ticket with one; another add-on's is not given. */
+            reference?: string | null;
             /**
              * @description The address a reply goes to: the one the requester last wrote from on the ticket, else the
              *     one an agent last picked there, else the first they registered.
@@ -1787,14 +2318,24 @@ export interface components {
             kind: string;
             /** Format: uuid */
             kind_id: string;
+            /**
+             * @description The other add-ons linked to it, by name, each with the reference it knows it by: they
+             *     change nothing of it, and only supply live details and links.
+             */
+            linked_addons: components["schemas"]["LinkedAddon"][];
             /** @description Whether its kind moves with its holder; otherwise it stays at its own site. */
             moves_with_holder: boolean;
             name: string;
+            /** @description The reference that add-on knows it by, which is not an external reference. */
+            reference?: string | null;
             /** Format: date-time */
             retired_at?: string | null;
             serial_number?: string | null;
             site?: components["schemas"]["SiteRef"] | null;
-            /** @description The add-on it came from, when an add-on supplies it. */
+            /**
+             * @description The add-on it came from, when an add-on supplies it: only that add-on changes its kind,
+             *     name, serial number and site, and retires it.
+             */
             source_addon?: string | null;
         };
         /** @description What agents who manage the catalog set on an asset. */
@@ -1830,6 +2371,43 @@ export interface components {
             moves_with_holder: boolean;
             name: string;
         };
+        /** @description A proposal that the asset an add-on would supply is an asset its customer already has. */
+        AssetLinkProposal: {
+            /** @description The add-on that would supply the asset. */
+            addon: string;
+            /**
+             * Format: uuid
+             * @description The asset it matched, of the same customer.
+             */
+            asset_id: string;
+            /** @description That asset's name as it is now. */
+            asset_name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            customer_id: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description What the two assets had in common when the proposal was recorded: when both a serial number
+             *     and a name match, the serial number decides.
+             */
+            matched_by: components["schemas"]["MatchedBy"];
+            /** @description The name the add-on sent last. */
+            name: string;
+            /** @description The add-on's own reference for the asset it would supply. */
+            reference: string;
+            /** @description The serial number the add-on sent last, if any. */
+            serial_number?: string | null;
+        };
+        /** @description The live details one add-on gives of one asset. */
+        AssetLiveDetails: {
+            /** @description The add-on asked. */
+            addon: string;
+            /** Format: uuid */
+            asset_id: string;
+            details?: components["schemas"]["LiveDetails"] | null;
+        };
         AssigneeChange: {
             /**
              * Format: uuid
@@ -1846,6 +2424,21 @@ export interface components {
         };
         BTreeMap: {
             [key: string]: string;
+        };
+        /** @description A conflict an add-on reports. */
+        Conflict: {
+            /** @description What is not imported and why, in each language the add-on wrote it in. */
+            sentence: components["schemas"]["BTreeMap"];
+        };
+        /** @description An add-on's latest list of conflicts, as those who manage add-ons read it in the add-on's state. */
+        ConflictList: {
+            /** @description The conflicts, in the order the add-on sent them. */
+            conflicts: components["schemas"]["Conflict"][];
+            /**
+             * Format: date-time
+             * @description When the add-on last sent the list.
+             */
+            updated_at: string;
         };
         /** @description What is proposed. */
         Content: (components["schemas"]["Triage"] & {
@@ -1972,6 +2565,22 @@ export interface components {
              */
             unassigned: number;
         };
+        DetailField: {
+            /** @description Per language; agents read theirs, else English. */
+            label: components["schemas"]["BTreeMap"];
+            value: string;
+        };
+        DetailLink: {
+            /** @description Per language; agents read theirs, else English. */
+            label: components["schemas"]["BTreeMap"];
+            /** @description An `http` or `https` URL in the add-on's system. */
+            url: string;
+        };
+        /**
+         * @description How the asset is doing, as the add-on sees it.
+         * @enum {string}
+         */
+        DetailState: "ok" | "warning" | "problem";
         /**
          * @description Whether the help desk received a message or sent it.
          * @enum {string}
@@ -2126,6 +2735,12 @@ export interface components {
              */
             contact_address?: string | null;
         };
+        /** @description An add-on linked to an asset, which is not its source, with the reference it knows it by. */
+        LinkedAddon: {
+            addon: string;
+            /** @description The add-on's own reference for the asset, which is not an external reference. */
+            reference: string;
+        };
         LinkedAsset: {
             /** Format: uuid */
             id: string;
@@ -2138,6 +2753,20 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description A name of a name list, as agents read it. */
+        ListedName: {
+            customer?: components["schemas"]["CustomerRef"] | null;
+            /** @description The name, as the add-on spells it. */
+            name: string;
+            /** @description The name it is nested in, listed before it; none at the top. */
+            parent?: string | null;
+        };
+        /** @description What an add-on says of an asset now. */
+        LiveDetails: {
+            fields: components["schemas"]["DetailField"][];
+            links: components["schemas"]["DetailLink"][];
+            state: components["schemas"]["DetailState"];
+        };
         MailState: {
             /** @description The address replies come from; null when agents cannot reply. */
             from_address?: string | null;
@@ -2145,6 +2774,11 @@ export interface components {
             reading?: components["schemas"]["Activity"] | null;
             sending?: components["schemas"]["Activity"] | null;
         };
+        /**
+         * @description What the asset the add-on would supply has in common with the asset it matched.
+         * @enum {string}
+         */
+        MatchedBy: "serial_number" | "name";
         MergedRequester: {
             /**
              * Format: uuid
@@ -2211,6 +2845,46 @@ export interface components {
             name: string;
             system: string;
         };
+        /**
+         * @description An add-on's latest name list: the names of its system, as agents read them to pick a
+         *     customer's external references.
+         */
+        NameList: {
+            /** @description The add-on that lists them. */
+            addon: string;
+            /**
+             * @description Every name followed by those nested in it; the names of one level by name, ignoring case
+             *     and accents.
+             */
+            names: components["schemas"]["ListedName"][];
+            /** @description The system external references picked from the list are in. */
+            system: string;
+            /**
+             * Format: date-time
+             * @description When the add-on last sent the list.
+             */
+            updated_at: string;
+        };
+        /**
+         * @description An add-on's latest name list as those who manage add-ons see it in the add-on's state: the names
+         *     agents still have to give a customer.
+         */
+        NameListState: {
+            /** @description How many names the list holds. */
+            name_count: number;
+            /** @description The system the list names. */
+            system: string;
+            /**
+             * @description The names no customer's external reference covers, neither the name's own nor that of a
+             *     name it is nested in: every name followed by those nested in it, as agents read the list.
+             */
+            uncovered: components["schemas"]["UncoveredName"][];
+            /**
+             * Format: date-time
+             * @description When the add-on last sent the list.
+             */
+            updated_at: string;
+        };
         NewAddress: {
             address: string;
         };
@@ -2255,7 +2929,7 @@ export interface components {
              * @description Why the add-on suggests it: one sentence per UI language (`{"en": "...", "it": "..."}`,
              *     see `languages` in whoami), or a single English sentence.
              */
-            rationale?: components["schemas"]["RationaleInput"];
+            rationale?: components["schemas"]["SentenceInput"];
             /**
              * Format: int64
              * @description For anything else: the ticket.
@@ -2295,8 +2969,11 @@ export interface components {
             title: string;
         };
         NoteEntry: {
+            /** @description The name of the agent who wrote it, or of the add-on. */
             author_name: string;
             body: string;
+            /** @description An add-on wrote it, not an agent. */
+            by_addon: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
@@ -2407,14 +3084,25 @@ export interface components {
             /** @description What the sign-in button names. */
             label: string;
         };
-        /** @description A rationale as an add-on sends it. */
-        RationaleInput: components["schemas"]["BTreeMap"] | string;
         RelatedTicket: {
             customer_name: string;
             /** Format: int64 */
             number: number;
             state: components["schemas"]["TicketState"];
             title: string;
+        };
+        /** @description A conflict as the add-on reports it. */
+        ReportedConflict: {
+            /**
+             * @description What is not imported and why, so that those who manage add-ons can act on it: written in
+             *     every language of the agents' UI, as a rationale is, or a single sentence taken as English.
+             */
+            sentence: components["schemas"]["SentenceInput"];
+        };
+        /** @description The whole list of the conflicts the add-on reports, as the add-on sends it. */
+        ReportedConflicts: {
+            /** @description The conflicts, in the order those who manage add-ons read them; none when there are none. */
+            conflicts: components["schemas"]["ReportedConflict"][];
         };
         Requester: {
             /** @description All the requester's addresses, the first registered first. */
@@ -2572,6 +3260,8 @@ export interface components {
             name: string;
             permissions: components["schemas"]["Permission"][];
         };
+        /** @description Sentences as an add-on sends them. */
+        SentenceInput: components["schemas"]["BTreeMap"] | string;
         Service: {
             /**
              * Format: int64
@@ -2628,8 +3318,77 @@ export interface components {
         StateChange: {
             state: components["schemas"]["TicketState"];
         };
+        /**
+         * @description Who or what changed a ticket's state. More kinds may come: read `kind` and skip the ones you
+         *     do not know.
+         */
+        StateChangedBy: {
+            agent: components["schemas"]["Party"];
+            /** @enum {string} */
+            kind: "agent";
+        } | {
+            /** @enum {string} */
+            kind: "message";
+            /** Format: uuid */
+            message_id: string;
+        } | {
+            addon: string;
+            /** @enum {string} */
+            kind: "addon";
+        };
+        /** @description An asset as its source supplies it, known by the add-on's own reference. */
+        SuppliedAsset: components["schemas"]["SuppliedDetails"] & {
+            /**
+             * Format: uuid
+             * @description The customer that owns the asset; an asset never changes customer.
+             */
+            customer_id: string;
+            /**
+             * @description The add-on's own identifier for the asset, such as a host's id in its system: the same
+             *     reference always names the same asset. Compared exactly, once trimmed.
+             */
+            reference: string;
+        };
+        /**
+         * @description What an add-on supplies of an asset: everything but its customer, which never changes, and its
+         *     holder, whom agents choose.
+         */
+        SuppliedDetails: {
+            /** @description The name of its asset kind, one of the help desk's list, compared ignoring case. */
+            kind: string;
+            name: string;
+            /** @description Empty or left out for none. */
+            serial_number?: string | null;
+            /**
+             * @description The name of one of its customer's active sites, compared ignoring case; empty or left out
+             *     for none.
+             */
+            site?: string | null;
+        };
+        /** @description What an add-on sends to update an asset it is the source of. */
+        SuppliedUpdate: components["schemas"]["SuppliedDetails"];
         Switch: {
             enabled: boolean;
+        };
+        /**
+         * @description A name of the add-on's system as the add-on sends it, such as a host group of a monitoring
+         *     tool: trimmed, it is not blank, holds no control character, is no longer than the core takes
+         *     and appears once in the list, ignoring case.
+         */
+        SystemName: {
+            name: string;
+            /** @description The name it is nested in, another of the list's, compared ignoring case; none at the top. */
+            parent?: string | null;
+        };
+        /** @description The whole name list of the add-on's system, as the add-on sends it. */
+        SystemNames: {
+            /** @description The names, in any order. */
+            names: components["schemas"]["SystemName"][];
+            /**
+             * @description The add-on's system, such as a monitoring tool: the external references picked from the
+             *     list are in it. A system's names come from one add-on, compared ignoring case.
+             */
+            system: string;
         };
         TicketCustomer: {
             /** Format: uuid */
@@ -2658,6 +3417,11 @@ export interface components {
             key_requesters?: components["schemas"]["KeyRequester"][] | null;
             /** Format: int64 */
             number: number;
+            /**
+             * @description The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent
+             *     or a message opened.
+             */
+            opened_by_addon?: string | null;
             parent?: components["schemas"]["RelatedTicket"] | null;
             priority: components["schemas"]["Priority"];
             /** @description Open proposals of add-ons such as the Assistant. */
@@ -2671,9 +3435,45 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * @description Whether an agent has worked on the ticket: once they have been its assignee, written a
+             *     reply, a note or an announcement on it, or changed it by hand (its state, even to the one it
+             *     had, as when attaching an inbox message to it; its priority, links or customer; a child
+             *     attached to or detached from it, or it to or from a parent). It stays so, also once the
+             *     agent is unassigned. Notes of add-ons and messages received do not count.
+             */
+            worked_on_by_agent: boolean;
         };
         /** @enum {string} */
         TicketState: "open" | "waiting" | "resolved" | "closed";
+        /** @description The data of `ticket.state_changed`. */
+        TicketStateChanged: {
+            changed_by: components["schemas"]["StateChangedBy"];
+            /** @description The state the ticket is in now; never the old one. */
+            new_state: components["schemas"]["TicketState"];
+            /** @description The state the ticket left. */
+            old_state: components["schemas"]["TicketState"];
+            /**
+             * @description Your ticket reference, when you opened the ticket with one; never sent to other
+             *     add-ons. The core adds it as it delivers the event and does not keep it in the event.
+             */
+            reference?: string | null;
+            /** Format: int64 */
+            ticket_number: number;
+        };
+        /** @description The body of a `ticket.state_changed` delivery to an add-on. */
+        TicketStateChangedEvent: {
+            /** Format: date-time */
+            created_at: string;
+            data: components["schemas"]["TicketStateChanged"];
+            /**
+             * Format: uuid
+             * @description The same on every retry: skip an id already handled.
+             */
+            id: string;
+            /** @description `ticket.state_changed`. */
+            kind: string;
+        };
         TicketSummary: {
             assignee_name?: string | null;
             customer_name: string;
@@ -2726,6 +3526,18 @@ export interface components {
             /** @enum {string} */
             action: "discard";
         };
+        /** @description A name of a name list that no external reference covers. */
+        UncoveredName: {
+            /**
+             * Format: int32
+             * @description How deep it is nested: 0 at the top, one more at each level below.
+             */
+            depth: number;
+            /** @description The name, as the add-on spells it. */
+            name: string;
+            /** @description The name it is nested in; none at the top. */
+            parent?: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -2735,6 +3547,252 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    supply_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuppliedAsset"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonAsset"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonAsset"];
+                };
+            };
+            /** @description A link proposal instead of the asset */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLinkProposal"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_supplied_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuppliedUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonAsset"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retire_supplied_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unlink_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    replace_conflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportedConflicts"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A body over the limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     customers: {
         parameters: {
             query?: never;
@@ -2846,6 +3904,85 @@ export interface operations {
             };
         };
     };
+    offboarded_references: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NameInSystem"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    replace_names: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemNames"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A body over the limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     propose: {
         parameters: {
             query?: never;
@@ -2941,6 +4078,147 @@ export interface operations {
             };
         };
     };
+    open_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonNewTicket"];
+            };
+        };
+        responses: {
+            /** @description The number of the ticket the add-on opened before with the same ticket reference, unchanged */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonTicketOpened"];
+                };
+            };
+            /** @description A new ticket */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonTicketOpened"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ticket_by_reference: {
+        parameters: {
+            query: {
+                /**
+                 * @description The ticket reference the add-on gave the ticket when it opened it, compared exactly once
+                 *     trimmed.
+                 */
+                reference: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonTicket"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    opened_tickets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonTicketSummary"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     ticket: {
         parameters: {
             query?: never;
@@ -2958,8 +4236,100 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TicketDetail"];
+                    "application/json": components["schemas"]["AddonTicket"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_note: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonNote"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolve_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -3028,7 +4398,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AddonRow"][];
+                    "application/json": components["schemas"]["AddonState"][];
                 };
             };
             401: {
@@ -4019,6 +5389,110 @@ export interface operations {
             };
         };
     };
+    accept_asset_link_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link proposal */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    discard_asset_link_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link proposal */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     update_asset: {
         parameters: {
             query?: never;
@@ -4290,6 +5764,36 @@ export interface operations {
             };
         };
     };
+    customer_asset_link_proposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLinkProposal"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     customer_assets: {
         parameters: {
             query?: never;
@@ -4361,6 +5865,44 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    customer_asset_live_details: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLiveDetails"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4715,6 +6257,33 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listed_names: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NameList"][];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6543,6 +8112,44 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ticket_asset_live_details: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLiveDetails"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

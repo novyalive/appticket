@@ -3,7 +3,16 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::error::{Error, Result};
 use crate::outbound::Sender;
+
+/// The sentence of a refusal by a rule, failing the test on anything else.
+pub fn refusal<T: std::fmt::Debug>(result: Result<T>) -> String {
+    match result {
+        Err(Error::Rule(why)) => why,
+        other => panic!("not refused by a rule: {other:?}"),
+    }
+}
 
 /// The help desk's own organization.
 pub async fn help_desk(db: &PgPool) -> Uuid {
@@ -37,6 +46,19 @@ pub async fn asset_kind(db: &PgPool, name: &str) -> Uuid {
     .bind(Uuid::new_v4())
     .bind(name)
     .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// An add-on called `name`, whose token may write the assets it supplies.
+pub async fn addon(db: &PgPool, name: &str) -> crate::addons::Registered {
+    crate::addons::register(
+        db,
+        name,
+        "http://127.0.0.1:9",
+        &[],
+        &[crate::addons::CATALOG_WRITE.into()],
+    )
     .await
     .unwrap()
 }
@@ -192,4 +214,163 @@ pub async fn state(db: &PgPool, number: i64) -> String {
         .fetch_one(db)
         .await
         .unwrap()
+}
+
+/// Moves the ticket to `state` as the agent desk@northgate.test, added the first time.
+pub async fn set_state(
+    db: &PgPool,
+    number: i64,
+    state: crate::tickets::TicketState,
+) -> crate::error::Result<()> {
+    let agent: Uuid = sqlx::query_scalar(
+        "INSERT INTO agents (id, email, name, password_hash, role_id)
+         VALUES ($1, 'desk@northgate.test', 'desk', 'x',
+                 (SELECT id FROM roles WHERE is_administrator))
+         ON CONFLICT (email) DO UPDATE SET email = agents.email
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .fetch_one(db)
+    .await
+    .unwrap();
+    crate::tickets::set_state(db, number, state, agent).await
+}
+
+/// The data of every `ticket.state_changed` event recorded, oldest first and, within one
+/// transaction, by ticket number.
+pub async fn state_changes(db: &PgPool) -> Vec<serde_json::Value> {
+    sqlx::query_scalar(
+        "SELECT data FROM events WHERE kind = 'ticket.state_changed'
+         ORDER BY created_at, (data->>'ticket_number')::bigint",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+/// What a fake add-on does when asked for an asset's live details.
+#[derive(Clone)]
+pub enum Answer {
+    /// 200 with this body.
+    Json(serde_json::Value),
+    /// After this long, 200 with this body.
+    Late(std::time::Duration, serde_json::Value),
+    Status(axum::http::StatusCode),
+    /// 200 with a body that is not JSON.
+    Garbage,
+    /// 307 to this URL.
+    Redirect(String),
+}
+
+/// The references a fake add-on was asked for, with the headers of each request.
+pub type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, axum::http::HeaderMap)>>>;
+
+/// A fake add-on on a local port that answers every `GET /assets/{reference}` as `answer` says
+/// for that reference. Returns its URL and what it was asked.
+pub async fn fake_addon(
+    answer: impl Fn(&str) -> Answer + Clone + Send + Sync + 'static,
+) -> (String, Asked) {
+    use axum::response::IntoResponse;
+    let asked = Asked::default();
+    let app = axum::Router::new().route(
+        "/assets/{reference}",
+        axum::routing::get({
+            let asked = asked.clone();
+            move |axum::extract::Path(reference): axum::extract::Path<String>,
+                  headers: axum::http::HeaderMap| async move {
+                asked.lock().unwrap().push((reference.clone(), headers));
+                match answer(&reference) {
+                    Answer::Json(body) => axum::Json(body).into_response(),
+                    Answer::Late(wait, body) => {
+                        tokio::time::sleep(wait).await;
+                        axum::Json(body).into_response()
+                    }
+                    Answer::Status(status) => status.into_response(),
+                    Answer::Garbage => "<html>not live details</html>".into_response(),
+                    Answer::Redirect(to) => {
+                        axum::response::Redirect::temporary(&to).into_response()
+                    }
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, asked)
+}
+
+/// An add-on called `name` at `url`, whose token may write the assets it supplies.
+pub async fn addon_at(db: &PgPool, name: &str, url: &str) -> crate::addons::Registered {
+    crate::addons::register(db, name, url, &[], &[crate::addons::CATALOG_WRITE.into()])
+        .await
+        .unwrap()
+}
+
+/// An asset of `customer` called `name` that `addon` supplied with `reference`.
+pub async fn supplied_asset(
+    db: &PgPool,
+    customer: Uuid,
+    name: &str,
+    addon: &str,
+    reference: &str,
+) -> Uuid {
+    let asset = asset(db, customer, "Server", name).await;
+    sqlx::query("UPDATE assets SET source_addon = $2, source_ref = $3 WHERE id = $1")
+        .bind(asset)
+        .bind(addon)
+        .bind(reference)
+        .execute(db)
+        .await
+        .unwrap();
+    asset
+}
+
+/// Links `addon` to the asset with `reference`, as agents do: the add-on supplies an asset with
+/// the same name, and an agent accepts the link proposal the core records.
+pub async fn link_addon(db: &PgPool, asset: Uuid, addon: &str, reference: &str) {
+    let shown = crate::catalog::asset(db, asset).await.unwrap();
+    let details = crate::supplied_assets::SuppliedDetails {
+        kind: shown.kind,
+        name: shown.name,
+        serial_number: shown.serial_number,
+        site: None,
+    };
+    let crate::supplied_assets::Supplied::LinkProposed(proposal) =
+        crate::supplied_assets::supply(db, addon, shown.customer_id, reference, &details)
+            .await
+            .unwrap()
+    else {
+        panic!("{addon} supplied an asset of its own instead of proposing a link");
+    };
+    let agent: Uuid = sqlx::query_scalar(
+        "INSERT INTO agents (id, email, name, password_hash, role_id)
+         VALUES ($1, 'catalog@northgate.test', 'catalog', 'x',
+                 (SELECT id FROM roles WHERE is_administrator))
+         ON CONFLICT (email) DO UPDATE SET email = agents.email
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .fetch_one(db)
+    .await
+    .unwrap();
+    crate::asset_link_proposals::accept(db, proposal.id, agent)
+        .await
+        .unwrap();
+}
+
+/// Live details as a fake add-on answers them: a warning, two fields (one label only in
+/// English, as a single string) and a link.
+pub fn live_details_answer() -> serde_json::Value {
+    serde_json::json!({
+        "state": "warning",
+        "fields": [
+            {"label": {"en": "Disk /var", "it": "Disco /var"}, "value": "91% full"},
+            {"label": "Uptime", "value": "12 days"}
+        ],
+        "links": [
+            {"label": {"en": "Open in Watchtower"},
+             "url": "https://watchtower.example.com/hosts/1042"}
+        ]
+    })
 }

@@ -10,7 +10,7 @@ use axum::{
 };
 use hd_addon_sdk::api::{Direction, Priority, TicketState, TimelineEntry};
 use hd_addon_sdk::proposals::in_english;
-use hd_addon_sdk::{Client, Content, Error, Rationale, Target, Triage};
+use hd_addon_sdk::{Client, Content, Error, NewTicket, OpenedTicket, Rationale, Target, Triage};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -53,6 +53,10 @@ async fn fake_core() -> (String, Posted) {
             }),
         )
         .route(
+            "/api/addon/external-references/offboarded",
+            get(|| async { Json(json!([{"system": "Watchtower", "name": "Old Quay"}])) }),
+        )
+        .route(
             "/api/addon/customers/{id}/assets",
             get(|Path(id): Path<Uuid>| async move {
                 Json(json!([{"id": "5a1d0c3e-7b2f-4e6a-9c8d-1f0e2d3c4b5a", "customer_id": id,
@@ -88,6 +92,13 @@ async fn fake_core() -> (String, Posted) {
         .route(
             "/api/addon/tickets/{number}",
             get(|Path(number): Path<i64>| async move {
+                if number == 31 {
+                    return (StatusCode::OK, Json(json!({"number": 31,
+                        "title": "SRV-01: disk almost full", "state": "open", "priority": "high",
+                        "customer": {"id": CUSTOMER, "name": "Brightfield"}, "requester": null,
+                        "opened_by_addon": "watchtower", "worked_on_by_agent": false,
+                        "timeline": []})));
+                }
                 if number != 12 {
                     return problem(StatusCode::NOT_FOUND, "Ticket not found.");
                 }
@@ -135,6 +146,56 @@ async fn fake_core() -> (String, Posted) {
                     )
                 }
             }),
+        )
+        .route(
+            "/api/addon/tickets",
+            post({
+                let posted = posted.clone();
+                move |Json(body): Json<Value>| async move {
+                    if body["title"] == json!("") {
+                        return problem(StatusCode::CONFLICT, "A ticket needs a title.");
+                    }
+                    let again = body["reference"] == json!("4711");
+                    posted.lock().unwrap().push(body);
+                    if again {
+                        return (StatusCode::OK, Json(json!({"number": 31})));
+                    }
+                    (StatusCode::CREATED, Json(json!({"number": 31})))
+                }
+            }),
+        )
+        .route(
+            "/api/addon/tickets/{number}/notes",
+            post({
+                let posted = posted.clone();
+                move |Path(number): Path<i64>, Json(body): Json<Value>| async move {
+                    if number != 31 {
+                        return Err(problem(StatusCode::NOT_FOUND, "Ticket not found."));
+                    }
+                    posted
+                        .lock()
+                        .unwrap()
+                        .push(json!({"ticket": number, "note": body}));
+                    Ok(StatusCode::CREATED)
+                }
+            }),
+        )
+        .route(
+            "/api/addon/tickets/{number}/resolve",
+            post({
+                let posted = posted.clone();
+                move |Path(number): Path<i64>| async move {
+                    if number != 31 {
+                        return Err(problem(
+                            StatusCode::CONFLICT,
+                            "The add-on watchtower did not open the ticket #12: an add-on \
+                             resolves only the tickets it opened.",
+                        ));
+                    }
+                    posted.lock().unwrap().push(json!({"resolved": number}));
+                    Ok(StatusCode::NO_CONTENT)
+                }
+            }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -158,6 +219,11 @@ async fn reads_what_an_addon_needs_and_ignores_the_rest() {
     assert_eq!(
         (reference.system.as_str(), reference.name.as_str()),
         ("Watchtower", "Brightfield/Offices")
+    );
+    let offboarded = client.offboarded_references().await.unwrap();
+    assert_eq!(
+        (offboarded[0].system.as_str(), offboarded[0].name.as_str()),
+        ("Watchtower", "Old Quay")
     );
     let customer = customers[0].id;
     assert_eq!(
@@ -184,6 +250,11 @@ async fn reads_what_an_addon_needs_and_ignores_the_rest() {
 
     let ticket = client.ticket(12).await.unwrap();
     assert_eq!(ticket.priority, Priority::High);
+    assert_eq!(ticket.opened_by_addon, None, "from a core that predates it");
+    assert!(
+        ticket.worked_on_by_agent,
+        "a core that does not say counts as worked on"
+    );
     assert_eq!(ticket.services[0].name, "Posta ospitata");
     let requester = ticket.requester.unwrap();
     assert_eq!(requester.email, "ada@brightfield.test");
@@ -283,4 +354,103 @@ async fn proposals_are_posted_in_the_core_shape() {
         json!({"ticket_number": 12, "content": {"kind": "priority", "priority": "urgent"},
             "rationale": {"en": "Nobody can print."}})
     );
+}
+
+#[tokio::test]
+async fn tickets_are_opened_and_noted_in_the_core_shape() {
+    let (url, posted) = fake_core().await;
+    let client = Client::new(&url, TOKEN).unwrap();
+    let customer = Uuid::parse_str(CUSTOMER).unwrap();
+    let server = Uuid::parse_str("5a1d0c3e-7b2f-4e6a-9c8d-1f0e2d3c4b5a").unwrap();
+
+    let opened = client
+        .open_ticket(&NewTicket {
+            description: Some("Disk /var is 97% full.".into()),
+            priority: Some(Priority::High),
+            asset_ids: vec![server],
+            ..NewTicket::new(customer, "SRV-01: disk almost full")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        opened,
+        OpenedTicket {
+            number: 31,
+            created: true
+        }
+    );
+    client
+        .open_ticket(&NewTicket::new(customer, "Backup failed"))
+        .await
+        .unwrap();
+    let again = client
+        .open_ticket(&NewTicket {
+            reference: Some("4711".into()),
+            ..NewTicket::new(customer, "SRV-01: disk almost full")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        again,
+        OpenedTicket {
+            number: 31,
+            created: false
+        },
+        "200: the ticket opened before with that reference"
+    );
+    client.add_note(31, "Back to 60%.").await.unwrap();
+    let refused = client
+        .open_ticket(&NewTicket::new(customer, ""))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the core answered 409: A ticket needs a title."
+    );
+    assert_eq!(
+        client.add_note(13, "Hello.").await.unwrap_err().status(),
+        Some(404)
+    );
+
+    let posted = posted.lock().unwrap();
+    assert_eq!(
+        posted[0],
+        json!({"customer_id": customer, "title": "SRV-01: disk almost full",
+            "description": "Disk /var is 97% full.", "priority": "high",
+            "asset_ids": [server], "service_ids": []})
+    );
+    assert_eq!(
+        posted[1],
+        json!({"customer_id": customer, "title": "Backup failed", "asset_ids": [],
+            "service_ids": []})
+    );
+    assert_eq!(
+        posted[2],
+        json!({"customer_id": customer, "title": "SRV-01: disk almost full",
+            "asset_ids": [], "service_ids": [], "reference": "4711"})
+    );
+    assert_eq!(
+        posted[3],
+        json!({"ticket": 31, "note": {"body": "Back to 60%."}})
+    );
+}
+
+#[tokio::test]
+async fn an_addon_resolves_a_ticket_nobody_worked_on() {
+    let (url, posted) = fake_core().await;
+    let client = Client::new(&url, TOKEN).unwrap();
+
+    let ticket = client.ticket(31).await.unwrap();
+    assert_eq!(ticket.opened_by_addon.as_deref(), Some("watchtower"));
+    assert!(!ticket.worked_on_by_agent);
+    client.resolve_ticket(31).await.unwrap();
+    let refused = client.resolve_ticket(12).await.unwrap_err();
+    assert_eq!(refused.status(), Some(409));
+    assert_eq!(
+        refused.to_string(),
+        "the core answered 409: The add-on watchtower did not open the ticket #12: an add-on \
+         resolves only the tickets it opened."
+    );
+
+    assert_eq!(posted.lock().unwrap()[..], [json!({"resolved": 31})]);
 }

@@ -14,6 +14,21 @@ use uuid::Uuid;
 use super::{AppState, router};
 use crate::testing;
 
+mod addon_catalog;
+mod addon_state;
+mod live_details;
+mod name_lists;
+mod ticket_references;
+
+/// A client calling with the token of a new add-on called `name` that has `scopes`.
+async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client {
+    let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
+    let registered = crate::addons::register(db, name, "http://127.0.0.1:9", &[], &scopes)
+        .await
+        .unwrap();
+    Client::new_with_token(db, &registered.token, api.agent)
+}
+
 /// A signed-in client of the API.
 pub struct Client {
     state: AppState,
@@ -561,7 +576,7 @@ async fn tickets_are_listed_with_their_sites_and_filtered_by_site(db: PgPool) {
         .unwrap();
     let nowhere = testing::ticket(&db, brightfield, None, "c@brightfield.test").await;
     let closed = testing::ticket(&db, brightfield, Some(ada), "d@brightfield.test").await;
-    crate::tickets::set_state(&db, closed, crate::tickets::TicketState::Closed)
+    testing::set_state(&db, closed, crate::tickets::TicketState::Closed)
         .await
         .unwrap();
     crate::sites::retire(&db, head).await.unwrap();
@@ -644,7 +659,7 @@ async fn assets_and_services_are_linked_through_the_api(db: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         refused["error"],
-        "The ticket's customer does not use this service."
+        "Brightfield does not use the service Hosted mail."
     );
     for (method, uri) in [
         (
@@ -926,6 +941,133 @@ async fn an_addon_calls_with_its_token_and_receives_messages(db: PgPool) {
     assert_eq!(
         (kind.as_str(), subject.as_str(), pending),
         ("message.received", "Printer", 1)
+    );
+}
+
+/// An agent moving a ticket through the API reaches the add-ons registered for
+/// `ticket.state_changed`, signed, and no other add-on; a delivery the add-on fails is retried
+/// with the same event. Receiving the event needs no scope; reading the ticket afterwards needs
+/// `tickets:read`, as always.
+#[sqlx::test]
+async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
+    use axum::{body::Bytes, http::HeaderMap, routing::post};
+    use std::sync::{Arc, Mutex};
+    type Seen = Arc<Mutex<Vec<(HeaderMap, Bytes)>>>;
+    let seen: Seen = Arc::default();
+    // The add-on fails the first delivery and takes the next.
+    let fake = axum::Router::new().route(
+        "/events",
+        post({
+            let seen = seen.clone();
+            move |headers: HeaderMap, body: Bytes| async move {
+                let mut seen = seen.lock().unwrap();
+                seen.push((headers, body));
+                if seen.len() == 1 {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                } else {
+                    StatusCode::OK
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, fake).await });
+
+    let api = Client::new(&db).await;
+    let watchtower = crate::addons::register(
+        &db,
+        "watchtower",
+        &url,
+        &[crate::addons::TICKET_STATE_CHANGED.into()],
+        &[],
+    )
+    .await
+    .unwrap();
+    crate::addons::register(
+        &db,
+        "assistant",
+        &url,
+        &[crate::addons::TICKET_OPENED.into()],
+        &[],
+    )
+    .await
+    .unwrap();
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let n = testing::ticket(&db, brightfield, None, "<one@brightfield.test>").await;
+
+    let (status, json) = api
+        .call(
+            "PUT",
+            &format!("/api/tickets/{n}/state"),
+            Some(serde_json::json!({ "state": "resolved" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let (status, _) = api
+        .call(
+            "PUT",
+            &format!("/api/tickets/{n}/state"),
+            Some(serde_json::json!({ "state": "resolved" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "the same state again");
+
+    let client = crate::addons::http_client().unwrap();
+    assert_eq!(
+        crate::addons::deliver_due(&db, &client).await.unwrap(),
+        0,
+        "the add-on failed it"
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "one event, for watchtower only"
+    );
+    assert_eq!(
+        crate::addons::deliver_due(&db, &client).await.unwrap(),
+        0,
+        "not retried before its delay"
+    );
+    sqlx::query("UPDATE event_deliveries SET next_attempt_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(crate::addons::deliver_due(&db, &client).await.unwrap(), 1);
+    let attempts: i32 =
+        sqlx::query_scalar("SELECT attempts FROM event_deliveries WHERE delivered_at IS NOT NULL")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(attempts, 2);
+    let (headers, body) = seen.lock().unwrap().pop().unwrap();
+    let (_, failed) = seen.lock().unwrap().pop().unwrap();
+    assert_eq!(failed, body, "the same event again");
+    let timestamp: u64 = headers[crate::addons::HEADER_TIMESTAMP]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        headers[crate::addons::HEADER_SIGNATURE].to_str().unwrap(),
+        crate::addons::signature(&watchtower.event_secret, timestamp, &body)
+    );
+    let envelope: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(envelope["kind"], "ticket.state_changed");
+    assert_eq!(
+        envelope["data"],
+        serde_json::json!({"ticket_number": n, "old_state": "open", "new_state": "resolved",
+            "changed_by": {"kind": "agent", "agent": {"id": api.agent, "name": "marco"}}})
+    );
+
+    let bot = Client::new_with_token(&db, &watchtower.token, api.agent);
+    let (status, refused) = bot
+        .call("GET", &format!("/api/addon/tickets/{n}"), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused["error"],
+        "The add-on watchtower lacks the scope tickets:read."
     );
 }
 
@@ -2145,6 +2287,369 @@ async fn add_ons_do_not_read_key_requesters(db: PgPool) {
         agents["key_requesters"][0]["contact_address"],
         "lena@brightfield.test"
     );
+}
+
+/// An add-on with `tickets:write` opens a ticket and adds notes, which agents see as the
+/// add-on's; without the scope both are refused with the sentence the other calls give.
+#[sqlx::test]
+async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
+    let api = Client::new(&db).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let harbor = testing::customer(&db, "Harbor Lane").await;
+    let server = testing::asset(&db, brightfield, "Server", "SRV-01").await;
+    let theirs = testing::asset(&db, harbor, "Server", "HL-SRV-07").await;
+    let backup = crate::catalog::create_service(&db, "Backup", "")
+        .await
+        .unwrap();
+    crate::catalog::use_service(&db, backup, brightfield)
+        .await
+        .unwrap();
+    let watchtower = crate::addons::register(
+        &db,
+        "watchtower",
+        "http://127.0.0.1:9",
+        &[],
+        &[crate::addons::TICKETS_WRITE.into()],
+    )
+    .await
+    .unwrap();
+    let reader = crate::addons::register(
+        &db,
+        "reader",
+        "http://127.0.0.1:9",
+        &[],
+        &[crate::addons::TICKETS_READ.into()],
+    )
+    .await
+    .unwrap();
+    let bot = Client::new_with_token(&db, &watchtower.token, api.agent);
+    let reader_bot = Client::new_with_token(&db, &reader.token, api.agent);
+    let ticket = serde_json::json!({
+        "customer_id": brightfield,
+        "title": "SRV-01: backup failed",
+        "description": "The nightly job ended with error 4.",
+        "priority": "urgent",
+        "asset_ids": [server],
+        "service_ids": [backup],
+    });
+
+    let (status, refused) = reader_bot
+        .call("POST", "/api/addon/tickets", Some(ticket.clone()))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused["error"],
+        "The add-on reader lacks the scope tickets:write."
+    );
+    let mut wrong = ticket.clone();
+    wrong["asset_ids"] = serde_json::json!([server, theirs]);
+    let (status, refused) = bot.call("POST", "/api/addon/tickets", Some(wrong)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused["error"],
+        "The asset HL-SRV-07 belongs to another customer than Brightfield."
+    );
+
+    let (status, opened) = bot.call("POST", "/api/addon/tickets", Some(ticket)).await;
+    assert_eq!(status, StatusCode::CREATED, "{opened}");
+    let n = opened["number"].as_i64().unwrap();
+    let note = serde_json::json!({"body": "The rerun succeeded."});
+    let (status, refused) = reader_bot
+        .call(
+            "POST",
+            &format!("/api/addon/tickets/{n}/notes"),
+            Some(note.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused["error"],
+        "The add-on reader lacks the scope tickets:write."
+    );
+    let (status, _) = bot
+        .call("POST", &format!("/api/addon/tickets/{n}/notes"), Some(note))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = bot
+        .call(
+            "POST",
+            "/api/addon/tickets/9999/notes",
+            Some(serde_json::json!({"body": "Hello."})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let seen = api.get(&format!("/api/tickets/{n}")).await;
+    assert_eq!(seen["opened_by_addon"], "watchtower");
+    assert_eq!(seen["requester"], Value::Null);
+    assert_eq!(seen["priority"], "urgent");
+    assert_eq!(seen["assets"][0]["name"], "SRV-01");
+    assert_eq!(seen["services"][0]["name"], "Backup");
+    let notes: Vec<(&str, bool, &str)> = seen["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            assert_eq!(e["kind"], "note", "{e}");
+            (
+                e["author_name"].as_str().unwrap(),
+                e["by_addon"].as_bool().unwrap(),
+                e["body"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("watchtower", true, "The nightly job ended with error 4."),
+            ("watchtower", true, "The rerun succeeded."),
+        ]
+    );
+    // Add-ons reading the ticket see which add-on opened it, but not its notes.
+    let read = reader_bot.get(&format!("/api/addon/tickets/{n}")).await;
+    assert_eq!(read["opened_by_addon"], "watchtower");
+    assert_eq!(read["timeline"], serde_json::json!([]));
+    let by_hand = testing::ticket(&db, brightfield, None, "h1@brightfield.test").await;
+    let by_hand = api.get(&format!("/api/tickets/{by_hand}")).await;
+    assert_eq!(by_hand["opened_by_addon"], Value::Null);
+}
+
+/// An add-on resolves the tickets it opened, after reading whether an agent has worked on them,
+/// without their notes; the change names the add-on. Without `tickets:write` it is refused with
+/// the scope error, and so is a ticket it did not open.
+#[sqlx::test]
+async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
+    let api = Client::new(&db).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let watchtower = crate::addons::register(
+        &db,
+        "watchtower",
+        "http://127.0.0.1:9",
+        &[],
+        &[
+            crate::addons::TICKETS_READ.into(),
+            crate::addons::TICKETS_WRITE.into(),
+        ],
+    )
+    .await
+    .unwrap();
+    let reader = crate::addons::register(
+        &db,
+        "reader",
+        "http://127.0.0.1:9",
+        &[],
+        &[crate::addons::TICKETS_READ.into()],
+    )
+    .await
+    .unwrap();
+    let bot = Client::new_with_token(&db, &watchtower.token, api.agent);
+    let reader_bot = Client::new_with_token(&db, &reader.token, api.agent);
+    let opened = |title: &'static str| {
+        let bot = &bot;
+        async move {
+            let (status, opened) = bot
+                .call(
+                    "POST",
+                    "/api/addon/tickets",
+                    Some(
+                        serde_json::json!({"customer_id": brightfield, "title": title,
+                        "description": "Seen at 03:10."}),
+                    ),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{opened}");
+            opened["number"].as_i64().unwrap()
+        }
+    };
+    let quiet = opened("SRV-01: disk full").await;
+    let busy = opened("SRV-02: disk full").await;
+    let (status, _) = api
+        .call(
+            "POST",
+            &format!("/api/tickets/{busy}/notes"),
+            Some(serde_json::json!({"body": "Looking into it."})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let read = bot.get(&format!("/api/addon/tickets/{quiet}")).await;
+    assert_eq!(read["worked_on_by_agent"], false, "only its own note");
+    let read = bot.get(&format!("/api/addon/tickets/{busy}")).await;
+    assert_eq!(read["worked_on_by_agent"], true, "an agent's note");
+    assert_eq!(read["timeline"], serde_json::json!([]), "no notes given");
+
+    let resolve = |n: i64| format!("/api/addon/tickets/{n}/resolve");
+    let (status, refused) = reader_bot.call("POST", &resolve(quiet), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused["error"],
+        "The add-on reader lacks the scope tickets:write."
+    );
+    let by_hand = testing::ticket(&db, brightfield, None, "h1@brightfield.test").await;
+    let (status, refused) = bot.call("POST", &resolve(by_hand), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused["error"],
+        format!(
+            "The add-on watchtower did not open the ticket #{by_hand}: an add-on resolves only \
+             the tickets it opened."
+        )
+    );
+    let (status, _) = bot.call("POST", &resolve(9999), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(testing::state_changes(&db).await.is_empty());
+
+    let (status, json) = bot.call("POST", &resolve(quiet), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let (status, _) = bot.call("POST", &resolve(quiet), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "already resolved");
+    assert_eq!(
+        api.get(&format!("/api/tickets/{quiet}")).await["state"],
+        "resolved"
+    );
+    assert_eq!(
+        testing::state_changes(&db).await,
+        [
+            serde_json::json!({"ticket_number": quiet, "old_state": "open",
+            "new_state": "resolved", "changed_by": {"kind": "addon", "addon": "watchtower"}})
+        ]
+    );
+}
+
+/// The specification describes the ticket an add-on opens with its own fields, not those of the
+/// ticket an agent opens by hand.
+#[test]
+fn the_specification_describes_the_ticket_an_addon_opens() {
+    let spec = serde_json::to_value(super::openapi()).unwrap();
+    let body = &spec["paths"]["/api/addon/tickets"]["post"]["requestBody"]["content"]["application/json"]
+        ["schema"]["$ref"];
+    let name = body.as_str().unwrap().rsplit('/').next().unwrap();
+    let mut fields: Vec<&str> = spec["components"]["schemas"][name]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            "asset_ids",
+            "customer_id",
+            "description",
+            "priority",
+            "reference",
+            "service_ids",
+            "title"
+        ]
+    );
+}
+
+/// The specification describes `ticket.state_changed` as a webhook: the envelope the core posts,
+/// with the ticket, the two states and who changed it.
+#[test]
+fn the_specification_describes_the_event_ticket_state_changed() {
+    let spec = serde_json::to_value(super::openapi()).unwrap();
+    let schema = |reference: &Value| {
+        let name = reference.as_str().unwrap().rsplit('/').next().unwrap();
+        let properties = &spec["components"]["schemas"][name]["properties"];
+        let mut fields: Vec<String> = properties.as_object().unwrap().keys().cloned().collect();
+        fields.sort();
+        (properties.clone(), fields)
+    };
+    let body = &spec["webhooks"]["ticket.state_changed"]["post"]["requestBody"]["content"]["application/json"]
+        ["schema"]["$ref"];
+    let (envelope, fields) = schema(body);
+    assert_eq!(fields, ["created_at", "data", "id", "kind"]);
+    let (_, fields) = schema(&envelope["data"]["$ref"]);
+    assert_eq!(
+        fields,
+        [
+            "changed_by",
+            "new_state",
+            "old_state",
+            "reference",
+            "ticket_number"
+        ]
+    );
+}
+
+/// An add-on's token, whatever its scopes, opens no agent's call: it cannot reply, assign or
+/// change anything else on a ticket. Among the add-on's own calls, only these change something;
+/// a new one fails here until it is added.
+#[sqlx::test]
+async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
+    let api = Client::new(&db).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let number = testing::ticket(&db, brightfield, None, "<one@brightfield.test>").await;
+    let scopes: Vec<String> = crate::addons::SCOPES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let everything = crate::addons::register(&db, "watchtower", "http://127.0.0.1:9", &[], &scopes)
+        .await
+        .unwrap();
+    let bot = Client::new_with_token(&db, &everything.token, api.agent);
+
+    let spec = serde_json::to_value(super::openapi()).unwrap();
+    let mut addon_writes = Vec::new();
+    let mut checked = 0;
+    for (path, operations) in spec["paths"].as_object().unwrap() {
+        for (method, operation) in operations.as_object().unwrap() {
+            if method == "get" {
+                continue;
+            }
+            if path.starts_with("/api/addon/") {
+                addon_writes.push(format!("{} {path}", method.to_uppercase()));
+                continue;
+            }
+            // Signing in and out are open to anyone and need no session.
+            if path == "/api/session" {
+                continue;
+            }
+            let uri = path
+                .replace("{number}", &number.to_string())
+                .replace("{name}", "watchtower")
+                .replace("{domain}", "brightfield.test")
+                .replace("{address}", "ada%40brightfield.test")
+                .replace("{id}", &Uuid::new_v4().to_string())
+                .replace("{asset}", &Uuid::new_v4().to_string())
+                .replace("{service}", &Uuid::new_v4().to_string())
+                .replace("{customer}", &Uuid::new_v4().to_string());
+            let body = operation
+                .pointer("/requestBody/content/application~1json/schema")
+                .map(|schema| sample(&spec, schema));
+            let (status, json) = bot.call(&method.to_uppercase(), &uri, body).await;
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{} {uri} answered {status}: {json}",
+                method.to_uppercase()
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 40, "only {checked} routes checked");
+    addon_writes.sort();
+    assert_eq!(
+        addon_writes,
+        [
+            "POST /api/addon/assets",
+            "POST /api/addon/assets/{id}/retire",
+            "POST /api/addon/assets/{id}/unlink",
+            "POST /api/addon/proposals",
+            "POST /api/addon/tickets",
+            "POST /api/addon/tickets/{number}/notes",
+            "POST /api/addon/tickets/{number}/resolve",
+            "PUT /api/addon/assets/{id}",
+            "PUT /api/addon/conflicts",
+            "PUT /api/addon/names",
+        ]
+    );
+    let ticket = api.get(&format!("/api/tickets/{number}")).await;
+    assert_eq!(ticket["state"], "open");
+    assert_eq!(ticket["assignee"], Value::Null);
+    assert_eq!(ticket["timeline"].as_array().unwrap().len(), 1);
 }
 
 #[sqlx::test]

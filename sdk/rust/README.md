@@ -3,29 +3,76 @@
 The Rust SDK for add-ons of the help desk core, following the contract in [`../README.md`](../README.md).
 Apache-2.0, like the rest of `sdk/`.
 
-- `events`: the envelope the core posts to `<url>/events`, with typed data for `message.received`
-  and `ticket.opened`; unknown kinds come through as `Event::Other`.
+- `events`: the envelope the core posts to `<url>/events`, with typed data for `message.received`,
+  `ticket.opened` and `ticket.state_changed`; unknown kinds come through as `Event::Other`.
+  `TicketStateChanged` carries the old and new `TicketState` and `changed_by`, a
+  `StateChangedBy`: an `Agent` with their `id` and `name`, a `Message` that reopened the ticket,
+  an `Addon`, by name, that resolved a ticket it opened, or `Other` for a kind of changer this
+  version does not know; and the add-on's ticket reference (`reference`), when it opened it with
+  one.
 - `signature`: `Verifier` checks `hd-signature` (HMAC-SHA-256 over `<hd-timestamp>.<raw body>`) in
   constant time and refuses timestamps more than five minutes off; its clock can be replaced in
   tests. `sign` computes the header, for testing an add-on.
-- `Client`: the add-on API (`whoami`, `customers`, `customer_assets`, `customer_services`,
-  `open_tickets_of_requester`, `open_tickets_of_customer`, `ticket`, `propose`). Errors carry the
-  core's sentence. Answers keep only the fields an add-on needs and ignore the rest. `whoami`
-  lists the `languages` of the agents' UI; each `Customer` carries its `external_references`.
+- `Client`: the add-on API (`whoami`, `customers`, `offboarded_references` for the external
+  references of offboarded customers, without the customers, `customer_assets`, `customer_services`,
+  `open_tickets_of_requester`, `open_tickets_of_customer`, `ticket`, `propose`, `open_ticket`,
+  `ticket_by_reference`, `opened_tickets`, `add_note` and `resolve_ticket` for the tickets the
+  add-on opens, `supply_asset`,
+  `update_asset`, `retire_asset` for the assets the add-on is the source of, `unlink_asset`
+  for those it is linked to, `replace_names` for the names of its system, and
+  `replace_conflicts` for the conflicts it reports). Errors carry the
+  core's sentence. Answers keep only the fields an add-on needs and ignore the rest.
+  A `Ticket` says whether an agent has worked on it (`worked_on_by_agent`, true from a core that
+  does not say), without giving its notes, so that an add-on resolves only what its rules allow.
+  `whoami` lists the `languages` of the agents' UI;
+  each `Customer` carries its `external_references`. `api::SuppliedAsset` is an asset as the add-on
+  supplies it, known by its own `reference`; `supply_asset` answers `Supplied::Asset`, telling
+  whether it `created` the asset or updated the one with that reference, or
+  `Supplied::LinkProposed` with the `LinkProposal` the core recorded instead, when the customer
+  already has an asset with the same serial number or name. Once agents accept it, the add-on is
+  linked to that asset: its reference reaches it, unchanged, and an `Asset` lists its
+  `linked_addons` by name, and `retired_at` when supplying it answers one retired meanwhile.
 - `proposals`: `Content` and `Triage`, the same JSON as the core, and `Rationale`, one sentence
   per language (`{"en": …, "it": …}`) that `propose` sends; `in_english` makes one with only an
   English sentence, which agents in other languages then read.
+- `tickets`: `NewTicket`, the ticket without a requester that `open_ticket` sends, with the
+  add-on's ticket reference (`reference`), such as the id of the problem it is about; `open_ticket`
+  answers `OpenedTicket`, whose `created` is false when the reference named a ticket the add-on
+  opened before, which the core answers unchanged instead of opening a second one. A `Ticket` and
+  a `TicketSummary` the add-on reads carry its own `reference`, never another add-on's;
+  `ticket_by_reference` reads the ticket it opened with one, and `opened_tickets` lists those it
+  opened that are not closed.
+- `names`: `SystemNames`, the whole name list of the add-on's system, under the system's
+  name, that `replace_names` sends, such as a monitoring tool's host groups: each a `SystemName`,
+  at the `top` or `nested_in` another of the list. Agents who manage customers pick the
+  customers' external references in that system from the latest list.
+- `conflicts`: `Conflict`, what of its system the add-on does not import, with a `sentence` per
+  language (`new` from `(tag, sentence)` pairs, `in_english` with only English), in the whole
+  list that `replace_conflicts` sends; those who manage add-ons read the latest list in the
+  add-on's state.
+- `live_details`: `LiveDetails`, what the add-on answers when the core asks for the live details
+  of an asset it is the source of or is linked to: a `DetailState` (`Ok`, `Warning`, `Problem`), `Field`s and
+  `Link`s, each with a `Label` per language (`in_english` makes one with only English).
 - `server` (feature `axum`): `events_router` turns a handler into a `POST /events` endpoint that
-  only passes verified envelopes on.
+  only passes verified envelopes on, and `live_details_router` turns one into a
+  `GET /assets/{reference}` endpoint that only passes on reads the core signed for that
+  reference, answering 200 with the handler's `LiveDetails`, 404 when it gives none and 503 when
+  it fails. `signature::signed_read` is what the core signs for a read, for testing an add-on.
 
 ```rust
-use hd_addon_sdk::{Client, Content, Target, Verifier, server::events_router};
+use hd_addon_sdk::{Client, Content, Target, Verifier, server::{events_router, live_details_router}};
 
 let core = Client::new("https://helpdesk.example.com", &token)?;
-let app = events_router(Verifier::new(event_secret), move |envelope| async move {
+let verifier = Verifier::new(event_secret);
+let app = events_router(verifier.clone(), move |envelope| async move {
     // Answer within 10 seconds: start slow work in the background.
     Ok(())
-});
+})
+.merge(live_details_router(verifier, move |reference| async move {
+    // Answer within 2 seconds, from what the add-on already knows; None answers 404, which
+    // agents see as unavailable: answer for every asset the add-on supplies.
+    Ok(None)
+}));
 ```
 
 The [Assistant](../../addons/assistant) is built on it.

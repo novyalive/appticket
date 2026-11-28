@@ -47,11 +47,12 @@ pub async fn set_priority(db: &PgPool, number: i64, priority: Priority) -> Resul
         .bind(priority)
         .execute(&mut *tx)
         .await?;
+    worked_on(&mut tx, ticket_id).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Records that a ticket was opened, for the add-ons that follow it.
+/// Records that a ticket was opened, for the add-ons registered for `ticket.opened`.
 pub async fn emit_opened(tx: &mut Transaction<'_, Postgres>, number: i64) -> Result<()> {
     crate::addons::emit(
         tx,
@@ -62,7 +63,10 @@ pub async fn emit_opened(tx: &mut Transaction<'_, Postgres>, number: i64) -> Res
 }
 
 /// The ticket's id and state, locked for the rest of the transaction.
-async fn lock(tx: &mut Transaction<'_, Postgres>, number: i64) -> Result<(Uuid, TicketState)> {
+pub(crate) async fn lock(
+    tx: &mut Transaction<'_, Postgres>,
+    number: i64,
+) -> Result<(Uuid, TicketState)> {
     sqlx::query_as("SELECT id, state FROM tickets WHERE number = $1 FOR UPDATE")
         .bind(number)
         .fetch_optional(&mut **tx)
@@ -70,45 +74,215 @@ async fn lock(tx: &mut Transaction<'_, Postgres>, number: i64) -> Result<(Uuid, 
         .ok_or(Error::NotFound("ticket"))
 }
 
-fn not_closed(state: TicketState) -> Result<()> {
+pub(crate) fn not_closed(state: TicketState) -> Result<()> {
     if state == TicketState::Closed {
         return rule("the ticket is closed; a closed ticket cannot change");
     }
     Ok(())
 }
 
+/// Records that an agent has worked on the ticket by changing it by hand; it stays so. The
+/// database records it by itself for an assignee and for what agents write on the ticket (see
+/// `worked_on_by_agent` in [`TicketDetail`]).
+pub(crate) async fn worked_on(tx: &mut Transaction<'_, Postgres>, ticket: Uuid) -> Result<()> {
+    sqlx::query("UPDATE tickets SET worked_on_by_agent = true WHERE id = $1")
+        .bind(ticket)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Who writes a note: an agent or an add-on.
+#[derive(Debug, Clone, Copy)]
+pub enum NoteAuthor {
+    Agent(Uuid),
+    Addon(Uuid),
+}
+
+/// Adds an internal note by an agent, closed tickets included, and clears their draft there.
 pub async fn add_note(db: &PgPool, number: i64, author: Uuid, body: &str) -> Result<Uuid> {
+    write_note(db, number, NoteAuthor::Agent(author), body).await
+}
+
+/// Adds an internal note to any ticket, closed ones too; an agent's draft there is cleared.
+pub(crate) async fn write_note(
+    db: &PgPool,
+    number: i64,
+    author: NoteAuthor,
+    body: &str,
+) -> Result<Uuid> {
     let body = body.trim();
     if body.is_empty() {
         return rule("a note cannot be empty");
     }
     let mut tx = db.begin().await?;
     let (ticket_id, _) = lock(&mut tx, number).await?;
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO notes (id, ticket_id, author_id, body) VALUES ($1, $2, $3, $4)")
-        .bind(id)
-        .bind(ticket_id)
-        .bind(author)
-        .bind(body)
-        .execute(&mut *tx)
-        .await?;
-    crate::drafts::clear(&mut tx, ticket_id, author).await?;
+    let id = insert_note(&mut tx, ticket_id, author, body).await?;
+    if let NoteAuthor::Agent(agent) = author {
+        crate::drafts::clear(&mut tx, ticket_id, agent).await?;
+    }
     touch(&mut tx, ticket_id).await?;
     tx.commit().await?;
     Ok(id)
 }
 
-pub async fn set_state(db: &PgPool, number: i64, state: TicketState) -> Result<()> {
+/// Writes the note `body`, already trimmed and not empty, on the ticket.
+pub(crate) async fn insert_note(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: Uuid,
+    author: NoteAuthor,
+    body: &str,
+) -> Result<Uuid> {
+    let (agent, addon) = match author {
+        NoteAuthor::Agent(agent) => (Some(agent), None),
+        NoteAuthor::Addon(addon) => (None, Some(addon)),
+    };
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO notes (id, ticket_id, author_id, addon_id, body) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(ticket)
+    .bind(agent)
+    .bind(addon)
+    .bind(body)
+    .execute(&mut **tx)
+    .await?;
+    Ok(id)
+}
+
+/// The agent `agent` moves the ticket to `state`.
+pub async fn set_state(db: &PgPool, number: i64, state: TicketState, agent: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let (ticket_id, current) = lock(&mut tx, number).await?;
     not_closed(current)?;
-    sqlx::query("UPDATE tickets SET state = $2, updated_at = now() WHERE id = $1")
-        .bind(ticket_id)
-        .bind(state)
-        .execute(&mut *tx)
-        .await?;
+    change_state(&mut tx, ticket_id, state, StateChanger::Agent(agent)).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// What changed a ticket's state.
+#[derive(Debug, Clone, Copy)]
+pub enum StateChanger {
+    /// An agent.
+    Agent(Uuid),
+    /// A received message that joined the ticket.
+    Message(Uuid),
+    /// An add-on, resolving a ticket it opened.
+    Addon(Uuid),
+}
+
+/// The data of `ticket.state_changed`.
+#[derive(Serialize, ToSchema)]
+pub struct TicketStateChanged {
+    pub ticket_number: i64,
+    /// The state the ticket left.
+    pub old_state: TicketState,
+    /// The state the ticket is in now; never the old one.
+    pub new_state: TicketState,
+    pub changed_by: StateChangedBy,
+    /// Your ticket reference, when you opened the ticket with one; never sent to other
+    /// add-ons. The core adds it as it delivers the event and does not keep it in the event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+/// Who or what changed a ticket's state. More kinds may come: read `kind` and skip the ones you
+/// do not know.
+#[derive(Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StateChangedBy {
+    /// An agent: by hand, with a reply, by attaching an inbox message to the ticket, or by
+    /// resolving the children of a parent ticket.
+    Agent { agent: Party },
+    /// A received message that joined the ticket and reopened it; `message.received` carries the
+    /// same `message_id`. Its sender is not always the ticket's requester.
+    Message { message_id: Uuid },
+    /// An add-on, by name, that resolved a ticket it opened.
+    Addon { addon: String },
+}
+
+/// Moves the ticket to `to`, which counts as an update; when its state changes, records
+/// `ticket.state_changed` in the same transaction, for the add-ons registered for that event.
+/// Every change of a ticket's state goes through here or [`reopen`]. The caller checks that the
+/// move is allowed.
+pub(crate) async fn change_state(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: Uuid,
+    to: TicketState,
+    by: StateChanger,
+) -> Result<()> {
+    move_state(tx, ticket, by, |_| to).await
+}
+
+/// Reopens a waiting or resolved ticket, as a message joining it does; an open one stays open.
+/// Counts as an update either way. The caller checks that the ticket is not closed.
+pub(crate) async fn reopen(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: Uuid,
+    by: StateChanger,
+) -> Result<()> {
+    move_state(tx, ticket, by, |from| match from {
+        TicketState::Waiting | TicketState::Resolved => TicketState::Open,
+        other => other,
+    })
+    .await
+}
+
+async fn move_state(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: Uuid,
+    by: StateChanger,
+    to: impl FnOnce(TicketState) -> TicketState,
+) -> Result<()> {
+    let (number, from): (i64, TicketState) =
+        sqlx::query_as("SELECT number, state FROM tickets WHERE id = $1 FOR UPDATE")
+            .bind(ticket)
+            .fetch_one(&mut **tx)
+            .await?;
+    let to = to(from);
+    sqlx::query("UPDATE tickets SET state = $2, updated_at = now() WHERE id = $1")
+        .bind(ticket)
+        .bind(to)
+        .execute(&mut **tx)
+        .await?;
+    if let StateChanger::Agent(_) = by {
+        worked_on(tx, ticket).await?;
+    }
+    if from == to {
+        return Ok(());
+    }
+    let changed_by = match by {
+        StateChanger::Agent(id) => {
+            let name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut **tx)
+                .await?;
+            StateChangedBy::Agent {
+                agent: Party { id, name },
+            }
+        }
+        StateChanger::Message(message_id) => StateChangedBy::Message { message_id },
+        StateChanger::Addon(id) => StateChangedBy::Addon {
+            addon: sqlx::query_scalar("SELECT name FROM addons WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut **tx)
+                .await?,
+        },
+    };
+    let data = TicketStateChanged {
+        ticket_number: number,
+        old_state: from,
+        new_state: to,
+        changed_by,
+        reference: None,
+    };
+    crate::addons::emit(
+        tx,
+        crate::addons::TICKET_STATE_CHANGED,
+        serde_json::to_value(data)?,
+    )
+    .await
 }
 
 /// Makes `agent` the ticket's assignee, or leaves it unassigned when `None`.
@@ -222,11 +396,7 @@ pub(crate) async fn send(
     for to in recipients {
         queued.push(outgoing.queue(tx, sender, to).await?);
     }
-    sqlx::query("UPDATE tickets SET state = $2, updated_at = now() WHERE id = $1")
-        .bind(ticket)
-        .bind(then)
-        .execute(&mut **tx)
-        .await?;
+    change_state(tx, ticket, then, StateChanger::Agent(author)).await?;
     crate::drafts::clear(tx, ticket, author).await?;
     Ok(queued)
 }
@@ -401,13 +571,7 @@ pub async fn open(
     .await?;
     emit_opened(&mut tx, number).await?;
     if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
-        sqlx::query("INSERT INTO notes (id, ticket_id, author_id, body) VALUES ($1, $2, $3, $4)")
-            .bind(Uuid::new_v4())
-            .bind(id)
-            .bind(author)
-            .bind(note)
-            .execute(&mut *tx)
-            .await?;
+        insert_note(&mut tx, id, NoteAuthor::Agent(author), note).await?;
     }
     tx.commit().await?;
     Ok(number)
@@ -488,6 +652,7 @@ pub async fn move_to_customer(
             Moved { moved: 1, unlinked }
         }
     };
+    worked_on(&mut tx, ticket_id).await?;
     tx.commit().await?;
     Ok(moved)
 }
@@ -559,7 +724,8 @@ pub(crate) fn ticket_subject(title: &str, number: i64) -> String {
     format!("{bare} [#{number}]")
 }
 
-async fn touch(tx: &mut Transaction<'_, Postgres>, ticket_id: Uuid) -> Result<()> {
+/// Marks the ticket as just updated.
+pub(crate) async fn touch(tx: &mut Transaction<'_, Postgres>, ticket_id: Uuid) -> Result<()> {
     sqlx::query("UPDATE tickets SET updated_at = now() WHERE id = $1")
         .bind(ticket_id)
         .execute(&mut **tx)
@@ -583,6 +749,15 @@ pub struct TicketDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_requesters: Option<Vec<crate::key_requesters::KeyRequester>>,
     pub assignee: Option<Party>,
+    /// The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent
+    /// or a message opened.
+    pub opened_by_addon: Option<String>,
+    /// Whether an agent has worked on the ticket: once they have been its assignee, written a
+    /// reply, a note or an announcement on it, or changed it by hand (its state, even to the one it
+    /// had, as when attaching an inbox message to it; its priority, links or customer; a child
+    /// attached to or detached from it, or it to or from a parent). It stays so, also once the
+    /// agent is unassigned. Notes of add-ons and messages received do not count.
+    pub worked_on_by_agent: bool,
     /// Assets of the ticket's customer the ticket is about.
     pub assets: Vec<crate::catalog::LinkedAsset>,
     /// Services of the help desk the ticket is about.
@@ -683,7 +858,10 @@ pub struct MessageEntry {
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct NoteEntry {
     pub id: Uuid,
+    /// The name of the agent who wrote it, or of the add-on.
     pub author_name: String,
+    /// An add-on wrote it, not an agent.
+    pub by_addon: bool,
     pub body: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -706,6 +884,8 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
         requester_departed: Option<bool>,
         assignee_id: Option<Uuid>,
         assignee_name: Option<String>,
+        opened_by_addon: Option<String>,
+        worked_on_by_agent: bool,
         created_at: OffsetDateTime,
         updated_at: OffsetDateTime,
     }
@@ -716,11 +896,13 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
                 r.name AS requester_name,
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
                 r.departed_at IS NOT NULL AS requester_departed,
-                a.id AS assignee_id, a.name AS assignee_name, t.created_at, t.updated_at
+                a.id AS assignee_id, a.name AS assignee_name, ad.name AS opened_by_addon,
+                t.worked_on_by_agent, t.created_at, t.updated_at
          FROM tickets t
          JOIN customers c ON c.id = t.customer_id
          LEFT JOIN requesters r ON r.id = t.requester_id
          LEFT JOIN agents a ON a.id = t.assignee_id
+         LEFT JOIN addons ad ON ad.id = t.opened_by_addon_id
          WHERE t.number = $1",
     )
     .bind(number)
@@ -740,8 +922,11 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
     .fetch_all(db)
     .await?;
     let notes: Vec<NoteEntry> = sqlx::query_as(
-        "SELECT n.id, a.name AS author_name, n.body, n.created_at
-         FROM notes n JOIN agents a ON a.id = n.author_id
+        "SELECT n.id, coalesce(a.name, ad.name) AS author_name, n.addon_id IS NOT NULL AS by_addon,
+                n.body, n.created_at
+         FROM notes n
+         LEFT JOIN agents a ON a.id = n.author_id
+         LEFT JOIN addons ad ON ad.id = n.addon_id
          WHERE n.ticket_id = $1",
     )
     .bind(row.id)
@@ -801,6 +986,8 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
             id,
             name: row.assignee_name.unwrap_or_default(),
         }),
+        opened_by_addon: row.opened_by_addon,
+        worked_on_by_agent: row.worked_on_by_agent,
         assets,
         services,
         parent,
@@ -858,6 +1045,108 @@ mod tests {
         assert_eq!(refs, vec!["first@brightfield.test"]);
         assert!(sent.is_none(), "queued, not sent");
         assert_eq!(state(&db, n).await, "waiting");
+    }
+
+    /// An agent moving a ticket, by hand or with a reply, records `ticket.state_changed` with the
+    /// ticket, the state it left, the state it reached and the agent; a move to the state the
+    /// ticket is in records nothing.
+    #[sqlx::test]
+    async fn an_agent_s_change_of_state_is_recorded_for_the_addons(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let r = testing::requester(&db, c, "ada@brightfield.test").await;
+        let marco = testing::agent(&db, "marco@northgate.test").await;
+        let lena = testing::agent(&db, "lena@northgate.test").await;
+        let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
+        let by = |agent: Uuid, name: &str| serde_json::json!({"kind": "agent", "agent": {"id": agent, "name": name}});
+
+        set_state(&db, n, TicketState::Waiting, marco)
+            .await
+            .unwrap();
+        set_state(&db, n, TicketState::Waiting, lena).await.unwrap();
+        reply(
+            &db,
+            &sender(),
+            n,
+            lena,
+            "Fixed.",
+            None,
+            TicketState::Resolved,
+        )
+        .await
+        .unwrap();
+        reply(
+            &db,
+            &sender(),
+            n,
+            lena,
+            "Anything else?",
+            None,
+            TicketState::Resolved,
+        )
+        .await
+        .unwrap();
+        set_state(&db, n, TicketState::Closed, marco).await.unwrap();
+
+        assert_eq!(
+            testing::state_changes(&db).await,
+            [
+                serde_json::json!({"ticket_number": n, "old_state": "open",
+                    "new_state": "waiting", "changed_by": by(marco, "marco")}),
+                serde_json::json!({"ticket_number": n, "old_state": "waiting",
+                    "new_state": "resolved", "changed_by": by(lena, "lena")}),
+                serde_json::json!({"ticket_number": n, "old_state": "resolved",
+                    "new_state": "closed", "changed_by": by(marco, "marco")}),
+            ]
+        );
+    }
+
+    /// The database keeps `ticket.state_changed` to real changes, also when the code is bypassed:
+    /// two different states, never from closed, and who changed it: an add-on only resolves.
+    #[sqlx::test]
+    async fn the_database_records_only_real_changes_of_state(db: PgPool) {
+        let insert = |data: serde_json::Value| {
+            let db = db.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO events (id, kind, data) VALUES ($1, 'ticket.state_changed', $2)",
+                )
+                .bind(Uuid::new_v4())
+                .bind(data)
+                .execute(&db)
+                .await
+            }
+        };
+        let agent = serde_json::json!({"kind": "agent",
+            "agent": {"id": Uuid::new_v4(), "name": "marco"}});
+        let addon = serde_json::json!({"kind": "addon", "addon": "watchtower"});
+        let change = |old: &str, new: &str, by: &serde_json::Value| {
+            serde_json::json!({"ticket_number": 7, "old_state": old, "new_state": new,
+                "changed_by": by})
+        };
+        let refused = [
+            change("waiting", "waiting", &agent),
+            change("closed", "open", &agent),
+            change("open", "pending", &agent),
+            change("open", "waiting", &serde_json::json!({"kind": "requester"})),
+            serde_json::json!({"ticket_number": 7, "old_state": "open", "new_state": "waiting"}),
+            serde_json::json!({"old_state": "open", "new_state": "waiting", "changed_by": agent}),
+            // An add-on only resolves, and is named.
+            change("open", "waiting", &addon),
+            change("resolved", "closed", &addon),
+            change("open", "resolved", &serde_json::json!({"kind": "addon"})),
+        ];
+        for data in refused {
+            assert!(insert(data.clone()).await.is_err(), "{data}");
+        }
+        insert(change("open", "closed", &agent)).await.unwrap();
+        insert(change(
+            "resolved",
+            "open",
+            &serde_json::json!({"kind": "message", "message_id": Uuid::new_v4()}),
+        ))
+        .await
+        .unwrap();
+        insert(change("waiting", "resolved", &addon)).await.unwrap();
     }
 
     /// The outbound messages on the ticket: to whom, oldest first.
@@ -951,10 +1240,12 @@ mod tests {
         let r = testing::requester(&db, c, "ada@brightfield.test").await;
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
-        set_state(&db, n, TicketState::Closed).await.unwrap();
+        testing::set_state(&db, n, TicketState::Closed)
+            .await
+            .unwrap();
 
         assert!(matches!(
-            set_state(&db, n, TicketState::Open).await,
+            testing::set_state(&db, n, TicketState::Open).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(assign(&db, n, Some(a)).await, Err(Error::Rule(_))));
@@ -1012,7 +1303,9 @@ mod tests {
         let r = testing::requester(&db, brightfield, "luca.bassi@mail.test").await;
         let first = testing::ticket(&db, brightfield, Some(r), "l1@mail.test").await;
         let second = testing::ticket(&db, brightfield, Some(r), "l2@mail.test").await;
-        set_state(&db, second, TicketState::Closed).await.unwrap();
+        testing::set_state(&db, second, TicketState::Closed)
+            .await
+            .unwrap();
         let other = testing::ticket(&db, brightfield, None, "o1@brightfield.test").await;
 
         let moved = move_to_customer(&db, first, harbor, RequesterMove::Move)
@@ -1361,11 +1654,13 @@ mod tests {
         let by_requester = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
         let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
         let resolved = testing::ticket(&db, c, Some(ada), "a4@brightfield.test").await;
-        set_state(&db, resolved, TicketState::Resolved)
+        testing::set_state(&db, resolved, TicketState::Resolved)
             .await
             .unwrap();
         for n in [by_asset, by_requester] {
-            set_state(&db, n, TicketState::Closed).await.unwrap();
+            testing::set_state(&db, n, TicketState::Closed)
+                .await
+                .unwrap();
         }
 
         put_at(&db, ada, Some(lab)).await;
@@ -1445,7 +1740,9 @@ mod tests {
             .await
             .unwrap();
         for n in [by_requester, by_asset] {
-            set_state(&db, n, TicketState::Closed).await.unwrap();
+            testing::set_state(&db, n, TicketState::Closed)
+                .await
+                .unwrap();
         }
         let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
 
@@ -1470,7 +1767,9 @@ mod tests {
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let closed = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
-        set_state(&db, closed, TicketState::Closed).await.unwrap();
+        testing::set_state(&db, closed, TicketState::Closed)
+            .await
+            .unwrap();
         let open = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
         let keep = |number: i64, customer: Uuid, site: Uuid| {
             let db = db.clone();
@@ -1580,7 +1879,7 @@ mod tests {
             .unwrap();
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            set_state(&db, n, TicketState::Closed),
+            testing::set_state(&db, n, TicketState::Closed),
         )
         .await
         .expect("closing waited for the asset")
@@ -1613,15 +1912,24 @@ mod tests {
         )
         .await
         .unwrap();
+        // Written directly: the code of today writes columns this schema does not have yet.
         let by_asset = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
-        crate::catalog::link_asset(&db, by_asset, printer_2f, true)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO ticket_assets (ticket_id, customer_id, asset_id)
+             SELECT id, customer_id, $2 FROM tickets WHERE number = $1",
+        )
+        .bind(by_asset)
+        .bind(printer_2f)
+        .execute(&db)
+        .await
+        .unwrap();
         let by_requester = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
         let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
-        for n in [by_asset, by_requester] {
-            set_state(&db, n, TicketState::Closed).await.unwrap();
-        }
+        sqlx::query("UPDATE tickets SET state = 'closed' WHERE number = ANY($1)")
+            .bind([by_asset, by_requester])
+            .execute(&db)
+            .await
+            .unwrap();
 
         migrator.run(&db).await.unwrap();
         put_at(&db, ada, Some(lab)).await;

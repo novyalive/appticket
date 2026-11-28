@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, rule};
+use crate::linked_addons::LinkedAddon;
 use crate::requesters::SiteRef;
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -29,8 +30,14 @@ pub struct Asset {
     /// Where it is: its holder's site while it has a holder, when its kind moves with its holder;
     /// its own site otherwise.
     pub at_site: Option<SiteRef>,
-    /// The add-on it came from, when an add-on supplies it.
+    /// The add-on it came from, when an add-on supplies it: only that add-on changes its kind,
+    /// name, serial number and site, and retires it.
     pub source_addon: Option<String>,
+    /// The reference that add-on knows it by, which is not an external reference.
+    pub reference: Option<String>,
+    /// The other add-ons linked to it, by name, each with the reference it knows it by: they
+    /// change nothing of it, and only supply live details and links.
+    pub linked_addons: Vec<LinkedAddon>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
 }
@@ -63,6 +70,8 @@ struct AssetRow {
     at_site_id: Option<Uuid>,
     at_site_name: Option<String>,
     source_addon: Option<String>,
+    source_ref: Option<String>,
+    linked_addons: sqlx::types::Json<Vec<LinkedAddon>>,
     retired_at: Option<OffsetDateTime>,
 }
 
@@ -88,14 +97,16 @@ impl From<AssetRow> for Asset {
             }),
             at_site: site(row.at_site_id, row.at_site_name),
             source_addon: row.source_addon,
+            reference: row.source_ref,
+            linked_addons: row.linked_addons.0,
             retired_at: row.retired_at,
         }
     }
 }
 
 /// The assets picked by the end of the query (`WHERE`, `ORDER BY`, on `assets a` and `asset_kinds
-/// k`), with their site and holder, and the site each is at (the `asset_sites` view follows its
-/// kind).
+/// k`), with their site and holder, the site each is at (the `asset_sites` view follows its kind)
+/// and the add-ons linked to each, by name.
 macro_rules! select_assets {
     ($rest:literal) => {
         concat!(
@@ -106,7 +117,13 @@ macro_rules! select_assets {
                     (SELECT ha.address FROM requester_addresses ha WHERE ha.requester_id = h.id
                      ORDER BY ha.created_at, ha.address LIMIT 1) AS holder_address,
                     w.site_id AS at_site_id, ws.name AS at_site_name,
-                    a.source_addon, a.retired_at
+                    a.source_addon, a.source_ref,
+                    coalesce((SELECT json_agg(json_build_object('addon', l.addon,
+                                                                'reference', l.reference)
+                                              ORDER BY l.addon)
+                              FROM asset_linked_addons l WHERE l.asset_id = a.id),
+                             '[]') AS linked_addons,
+                    a.retired_at
              FROM assets a
              JOIN customers c ON c.id = a.customer_id
              JOIN asset_kinds k ON k.id = a.kind_id
@@ -164,7 +181,8 @@ pub struct CustomerRef {
     pub is_help_desk: bool,
 }
 
-fn text(value: &str, what: &str) -> Result<String> {
+/// `value` trimmed, refused when nothing is left.
+pub(crate) fn text(value: &str, what: &str) -> Result<String> {
     let value = value.trim();
     if value.is_empty() {
         return rule(format!("the {what} cannot be empty"));
@@ -182,6 +200,17 @@ pub async fn assets_of(db: &PgPool, customer: Uuid) -> Result<Vec<Asset>> {
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Asset::from).collect())
+}
+
+/// One asset, retired or not, with its site, holder and source, as [`assets_of`] lists it; such
+/// as an asset an add-on has just supplied, to answer it with.
+pub async fn asset(db: &PgPool, id: Uuid) -> Result<Asset> {
+    let row: AssetRow = sqlx::query_as(select_assets!("WHERE a.id = $1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(Error::NotFound("asset"))?;
+    Ok(row.into())
 }
 
 /// The assets the requester holds, by kind.
@@ -363,14 +392,29 @@ pub(crate) async fn update_asset_in(
     fields: &AssetFields,
 ) -> Result<()> {
     let details = checked_details(tx, customer, fields).await?;
-    let retired: bool = sqlx::query_scalar(
-        "SELECT retired_at IS NOT NULL FROM assets WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(id)
-    .fetch_one(&mut **tx)
-    .await?;
-    if retired && fields.holder_id.is_some() {
+    let stored = lock_stored(tx, id).await?;
+    if stored.retired && fields.holder_id.is_some() {
         return rule("a retired asset has no holder");
+    }
+    // What an add-on supplied only its source changes; the holder is the agents' to choose.
+    if let Some(addon) = &stored.source_addon
+        && (
+            fields.kind_id,
+            &details.name,
+            &details.serial_number,
+            fields.site_id,
+        ) != (
+            stored.kind_id,
+            &stored.name,
+            &stored.serial_number,
+            stored.site_id,
+        )
+    {
+        return only_its_source(
+            &stored.name,
+            addon,
+            "changes its kind, name, serial number and site, while agents give it a holder",
+        );
     }
     sqlx::query(
         "UPDATE assets SET kind_id = $2, name = $3, serial_number = $4, site_id = $5,
@@ -460,27 +504,44 @@ async fn kind_exists<'e>(db: impl sqlx::PgExecutor<'e>, kind: Uuid) -> Result<()
 }
 
 /// Retires an asset: it stays on the tickets that refer to it but gets no new links, and it loses
-/// its holder.
+/// its holder. An asset an add-on supplied is retired by that add-on only, when it leaves the
+/// add-on's system.
 pub async fn retire_asset(db: &PgPool, id: Uuid) -> Result<()> {
-    let retired = sqlx::query(
-        "UPDATE assets SET retired_at = now(), holder_id = NULL
-         WHERE id = $1 AND retired_at IS NULL",
-    )
-    .bind(id)
-    .execute(db)
-    .await?;
-    if retired.rows_affected() == 1 {
-        return Ok(());
+    let mut tx = db.begin().await?;
+    let asset: Option<StoredAsset> =
+        sqlx::query_as(stored_assets!("WHERE id = $1 FOR NO KEY UPDATE"))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match asset {
+        None => return Err(Error::NotFound("asset")),
+        Some(asset) if asset.retired => return rule("the asset is already retired"),
+        Some(StoredAsset {
+            name,
+            source_addon: Some(addon),
+            ..
+        }) => {
+            return only_its_source(
+                &name,
+                &addon,
+                "retires it, when it leaves the add-on's system",
+            );
+        }
+        Some(_) => {}
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM assets WHERE id = $1)")
+    sqlx::query("UPDATE assets SET retired_at = now(), holder_id = NULL WHERE id = $1")
         .bind(id)
-        .fetch_one(db)
+        .execute(&mut *tx)
         .await?;
-    if exists {
-        rule("the asset is already retired")
-    } else {
-        Err(Error::NotFound("asset"))
-    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Refuses an agent's change to an asset `addon` supplied: only its source does `what`.
+fn only_its_source<T>(name: &str, addon: &str, what: &str) -> Result<T> {
+    rule(format!(
+        "{name} comes from the add-on {addon}: only its source {what}"
+    ))
 }
 
 const SERVICES: &str = "SELECT s.id, s.name, s.description, s.retired_at,
@@ -752,24 +813,70 @@ async fn open_ticket(tx: &mut Transaction<'_, Postgres>, number: i64) -> Result<
     }
 }
 
+/// Refuses an asset that a ticket of `customer` cannot link: one of another customer, or retired;
+/// the refusal names it. The asset stays shared-locked until the transaction ends, so that
+/// retiring it waits for the link.
+pub(crate) async fn ensure_asset_fits(
+    conn: &mut PgConnection,
+    asset: Uuid,
+    customer: Uuid,
+) -> Result<()> {
+    let row: Option<(String, bool, bool, String)> = sqlx::query_as(
+        "SELECT a.name, a.customer_id = c.id, a.retired_at IS NOT NULL, c.name
+         FROM assets a, customers c WHERE a.id = $1 AND c.id = $2
+         FOR SHARE OF a",
+    )
+    .bind(asset)
+    .bind(customer)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match row {
+        None => Err(Error::NotFound("asset")),
+        Some((name, false, _, customer_name)) => rule(format!(
+            "the asset {name} belongs to another customer than {customer_name}"
+        )),
+        Some((name, _, true, _)) => rule(format!("the asset {name} is retired")),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Refuses a service that a ticket of `customer` cannot link: one that is retired, or that the
+/// customer does not use; the refusal names it. The service stays shared-locked until the
+/// transaction ends, so that retiring it waits for the link; the link's key to the customer's use
+/// of the service keeps the customer from stopping meanwhile.
+pub(crate) async fn ensure_service_fits(
+    conn: &mut PgConnection,
+    service: Uuid,
+    customer: Uuid,
+) -> Result<()> {
+    let row: Option<(String, bool, bool, String)> = sqlx::query_as(
+        "SELECT s.name, s.retired_at IS NOT NULL,
+                EXISTS (SELECT 1 FROM customer_services cs
+                        WHERE cs.service_id = s.id AND cs.customer_id = c.id),
+                c.name
+         FROM services s, customers c WHERE s.id = $1 AND c.id = $2
+         FOR SHARE OF s",
+    )
+    .bind(service)
+    .bind(customer)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match row {
+        None => Err(Error::NotFound("service")),
+        Some((name, true, _, _)) => rule(format!("the service {name} is retired")),
+        Some((name, _, false, customer_name)) => {
+            rule(format!("{customer_name} does not use the service {name}"))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 /// Links an asset of the ticket's customer to the ticket, or unlinks it.
 pub async fn link_asset(db: &PgPool, number: i64, asset: Uuid, linked: bool) -> Result<()> {
     let mut tx = db.begin().await?;
     let (ticket, customer) = open_ticket(&mut tx, number).await?;
     if linked {
-        let row: Option<(Uuid, bool)> =
-            sqlx::query_as("SELECT customer_id, retired_at IS NOT NULL FROM assets WHERE id = $1")
-                .bind(asset)
-                .fetch_optional(&mut *tx)
-                .await?;
-        match row {
-            None => return Err(Error::NotFound("asset")),
-            Some((owner, _)) if owner != customer => {
-                return rule("the asset belongs to another customer than the ticket");
-            }
-            Some((_, true)) => return rule("the asset is retired"),
-            Some(_) => {}
-        }
+        ensure_asset_fits(&mut tx, asset, customer).await?;
         sqlx::query(
             "INSERT INTO ticket_assets (ticket_id, customer_id, asset_id) VALUES ($1, $2, $3)
              ON CONFLICT DO NOTHING",
@@ -790,6 +897,7 @@ pub async fn link_asset(db: &PgPool, number: i64, asset: Uuid, linked: bool) -> 
         .bind(ticket)
         .execute(&mut *tx)
         .await?;
+    crate::tickets::worked_on(&mut tx, ticket).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -799,22 +907,7 @@ pub async fn link_service(db: &PgPool, number: i64, service: Uuid, linked: bool)
     let mut tx = db.begin().await?;
     let (ticket, customer) = open_ticket(&mut tx, number).await?;
     if linked {
-        let row: Option<(bool, bool)> = sqlx::query_as(
-            "SELECT s.retired_at IS NOT NULL,
-                    EXISTS (SELECT 1 FROM customer_services cs
-                            WHERE cs.service_id = s.id AND cs.customer_id = $2)
-             FROM services s WHERE s.id = $1",
-        )
-        .bind(service)
-        .bind(customer)
-        .fetch_optional(&mut *tx)
-        .await?;
-        match row {
-            None => return Err(Error::NotFound("service")),
-            Some((true, _)) => return rule("the service is retired"),
-            Some((_, false)) => return rule("the ticket's customer does not use this service"),
-            Some(_) => {}
-        }
+        ensure_service_fits(&mut tx, service, customer).await?;
         sqlx::query(
             "INSERT INTO ticket_services (ticket_id, customer_id, service_id) VALUES ($1, $2, $3)
              ON CONFLICT DO NOTHING",
@@ -835,6 +928,7 @@ pub async fn link_service(db: &PgPool, number: i64, service: Uuid, linked: bool)
         .bind(ticket)
         .execute(&mut *tx)
         .await?;
+    crate::tickets::worked_on(&mut tx, ticket).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1201,6 +1295,76 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn agents_give_a_supplied_asset_a_holder_but_change_nothing_its_source_supplied(
+        db: PgPool,
+    ) {
+        let brightfield = testing::customer(&db, "Brightfield").await;
+        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
+            .await
+            .unwrap();
+        let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
+        let laptop = testing::asset_kind(&db, "Laptop").await;
+        let printer = testing::asset_kind(&db, "Printer").await;
+        testing::addon(&db, "watchtower").await;
+        let supplied = crate::supplied_assets::SuppliedDetails {
+            kind: "Laptop".into(),
+            name: "PC-0042".into(),
+            serial_number: Some("SN-0042".into()),
+            site: Some("Head office".into()),
+        };
+        let pc =
+            crate::supplied_assets::supply(&db, "watchtower", brightfield, "host-1", &supplied)
+                .await
+                .unwrap()
+                .asset()
+                .id;
+        let as_supplied =
+            |holder: Option<Uuid>| fields(laptop, "PC-0042", Some("SN-0042"), Some(head), holder);
+
+        update_asset(&db, pc, &as_supplied(Some(ada)))
+            .await
+            .unwrap();
+        let asset = &assets_of(&db, brightfield).await.unwrap()[0];
+        assert_eq!(asset.holder.as_ref().map(|h| h.id), Some(ada));
+        update_asset(&db, pc, &as_supplied(None)).await.unwrap();
+
+        for changed in [
+            fields(printer, "PC-0042", Some("SN-0042"), Some(head), Some(ada)),
+            fields(laptop, "PC-0043", Some("SN-0042"), Some(head), Some(ada)),
+            fields(laptop, "PC-0042", None, Some(head), Some(ada)),
+            fields(laptop, "PC-0042", Some("SN-0042"), None, Some(ada)),
+        ] {
+            let Err(Error::Rule(why)) = update_asset(&db, pc, &changed).await else {
+                panic!("{changed:?} accepted on a supplied asset");
+            };
+            assert_eq!(
+                why,
+                "PC-0042 comes from the add-on watchtower: only its source changes its kind, \
+                 name, serial number and site, while agents give it a holder"
+            );
+        }
+        let Err(Error::Rule(why)) = retire_asset(&db, pc).await else {
+            panic!("an agent retired a supplied asset");
+        };
+        assert_eq!(
+            why,
+            "PC-0042 comes from the add-on watchtower: only its source retires it, when it leaves \
+             the add-on's system"
+        );
+        let asset = &assets_of(&db, brightfield).await.unwrap()[0];
+        assert_eq!(
+            (
+                asset.kind_id,
+                asset.name.as_str(),
+                asset.holder.is_none(),
+                asset.retired_at.is_none()
+            ),
+            (laptop, "PC-0042", true, true),
+            "unchanged"
+        );
+    }
+
+    #[sqlx::test]
     async fn a_ticket_links_only_assets_of_its_customer(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
@@ -1452,7 +1616,7 @@ mod tests {
             ticket.services.iter().map(|s| s.id).collect::<Vec<_>>(),
             [mail]
         );
-        tickets::set_state(&db, n, TicketState::Closed)
+        testing::set_state(&db, n, TicketState::Closed)
             .await
             .unwrap();
         assert!(matches!(

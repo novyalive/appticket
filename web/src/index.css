@@ -389,6 +389,13 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
   vertical-align: 0.1em;
 }
 .marker.offboarded, .marker.retired, .marker.departed { border-style: dashed; color: var(--closed); }
+/* What an add-on says of an asset now, beside the asset. */
+.live-details { display: grid; gap: 0.2rem; margin-top: 0.25rem; font-size: 0.85rem; flex-basis: 100%; }
+.live { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; white-space: normal; }
+.marker.live-ok { color: var(--accent); border-color: var(--accent); }
+.marker.live-warning { color: var(--waiting); border-color: var(--waiting); }
+.marker.live-problem { color: var(--danger); border-color: var(--danger); }
+.marker.unavailable { border-style: dashed; }
 tr.offboarded td, tr.retired td { color: var(--muted); }
 
 .inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
@@ -479,6 +486,16 @@ select.priority.urgent { color: var(--danger); border-color: var(--danger); back
   white-space: nowrap;
 }
 .panel.proposals { border-color: var(--suggest-line); background: var(--suggest-bg); }
+.link-proposals {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--suggest-bg);
+  border: 1px solid var(--suggest-line);
+  border-radius: 6px;
+}
+.link-proposals h3 { margin: 0; font-size: 0.95rem; }
+.link-proposals .proposal + .proposal { padding-top: 0.4rem; border-top: 1px solid var(--suggest-line); }
 .proposals-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.6rem; }
 .proposal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 .proposal { display: grid; gap: 0.3rem; }
@@ -610,6 +627,16 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
 td.figure.error { color: var(--danger); font-weight: 600; }
 tr.addon-error td { padding-top: 0; white-space: normal; }
 .data tr:has(+ tr.addon-error) td { border-bottom: 0; }
+/* An add-on's state: the names no external reference covers and the conflicts it reports. */
+tr.addon-state td { padding-top: 0; white-space: normal; }
+.data tr:has(+ tr.addon-state) td { border-bottom: 0; }
+.addon-state-list { margin: 0.2rem 0; }
+.addon-state-list summary { cursor: pointer; }
+.addon-state-list summary.has-conflicts { color: var(--danger); font-weight: 600; }
+.addon-state-list p { margin: 0.2rem 0; }
+.addon-state-list ul { margin: 0.2rem 0 0.4rem; padding-left: 1.2rem; max-height: 16rem; overflow-y: auto; }
+.uncovered-names { list-style: none; overflow-wrap: anywhere; }
+.conflicts li { overflow-wrap: anywhere; }
 
 /* Mail: reading and sending side by side, the outbox below. */
 .mail-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }

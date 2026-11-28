@@ -8,8 +8,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{Asset, Customer, Identity, Service, Ticket, TicketSummary};
+use crate::api::{
+    Asset, Customer, ExternalReference, Identity, Service, Supplied, SuppliedAsset,
+    SuppliedDetails, Ticket, TicketSummary,
+};
+use crate::conflicts::Conflict;
+use crate::names::SystemNames;
 use crate::proposals::{Content, Rationale, Target};
+use crate::tickets::{NewTicket, OpenedTicket};
 
 /// Why a call to the core failed.
 #[derive(Debug)]
@@ -123,6 +129,16 @@ struct Created {
     id: Uuid,
 }
 
+#[derive(Deserialize)]
+struct Opened {
+    number: i64,
+}
+
+#[derive(Serialize)]
+struct NewNote<'a> {
+    body: &'a str,
+}
+
 impl Client {
     /// A client for the core at `base_url` (such as `https://helpdesk.example.com`), with a
     /// 30-second timeout per call.
@@ -148,10 +164,23 @@ impl Client {
     }
 
     async fn read<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, Error> {
-        let status = response.status();
-        if status.is_success() {
+        if response.status().is_success() {
             return Ok(response.json().await?);
         }
+        Err(Self::refusal(response).await)
+    }
+
+    /// An answer without a body, such as 204.
+    async fn read_nothing(response: reqwest::Response) -> Result<(), Error> {
+        if response.status().is_success() {
+            return Ok(());
+        }
+        Err(Self::refusal(response).await)
+    }
+
+    /// The core's sentence for an error status.
+    async fn refusal(response: reqwest::Response) -> Error {
+        let status = response.status();
         let text = response.text().await.unwrap_or_default();
         let message = serde_json::from_str::<Problem>(&text)
             .map(|p| p.error)
@@ -161,10 +190,10 @@ impl Client {
                     .unwrap_or("unexpected answer")
                     .to_owned()
             });
-        Err(Error::Api {
+        Error::Api {
             status: status.as_u16(),
             message,
-        })
+        }
     }
 
     async fn get<T: DeserializeOwned>(
@@ -191,6 +220,14 @@ impl Client {
     /// `directory:read`.
     pub async fn customers(&self) -> Result<Vec<Customer>, Error> {
         self.get("/customers", &[]).await
+    }
+
+    /// The external references of offboarded customers, by system and name, without the
+    /// customers, which [`Client::customers`] does not list: those names stay covered, with the
+    /// names nested in them, even inside an active customer's name, so the add-on imports nothing
+    /// of them for either customer. Scope `directory:read`.
+    pub async fn offboarded_references(&self) -> Result<Vec<ExternalReference>, Error> {
+        self.get("/external-references/offboarded", &[]).await
     }
 
     /// A customer's active assets. Scope `directory:read`.
@@ -229,6 +266,89 @@ impl Client {
         self.get(&format!("/tickets/{number}"), &[]).await
     }
 
+    /// The ticket the add-on opened with `reference`, in any state, closed included, as
+    /// [`Client::ticket`] reads it; the core answers 404 for a reference the add-on never gave,
+    /// another add-on's included. Scope `tickets:read`.
+    pub async fn ticket_by_reference(&self, reference: &str) -> Result<Ticket, Error> {
+        self.get("/tickets/by-reference", &[("reference", reference)])
+            .await
+    }
+
+    /// Every ticket the add-on opened that is not closed, with its reference when it gave one,
+    /// most recent first: what it needs to pick its tickets up again, such as after a restart.
+    /// Scope `tickets:read`.
+    pub async fn opened_tickets(&self) -> Result<Vec<TicketSummary>, Error> {
+        self.get("/tickets/opened", &[]).await
+    }
+
+    /// Creates the asset the add-on knows by `asset.reference`, or updates the one it supplied
+    /// before with that reference (bringing it back if it retired it), so that the add-on can send
+    /// its whole inventory again safely. When it would create the asset and the customer already
+    /// has an active one with the same serial number or name, not supplied by this add-on, the
+    /// core creates nothing and answers with a link proposal for the agents. Once they accept it,
+    /// the reference reaches the asset the add-on is linked to: sending what it has answers it,
+    /// unchanged, and any change to its kind, name, serial number or site is refused (409). The
+    /// core refuses (409) an unknown kind, a site that is not one of the customer's active sites,
+    /// and a reference of another customer's asset. Scope `catalog:write`.
+    pub async fn supply_asset(&self, asset: &SuppliedAsset) -> Result<Supplied, Error> {
+        let response = self
+            .http
+            .post(self.url("/assets"))
+            .bearer_auth(&self.token)
+            .json(asset)
+            .send()
+            .await?;
+        let status = response.status();
+        if status == reqwest::StatusCode::ACCEPTED {
+            return Ok(Supplied::LinkProposed(Self::read(response).await?));
+        }
+        Ok(Supplied::Asset {
+            asset: Self::read(response).await?,
+            created: status == reqwest::StatusCode::CREATED,
+        })
+    }
+
+    /// Updates an asset the add-on is the source of; the core refuses (409) one entered by hand or
+    /// supplied by another add-on, and any change to one the add-on is linked to. Scope
+    /// `catalog:write`.
+    pub async fn update_asset(&self, id: Uuid, details: &SuppliedDetails) -> Result<Asset, Error> {
+        let response = self
+            .http
+            .put(self.url(&format!("/assets/{id}")))
+            .bearer_auth(&self.token)
+            .json(details)
+            .send()
+            .await?;
+        Self::read(response).await
+    }
+
+    /// Retires an asset the add-on is the source of, when it leaves the add-on's system; retiring
+    /// it again changes nothing. An add-on linked to an asset is refused (409): it unlinks itself
+    /// instead, with [`Client::unlink_asset`]. Scope `catalog:write`.
+    pub async fn retire_asset(&self, id: Uuid) -> Result<(), Error> {
+        let response = self
+            .http
+            .post(self.url(&format!("/assets/{id}/retire")))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        Self::read_nothing(response).await
+    }
+
+    /// Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:
+    /// the asset stays as it was, and the add-on's reference no longer reaches it. Unlinking again
+    /// changes nothing; an add-on that never was linked to the asset is refused (409), its source
+    /// included, which retires it instead. Scope `catalog:write`.
+    pub async fn unlink_asset(&self, id: Uuid) -> Result<(), Error> {
+        let response = self
+            .http
+            .post(self.url(&format!("/assets/{id}/unlink")))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        Self::read_nothing(response).await
+    }
+
     /// Proposes `content` on `target`, with a `rationale` the agent reads: one sentence per
     /// language listed by [`Client::whoami`] (see [`crate::proposals::in_english`] for a single
     /// English sentence). It replaces the open proposal of the same kind there. Returns the
@@ -257,5 +377,113 @@ impl Client {
             .send()
             .await?;
         Ok(Self::read::<Created>(response).await?.id)
+    }
+
+    /// Opens a ticket without a requester for an active customer, with a priority and the
+    /// customer's active assets and services; replies on it go to the customer's key requesters.
+    /// With a [`NewTicket::reference`] the add-on gave before, the core opens nothing and answers
+    /// the ticket opened then, unchanged, with [`OpenedTicket::created`] false: retrying, or
+    /// catching up after being down, opens no second ticket. The core answers 409, with a sentence
+    /// naming it, when an asset or service does not fit the customer or is retired, or the
+    /// reference does not fit, and 404 when an asset or service does not exist. Scope
+    /// `tickets:write`.
+    ///
+    /// ```no_run
+    /// # async fn example(core: &hd_addon_sdk::Client, customer: uuid::Uuid) -> Result<(), hd_addon_sdk::Error> {
+    /// use hd_addon_sdk::NewTicket;
+    ///
+    /// let opened = core
+    ///     .open_ticket(&NewTicket {
+    ///         // The id of the problem the ticket is about.
+    ///         reference: Some("4711".into()),
+    ///         ..NewTicket::new(customer, "SRV-01: disk almost full")
+    ///     })
+    ///     .await?;
+    /// if !opened.created {
+    ///     // Opened before for this problem: the ticket is as it was, maybe closed.
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn open_ticket(&self, ticket: &NewTicket) -> Result<OpenedTicket, Error> {
+        let response = self
+            .http
+            .post(self.url("/tickets"))
+            .bearer_auth(&self.token)
+            .json(ticket)
+            .send()
+            .await?;
+        let created = response.status() == reqwest::StatusCode::CREATED;
+        Ok(OpenedTicket {
+            number: Self::read::<Opened>(response).await?.number,
+            created,
+        })
+    }
+
+    /// Replaces the name list of the add-on's system, which agents who manage customers pick
+    /// external references from, such as its host groups, with their nesting: the core keeps the
+    /// latest list, also while the add-on is switched off, and the customers' external references
+    /// stay as they are. The core refuses the whole list (409) with a name twice (ignoring case),
+    /// nested in a name it does not list or in itself, or under a system another add-on lists.
+    /// Scope `names:write`.
+    pub async fn replace_names(&self, list: &SystemNames) -> Result<(), Error> {
+        let response = self
+            .http
+            .put(self.url("/names"))
+            .bearer_auth(&self.token)
+            .json(list)
+            .send()
+            .await?;
+        Self::read_nothing(response).await
+    }
+
+    /// Replaces the list of conflicts the add-on reports, such as a host of its system in two
+    /// groups that two customers have as external references, which it therefore does not
+    /// import: those who manage add-ons read the latest list in the add-on's state, also while
+    /// the add-on is switched off, and an empty list says there are none. The core refuses the
+    /// whole list (409) when a conflict has no sentence or one that does not fit the limits of the
+    /// add-on contract, and the list before stays. Scope `conflicts:write`.
+    pub async fn replace_conflicts(&self, conflicts: &[Conflict]) -> Result<(), Error> {
+        #[derive(Serialize)]
+        struct Conflicts<'a> {
+            conflicts: &'a [Conflict],
+        }
+        let response = self
+            .http
+            .put(self.url("/conflicts"))
+            .bearer_auth(&self.token)
+            .json(&Conflicts { conflicts })
+            .send()
+            .await?;
+        Self::read_nothing(response).await
+    }
+
+    /// Adds an internal note to any ticket, closed ones too: agents see it with the add-on as its
+    /// author, and it is never sent outside the help desk. Scope `tickets:write`.
+    pub async fn add_note(&self, number: i64, body: &str) -> Result<(), Error> {
+        let response = self
+            .http
+            .post(self.url(&format!("/tickets/{number}/notes")))
+            .bearer_auth(&self.token)
+            .json(&NewNote { body })
+            .send()
+            .await?;
+        Self::read_nothing(response).await
+    }
+
+    /// Resolves a ticket the add-on opened, open or waiting; `ticket.state_changed` names the
+    /// add-on as who changed it, and resolving it again changes nothing. The core refuses (409) a
+    /// ticket an agent, a message or another add-on opened, and a closed one. It does not refuse
+    /// a ticket an agent has worked on: read [`Ticket::worked_on_by_agent`] with
+    /// [`Client::ticket`] first (scope `tickets:read`) and let the add-on's rules decide. Scope
+    /// `tickets:write`.
+    pub async fn resolve_ticket(&self, number: i64) -> Result<(), Error> {
+        let response = self
+            .http
+            .post(self.url(&format!("/tickets/{number}/resolve")))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        Self::read_nothing(response).await
     }
 }
