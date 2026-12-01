@@ -61,6 +61,13 @@ included:
   `required: false`). Compose 2.19 refuses the file; 2.20.0 takes it, but refuses to start the
   core without the profile `db` (`no such service: db`); 2.20.2 starts it (2.20.1 has not been
   tried).
+- A POSIX shell for the commands, such as bash: the system's on Linux and macOS; on Windows, WSL,
+  or Git Bash after `export MSYS_NO_PATHCONV=1`, without which Git Bash turns a path inside a
+  container, such as `/dumps/…`, into one of its own installation
+  (`C:/Program Files/Git/dumps/…`) and a dump copied off the host comes out empty. PowerShell
+  and `cmd` do not run them: `<` and the heredocs are a POSIX shell's.
+- A host that is amd64 (x86-64) or arm64 (64-bit ARM): the images are published for both
+  (those of 0.6.0 and earlier for amd64 only).
 - `curl`, `sha256sum` and `tar`, to download and unpack the archive (on macOS, `shasum -a 256`
   in place of `sha256sum`).
 - The ports the install publishes on the host, free there; each has a setting of `.env` that
@@ -267,6 +274,11 @@ where the core is published on the host, which `docker compose port core 8080` p
 the core has not started yet. The database's dumps run every day at 02:30 UTC
 ([Backups](#backups)).
 
+The core's log warns at every start that `the database is not on this machine and is reached
+with sslmode disable`: the install's own PostgreSQL serves no TLS and only the containers of the
+install reach it, by the name `db`, and `.env.example` sets `HD_DATABASE_SSLMODE=disable` so
+that the log names that choice ([TLS](external-database.md#tls)).
+
 ### With an existing database
 
 Without the profile `db`, the core uses the database that `.env` names. In this order:
@@ -456,9 +468,10 @@ the install:
 
 - It must listen on more than the host's loopback address, which Ollama listens on alone unless
   its setting `OLLAMA_HOST` says otherwise, such as `0.0.0.0:11434`
-  ([Ollama's FAQ](https://docs.ollama.com/faq) says where to set it). A firewall on the host is to
-  let the install's network, `HD_SUBNET`, reach that port, and may keep it closed to other
-  machines.
+  ([Ollama's FAQ](https://docs.ollama.com/faq) says where to set it). Ollama asks for no
+  credentials: whatever reaches that port can run its models, and pull or delete them. Close the
+  port to other machines with a firewall on the host that lets only the install's network,
+  `HD_SUBNET`, reach it.
 - The Assistant reaches the host by the name `host.docker.internal`, which a
   `compose.override.yaml` beside `compose.yaml` gives it; Compose reads that file with
   `compose.yaml`, and [Upgrades](#upgrades) says to copy it into the next version's directory:
@@ -515,7 +528,7 @@ first. From the directory that holds the old version, `1.2.3` here:
    sha256sum -c "hd-compose-$version.tar.gz.sha256"
    mkdir "hd-compose-$version"
    cp -pR "hd-compose-$old/.env" "hd-compose-$old/secrets" "hd-compose-$version/"
-   for config in zabbix.toml meshcentral.toml; do
+   for config in zabbix.toml meshcentral.toml compose.override.yaml; do
      if [ -f "hd-compose-$old/$config" ]; then
        cp -p "hd-compose-$old/$config" "hd-compose-$version/"
      fi
@@ -527,12 +540,13 @@ first. From the directory that holds the old version, `1.2.3` here:
    The archive holds no `.env`, no secret and no add-on's configuration, so it replaces only the
    files it ships. The add-ons' configurations are `zabbix.toml` and `meshcentral.toml` beside
    `compose.yaml`, copied when the old version has them: without its file, an add-on whose
-   profile `.env` names makes `up` fail at step 4. `secrets/` holds the certificate and key of
+   profile `.env` names makes `up` fail at step 4. So is a `compose.override.yaml`, which
+   Compose reads beside `compose.yaml`, such as that of
+   [A model on the host](#a-model-on-the-host). `secrets/` holds the certificate and key of
    `files` and the authorities' certificates as well; a file that `.env` names elsewhere in the
-   old directory is to be copied too, and so is a `compose.override.yaml`, which Compose reads
-   beside `compose.yaml`. A file of the archive changed in the old directory, such as the
-   `Caddyfile`, is replaced by the new version's: once the archive is unpacked, `diff` the two
-   and make the change again in the new one. The `diff` of `.env.example` above shows the
+   old directory is to be copied too. A file of the archive changed in the old directory, such
+   as the `Caddyfile`, is replaced by the new version's: once the archive is unpacked, `diff` the
+   two and make the change again in the new one. The `diff` of `.env.example` above shows the
    settings that came or changed, to set in `.env` if need be, beside the addresses of the
    repository's pages, which name the version.
 
@@ -551,11 +565,12 @@ first. From the directory that holds the old version, `1.2.3` here:
    cd "../hd-compose-$old"
    docker compose stop core
    docker compose run --rm dumps
-   docker compose run --rm -T dumps cat /dumps/hd-20261125T023000Z.dump > hd-20261125T023000Z.dump
-   docker compose down
+   docker compose run --rm -T dumps cat /dumps/hd-20261125T023000Z.dump > hd-20261125T023000Z.dump &&
+     docker compose down
    ```
 
-   `down` keeps the volumes: the database and the dumps. The copy outlives the dumps' volume,
+   `down` runs only once the copy has succeeded, and keeps the volumes: the database and the
+   dumps. The copy outlives the dumps' volume,
    which keeps only the latest `HD_DUMPS_KEEP`.
 
 4. Start the new version:
@@ -580,12 +595,13 @@ one), restore and start, from the directory that holds both versions:
 cd "hd-compose-$version"
 docker compose down
 cd "../hd-compose-$old"
-docker volume rm hd_db-data
-docker compose run --rm -T dumps restore < hd-20261125T023000Z.dump
-docker compose up -d
+docker volume rm hd_db-data &&
+  docker compose run --rm -T dumps restore < hd-20261125T023000Z.dump &&
+  docker compose up -d
 ```
 
-The restore starts the database alone, which creates it anew with the password of
+The restore runs only once the volume is removed, never into the database as the new version
+left it. It starts the database alone, which creates it anew with the password of
 `secrets/db_password`, and ends with `restored`
 ([Restoring into a fresh install](../deploy/compose/dumps.md#restoring-into-a-fresh-install)).
 
@@ -636,8 +652,10 @@ installed, else the Python `podman-compose`. The install needs Docker Compose 2.
 (`podman compose version` prints the one it runs); `podman-compose` has not been tried. The
 trial, the install, the first steps, an upgrade, a restore into a fresh install and the move to
 Kubernetes have been carried out as this page gives them with Podman 5.8 on Windows, in its
-rootful WSL machine, with Docker Compose 5.1.4: every command is the same with `podman compose`
-in place of `docker compose`. What to know with Podman:
+rootful WSL machine, with Docker Compose 5.1.4, in Git Bash after `export MSYS_NO_PATHCONV=1`
+([Prerequisites](#prerequisites)): every command is the same with `podman` in place of `docker`,
+`podman compose` for `docker compose` and `podman volume rm` for `docker volume rm`. What to
+know with Podman:
 
 - **Warnings about the optional secrets.** `up` warns `secret file hd_imap_url does not exist`,
   and so for each optional secret that `.env` does not name, and for each authority's
