@@ -1,24 +1,47 @@
 # Deploying the help desk
 
-The help desk ships as three container images, a Helm chart and an archive for Compose:
+The help desk ships as four container images, a Helm chart and an archive for Compose:
 
 | | |
 |---|---|
 | `ghcr.io/novyalive/hd-core` | The core: API, the agents' UI (served by the core itself), mail reading and sending, add-on events. Runs `hd serve`; any other `hd` command runs the same way. |
 | `ghcr.io/novyalive/hd-assistant` | The Assistant add-on (optional). |
 | `ghcr.io/novyalive/hd-zabbix` | The Zabbix add-on (optional). |
+| `ghcr.io/novyalive/hd-meshcentral` | The MeshCentral add-on (optional). |
 | `oci://ghcr.io/novyalive/charts/hd` | The Helm chart `hd` (its source is `deploy/chart`): the core and the add-ons, the database in one of three modes (a PostgreSQL the chart runs itself, a PostgreSQL cluster through CloudNativePG, or one of your own), backups, an optional test mail server for staging. |
 | `hd-compose-1.2.3.tar.gz` | The Compose install for a single host (its source is `deploy/compose`), attached to the GitHub release of each version with its SHA-256 checksum (`hd-compose-1.2.3.tar.gz.sha256`): it unpacks into `hd-compose-1.2.3/`, whose `compose.yaml` runs the images of that version. |
 
 The images are published by `.github/workflows/release.yml` when a version tag (`v1.2.3`) is
 pushed: tagged with the version and, for a final version, `latest`. They are built from
-`deploy/Dockerfile` (`--target core`, `--target assistant`, `--target zabbix`), run as the
-non-root user 10001 and
+`deploy/Dockerfile` (`--target core`, `--target assistant`, `--target zabbix`,
+`--target meshcentral`), run as the non-root user 10001 and
 stop cleanly on SIGTERM. The same workflow then publishes the chart with the tag's version
 (`1.2.3`, or `1.2.3-rc.1` for a pre-release), and last creates the tag's GitHub release, a
 pre-release for a pre-release version, with the Compose archive attached. It publishes nothing
 when the tag disagrees with the version in `deploy/chart/Chart.yaml`, or when the archive cannot
 be built.
+
+## Quick start
+
+From nothing to a help desk that agents use, in this order; each step's section has its commands:
+
+1. Install it, [on Kubernetes](kubernetes.md#quick-start) or
+   [with Compose](compose.md#quick-start), each guide's quick start up to the first agent
+   ([Where to install](#where-to-install)).
+2. Serve it over HTTPS [behind a reverse proxy](#behind-a-reverse-proxy) that accepts imports
+   of 10 MiB, and make the core trust that proxy ([Trusted proxies](#trusted-proxies)).
+3. Add the help desk's own organization ([First steps](#first-steps)), then the other agents and
+   their roles ([Agents and roles](#agents-and-roles)).
+4. If agents are to sign in through the organization's identity provider, set it up and check it
+   ([Signing in through an identity provider](#signing-in-through-an-identity-provider)).
+5. [Import](importing.md) the customers, their sites, requesters and assets, if they are in CSV
+   files.
+6. Add the add-ons the help desk uses: [the Assistant](#the-assistant),
+   [the Zabbix add-on](#the-zabbix-add-on), [the MeshCentral add-on](#the-meshcentral-add-on).
+
+Later, in each install's guide: [Backups](kubernetes.md#backups) and
+[Upgrades](kubernetes.md#upgrades) on Kubernetes, [Backups](compose.md#backups),
+[Upgrades](compose.md#upgrades) and [Restore](compose.md#restore) with Compose.
 
 ## Where to install
 
@@ -38,6 +61,8 @@ core's pod (`kubectl -n helpdesk exec deploy/hd-core -- hd …`), and their sett
 the chart beside the environment variables they set. How they read with Compose is in
 [First steps](compose.md#first-steps) of the Compose guide.
 
+On Kubernetes, the namespace comes first: [The namespace](kubernetes.md#the-namespace).
+
 ## Behind a reverse proxy
 
 The core serves the agents' UI and the API over plain HTTP. HTTPS is the job of a reverse proxy
@@ -47,14 +72,13 @@ the host has with Compose, or Caddy of the Compose install
 
 - It serves HTTPS at the address of `HD_PUBLIC_URL`, the `https://` address agents open, with no
   path, which the identity provider sends agents back to. It passes every request on, the UI and
-  `/api/` alike. The session cookie is marked `Secure`, so browsers keep it only over HTTPS (or
-  for `http://localhost`).
+  `/api/` alike. The session cookie is marked `Secure`, so browsers keep it only over HTTPS
+  (Chrome and Firefox also for `http://localhost`, which Safari may not).
 - It adds the browser's address on the right of `X-Forwarded-For`. That is the only header the
   core reads from a proxy: it reads neither `Host` nor `X-Forwarded-Proto`, `X-Forwarded-Host` or
   `Forwarded`, does not check `Origin`, and uses no WebSocket.
-- It accepts requests of up to 10 MiB, the size of an
-  [import](#importing-customers-sites-requesters-and-assets). nginx and ingress-nginx accept 1 MiB
-  unless told otherwise (`client_max_body_size`, the annotation
+- It accepts requests of up to 10 MiB, the size of an [import](importing.md). nginx and
+  ingress-nginx accept 1 MiB unless told otherwise (`client_max_body_size`, the annotation
   `nginx.ingress.kubernetes.io/proxy-body-size`).
 
 ### Trusted proxies
@@ -84,11 +108,18 @@ kubectl -n helpdesk exec deploy/hd-core -- hd customer add "Northgate Studio" --
 kubectl -n helpdesk exec deploy/hd-core -- hd agent add agent@example.com --name "Ada Agent"
 ```
 
+After [The first sign-in](kubernetes.md#the-first-sign-in) the first agent is there already.
 To choose the password yourself instead, pass it through the environment of the command:
 `kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …` (at least 12
 characters), or name a file holding it with `HD_AGENT_PASSWORD_FILE` or `--password-file`.
 Customers, their domains, assets and services can then be managed in the UI, and so can agents and
 roles, under Administration.
+
+A new help desk starts with a list of [asset kinds](../GLOSSARY.md#what-tickets-refer-to):
+Desktop, Laptop (which moves with its holder), Network device, Printer and Server, which agents
+rename, change and add to under Administration, Asset kinds. The kinds an add-on's configuration names, `assets.default_kind` and those of its
+rules, are names on that list; an asset of a kind not on it is refused. A help desk whose database
+was already there keeps its list as it is: add there the kinds its add-ons name.
 
 ### Agents and roles
 
@@ -124,29 +155,33 @@ only existing agents sign in this way: someone the provider knows who is not an 
 desk is refused. With one, only the provider's users in that group sign in, and someone in it who
 is not an agent yet becomes one at their first sign-in.
 
-At the provider, register a confidential client for the help desk (authorization code flow; the
-core uses PKCE with S256) with the redirect URI `<public URL>/api/session/identity-provider/callback`,
-such as `https://helpdesk.example.com/api/session/identity-provider/callback`. Put its secret in a
-Secret:
+1. At the provider, register a confidential client for the help desk (authorization code flow;
+   the core uses PKCE with S256) with the redirect URI
+   `<public URL>/api/session/identity-provider/callback`, such as
+   `https://helpdesk.example.com/api/session/identity-provider/callback`.
+2. Put its secret in a Secret:
 
-```sh
-kubectl -n helpdesk create secret generic hd-oidc --from-literal=client-secret='…'
-```
+   ```sh
+   kubectl -n helpdesk create secret generic hd-oidc --from-literal=client-secret='…'
+   ```
 
-and set the values:
+3. Set the values, and upgrade:
 
-```yaml
-core:
-  publicUrl: https://helpdesk.example.com   # empty: https:// and ingress.host
-  oidc:
-    issuer: https://login.example.com/realms/staff
-    clientId: helpdesk
-    existingSecret: hd-oidc
-    label: Northgate                        # the button reads "Sign in with Northgate"
-    sessionHours: 12
-    authorizedGroup: helpdesk-agents        # empty: only existing agents sign in
-    groupClaim: groups
-```
+   ```yaml
+   core:
+     publicUrl: https://helpdesk.example.com   # empty: https:// and ingress.host
+     oidc:
+       issuer: https://login.example.com/realms/staff
+       clientId: helpdesk
+       existingSecret: hd-oidc
+       label: Northgate                        # the button reads "Sign in with Northgate"
+       sessionHours: 12
+       authorizedGroup: helpdesk-agents        # empty: only existing agents sign in
+       groupClaim: groups
+   ```
+
+4. Check that the provider answers and accepts the client, before any agent signs in
+   ([Checking the identity provider](#checking-the-identity-provider)).
 
 Outside the chart the same settings are environment variables: `HD_OIDC_ISSUER`,
 `HD_OIDC_CLIENT_ID`, `HD_OIDC_CLIENT_SECRET` or `HD_OIDC_CLIENT_SECRET_FILE` (a file holding
@@ -288,16 +323,17 @@ go missing for exactly those users. An app role is in the ID token whenever it i
    "Assignment required" under Properties also keeps everyone else from signing in at Entra ID.
 4. Set the values:
 
-```yaml
-core:
-  oidc:
-    issuer: https://login.microsoftonline.com/<tenant id>/v2.0
-    clientId: <application (client) id>
-    existingSecret: hd-oidc
-    label: Microsoft
-    authorizedGroup: Helpdesk.Agent
-    groupClaim: roles
-```
+   ```yaml
+   core:
+     publicUrl: https://helpdesk.example.com   # empty: https:// and ingress.host
+     oidc:
+       issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+       clientId: <application (client) id>
+       existingSecret: hd-oidc
+       label: Microsoft
+       authorizedGroup: Helpdesk.Agent
+       groupClaim: roles
+   ```
 
 Entra ID sends the `email` claim for the `email` scope the core asks for, for users with an
 address. Its ID tokens carry no `email_verified` claim, though, so no existing agent is linked by
@@ -311,176 +347,91 @@ agent made by a first sign-in (`hd agent set-role <e-mail> Administrator`).
 
 Once agents sign in through the provider, local passwords can be switched off for the whole
 installation, so that the provider decides who comes in. Whether local sign-in is on is kept in
-the database, not in the deployment, and changed with `hd`:
+the database, not in the deployment, and changed with `hd`. Switching it off is refused while no
+identity provider is configured: `hd` reads the provider's settings from its environment, so run
+it in the core's container, as below, where the chart sets them.
 
-```sh
-kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local off   # agents sign in through the provider only
-kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local       # says whether it is on or off
-kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local on    # local passwords work again
-```
+1. Make sure an agent with the Administrator role can sign in through the provider;
+   [`hd sign-in check`](#checking-the-identity-provider) first tells whether the provider answers
+   and accepts the client.
+2. Switch it off; the same command says whether it is on, and switches it back on:
+
+   ```sh
+   kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local off   # agents sign in through the provider only
+   kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local       # says whether it is on or off
+   kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local on    # local passwords work again
+   ```
 
 Switching it off ends every session opened with a local password, at once; sessions opened
 through the provider go on. From then on the sign-in page shows only the "Sign in with …" button,
 and the API refuses every local password, right or wrong, with 403 before checking it (nothing is
-counted as a failed sign-in). It is refused while no identity provider is configured: `hd` reads
-the provider's settings from its environment, so run it in the core's container as above, where
-the chart sets them. Make sure an agent with the Administrator role can sign in through the provider
-before switching it off; [`hd sign-in check`](#checking-the-identity-provider) first tells whether
-the provider answers and accepts the client. Agents keep their local passwords, unused while it is off.
+counted as a failed sign-in). Agents keep their local passwords, unused while it is off.
 
 The command line can always switch local sign-in back on: it needs nothing but the database. If
 the provider cannot be reached, or its settings were removed, while local sign-in is off:
 
-```sh
-kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local on
-kubectl -n helpdesk exec deploy/hd-core -- hd agent set-password agent@example.com   # generated and printed
-```
+1. Switch local sign-in back on, and give an agent a new password:
 
-and that agent signs in with the password. The core starts even with local sign-in off and no
-identity provider configured, so that `hd` can be run in its container; it then logs an error, and
-the sign-in page says that nobody can sign in until local sign-in is switched back on. A provider
-configured in part, or a client secret file that cannot be read, still stops the core: fix or
-remove those settings first, then switch local sign-in on. When the core starts with local
-sign-in off, it also ends any session opened with a local password that is still there.
+   ```sh
+   kubectl -n helpdesk exec deploy/hd-core -- hd sign-in local on
+   kubectl -n helpdesk exec deploy/hd-core -- hd agent set-password agent@example.com   # generated and printed
+   ```
+
+2. That agent signs in with the password.
+
+The core starts even with local sign-in off and no identity provider configured, so that `hd` can
+be run in its container; it then logs an error, and the sign-in page says that nobody can sign in
+until local sign-in is switched back on. A provider configured in part, or a client secret file
+that cannot be read, still stops the core: fix or remove those settings first, then switch local
+sign-in on. When the core starts with local sign-in off, it also ends any session opened with a
+local password that is still there.
 
 ### Importing customers, sites, requesters and assets
 
-Customers, their sites, their requesters and their assets can be imported from CSV files, in
-the UI (Customers, then Import from CSV files) by an agent who manages customers, or with
-`hd import`; an assets file also needs managing the catalog, and without it the whole import is
-refused. Each kind has its own file, in UTF-8 (Excel: "CSV UTF-8"), separated by commas or
-semicolons, with a header row of the column names below in any order. The files of one import
-are taken customers first, then sites, then requesters, then assets, so that a row can refer to
-something an earlier file creates. Every import first shows what it would create, update and
-leave out; nothing changes until it is applied (the Import button, or `--apply`), and applying
-checks every row again.
-
-A filled cell sets a value and an empty one leaves it; an import never deletes, retires or
-offboards anything, never marks a requester departed, never brings an offboarded customer, a
-retired site, a departed requester or a retired asset back, and never changes an asset an
-add-on is the source of. A row that breaks a rule is left out with its reason, as are the
-sites, requesters and assets whose customer row is left out, the requesters and assets whose
-site row is left out, and the assets whose holder's row is left out; the other rows are
-imported. The rows left out come back as a file with
-the same columns and an `error` column giving the reason, ready to correct and import again (an
-`error` column is ignored on import). A column without a name is ignored when all its cells are
-empty, as in the columns spreadsheets write after the last one. A file with an unknown or
-missing column, a file that is not UTF-8, or more than 5,000 rows in a file stops the whole
-import before anything changes. In the UI, the files of one import travel in one JSON request
-of at most 10 MiB, so their CSV text together must be somewhat smaller: quotes, line ends and
-non-ASCII characters take more room once encoded as JSON.
-
-Customers file. A customer is recognised by its external reference, else by its name, ignoring
-case; a row that could be two customers (two names that differ only in case, or a reference
-naming one customer and a name naming another) is left out, and a customer is imported once
-per file.
-
-| Column | Meaning |
-|---|---|
-| `name` | The customer's name. The column is required; a new customer needs a value. |
-| `external_system`, `external_name` | An external reference: a system, such as a monitoring tool, and the name it uses for the customer. Both or neither. It recognises the customer; one no customer has is added to the customer of the row. |
-| `legal_name` | The legal name. |
-| `tax_id`, `tax_country` | The tax identifier and its country (ISO 3166-1 alpha-2, such as `IT`); one always comes with the other. |
-| `address` | The postal address; it can span several lines inside quotes. |
-| `phone` | A phone number. |
-| `website` | An `http` or `https` address; `https://` is added when there is none. |
-| `notes` | Internal notes; a filled cell replaces the notes there. |
-
-Sites file. It is taken after the customers file, so that a site can be at a customer that file
-creates. A site is recognised by its name within its customer, ignoring case; a name that only a
-retired site has is left out.
-
-| Column | Meaning |
-|---|---|
-| `customer` | The site's customer, by name. |
-| `customer_external_system`, `customer_external_name` | Or the customer by one of its external references. A sites file has the `customer` column, these two, or all three. |
-| `name` | The site's name. Required. |
-| `address` | The site's address. The column is required; a new site needs a value. |
-
-Requesters file. A requester is recognised by any of their e-mail addresses, and is imported
-once per file. A row is about one requester of its customer who has not departed, or about a
-new one when none of its addresses belongs to anyone. It is left out when an address belongs to
-a requester of another customer (departed or not), or to a requester who has departed, or when
-its addresses belong to two requesters: an import moves, merges and brings back no one, and
-takes no address from anyone. Those are done on the requester's page.
-
-| Column | Meaning |
-|---|---|
-| `customer` | The requester's customer, by name. It must exist, or be created by the customers file, and not be offboarded. |
-| `customer_external_system`, `customer_external_name` | Or the customer by one of its external references. A requesters file has the `customer` column, these two, or all three. |
-| `email_addresses` | The requester's e-mail addresses, separated by commas, semicolons, spaces or line ends. Required. Those the requester does not have are added; none is taken away. |
-| `name` | The requester's name. |
-| `phone_numbers` | Phone numbers, separated by semicolons or line ends. Those the requester does not have are added; none is taken away. |
-| `job_title` | The job title. |
-| `site` | The requester's site, by name: one of their customer's sites, existing or created by the sites file, and not retired. |
-| `notes` | Internal notes; a filled cell replaces the notes there. |
-
-Assets file. An asset is recognised by its serial number within its customer, else by its name
-within its customer, ignoring case, and is imported once per file. A row is about one asset
-entered by hand and not retired, or about a new one when nothing matches. It is left out when it
-matches an asset an add-on is the source of (even when it would change nothing: only the add-on
-changes it), a retired asset (an active asset with its serial number or name comes first; a name
-that only a retired asset has is not given to a new one), or two assets (two active ones with
-its serial number, or, when its serial number matches none, two with its name); and when it is
-recognised by its name while that asset has another serial number, since an import replaces no
-serial number. Those are done on the asset's page.
-
-| Column | Meaning |
-|---|---|
-| `customer` | The asset's customer, by name. It must exist, or be created by the customers file, and not be offboarded. |
-| `customer_external_system`, `customer_external_name` | Or the customer by one of its external references. An assets file has the `customer` column, these two, or all three. |
-| `name` | The asset's name. The column is required; a new asset needs a value. |
-| `serial_number` | The serial number. It recognises the asset; one recognised by its name that has none gets it. |
-| `kind` | The asset kind, by name, ignoring case: one of the list the help desk manages (Administration, Asset kinds). The column is required; a new asset needs a value. |
-| `site` | The asset's own site, by name: one of its customer's sites, existing or created by the sites file, and not retired. |
-| `holder` | The requester the asset is given to, by one of their e-mail addresses: a requester of its customer, existing or created by the requesters file, who has not departed. |
-
-From the command line, inside the core's pod, whose file system is read-only, a file is read
-from standard input:
-
-```sh
-kubectl -n helpdesk exec -i deploy/hd-core -- hd import --customers - < customers.csv          # preview
-kubectl -n helpdesk exec -i deploy/hd-core -- hd import --customers - --apply < customers.csv  # import
-```
-
-The command lists every row with what it does, or why it is left out. Run on a machine with
-access to the database, `hd import --customers customers.csv --sites sites.csv --requesters
-requesters.csv --assets assets.csv` takes the four files in one import and writes the rows left
-out to `customers-left-out.csv`, `sites-left-out.csv`, `requesters-left-out.csv` and
-`assets-left-out.csv` beside them (or into `--left-out DIR`); it refuses to write one over a
-file it imports. `hd import --help` describes the columns too.
+Customers, their sites, their requesters and their assets can be imported from CSV files, in the
+UI or with `hd import`, as [Importing customers, sites, requesters and assets](importing.md) says.
 
 ## The Assistant
 
-The Assistant needs credentials that only exist once it is registered on the core, so the order
-is: install (with `assistant.enabled=false`), register, create the Secret, enable.
+The Assistant needs credentials that only exist once it is registered on the core, so it comes
+after the install (with `assistant.enabled=false`), in this order. With Compose,
+[The Assistant](compose.md#the-assistant) gives these steps.
 
-```sh
-kubectl -n helpdesk exec deploy/hd-core -- hd addon add assistant \
-  --url http://hd-assistant:8090 \
-  --event message.received --event ticket.opened \
-  --scope directory:read --scope tickets:read --scope proposals:write
-```
+1. Register it on the core:
 
-The command prints a token and an event secret once. Put them in a Secret, with the model
-service's key when it needs one:
+   ```sh
+   kubectl -n helpdesk exec deploy/hd-core -- hd addon add assistant \
+     --url http://hd-assistant:8090 \
+     --event message.received --event ticket.opened \
+     --scope directory:read --scope tickets:read --scope proposals:write
+   ```
 
-```sh
-kubectl -n helpdesk create secret generic hd-assistant \
-  --from-literal=token='…' --from-literal=event-secret='…' --from-literal=api-key='…'
-```
+   The URL is the add-on's Service, `hd-assistant` for the release `hd`; the chart's notes print
+   the command with another release's names. The registration is for good: the command prints a
+   token and an event secret once, and no command shows them again; the name, the URL, the events
+   and the scopes cannot be changed, and running the command again is refused (`there is already
+   an add-on called assistant`). [Registering](../sdk/README.md#registering) says how a mistake is
+   put right.
 
-Then set the values and upgrade:
+2. Put the token and event secret in a Secret right away, with the model service's key when it
+   needs one:
 
-```yaml
-assistant:
-  enabled: true
-  secret:
-    existingSecret: hd-assistant
-  model:
-    provider: anthropic          # or openai, mistral, gemini, azure-openai, ollama, openai-compatible
-    name: claude-opus-5-5        # the provider's model id
-```
+   ```sh
+   kubectl -n helpdesk create secret generic hd-assistant \
+     --from-literal=token='…' --from-literal=event-secret='…' --from-literal=api-key='…'
+   ```
+
+3. Set the values and upgrade:
+
+   ```yaml
+   assistant:
+     enabled: true
+     secret:
+       existingSecret: hd-assistant
+     model:
+       provider: anthropic          # or openai, mistral, gemini, azure-openai, ollama, openai-compatible
+       name: claude-opus-5-5        # the provider's model id
+   ```
 
 There is no default provider or model. The Assistant logs a warning at startup when customers'
 mail goes to a model service outside its pod's host; with a self-hosted model use
@@ -492,55 +443,71 @@ setting.
 
 The Zabbix add-on brings Zabbix's hosts into the catalog and opens tickets from its alerts by
 rules; its README (`addons/zabbix/README.md`) describes its settings, its user in Zabbix and
-how Zabbix is set up to send it the alerts. As for the Assistant, the order is: install (with
-`zabbix.enabled=false`), register, create the Secret, enable.
+how Zabbix is set up to send it the alerts. As for the Assistant, it comes after the install
+(with `zabbix.enabled=false`), in this order. With Compose,
+[The Zabbix add-on](compose.md#the-zabbix-add-on) gives these steps.
 
-```sh
-kubectl -n helpdesk exec deploy/hd-core -- hd addon add zabbix \
-  --url http://hd-zabbix:8091 \
-  --scope directory:read --scope catalog:write --scope names:write --scope conflicts:write \
-  --scope tickets:read --scope tickets:write --event ticket.state_changed
-```
+1. Register it on the core:
 
-The command prints a token and an event secret once. Put them in a Secret, with the API token
-of the add-on's user in Zabbix and a webhook secret of your own, of 16 characters or more, which
-Zabbix's media type sends:
+   ```sh
+   kubectl -n helpdesk exec deploy/hd-core -- hd addon add zabbix \
+     --url http://hd-zabbix:8091 \
+     --scope directory:read --scope catalog:write --scope names:write --scope conflicts:write \
+     --scope tickets:read --scope tickets:write --event ticket.state_changed
+   ```
 
-```sh
-kubectl -n helpdesk create secret generic hd-zabbix \
-  --from-literal=token='…' --from-literal=event-secret='…' --from-literal=api-token='…' \
-  --from-literal=webhook-secret="$(openssl rand -hex 32)"
-```
+   The URL is the add-on's Service, `hd-zabbix` for the release `hd`; the chart's notes print the
+   command with another release's names. The registration is for good: the command prints a token
+   and an event secret once, and no command shows them again; the name, the URL, the events and
+   the scopes cannot be changed, and running the command again is refused (`there is already an
+   add-on called zabbix`). [Registering](../sdk/README.md#registering) says how a mistake is put
+   right.
 
-Then set the values and upgrade. `zabbix.config` is the add-on's configuration file without the
-sections `[core]`, `[addon]` and `[webhook]`, which the chart writes from the other values:
+2. Put the token and event secret in a Secret right away, with the API token of the add-on's
+   user in Zabbix and a webhook secret of your own, of 16 characters or more, which Zabbix's
+   media type sends:
 
-```yaml
-zabbix:
-  enabled: true
-  secret:
-    existingSecret: hd-zabbix
-  config: |
-    [zabbix]
-    url = "https://zabbix.example.com"
+   ```sh
+   kubectl -n helpdesk create secret generic hd-zabbix \
+     --from-literal=token='…' --from-literal=event-secret='…' --from-literal=api-token='…' \
+     --from-literal=webhook-secret="$(openssl rand -hex 32)"
+   ```
 
-    [assets]
-    default_kind = "Server"
-  # The webhook at https://<ingress.host>/webhook, for a Zabbix outside the cluster.
-  ingress:
-    enabled: true
-```
+3. Set the values and upgrade. `zabbix.config` is the add-on's configuration file without the
+   sections `[core]`, `[addon]` and `[webhook]`, which the chart writes from the other values:
+
+   ```yaml
+   # The core's Ingress at the help desk's host, which the webhook's Ingress below needs.
+   ingress:
+     enabled: true
+     host: helpdesk.example.com
+   zabbix:
+     enabled: true
+     secret:
+       existingSecret: hd-zabbix
+     config: |
+       [zabbix]
+       url = "https://zabbix.example.com"
+
+       [assets]
+       # A kind on the help desk's list (First steps).
+       default_kind = "Server"
+     # The webhook at https://<ingress.host>/webhook, for a Zabbix outside the cluster.
+     ingress:
+       enabled: true
+   ```
 
 Zabbix's media type then sends to `https://helpdesk.example.com/webhook`, through the ingress
 controller, which passes that path alone on to the add-on; a Zabbix server in the cluster uses
-`http://hd-zabbix.helpdesk.svc:8091/webhook`. The add-on starts without a Zabbix that answers,
-and tries again at each round. With `networkPolicy.enabled`, the add-on's NetworkPolicy lets in
-the core and `networkPolicy.zabbix.webhookFrom` (and `networkPolicy.coreFrom` with the Ingress),
+`http://hd-zabbix.helpdesk.svc:8091/webhook`. The add-on starts without a Zabbix that answers, and
+tries again at each round.
+[Checking an alert against the rules](../addons/zabbix/README.md#checking-an-alert-against-the-rules)
+gives its `check` command in its pod. With `networkPolicy.enabled`, the add-on's NetworkPolicy lets
+in the core and `networkPolicy.zabbix.webhookFrom` (and `networkPolicy.coreFrom` with the Ingress),
 and lets it reach the name service, the core and Zabbix's API (`networkPolicy.zabbix.apiTo` on
 `apiPorts`, any address on 443 and 80 by default, so a Zabbix on another port needs it in
-`apiPorts`). It reaches the core at the core's pods only: `zabbix.coreUrl` must then be the
-core's Service, as it is when left empty, and the chart refuses another address, such as the
-Ingress's.
+`apiPorts`). It reaches the core at the core's pods only: `zabbix.coreUrl` must then be the core's
+Service, as it is when left empty, and the chart refuses another address, such as the Ingress's.
 
 `zabbix.ingress` needs the core's Ingress (`ingress.enabled`), whose host, class, TLS and
 annotations it takes, but for cert-manager's (`cert-manager.io/…`): the core's Ingress has the
@@ -552,3 +519,91 @@ the Secret mounted as files (the `_FILE` variables): its webhook's secret is rea
 file (`webhook.secret_file`), so the Secret is mounted anyway, and the other three come from the
 same mount.
 
+## The MeshCentral add-on
+
+The MeshCentral add-on brings the devices of MeshCentral's device groups into the catalog, with
+their live details and the links that open their remote desktop, terminal and files in
+MeshCentral; its README (`addons/meshcentral/README.md`) describes its settings and the account
+it signs in to MeshCentral with, by a login token of that account and never MeshCentral's server
+login key. As for the other add-ons, it comes after the install (with
+`meshcentral.enabled=false`), in this order. With Compose,
+[The MeshCentral add-on](compose.md#the-meshcentral-add-on) gives these steps.
+
+1. Register it on the core:
+
+   ```sh
+   kubectl -n helpdesk exec deploy/hd-core -- hd addon add meshcentral \
+     --url http://hd-meshcentral:8092 \
+     --scope directory:read --scope catalog:write --scope names:write --scope conflicts:write
+   ```
+
+   The URL is the add-on's Service, `hd-meshcentral` for the release `hd`; the chart's notes
+   print the command with another release's names. The registration is for good: the command
+   prints a token and an event secret once, and no command shows them again; the name, the URL
+   and the scopes cannot be changed, and running the command again is refused (`there is already
+   an add-on called meshcentral`). [Registering](../sdk/README.md#registering) says how a mistake
+   is put right.
+
+2. Put the token and event secret in a Secret right away, with the user and password of the
+   login token of the add-on's MeshCentral account:
+
+   ```sh
+   kubectl -n helpdesk create secret generic hd-meshcentral \
+     --from-literal=token='…' --from-literal=event-secret='…' \
+     --from-literal=login-token-user='~t:…' --from-literal=login-token-password='…'
+   ```
+
+3. When MeshCentral's HTTPS certificate is its own, as it is unless given another, put its root
+   certificate (`meshcentral-data/root-cert-public.crt` on its server) in a Secret of its own:
+
+   ```sh
+   kubectl -n helpdesk create secret generic hd-meshcentral-ca --from-file=ca.crt=root-cert-public.crt
+   ```
+
+4. Set the values and upgrade. `meshcentral.config` is the add-on's configuration file without
+   the sections `[core]` and `[addon]`, which the chart writes from the other values. The chart
+   mounts the certificate of `meshcentral.ca.existingSecret` at `/etc/hd/meshcentral-ca/ca.crt`
+   and names it in `HD_MESHCENTRAL_CA_FILE`, as it names the core's in `HD_DATABASE_CA_FILE` and
+   `HD_MAIL_CA_FILE`: the configuration has no `ca_file` then, which the chart refuses beside the
+   Secret:
+
+   ```yaml
+   meshcentral:
+     enabled: true
+     secret:
+       existingSecret: hd-meshcentral
+     ca:
+       existingSecret: hd-meshcentral-ca
+     config: |
+       [meshcentral]
+       url = "https://meshcentral.example.com/"
+       public_url = "https://meshcentral.example.com/"
+
+       [assets]
+       # A kind on the help desk's list (First steps).
+       default_kind = "Desktop"
+   ```
+
+The core reaches the add-on at its Service, `http://hd-meshcentral:8092`, the URL it is
+registered with; nothing else does, and the chart exposes it no other way. The add-on starts
+without a MeshCentral that answers, and tries again with a backoff;
+[Checking the connection](../addons/meshcentral/README.md#checking-the-connection) gives its
+`check` command in its pod. With `networkPolicy.enabled`, the add-on's NetworkPolicy lets in the
+core alone, and lets the add-on reach the name service, the core and MeshCentral
+(`networkPolicy.meshcentral.serverTo` on `serverPorts`, any address on 443 by default, so a
+MeshCentral on another port needs it in `serverPorts`; for a MeshCentral inside the cluster, that
+is the port of its pods, which a NetworkPolicy sees, not its Service's). It reaches the core at
+the core's pods only: `meshcentral.coreUrl` must then be the core's Service, as it is when left
+empty, and the chart refuses another address. Like the Zabbix add-on, it reads its secrets from
+the Secret mounted as files (the `_FILE` variables).
+
+## Publishing from a fork
+
+The release workflow publishes to `ghcr.io/novyalive`, whose images and chart are public. A fork
+that publishes its own, with the addresses of `.github/workflows/release.yml` changed to its
+registry, finds each package private at first, an image or the chart, as GitHub's container
+registry makes every package it receives for the first time. Make it public in the package's
+settings once (it cannot be made private again), or install with credentials: sign in with
+`helm registry login ghcr.io` for the chart, and for the images create a registry Secret and list
+it in `imagePullSecrets`. The same holds here for an image that a release publishes for the first
+time, such as a new add-on's: its package is made public once that release has published it.

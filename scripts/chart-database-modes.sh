@@ -249,6 +249,10 @@ lint() {
   shift
   if ! output=$(helm lint "$chart" "$@" 2>&1); then
     problem "helm lint failed: $(tr '\r\n' '  ' <<< "$output")"
+  # helm lint passes a chart whose template refuses the values (`fail`) or misses a value it
+  # requires (`required`), saying so in a line of its own, as scripts/chart-checks.sh says.
+  elif grep -qE 'funcMap fail|missing required values' <<< "$output"; then
+    problem "the chart refused the values: $(tr '\r\n' '  ' <<< "$output")"
   fi
   finish "$name"
 }
@@ -750,9 +754,33 @@ dumps_tls "external and separate values" "${separate_values[@]}"
 # ---------------------------------------------------------------------------------------------
 
 render -f "$chart/values-staging.example.yaml"
+expect_standalone_database hd-postgresql password
+expect_standalone_dumps hd-postgresql password
+expect_line standalone.yaml '            storage: 2Gi'
+# Requests of up to 10 MiB, an import's size, through ingress-nginx, which takes 1 MiB unless
+# told otherwise (docs/deploy.md, "Behind a reverse proxy").
+expect_line core.yaml '    nginx.ingress.kubernetes.io/proxy-body-size: 10m'
+finish "the staging example: the chart's own PostgreSQL and its dumps, nothing of CloudNativePG, and imports of 10 MiB through its Ingress"
+
+# The staging example's alternative, a CloudNativePG cluster: the lines between its markers
+# (`# >>> cloudnativepg` and `# <<< cloudnativepg`) uncommented, in place of the values of
+# `postgresql` before them, as the example says.
+awk '
+  /^postgresql:$/ { database = 1; print; next }
+  database && /^  # >>> cloudnativepg$/ { alternative = 1; next }
+  database && /^  # <<< cloudnativepg$/ { alternative = 0; database = 0; next }
+  alternative { sub(/^  # /, "  "); print; next }
+  database && !/^ *#/ && !/^$/ { next }
+  { print }
+' "$chart/values-staging.example.yaml" > "$work/staging-cloudnativepg.yaml"
+grep -qFx '  mode: cloudnativepg' "$work/staging-cloudnativepg.yaml" \
+  || problem "the staging example has no CloudNativePG alternative between its markers"
+render -f "$work/staging-cloudnativepg.yaml"
 expect_cluster_database
 expect_cluster_dumps
-finish "the staging example: the CloudNativePG cluster and its dumps"
+expect_kind StatefulSet 0
+expect_kind ScheduledBackup 0
+finish "the staging example's alternative: the CloudNativePG cluster and its dumps"
 
 render "${cluster[@]}" --set postgresql.backup.enabled=true \
   --set postgresql.backup.volumeSnapshot.className=snapshots
@@ -763,6 +791,7 @@ finish "cloudnativepg with backups: a ScheduledBackup of the cluster"
 
 lint "helm lint: default values"
 lint "helm lint: the staging example" -f "$chart/values-staging.example.yaml"
+lint "helm lint: the staging example's alternative" -f "$work/staging-cloudnativepg.yaml"
 lint "helm lint: external with a URL Secret" "${url_form[@]}" --set dumps.enabled=true
 lint "helm lint: external with separate values" "${separate_values[@]}" --set dumps.enabled=true
 lint "helm lint: standalone" "${standalone[@]}" --set networkPolicy.enabled=true

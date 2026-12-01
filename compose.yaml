@@ -90,5 +90,80 @@ services:
       - "127.0.0.1:55180:8080"
     depends_on: [zabbix-server]
 
+  # Test MeshCentral for the MeshCentral add-on (addons/meshcentral), for development and CI only,
+  # started only with its profile: `podman compose --profile meshcentral up -d meshcentral`. HTTPS
+  # on host port 55443 (https://127.0.0.1:55443/), with a certificate of MeshCentral's own root,
+  # which the server makes at its first start; copy the root out to verify TLS against it:
+  # `podman compose exec meshcentral cat /opt/meshcentral/meshcentral-data/root-cert-public.crt`.
+  # Before the server starts, meshcentral-accounts creates the server administrator admin with the
+  # password meshcentral-dev-admin, and adds the devices with an agent of dev/meshcentral/seed.jq,
+  # with their system info, in a device group of the administrator's; the add-on's tests make their
+  # own accounts, device groups, devices and login tokens through it, and link their accounts to
+  # that group. A volume made before the seeded devices gets them the next time meshcentral-accounts
+  # runs with the server stopped (docs/development.md says how). The settings are in
+  # dev/meshcentral/config.json: the default domain has no paging (maxDeviceView) and no URL key
+  # (loginKey); the domains paged, keyed and twofactor (https://127.0.0.1:55443/<domain>/) have one
+  # each, or force2factor, for the tests of what the add-on refuses, each with an account hd-addon
+  # that meshcentral-accounts makes with the administrator's password. Nothing is kept once the
+  # containers and their volumes are removed: `podman compose --profile meshcentral rm -sfv
+  # meshcentral meshcentral-accounts` and `podman volume rm hd-dev_meshcentral-data` (not `down -v`,
+  # which would also remove the help desk's own database volume).
+  meshcentral-accounts:
+    image: ghcr.io/ylianst/meshcentral:1.3.2-slim
+    profiles: [meshcentral]
+    # Accounts are made while the server is stopped, since it caches them: once, on a new volume.
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        data=/opt/meshcentral/meshcentral-data
+        mc="node /opt/meshcentral/meshcentral/meshcentral --configfile $$data/config.json"
+        if [ ! -f "$$data/accounts-made" ]; then
+          $$mc --createaccount admin --pass meshcentral-dev-admin
+          $$mc --adminaccount admin
+          touch "$$data/accounts-made"
+        fi
+        # The domains the add-on does not work on, each with an account that signs in to it.
+        if [ ! -f "$$data/domain-accounts-made" ]; then
+          for domain in paged keyed twofactor; do
+            $$mc --createaccount hd-addon --pass meshcentral-dev-admin --domain $$domain
+          done
+          touch "$$data/domain-accounts-made"
+        fi
+        # The devices with an agent of dev/meshcentral/seed.jq, which no command adds: the
+        # database exported, the devices appended, and imported again, which replaces it whole.
+        if [ ! -f "$$data/devices-seeded" ]; then
+          $$mc --dbexport /tmp/db.json
+          jq -f /opt/meshcentral/seed.jq /tmp/db.json > /tmp/seeded.json
+          $$mc --dbimport /tmp/seeded.json
+          touch "$$data/devices-seeded"
+        fi
+    volumes: &meshcentral-volumes
+      - meshcentral-data:/opt/meshcentral/meshcentral-data
+      # Bound into the data volume by every container on it, or the volume gets an empty one.
+      - ./dev/meshcentral/config.json:/opt/meshcentral/meshcentral-data/config.json:ro
+      - ./dev/meshcentral/seed.jq:/opt/meshcentral/seed.jq:ro
+
+  meshcentral:
+    image: ghcr.io/ylianst/meshcentral:1.3.2-slim
+    profiles: [meshcentral]
+    depends_on:
+      meshcentral-accounts:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:55443:443"
+    volumes: *meshcentral-volumes
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -sf
+        - --cacert
+        - /opt/meshcentral/meshcentral-data/root-cert-public.crt
+        - https://127.0.0.1/health.ashx
+      interval: 2s
+      retries: 60
+
 volumes:
   db-data:
+  meshcentral-data:

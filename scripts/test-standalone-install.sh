@@ -2,12 +2,19 @@
 # Installs the Helm chart with its own PostgreSQL (postgresql.mode=standalone, ADR 0009) in a
 # throwaway kind cluster and checks what only a cluster can show:
 #
-#   1. the install: helm install --wait ends with the dumps' claim bound, though kind's
-#      StorageClass binds a volume only for its first pod (WaitForFirstConsumer) and no dump has
-#      run; the database and the core become ready, /api/health answers that the database is
-#      up, the core's log names the connection without TLS, a database dump runs, and with the
-#      NetworkPolicy a pod that is neither the core nor the dumps resolves the database's name
-#      and gets no answer from it, while one with the labels of the dumps does;
+#   1. the install, as docs/kubernetes.md gives it on a new cluster, with no namespace and no
+#      CloudNativePG operator: the namespace created first, a Secret created in it, then helm
+#      install with --create-namespace and the staging example's values
+#      (values-staging.example.yaml), the core's image and the NetworkPolicies; helm install
+#      --wait ends with the dumps' claim bound, though kind's StorageClass binds a volume only
+#      for its first pod (WaitForFirstConsumer) and no dump has run; the database and the core
+#      become ready, /api/health answers that the database is up, the core's log names the
+#      connection without TLS, a database dump runs, and with the NetworkPolicy a pod that is
+#      neither the core nor the dumps resolves the database's name and gets no answer from it,
+#      while one with the labels of the dumps does; and the first sign-in as the guide gives it:
+#      its commands show the core's pod and the pod network that covers it, its rollout status
+#      returns, its port-forward reaches the UI, its `hd agent add` prints the first agent's
+#      password, and that agent signs in;
 #   2. an upgrade to a later version of the chart: the generated password is the same, the
 #      volume is the same, the new core reaches the database, and a row written before is there;
 #      an upgrade that moves the generated password to another key is refused;
@@ -91,9 +98,9 @@ fail() {
   exit 1
 }
 
-# The values of every install and upgrade here: the chart's own PostgreSQL, the image built
-# here, and the NetworkPolicies.
-values=(--set postgresql.mode=standalone
+# The values of every install and upgrade here: the staging example as it is, which chooses the
+# chart's own PostgreSQL, with the image built here and the NetworkPolicies.
+values=(-f "$chart/values-staging.example.yaml"
   --set "core.image.repository=${core_image%:*}" --set "core.image.tag=${core_image##*:}"
   --set networkPolicy.enabled=true)
 
@@ -103,22 +110,35 @@ ready() {
   k rollout status deployment/hd-core --timeout=600s
 }
 
-# Reads /api/health through a port-forward to the core's Service, and expects it to answer that
-# the database is up: the core runs a query for it, over the network, with the password.
-health() {
-  local status="" attempt
-  k port-forward service/hd-core "$port:80" > "$work/port-forward.log" 2>&1 &
+# Starts the port-forward to the core's Service that docs/kubernetes.md gives, at the test's own
+# port, and waits until the core answers through it; stop_forward ends it.
+start_forward() {
+  local attempt
+  k port-forward svc/hd-core "$port:80" > "$work/port-forward.log" 2>&1 &
   forward=$!
   for attempt in $(seq 30); do
-    if status=$(curl -sS -o "$work/health.json" -w '%{http_code}' \
-      "http://127.0.0.1:$port/api/health" 2> "$work/curl.txt"); then
-      break
+    if curl -sS -o /dev/null "http://127.0.0.1:$port/api/health" 2> "$work/curl.txt"; then
+      return 0
     fi
     sleep 1
   done
+  fail "the core did not answer through the port-forward: $(cat "$work/curl.txt" "$work/port-forward.log")"
+}
+
+stop_forward() {
   kill "$forward" 2> /dev/null || true
   wait "$forward" 2> /dev/null || true
   forward=""
+}
+
+# Reads /api/health through a port-forward to the core's Service, and expects it to answer that
+# the database is up: the core runs a query for it, over the network, with the password.
+health() {
+  local status
+  start_forward
+  status=$(curl -sS -o "$work/health.json" -w '%{http_code}' \
+    "http://127.0.0.1:$port/api/health" 2> "$work/curl.txt") || status=""
+  stop_forward
   [ "$status" = 200 ] \
     || fail "/api/health answered '$status': $(cat "$work/curl.txt" "$work/port-forward.log")"
   grep -qF '"status":"ok"' "$work/health.json" \
@@ -164,15 +184,27 @@ kind create cluster --name "$cluster" --wait 180s
 kind load docker-image "$core_image" --name "$cluster"
 
 # ---------------------------------------------------------------------------------------------
-step "1. Install the chart with postgresql.mode=standalone, waiting for it with --wait"
+step "1. Install the chart as the guide does, with the staging example, waiting with --wait"
 binding=$(k get storageclass standard -o jsonpath='{.volumeBindingMode}')
 if [ "$binding" != WaitForFirstConsumer ]; then
   fail "kind's StorageClass binds volumes $binding: the install would not show the claim waiting"
 fi
+if kubectl --context "$context" get crd clusters.postgresql.cnpg.io > /dev/null 2>&1; then
+  fail "the cluster knows CloudNativePG's Cluster: the install would not show it needs no operator"
+fi
+# docs/kubernetes.md, "The namespace" and "Secrets to create": the namespace first, then its
+# Secrets (the guide's mail Secret, which the staging example's test mail server leaves unused).
+kubectl --context "$context" create namespace "$namespace"
+k create secret generic hd-mail \
+  --from-literal=imap-url='imaps://helpdesk%40example.com:PASSWORD@imap.example.com/INBOX' \
+  --from-literal=smtp-url='smtps://helpdesk%40example.com:PASSWORD@smtp.example.com'
+ok "the namespace $namespace and the Secret hd-mail created, as the guide says"
+# "Install": --create-namespace, with the namespace already there.
 h install hd "$chart" --create-namespace "${values[@]}" --wait --timeout 600s
 phase=$(k get pvc hd-dumps -o jsonpath='{.status.phase}')
 [ "$phase" = Bound ] || fail "the dumps' claim is $phase after the install"
-ok "helm install --wait ended, with the dumps' claim bound before any dump"
+ok "helm install --wait ended, into the namespace created before, with the dumps' claim bound \
+before any dump"
 ready
 ok "the database and the core are ready"
 
@@ -189,7 +221,7 @@ ok "the core runs the image loaded into the cluster: $(sed -n 1p "$work/core-pul
 health
 
 # The line of the core's log that names the choice.
-k logs deployment/hd-core > "$work/core.log"
+k logs deployment/hd-core -c core > "$work/core.log"
 warning=$(grep -m 1 -F 'sslmode disable (set by HD_DATABASE_SSLMODE)' "$work/core.log" || true)
 [ -n "$warning" ] || fail "the core's log does not name the connection without TLS"
 ok "the core's log names the choice: $warning"
@@ -244,6 +276,66 @@ database_answer restorer \
   app.kubernetes.io/name=hd,app.kubernetes.io/instance=hd,app.kubernetes.io/component=dumps
 [ "$code" = 0 ] || fail "a pod with the dumps' labels ended with '$code' ($answer), expected 0"
 ok "a pod with the labels of the dumps reaches the database (pg_isready ended with 0: $answer)"
+
+step "1c. The first sign-in, as the guide gives it"
+# docs/kubernetes.md, "Install": the commands that show the pods' addresses, and the parts of the
+# pod network the nodes have, for trustedProxies; the core's pod stands for the ingress
+# controller's, which the cluster does not run.
+core_address=$(k get pods -l app.kubernetes.io/component=core -o jsonpath='{.items[0].status.podIP}')
+kubectl --context "$context" get pods -A -o wide > "$work/pods.txt"
+grep -qE "^$namespace +hd-core-[^ ]+ .* $core_address " "$work/pods.txt" \
+  || fail "kubectl get pods -A -o wide does not show the core's pod at $core_address: $(cat "$work/pods.txt")"
+ok "kubectl get pods -A -o wide shows the core's pod at $core_address"
+networks=$(kubectl --context "$context" get nodes -o jsonpath='{.items[*].spec.podCIDR}{"\n"}')
+# in_network ADDRESS NETWORK: whether an IPv4 address is in a network such as 192.0.2.0/24.
+in_network() {
+  local a b c d n w x y z bits=${2#*/}
+  IFS=. read -r a b c d <<< "$1"
+  IFS=. read -r w x y z <<< "${2%/*}"
+  n=$(( (a << 24 | b << 16 | c << 8 | d) ^ (w << 24 | x << 16 | y << 8 | z) ))
+  [ "$bits" -eq 0 ] || [ $(( n >> (32 - bits) )) -eq 0 ]
+}
+covered=""
+for network in $networks; do
+  if in_network "$core_address" "$network"; then
+    covered=$network
+  fi
+done
+[ -n "$covered" ] || fail "the pod network '$networks' does not cover the core's pod at $core_address"
+ok "the nodes' pod network $networks covers the core's pod at $core_address"
+
+# "The first sign-in": the wait for the core, then the port-forward of the chart's notes.
+k rollout status deploy/hd-core
+start_forward
+status=$(curl -sS -o "$work/index.html" -w '%{http_code}' "http://127.0.0.1:$port/" \
+  2> "$work/curl.txt") || status=""
+[ "$status" = 200 ] || fail "the UI answered '$status': $(cat "$work/curl.txt" "$work/port-forward.log")"
+grep -qF '<div id="root">' "$work/index.html" || fail "/ is not the UI: $(head -c 300 "$work/index.html")"
+ok "the port-forward reaches the UI"
+
+# The guide's command, as it is: the first agent's password is generated and printed.
+k exec deploy/hd-core -- hd agent add agent@example.com --name "Ada Agent" > "$work/agent.txt"
+agent_password=$(sed -n 's/^password: //p' "$work/agent.txt")
+[ -n "$agent_password" ] || fail "hd agent add printed no password: $(cat "$work/agent.txt")"
+ok "hd agent add, as the guide gives it, printed the first agent's password"
+
+# The session cookie is Secure, which curl does not send back over http: it is read from the
+# headers and sent as one, as a browser does to localhost.
+status=$(curl -sS -o "$work/answer.txt" -D "$work/headers.txt" -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  --data "{\"email\":\"agent@example.com\",\"password\":\"$agent_password\"}" \
+  "http://127.0.0.1:$port/api/session")
+[ "$status" = 204 ] || fail "the sign-in was answered $status: $(cat "$work/answer.txt")"
+token=$(tr -d '\r' < "$work/headers.txt" | sed -n 's/^[Ss]et-[Cc]ookie: hd_session=\([^;]*\).*/\1/p')
+[ -n "$token" ] || fail "the sign-in set no session cookie: $(cat "$work/headers.txt")"
+status=$(curl -sS -o "$work/session.json" -w '%{http_code}' -H "Cookie: hd_session=$token" \
+  "http://127.0.0.1:$port/api/session")
+[ "$status" = 200 ] || fail "GET /api/session answered $status: $(cat "$work/session.json")"
+grep -qF '"email":"agent@example.com"' "$work/session.json" \
+  && grep -qF '"administrator":true' "$work/session.json" \
+  || fail "the session is not the first agent's, an administrator: $(cat "$work/session.json")"
+ok "signed in through the port-forward as the first agent, an administrator"
+stop_forward
 
 password_before=$(password_fingerprint)
 claim_before=$(claim_uid)

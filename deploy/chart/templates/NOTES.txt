@@ -14,7 +14,7 @@ Agents sign in through a port-forward (the sign-in cookie needs HTTPS or localho
 First steps, with the `hd` command inside the core's pod (docs/deploy.md has the details):
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "hd.coreName" . }} -- hd customer add "<help desk>" --help-desk --domain <domain>
-  kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hd.coreName" . }} -- hd agent add <agent e-mail> --name "<name>"
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "hd.coreName" . }} -- hd agent add <agent e-mail> --name "<name>"
 
 The first agent gets the Administrator role and can add the others under Administration.
 {{- $databaseSource := include "hd.databaseSource" . }}
@@ -61,6 +61,10 @@ To add the Assistant, register it first:
     --scope directory:read --scope tickets:read --scope proposals:write
 
 then put the printed token and event secret in a Secret and enable assistant.* in the values.
+The token and event secret are printed once: store them right away. The registration is for
+good: its name, URL, events and scopes cannot be changed, and running the command again is
+refused ("there is already an add-on called assistant"); sdk/README.md, "Registering", says
+how a mistake is put right.
 {{- end }}
 {{- if .Values.zabbix.enabled }}
 {{- if .Values.zabbix.webhook.enabled }}
@@ -83,6 +87,29 @@ To add the Zabbix add-on, register it first:
 
 then put the printed token and event secret, the Zabbix user's API token and a webhook secret in
 a Secret, write its configuration in zabbix.config and enable zabbix.* in the values.
+The token and event secret are printed once: store them right away. The registration is for
+good: its name, URL, event and scopes cannot be changed, and running the command again is
+refused ("there is already an add-on called zabbix"); sdk/README.md, "Registering", says how
+a mistake is put right.
+{{- end }}
+{{- if .Values.meshcentral.enabled }}
+
+The MeshCentral add-on answers the core at http://{{ include "hd.meshcentralName" . }}:8092, the URL it is registered with.
+{{- else }}
+
+To add the MeshCentral add-on, register it first:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "hd.coreName" . }} -- hd addon add meshcentral \
+    --url http://{{ include "hd.meshcentralName" . }}:8092 \
+    --scope directory:read --scope catalog:write --scope names:write --scope conflicts:write
+
+then put the printed token and event secret and the login token of the add-on's MeshCentral
+account in a Secret, write its configuration in meshcentral.config and enable meshcentral.* in
+the values (addons/meshcentral/README.md).
+The token and event secret are printed once: store them right away. The registration is for
+good: its name, URL and scopes cannot be changed, and running the command again is refused
+("there is already an add-on called meshcentral"); sdk/README.md, "Registering", says how a
+mistake is put right.
 {{- end }}
 {{- if .Values.greenmail.enabled }}
 

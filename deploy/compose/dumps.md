@@ -90,3 +90,46 @@ and its dumps kept: `docker compose down`, then `docker volume rm hd_db-data` (t
 database, named after the project `hd`, or the `COMPOSE_PROJECT_NAME` of `.env`), then the last
 two commands. `docker compose down -v` would remove the volume `dumps` too, and on the host of
 the old install, whose project is `hd` as well, the old install's dumps with it.
+
+## Restoring into an existing database
+
+Without the profile `db`, the restore goes into the existing database that `.env` names, reached
+as the dumps reach it (above), and that database is to be empty. `pg_restore --clean --if-exists`
+replaces what the dump holds and leaves the rest: restored into the database a newer version ran
+on, it would leave the tables and types of that version's migrations beside the dump's, which
+the next upgrade would trip on. A database the DBA has just created is empty; one the help desk
+has run on is to be dropped and created again first, with the install stopped, since the core's
+and the dumps' connections keep it from being dropped:
+
+```sh
+docker compose down
+```
+
+Then the DBA runs, with the names of
+[What the DBA creates](../../docs/external-database.md#what-the-dba-creates) (`helpdesk` here),
+as a superuser (such as `postgres`) or as the role with `CREATEROLE` and `CREATEDB` that created
+the core's user there: another role that is not a superuser may not give itself the core's user
+(`permission denied to grant role`), which the first line does.
+
+```sql
+GRANT helpdesk TO CURRENT_USER;  -- so that a DBA who is not a superuser can drop it and give it
+DROP DATABASE helpdesk;
+CREATE DATABASE helpdesk OWNER helpdesk ENCODING 'UTF8' TEMPLATE template0;
+REVOKE ALL ON DATABASE helpdesk FROM PUBLIC;
+REVOKE helpdesk FROM CURRENT_USER;
+```
+
+Dropping the database also drops what was set on the database rather than in it, such as a grant
+of it to another role (`GRANT CONNECT ON DATABASE helpdesk TO …`) or its settings (`ALTER
+DATABASE helpdesk SET …`): the DBA sets them again afterwards.
+
+And in the install's directory, with the dump there:
+
+```sh
+docker compose run --rm -T dumps restore < hd-20261125T023000Z.dump
+docker compose up -d
+```
+
+The restore ends with `restored`, and starts nothing else; the core then starts on the restored
+database, with the password of `secrets/db_password` as before, and applies the migrations of a
+newer version, if it is one. The agents sign in with the passwords they had.

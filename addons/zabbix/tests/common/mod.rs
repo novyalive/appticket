@@ -283,12 +283,17 @@ impl Core {
             .await
     }
 
+    /// The id of the asset kind called `name`, from the list a help desk installed new starts
+    /// with.
     pub async fn asset_kind(&self, name: &str) -> Uuid {
-        self.create(
-            "/api/asset-kinds",
-            json!({"name": name, "moves_with_holder": false}),
-        )
-        .await
+        let kinds = self.get("/api/asset-kinds").await;
+        let kind = kinds
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["name"] == name)
+            .unwrap_or_else(|| panic!("no asset kind called {name} in {kinds}"));
+        kind["id"].as_str().unwrap().parse().unwrap()
     }
 
     /// Gives the customer an external reference in the add-on's system; answers its id.
@@ -593,6 +598,18 @@ impl TestZabbix {
         id
     }
 
+    /// Renames the host group with this id to `name` after the prefix.
+    pub async fn rename_group(&self, group: &str, name: &str) {
+        let _: Value = self
+            .admin
+            .call(
+                "hostgroup.update",
+                json!({"groupid": group, "name": self.name(name)}),
+            )
+            .await
+            .unwrap();
+    }
+
     /// Puts the host in these groups only.
     pub async fn move_host(&self, host: &str, groups: &[&str]) {
         let _: Value = self
@@ -626,6 +643,17 @@ impl TestZabbix {
         Syncer::new(
             core.addon(),
             Zabbix::new(&zabbix_url(), &self.api_token, Duration::from_secs(30)).unwrap(),
+            "Zabbix",
+            kinds,
+        )
+    }
+
+    /// The add-on, between this Zabbix with `token`, such as that of a user the test made, and
+    /// `core`.
+    pub fn addon_with(&self, token: &str, core: &Core, kinds: Kinds) -> Syncer {
+        Syncer::new(
+            core.addon(),
+            Zabbix::new(&zabbix_url(), token, Duration::from_secs(30)).unwrap(),
             "Zabbix",
             kinds,
         )
@@ -1117,6 +1145,18 @@ impl TestZabbix {
         let id = created["usrgrpids"][0].as_str().unwrap().to_owned();
         self.user_groups.push(id.clone());
         id
+    }
+
+    /// Gives the user group with this id these host groups' rights instead of those it had.
+    pub async fn set_rights(&self, user_group: &str, hostgroup_rights: Value) {
+        let _: Value = self
+            .admin
+            .call(
+                "usergroup.update",
+                json!({"usrgrpid": user_group, "hostgroup_rights": hostgroup_rights}),
+            )
+            .await
+            .unwrap();
     }
 
     /// An API token of a user the test made, removed with the user.

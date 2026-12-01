@@ -1,11 +1,11 @@
 # Zabbix add-on
 
 The Zabbix add-on brings the hosts a Zabbix monitors into the help desk's catalog: the hosts of
-the host groups a customer has as external references become that customer's assets, with the
-add-on as their source ([ADR 0002](../../docs/adr/0002-core-owns-the-asset-catalog.md)), and agents
-see the live details of those hosts beside their assets. It talks to
-Zabbix 7.0 LTS or later through `api_jsonrpc.php`, with an API token sent in
-`Authorization: Bearer`.
+the host groups a customer has as [external references](../../GLOSSARY.md#organizations-and-people)
+become that customer's assets, with the add-on as their source
+([ADR 0002](../../docs/adr/0002-core-owns-the-asset-catalog.md)), and agents see the live details
+of those hosts beside their assets. It talks to Zabbix 7.0 LTS or later through
+`api_jsonrpc.php`, with an API token sent in `Authorization: Bearer`.
 
 Zabbix sends its alerts to the add-on's [webhook](#alerts), through the media type shipped here,
 and the [rules for alerts](#alert-rules) decide which open a ticket
@@ -19,7 +19,8 @@ agents do to the tickets of problems goes [back to Zabbix](#back-to-zabbix). The
 
 At startup and every few minutes (`sync.interval_minutes`) the add-on:
 
-1. sends Zabbix's host groups to the core as the **name list** of its system (`zabbix.system`,
+1. sends Zabbix's host groups to the core as the
+   [**name list**](../../GLOSSARY.md#organizations-and-people) of its system (`zabbix.system`,
    `Zabbix` by default), nested as Zabbix nests them by name: `Brightfield/Offices` is nested in
    `Brightfield`. A group whose parent does not exist, such as `Brightfield/Docks/Crane` without
    `Brightfield/Docks`, is nested in the nearest one that does. Two groups whose names differ only
@@ -30,14 +31,17 @@ At startup and every few minutes (`sync.interval_minutes`) the add-on:
    nested in it ([domain rules](../../docs/domain-rules.md#add-ons)). Each host covered by one
    customer becomes an asset of that customer:
    - name: the host's visible name;
-   - kind: from the first mapping of `assets.kinds` that matches one of the host's tags or of
-     the templates linked to the host itself (`selectParentTemplates`; a template that one of
-     those templates links does not count), else `assets.default_kind`;
+   - kind, its [asset kind](../../GLOSSARY.md#what-tickets-refer-to): from the first mapping of
+     `assets.kinds` that matches one of the host's tags or of the templates linked to the host
+     itself (`selectParentTemplates`; a template that one of those templates links does not
+     count), else `assets.default_kind`;
    - serial number: the inventory's `serialno_a`, when the inventory is on and has one;
    - no site, and no holder: agents give it one;
 3. retires the assets of hosts that left Zabbix or that no group of their customer covers any
-   more, and reports the hosts whose groups are covered by two customers, as conflicts with a
-   sentence in English and Italian.
+   more, and reports the hosts whose groups are covered by two customers, as
+   [conflicts](../../GLOSSARY.md#organizations-and-people) with a sentence in English and
+   Italian. A customer with a host group the add-on no longer sees keeps all its assets
+   meanwhile (see below).
 
 Every host of those groups counts, disabled ones included, and so do hosts that discovery
 created: they come and go with discovery, and so do their assets. Renamed, given another serial
@@ -59,6 +63,20 @@ groups retires its asset at the old customer and becomes a new asset of the new 
   itself when the host leaves Zabbix or its customer, or when the asset's source (an agent, for
   one entered by hand) retires it; the host then becomes an asset of the add-on's own at the next
   round.
+- A host group that a customer has as an external reference itself and that the add-on's Zabbix
+  user no longer reads, because it was deleted or the user lost its *Read* permission on it, is
+  reported as a conflict, in English and Italian: the group is no longer visible, and if it was
+  deleted its external reference should be removed. Zabbix answers the same in both cases, so
+  the add-on cannot tell them apart, and since it does not know which group each asset came
+  from, it retires none of that customer's assets meanwhile, holders and all, while it still
+  supplies and updates the hosts it sees. A host deleted meanwhile from another group of the same
+  customer is retired only then. Once the permission is back the group is seen again; once agents
+  remove the external reference, the next round retires what left Zabbix as usual
+  ([ADR 0011](../../docs/adr/0011-an-add-on-leaves-alone-what-it-no-longer-sees.md)).
+- Renaming a host group a customer has works the same way: the old name is no longer seen and is
+  reported, and the new one shows among the names no customer covers. Once an agent picks the new
+  name for the customer, the add-on supplies the same assets, holders included, and once the old
+  external reference is removed the conflict goes.
 - Nothing is retired in a round where Zabbix or the core did not answer every read; the next
   round tries again.
 
@@ -116,34 +134,29 @@ configuration file at `/etc/hd/zabbix.toml` (`HD_ZABBIX_CONFIG`). As for every a
 started once they and [its user in Zabbix](#its-user-in-zabbix) are there; Zabbix is then
 [set up](#setting-it-up-in-zabbix) to send it the alerts.
 
-- **Kubernetes**: the chart's values `zabbix.*` ([docs/deploy.md](../../docs/deploy.md#the-zabbix-add-on)).
-  Its configuration file is `zabbix.config`, without the sections `[core]`, `[addon]` and
-  `[webhook]`, which the chart writes; its secrets come from an existing Secret; the core reaches
-  it at the Service `hd-zabbix`, port 8091.
-- **Compose**: the profile `zabbix`
-  ([secrets/README.md](../../deploy/compose/secrets/README.md#the-zabbix-add-ons-secrets-and-configuration)).
-  Its configuration file is `zabbix.toml` beside `compose.yaml`, made from
-  [`zabbix.example.toml`](../../deploy/compose/zabbix.example.toml); its secrets are files of
-  `secrets/`; the core reaches it at `http://zabbix:8091`.
-
 Of the add-on's port, Zabbix's server needs only `/webhook`; `/events` and `/assets/…` are for
 the core, which reaches them inside the install. The webhook takes no alert without its secret,
 which Zabbix sends in a header: expose it over HTTPS, through the reverse proxy in front of the
 help desk, at `/webhook` of the help desk's own address, such as
-`https://helpdesk.example.com/webhook`:
+`https://helpdesk.example.com/webhook`, as each install below does.
 
-- in Kubernetes, `zabbix.ingress.enabled` adds an Ingress with that path alone of `ingress.host`
-  to the add-on. A Zabbix server inside the cluster reaches it at
-  `http://hd-zabbix.<namespace>.svc:8091/webhook` instead, and `zabbix.service.type` can make
-  the Service a load balancer or a node port for one outside, in plain HTTP. With the
-  NetworkPolicies on, Zabbix's server is among `networkPolicy.zabbix.webhookFrom`, and Zabbix's
-  API is reached at `networkPolicy.zabbix.apiTo` on `apiPorts` (any address on 443 and 80 by
-  default);
-- with Compose, the add-on's port is published on the host's loopback address
-  (`HD_ZABBIX_ADDRESS`, `HD_ZABBIX_PORT`, 8091), and the proxy passes `/webhook` on to it: Caddy
-  of the profile `https` does it by itself, and the examples of
-  [reverse-proxy.md](../../deploy/compose/reverse-proxy.md) have the lines for nginx, Traefik and
-  Caddy.
+Without a Zabbix that answers, the add-on starts all the same, saying so in its log, and tries
+again at each round; it stops at startup only for a configuration file or a secret that does not
+fit.
+
+### On Kubernetes
+
+The chart's values `zabbix.*` ([docs/deploy.md](../../docs/deploy.md#the-zabbix-add-on)). Its
+configuration file is `zabbix.config`, without the sections `[core]`, `[addon]` and `[webhook]`,
+which the chart writes; its secrets come from an existing Secret; the core reaches it at the
+Service `hd-zabbix`, port 8091.
+
+`zabbix.ingress.enabled` adds an Ingress with the path `/webhook` alone of `ingress.host` to the
+add-on. A Zabbix server inside the cluster reaches it at
+`http://hd-zabbix.<namespace>.svc:8091/webhook` instead, and `zabbix.service.type` can make the
+Service a load balancer or a node port for one outside, in plain HTTP. With the NetworkPolicies
+on, Zabbix's server is among `networkPolicy.zabbix.webhookFrom`, and Zabbix's API is reached at
+`networkPolicy.zabbix.apiTo` on `apiPorts` (any address on 443 and 80 by default).
 
 For instance, a Zabbix at `https://zabbix.example.com` whose server and frontend are on
 `198.51.100.20`, outside the cluster, with the help desk at `helpdesk.example.com` behind the
@@ -181,11 +194,21 @@ networkPolicy:
     apiPorts: [443]
 ```
 
-Without a Zabbix that answers, the add-on starts all the same, saying so in its log, and tries
-again at each round; it stops at startup only for a configuration file or a secret that does not
-fit.
+### With Compose
 
-### Registering it on the core
+The profile `zabbix`, added after the first start
+([docs/compose.md](../../docs/compose.md#the-add-ons),
+[secrets/README.md](../../deploy/compose/secrets/README.md#the-zabbix-add-ons-secrets-and-configuration)).
+Its configuration file is `zabbix.toml` beside `compose.yaml`, made from
+[`zabbix.example.toml`](../../deploy/compose/zabbix.example.toml); its secrets are files of
+`secrets/`; the core reaches it at `http://zabbix:8091`.
+
+The add-on's port is published on the host's loopback address (`HD_ZABBIX_ADDRESS`,
+`HD_ZABBIX_PORT`, 8091), and the proxy passes `/webhook` on to it: Caddy of the profile `https`
+does it by itself, and the examples of [reverse-proxy.md](../../deploy/compose/reverse-proxy.md)
+have the lines for nginx, Traefik and Caddy.
+
+## Registering it on the core
 
 ```sh
 hd addon add zabbix --url http://127.0.0.1:8091 \
@@ -193,10 +216,18 @@ hd addon add zabbix --url http://127.0.0.1:8091 \
   --scope tickets:read --scope tickets:write --event ticket.state_changed
 ```
 
-Inside an install the add-on is at `http://hd-zabbix:8091` (the chart's Service, for the release
-`hd`) or `http://zabbix:8091` (Compose), and `hd` is run in the core's container:
-`kubectl -n helpdesk exec deploy/hd-core -- hd addon add …` or
-`docker compose exec -T core hd addon add …`.
+That is for an add-on run on its own, on the core's machine, at its default address. An install
+reaches it at another URL, and runs `hd` in the core's container: register it as
+[Deploying the help desk](../../docs/deploy.md#the-zabbix-add-on) gives it on Kubernetes
+(`http://hd-zabbix:8091`, the chart's Service, for the release `hd`), and as
+[Installing with Compose](../../docs/compose.md#the-zabbix-add-on) gives it with Compose
+(`http://zabbix:8091`).
+
+A registration is for good: the core prints the token and event secret once, and no command shows
+them again, so store them right away; the name, the URL, the event and the scopes cannot be changed,
+and a second `hd addon add zabbix` is refused (`there is already an add-on called zabbix`).
+[Registering](../../sdk/README.md#registering) says how a mistake is put right, and below what it
+costs this add-on.
 
 The scopes are those of the calls the add-on makes ([`sdk/README.md`](../../sdk/README.md)):
 `directory:read` reads the customers, their external references and their assets and services;
@@ -230,7 +261,7 @@ their source, and each host the new one sends matches its old asset by name or s
 agents get a link proposal per host to accept. Disable the old add-on afterwards
 (`hd addon disable zabbix`).
 
-### Its user in Zabbix
+## Its user in Zabbix
 
 The add-on reads Zabbix and writes to it as a user of its own, with an API token. Zabbix grants
 access to hosts to user groups, on host groups: put the user in a user group (*Users → User
@@ -238,7 +269,12 @@ groups*, the tab *Host permissions*) with
 
 - *Read* on the host groups customers have as external references, and the groups nested in
   them: the add-on sees only the groups and hosts its user can read, and acknowledging a problem
-  or commenting on it needs no more;
+  or commenting on it needs no more. Taking *Read* away from a group a customer has as an external
+  reference does not retire its hosts' assets: the group is reported as no longer visible, and
+  none of the customer's assets is retired until it is visible again or its external reference is
+  removed ([What it does](#what-it-does)). Taking it away from a group only nested in one, which
+  is no external reference itself, looks to the add-on as if its hosts had left Zabbix, since it
+  keeps no record of the groups it saw before: their assets are retired, and lose their holders;
 - *Read-write* on the host groups of the problems a rule closes (`close_in_zabbix = true`), since
   Zabbix closes an event only for a user with read-write rights on its trigger.
 
@@ -259,12 +295,21 @@ date or one you renew in time. Zabbix shows the token once, as *Auth token*: put
 `HD_ZABBIX_API_TOKEN` or in a file named by `HD_ZABBIX_API_TOKEN_FILE` (the key `api-token` of
 the chart's Secret, `secrets/zabbix_api_token` with Compose).
 
-### Setting it up in Zabbix
+## Setting it up in Zabbix
 
 Zabbix sends the alerts to the [webhook](#alerts) through the media type shipped here, an
 action and a user with the media:
 
-1. Import the media type: *Alerts → Media types → Import*, the file `zabbix-media-type.yaml`.
+1. Import the media type: *Alerts → Media types → Import*, the file
+   [`zabbix-media-type.yaml`](zabbix-media-type.yaml) of this folder, as it is at the release of
+   the add-on you run. Neither the Compose archive nor the chart holds it; download it from that
+   release's tag, with the add-on's version in place of `1.2.3`, without the `v` of its tag:
+
+   ```sh
+   version=1.2.3
+   curl -fLO "https://raw.githubusercontent.com/novyalive/appticket/v$version/addons/zabbix/zabbix-media-type.yaml"
+   ```
+
    Zabbix 7.0 or later. It adds the entry *Help desk ticket* to the menu of each event the add-on
    gave a ticket's page to (`{EVENT.TAGS.hd_ticket_url}`); Zabbix shows it only for those. A media
    type imported from an earlier version of the file has no entry: import the file again with
@@ -300,7 +345,11 @@ action and a user with the media:
 ## Configuration
 
 A TOML file, named by `HD_ZABBIX_CONFIG` (`zabbix.toml` in the working directory by default);
-[`zabbix.example.toml`](zabbix.example.toml) has every setting:
+[`zabbix.example.toml`](zabbix.example.toml) has every setting. The asset kinds it names,
+`assets.default_kind` and those of `assets.kinds`, are names of the help desk's list, compared
+ignoring case: a new help desk starts with Desktop, Laptop, Network device, Printer and Server,
+and one whose database was already there keeps its list, to which agents add any other kind under
+Administration, Asset kinds. A host of a kind not on the list is refused.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -591,6 +640,18 @@ to the core.
 hd-zabbix check --event 4213
 hd-zabbix check --host srv-01 --severity high --tag service=mail --tag scope \
   --trigger "Mail queue is too long"
+```
+
+In an install it runs with the add-on's configuration and secrets as the install gives them:
+
+- **On Kubernetes**, in the add-on's pod, which must be running: a configuration the add-on
+  refuses at startup shows in its log (`kubectl -n helpdesk logs deploy/hd-zabbix`) instead.
+- **With Compose**, in a container of its own that `run` creates with the service's files and
+  removes afterwards, even while the add-on is stopped.
+
+```sh
+kubectl -n helpdesk exec deploy/hd-zabbix -- hd-zabbix check --event 4213   # Kubernetes
+docker compose run --rm zabbix check --event 4213                           # Compose
 ```
 
 - `--event` gives the alert by Zabbix's event id, that of a trigger's problem: its current

@@ -1,0 +1,184 @@
+{{- if .Values.meshcentral.enabled }}
+{{- $m := .Values.meshcentral }}
+{{- if not $m.secret.existingSecret }}
+{{- fail "meshcentral.secret.existingSecret is required: a Secret with the token and event secret that `hd addon add` printed, and the user and password of the login token of the add-on's MeshCentral account" }}
+{{- end }}
+{{- if not (trim ($m.config | default "")) }}
+{{- fail "meshcentral.config is required: the add-on's configuration file with at least meshcentral.url, meshcentral.public_url and assets.default_kind (addons/meshcentral/README.md)" }}
+{{- end }}
+{{- if regexMatch "(?m)^[ \\t]*\\[[ \\t]*(core|addon)[ \\t]*\\]" $m.config }}
+{{- fail "meshcentral.config has a [core] or [addon] section, which the chart writes itself: set meshcentral.coreUrl instead" }}
+{{- end }}
+{{- /* MeshCentral's CA certificate, from a Secret of its own, is mounted beside the configuration
+     and named by HD_MESHCENTRAL_CA_FILE, as the core's are: a ca_file in the [meshcentral] table
+     of the configuration would name a second one, which the add-on refuses. The table's lines are
+     those up to the next table, blank lines and comments included. */}}
+{{- $caFile := "/etc/hd/meshcentral-ca/ca.crt" }}
+{{- $namesCa := regexMatch `(?m)^[ \t]*\[[ \t]*meshcentral[ \t]*\][ \t]*(#.*)?\r?\n([ \t]*([^\[ \t\r\n].*)?\r?\n)*?[ \t]*ca_file[ \t]*=` $m.config }}
+{{- if and $m.ca.existingSecret $namesCa }}
+{{- fail "meshcentral.config names a ca_file in [meshcentral], and meshcentral.ca.existingSecret gives the CA file too: take ca_file out of meshcentral.config" }}
+{{- end }}
+{{- $name := include "hd.meshcentralName" . }}
+{{- $coreUrl := include "hd.addonCoreUrl" (dict "root" . "addon" "meshcentral") }}
+{{- $secrets := "/run/secrets/hd-meshcentral" }}
+# The add-on's configuration file: the chart's sections, then meshcentral.config.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hd.labels" . | nindent 4 }}
+    app.kubernetes.io/component: meshcentral
+data:
+  meshcentral.toml: |
+    # Written by the chart: meshcentral.coreUrl, and the port the Service reaches.
+    [core]
+    url = {{ $coreUrl | toJson }}
+
+    [addon]
+    listen = "0.0.0.0:8092"
+
+    # meshcentral.config
+    {{- $m.config | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hd.labels" . | nindent 4 }}
+    app.kubernetes.io/component: meshcentral
+spec:
+  replicas: 1
+  # One instance: it keeps a session open on MeshCentral's control channel and the devices' live
+  # state in memory, and two would supply the same assets at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "hd.selectorLabels" (dict "root" . "component" "meshcentral") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hd.labels" . | nindent 8 }}
+        app.kubernetes.io/component: meshcentral
+      annotations:
+        # A changed configuration file starts a new pod, which reads it.
+        checksum/config: {{ printf "%s\n%s\n%s" $coreUrl (toJson $m.ca) $m.config | sha256sum }}
+        {{- with $m.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "hd.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: meshcentral
+          image: {{ include "hd.image" (dict "image" $m.image "root" .) }}
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8092
+          env:
+            - name: HD_MESHCENTRAL_CONFIG
+              value: /etc/hd/meshcentral.toml
+            - name: HD_MESHCENTRAL_TOKEN_FILE
+              value: {{ printf "%s/%s" $secrets $m.secret.tokenKey | quote }}
+            - name: HD_MESHCENTRAL_EVENT_SECRET_FILE
+              value: {{ printf "%s/%s" $secrets $m.secret.eventSecretKey | quote }}
+            - name: HD_MESHCENTRAL_LOGIN_TOKEN_USER_FILE
+              value: {{ printf "%s/%s" $secrets $m.secret.loginTokenUserKey | quote }}
+            - name: HD_MESHCENTRAL_LOGIN_TOKEN_PASSWORD_FILE
+              value: {{ printf "%s/%s" $secrets $m.secret.loginTokenPasswordKey | quote }}
+            {{- if $m.ca.existingSecret }}
+            - name: HD_MESHCENTRAL_CA_FILE
+              value: {{ $caFile }}
+            {{- end }}
+            - name: HD_MESHCENTRAL_LOG
+              value: {{ $m.log | quote }}
+            {{- with $m.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/hd
+              readOnly: true
+            - name: secrets
+              mountPath: {{ $secrets }}
+              readOnly: true
+          # It has no health endpoint: an open port is the sign of life.
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          securityContext:
+            {{- include "hd.containerSecurityContext" . | nindent 12 }}
+      volumes:
+        # The configuration file and, with meshcentral.ca, MeshCentral's CA certificate beside it
+        # in meshcentral-ca/, as ca.crt whatever its key: one volume at /etc/hd, so that no mount
+        # goes inside another.
+        - name: config
+          projected:
+            sources:
+              - configMap:
+                  name: {{ $name }}
+              {{- if $m.ca.existingSecret }}
+              - secret:
+                  name: {{ $m.ca.existingSecret }}
+                  items:
+                    - key: {{ $m.ca.secretKey }}
+                      path: meshcentral-ca/ca.crt
+              {{- end }}
+        - name: secrets
+          secret:
+            secretName: {{ $m.secret.existingSecret }}
+            items:
+              - key: {{ $m.secret.tokenKey }}
+                path: {{ $m.secret.tokenKey }}
+              - key: {{ $m.secret.eventSecretKey }}
+                path: {{ $m.secret.eventSecretKey }}
+              - key: {{ $m.secret.loginTokenUserKey }}
+                path: {{ $m.secret.loginTokenUserKey }}
+              - key: {{ $m.secret.loginTokenPasswordKey }}
+                path: {{ $m.secret.loginTokenPasswordKey }}
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+# The core reads live details here: register the add-on with --url http://<this service>:8092.
+# Nothing else reaches it: it has no webhook.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hd.labels" . | nindent 4 }}
+    app.kubernetes.io/component: meshcentral
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "hd.selectorLabels" (dict "root" . "component" "meshcentral") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8092
+      targetPort: http
+{{- end }}

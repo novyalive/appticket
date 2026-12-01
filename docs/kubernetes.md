@@ -2,36 +2,94 @@
 
 The help desk installs on Kubernetes with its Helm chart, `oci://ghcr.io/novyalive/charts/hd`.
 [Deploying the help desk](deploy.md) describes the images and the chart, and what to do once the
-help desk runs: the first agent, roles, signing in through an identity provider, importing
-customers, the Assistant. What is the same for every install, a PostgreSQL database of your own,
-TLS to it and secrets read from files, is in
+help desk runs: the first agent, roles, signing in through an identity provider,
+[importing customers](importing.md), the Assistant. What is the same for every install, a
+PostgreSQL database of your own, TLS to it and secrets read from files, is in
 [Running on a PostgreSQL database of your own](external-database.md). A help desk installed with
 Compose moves here with a dump ([Moving to Kubernetes](compose.md#moving-to-kubernetes)).
 
+Install the [latest release](https://github.com/novyalive/appticket/releases/latest) and follow
+this guide as its tag `v<version>` has it,
+`https://github.com/novyalive/appticket/blob/v<version>/docs/kubernetes.md` (for 0.3.1 and
+earlier, `docs/deploy.md` at their tag): the guide on `main` may describe what no release has yet.
+
 The examples on this page use the release name `hd` and the namespace `helpdesk`: the chart
 names its objects after the release (`hd-core`, `hd-assistant`, `hd-db`, `hd-postgresql`), and a
-release whose name does not contain `hd` gets `<release>-hd-…` instead.
+release whose name does not contain `hd` gets `<release>-hd-…` instead
+([The namespace](#the-namespace) says how to use another namespace).
+
+## Quick start
+
+A new install with real mail, in this order; each step's section has its commands:
+
+1. Check the [prerequisites](#prerequisites): the cluster and Helm, a default StorageClass, an
+   ingress controller with a DNS record for the help desk's host, TLS and the mail servers.
+2. Choose the [database mode](#choosing-the-database-mode): the chart's own PostgreSQL needs
+   nothing more, CloudNativePG its operator, and a database of your own what its DBA creates.
+3. Create [the namespace](#the-namespace) `helpdesk`.
+4. Create the [Secrets](#secrets-to-create) the install names: the mail Secret, the TLS Secret
+   for a certificate of your own, and the database's for a database of your own.
+5. Write `my-values.yaml`, with the addresses of the ingress controller's pods as trusted
+   proxies and, with ingress-nginx, the annotation that lets imports of 10 MiB through, and
+   install the chart ([Install](#install)).
+6. Wait for the core, add the first agent and sign in ([The first sign-in](#the-first-sign-in)).
+7. Go on with [First steps](deploy.md#first-steps): the help desk's own organization, the other
+   agents and their roles, signing in through an identity provider.
+8. [Import](importing.md) the customers, their sites, requesters and assets, if they are in CSV
+   files.
+9. Add the add-ons the help desk uses, each once the help desk runs:
+   [the Assistant](deploy.md#the-assistant), [the Zabbix add-on](deploy.md#the-zabbix-add-on),
+   [the MeshCentral add-on](deploy.md#the-meshcentral-add-on).
+10. Check the [backups](#backups): the database dumps are on by default with the chart's own
+    PostgreSQL, on a volume of the cluster; copy them off it too.
+
+Later: [Upgrades](#upgrades), [Moving to another database mode](#moving-to-another-database-mode)
+and [Uninstalling](#uninstalling).
 
 ## Prerequisites
 
+What every install needs:
+
 - Kubernetes 1.27 or later, and Helm 3.8 or later, which reads the chart from the registry.
   CI installs and upgrades the chart with Helm 4.
-- A StorageClass for the database's volume, when the chart runs PostgreSQL itself
-  (`postgresql.mode=standalone`, the default; see
-  [The chart's own PostgreSQL](#the-charts-own-postgresql)): nothing else is needed for it.
-- The CloudNativePG operator, only for `postgresql.mode=cloudnativepg`.
-- For your own PostgreSQL, a database prepared as
-  [Running on a PostgreSQL database of your own](external-database.md#what-the-dba-creates) says:
-  PostgreSQL 16 or later, a database dedicated to the help desk and owned by the core's user.
-- An ingress controller and TLS for the agents' UI: the sign-in cookie is marked `Secure`, so the
-  UI works only over HTTPS (or through a port-forward to `localhost`). A certificate of your own, or
-  the ingress controller's default certificate (see [HTTPS](#https)).
-- For backups, a StorageClass for the database dumps (see [Backups](#backups)); for CloudNativePG's
-  own backups, a CSI driver with a `VolumeSnapshotClass` or S3-compatible storage with the Barman
-  Cloud plugin.
+- A default StorageClass in the cluster (`kubectl get storageclass` marks it `(default)`), or the
+  name of another in the values: the chart's volume claims name none unless told, and a claim
+  stays `Pending` where the cluster has no default. That is the database's volume when the chart
+  runs PostgreSQL itself (`postgresql.mode=standalone`, the default; see
+  [The chart's own PostgreSQL](#the-charts-own-postgresql)),
+  `postgresql.standalone.storage.storageClass`, and the database dumps' (see
+  [Backups](#backups)), which are on by default beside it, `dumps.storage.storageClass`.
+- An ingress controller, and a DNS record that resolves the Ingress's host, `ingress.host`, to
+  it: agents open the help desk at that name. Until it resolves, a port-forward reaches the UI
+  ([The first sign-in](#the-first-sign-in)).
+- TLS for the agents' UI: the sign-in cookie is marked `Secure`, so the UI works only over HTTPS
+  (or, in Chrome and Firefox, through a port-forward to `localhost`). A certificate of your own,
+  one that cert-manager issues, if the cluster runs it (optional), or the ingress controller's
+  default certificate (see [HTTPS](#https)).
 - For real mail: an IMAP mailbox and an SMTP server reachable over TLS (`imaps://`, `smtps://` or
   `smtp://…?tls=required`). Plain `imap://`/`smtp://` are accepted only for a server on the core's
   own host, which is how the staging test mail server works.
+
+And, each only for what uses it:
+
+- The CloudNativePG operator, only for `postgresql.mode=cloudnativepg`, with the StorageClass of
+  its cluster's volumes, the default or `postgresql.storage.storageClass`.
+- For your own PostgreSQL, a database prepared as
+  [Running on a PostgreSQL database of your own](external-database.md#what-the-dba-creates) says:
+  PostgreSQL 16 or later, a database dedicated to the help desk and owned by the core's user.
+- For CloudNativePG's own backups, a CSI driver with a `VolumeSnapshotClass` or S3-compatible
+  storage with the Barman Cloud plugin.
+- For `networkPolicy.enabled`, a network plugin (CNI) that enforces NetworkPolicies, such as
+  Calico or Cilium: Kubernetes accepts the chart's policies whatever the plugin, and one that does
+  not enforce them, such as flannel alone, lets every connection through.
+- For the Assistant, a model service: an endpoint that the Assistant's pod reaches, such as a
+  self-hosted model, or a hosted provider and its API key
+  ([The Assistant](deploy.md#the-assistant)).
+- For the Zabbix add-on, Zabbix 7.0 or later and an API token of the add-on's own Zabbix user,
+  and `openssl`, which writes the webhook's secret
+  ([The Zabbix add-on](deploy.md#the-zabbix-add-on)).
+- For the MeshCentral add-on, MeshCentral 1.1.57 or later and a login token of the add-on's own
+  MeshCentral account ([The MeshCentral add-on](deploy.md#the-meshcentral-add-on)).
 
 ## Choosing the database mode
 
@@ -49,6 +107,17 @@ as long as it finds the database of the one before ([The upgrade guard](#the-upg
 Changing it later moves the data with a dump and a restore
 ([Moving to another database mode](#moving-to-another-database-mode)).
 
+## The namespace
+
+Create the release's namespace first, before anything goes into it, the Secrets below included:
+
+```sh
+kubectl create namespace helpdesk
+```
+
+To install into another namespace, replace `helpdesk` with yours in every command, here and in
+[Deploying the help desk](deploy.md).
+
 ## Secrets to create
 
 The chart never holds secrets; it refers to Secrets you create in the release's namespace. The
@@ -61,22 +130,35 @@ one Secret it makes itself is the generated password of its own PostgreSQL
 | database password | `password` | only with `postgresql.mode=external`, for a database given as separate values; set `postgresql.external.password.existingSecret` (and `secretKey`) |
 | standalone password | `password` | only with `postgresql.mode=standalone` under a tool that renders the chart without reading the cluster, such as Argo CD; set `postgresql.standalone.existingSecret` (and `secretKey`; see [GitOps tools](#gitops-tools-argo-cd)); otherwise the chart generates it (see [The chart's own PostgreSQL](#the-charts-own-postgresql)) |
 | mail | `imap-url`, `smtp-url` | real mail: `core.mail.imap.existingSecret`, `core.mail.smtp.existingSecret` (may be the same Secret) |
+| TLS certificate | `tls.crt`, `tls.key` (type `kubernetes.io/tls`) | the agents' UI over HTTPS with a certificate of your own: `ingress.tls.secretName`; none with cert-manager or the ingress controller's default certificate (see [HTTPS](#https)) |
 | mail CA | `ca.crt` | mail servers with a private certificate authority: `core.mail.ca.existingSecret` |
 | database CA | `ca.crt` | an external database whose certificate comes from a private authority: `core.database.ca.existingSecret` (see [TLS to the database](#tls-to-the-database)) |
 | identity provider | `client-secret` | signing in through OpenID Connect: `core.oidc.existingSecret` (see [Signing in through an identity provider](deploy.md#signing-in-through-an-identity-provider)) |
 | Assistant | `token`, `event-secret`, and `api-key` for a hosted model | `assistant.secret.existingSecret`, after registering the add-on |
 | Zabbix add-on | `token`, `event-secret`, `api-token` (its Zabbix user's) and `webhook-secret` | `zabbix.secret.existingSecret`, after registering the add-on |
+| MeshCentral add-on | `token`, `event-secret`, `login-token-user` and `login-token-password` (its MeshCentral account's login token) | `meshcentral.secret.existingSecret`, after registering the add-on |
+| MeshCentral CA | `ca.crt` | a MeshCentral whose HTTPS certificate is its own: `meshcentral.ca.existingSecret` (see [The MeshCentral add-on](deploy.md#the-meshcentral-add-on)) |
 | backup storage | `ACCESS_KEY_ID`, `ACCESS_SECRET_KEY` | object-store backups: `postgresql.backup.objectStore.credentialsSecret` |
 
-For example, the mail Secret:
+For a production install with real mail, as in [Install](#install):
 
-```sh
-kubectl -n helpdesk create secret generic hd-mail \
-  --from-literal=imap-url='imaps://helpdesk%40example.com:PASSWORD@imap.example.com/INBOX' \
-  --from-literal=smtp-url='smtps://helpdesk%40example.com:PASSWORD@smtp.example.com'
-```
+1. Create the mail Secret:
 
-Percent-encode `@`, `/` and `:` inside the user name or password.
+   ```sh
+   kubectl -n helpdesk create secret generic hd-mail \
+     --from-literal=imap-url='imaps://helpdesk%40example.com:PASSWORD@imap.example.com/INBOX' \
+     --from-literal=smtp-url='smtps://helpdesk%40example.com:PASSWORD@smtp.example.com'
+   ```
+
+   Percent-encode `@`, `/` and `:` inside the user name or password.
+
+2. For a certificate of your own, create the TLS Secret, from the certificate of the help desk's
+   host and its key, in PEM files:
+
+   ```sh
+   kubectl -n helpdesk create secret tls hd-tls \
+     --cert=helpdesk.example.com.crt --key=helpdesk.example.com.key
+   ```
 
 With `postgresql.mode=cloudnativepg` nothing is needed for the database:
 CloudNativePG creates the Secret `<name>-db-app` (`hd-db-app` for a release named `hd`) and the
@@ -121,27 +203,88 @@ It ignores, without a message: the values of the modes not chosen (with `externa
 
 ## Install
 
-```sh
-helm install hd oci://ghcr.io/novyalive/charts/hd --version <version> \
-  -n helpdesk --create-namespace -f my-values.yaml
-```
+The values of the install go in a file, `my-values.yaml`. In this order:
 
-`<version>` is a release of the help desk, without the `v` of its tag. Helm 3.8 or later reads
-the chart from the registry, so that no clone of the repository is needed. The chart is published
-from 0.4.0 on: for 0.3.1 and earlier, or to try a change to the chart, install from a clone of
-the repository instead, with `deploy/chart` in place of the `oci://…` address and without
-`--version`.
+1. Write `my-values.yaml`. What a production install needs, with the Secrets above and real mail:
+
+   ```yaml
+   # my-values.yaml
+   ingress:
+     enabled: true
+     className: nginx                  # your ingress controller's IngressClass
+     host: helpdesk.example.com        # the name agents open, pointing at the ingress controller
+     annotations:
+       # Imports of up to 10 MiB, which ingress-nginx refuses above 1 MiB unless told otherwise.
+       nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+     tls:
+       secretName: hd-tls              # the TLS Secret above; empty: the controller's certificate
+   core:
+     mail:
+       from: helpdesk@example.com      # the mailbox of the mail Secret, which replies come from
+       imap:
+         existingSecret: hd-mail
+       smtp:
+         existingSecret: hd-mail
+     signIn:
+       trustedProxies:
+         - 10.0.0.0/8                  # an example: replace it, see below
+   postgresql:
+     mode: standalone                  # see Choosing the database mode
+   ```
+
+   The annotation is ingress-nginx's: another controller has its own limit on the size of a
+   request, which is to let an [import](importing.md) of 10 MiB through
+   ([Behind a reverse proxy](deploy.md#behind-a-reverse-proxy)). [HTTPS](#https) has the other
+   ways to the certificate, cert-manager among them; the table below has the other common values.
+
+2. Replace the example in `core.signIn.trustedProxies`. It lists the addresses the ingress
+   controller's pods connect from, so that failed sign-ins count under the browser's address and
+   not the controller's ([Failed sign-ins](#failed-sign-ins)). Those addresses are in the column
+   IP of the controller's pods, in its namespace (such as `ingress-nginx`):
+
+   ```sh
+   kubectl get pods -A -o wide
+   ```
+
+   List the narrowest network that holds them and the addresses the controller's next pods will
+   get, in place of the example: usually the cluster's pod network. Many clusters give each node
+   a part of it, which this prints:
+
+   ```sh
+   kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}{"\n"}'
+   ```
+
+   A network plugin with an address management of its own may give pods addresses outside those
+   parts, though: what counts is the network the controller's addresses are in. A controller on
+   the nodes' own network (`hostNetwork`) connects from the nodes' addresses instead (the column
+   INTERNAL-IP of `kubectl get nodes -o wide`).
+
+3. Install:
+
+   ```sh
+   helm install hd oci://ghcr.io/novyalive/charts/hd --version <version> \
+     -n helpdesk --create-namespace -f my-values.yaml
+   ```
+
+`--create-namespace` leaves the namespace created above as it is, and creates it when it is not
+there yet. `<version>` is a release of the help desk without the `v` of its tag, the
+[latest release](https://github.com/novyalive/appticket/releases/latest) for a new install.
+Helm 3.8 or later reads the chart from the registry, so that no clone of the repository is
+needed. The chart is published from 0.4.0 on: for 0.3.1 and earlier, or to try a change to the
+chart, install from a clone of the repository instead, with `deploy/chart` in place of the
+`oci://…` address and without `--version`.
 
 The chart runs the images of its `appVersion`, which for a published chart is its version, unless
-`core.image.tag`, `assistant.image.tag` and `zabbix.image.tag` say otherwise; from a clone, a release must have been
-published (a `v…` tag pushed) for that tag to exist. A package published to GitHub's container
-registry, an image or the chart, starts out private: make it public in the package settings once
-(it cannot be made private again), or sign in with `helm registry login ghcr.io` for the chart,
-and for the images create a registry Secret and list it in `imagePullSecrets`.
+`core.image.tag`, `assistant.image.tag`, `zabbix.image.tag` and `meshcentral.image.tag` say
+otherwise; from a clone, a release must have been published (a `v…` tag pushed) for that tag to
+exist. The published chart and images are public: neither `helm registry login` nor
+`imagePullSecrets` is needed. Images and a chart that a fork publishes itself start out private
+([Deploying the help desk](deploy.md#publishing-from-a-fork) says what to do).
 
 `deploy/chart/values.yaml` documents every value (`helm show values
 oci://ghcr.io/novyalive/charts/hd --version <version>` prints it);
-`deploy/chart/values-staging.example.yaml` is a small staging install with the test mail server.
+`deploy/chart/values-staging.example.yaml` is a small staging install with the test mail server
+and the chart's own PostgreSQL, which needs no operator (a CloudNativePG cluster in its comments).
 The most common settings:
 
 | Value | Meaning |
@@ -159,8 +302,9 @@ The most common settings:
 | `postgresql.*` | The CloudNativePG cluster's instances, storage size and class, backups. |
 | `assistant.*` | See [The Assistant](deploy.md#the-assistant). |
 | `zabbix.*` | See [The Zabbix add-on](deploy.md#the-zabbix-add-on). |
+| `meshcentral.*` | See [The MeshCentral add-on](deploy.md#the-meshcentral-add-on). |
 | `greenmail.enabled` | The staging test mail server. |
-| `networkPolicy.enabled` | Ingress NetworkPolicies; list the ingress controller's namespace in `networkPolicy.coreFrom`. With `standalone`, only the core and the dumps reach the database. The Zabbix add-on's limits its egress too (`networkPolicy.zabbix.*`, see [The Zabbix add-on](deploy.md#the-zabbix-add-on)). |
+| `networkPolicy.enabled` | Ingress NetworkPolicies; list the ingress controller's namespace in `networkPolicy.coreFrom`. With `standalone`, only the core and the dumps reach the database. The Zabbix and MeshCentral add-ons' policies limit their egress too (`networkPolicy.zabbix.*` and `networkPolicy.meshcentral.*`, see [The Zabbix add-on](deploy.md#the-zabbix-add-on) and [The MeshCentral add-on](deploy.md#the-meshcentral-add-on)). |
 
 On a first install the core waits and restarts until the database is there (until CloudNativePG
 has created it and its Secret, or the chart's own PostgreSQL has started), usually within a
@@ -168,6 +312,41 @@ minute or two. The core applies database migrations when it starts. It runs as o
 rolled, on upgrade: it reads the mailbox and sends the outbox, and two cores at once would do both
 twice. Its readiness follows `/api/health` (unready while the database is unreachable); liveness
 only checks that the port answers.
+
+### The first sign-in
+
+1. Wait until the core is ready:
+
+   ```sh
+   kubectl -n helpdesk rollout status deploy/hd-core
+   ```
+
+2. Open the UI. Agents sign in at the Ingress's host, <https://helpdesk.example.com/>. Before its
+   name resolves, or without the Ingress, a port-forward to the core's Service reaches the UI
+   (the sign-in cookie needs HTTPS, or `localhost` in Chrome or Firefox); the chart's notes give
+   it when the Ingress is off:
+
+   ```sh
+   kubectl -n helpdesk port-forward svc/hd-core 8080:80
+   ```
+
+   then open <http://localhost:8080/>.
+
+3. Add the first agent with the `hd` command inside the core's pod. The agent gets the
+   Administrator role and a password, generated and printed once:
+
+   ```sh
+   kubectl -n helpdesk exec deploy/hd-core -- hd agent add agent@example.com --name "Ada Agent"
+   ```
+
+4. Sign in with that address and password.
+
+The agent changes the password on their account page, which their name at the top of the UI
+opens; `hd agent set-password` sets another from the command line
+([Agents and roles](deploy.md#agents-and-roles)). [First steps](deploy.md#first-steps) goes on
+from there without its `hd agent add`, since the first agent is the one added here: the help
+desk's own organization and its mail domain, the other agents and their roles, signing in through
+an identity provider.
 
 ### The chart's own PostgreSQL
 
@@ -320,7 +499,7 @@ network:
 core:
   signIn:
     trustedProxies:
-      - 10.0.0.0/8          # your cluster's pod network
+      - 10.0.0.0/8          # an example: the network of the controller's pods
 ```
 
 How the core reads the header, a load balancer in front of the controller included, and what
@@ -341,7 +520,8 @@ not happen:
 - **The generated password is not found**
   ([The chart's own PostgreSQL](#the-charts-own-postgresql)): with `standalone` the chart would
   generate another password at every sync, which the database does not accept. Create a Secret
-  of your own before the first sync and name it in `postgresql.standalone.existingSecret` (its
+  of your own before the first sync, in the namespace created first
+  ([The namespace](#the-namespace)), and name it in `postgresql.standalone.existingSecret` (its
   key in `secretKey`, `password` by default); the chart then generates nothing. For a release
   that Helm installed before, put in it the password of the Secret `hd-postgresql`: the database
   keeps the password it was created with.
@@ -443,90 +623,94 @@ Each dump is named after the time it was taken, in UTC, as the job's log says
 #### Restoring a dump
 
 A Job that mounts the dumps' volume restores a dump with `pg_restore`, while the core is stopped.
-For the chart's own PostgreSQL, save this as `hd-restore.yaml`, with the dump's name in `DUMP`:
+For the chart's own PostgreSQL:
 
-```yaml
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: hd-restore
-spec:
-  backoffLimit: 0
-  template:
-    metadata:
-      labels:
-        # The labels of the dumps: with networkPolicy.enabled, only the core and the dumps
-        # reach the chart's own PostgreSQL.
-        app.kubernetes.io/name: hd
-        app.kubernetes.io/instance: hd
-        app.kubernetes.io/component: dumps
-    spec:
-      restartPolicy: Never
-      # On the node of the chart's own PostgreSQL, which mounts the dumps' claim too: a
-      # ReadWriteOnce volume is used on one node at a time.
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - topologyKey: kubernetes.io/hostname
-              labelSelector:
-                matchLabels:
-                  app.kubernetes.io/name: hd
-                  app.kubernetes.io/instance: hd
-                  app.kubernetes.io/component: postgresql
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: pg-restore
-          # The image of the dumps (dumps.image), at the database's major version or newer.
-          image: docker.io/library/postgres:18.7-trixie
-          env:
-            - name: DUMP
-              value: hd-20261125T023000Z.dump
-            - name: PGHOST
-              value: hd-postgresql
-            - name: PGDATABASE
-              value: hd
-            - name: PGUSER
-              value: hd
-            - name: PGPASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: hd-postgresql
-                  key: password
-            - name: PGSSLMODE
-              value: disable
-          command: ["/bin/sh", "-c"]
-          args:
-            - >-
-              pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction
-              --dbname="$PGDATABASE" "/dumps/$DUMP" && echo "restored $DUMP"
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          volumeMounts:
-            - name: dumps
-              mountPath: /dumps
-              readOnly: true
-      volumes:
-        - name: dumps
-          persistentVolumeClaim:
-            claimName: hd-dumps
-```
+1. Save this as `hd-restore.yaml`, with the dump's name in `DUMP`:
 
-```sh
-kubectl -n helpdesk scale deploy/hd-core --replicas=0
-kubectl -n helpdesk apply -f hd-restore.yaml
-kubectl -n helpdesk wait --for=condition=complete job/hd-restore --timeout=600s
-kubectl -n helpdesk logs job/hd-restore
-kubectl -n helpdesk delete job hd-restore
-kubectl -n helpdesk scale deploy/hd-core --replicas=1
-```
+   ```yaml
+   apiVersion: batch/v1
+   kind: Job
+   metadata:
+     name: hd-restore
+   spec:
+     backoffLimit: 0
+     template:
+       metadata:
+         labels:
+           # The labels of the dumps: with networkPolicy.enabled, only the core and the dumps
+           # reach the chart's own PostgreSQL.
+           app.kubernetes.io/name: hd
+           app.kubernetes.io/instance: hd
+           app.kubernetes.io/component: dumps
+       spec:
+         restartPolicy: Never
+         # On the node of the chart's own PostgreSQL, which mounts the dumps' claim too: a
+         # ReadWriteOnce volume is used on one node at a time.
+         affinity:
+           podAffinity:
+             requiredDuringSchedulingIgnoredDuringExecution:
+               - topologyKey: kubernetes.io/hostname
+                 labelSelector:
+                   matchLabels:
+                     app.kubernetes.io/name: hd
+                     app.kubernetes.io/instance: hd
+                     app.kubernetes.io/component: postgresql
+         securityContext:
+           runAsNonRoot: true
+           runAsUser: 10001
+           runAsGroup: 10001
+           seccompProfile:
+             type: RuntimeDefault
+         containers:
+           - name: pg-restore
+             # The image of the dumps (dumps.image), at the database's major version or newer.
+             image: docker.io/library/postgres:18.7-trixie
+             env:
+               - name: DUMP
+                 value: hd-20261125T023000Z.dump
+               - name: PGHOST
+                 value: hd-postgresql
+               - name: PGDATABASE
+                 value: hd
+               - name: PGUSER
+                 value: hd
+               - name: PGPASSWORD
+                 valueFrom:
+                   secretKeyRef:
+                     name: hd-postgresql
+                     key: password
+               - name: PGSSLMODE
+                 value: disable
+             command: ["/bin/sh", "-c"]
+             args:
+               - >-
+                 pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction
+                 --dbname="$PGDATABASE" "/dumps/$DUMP" && echo "restored $DUMP"
+             securityContext:
+               allowPrivilegeEscalation: false
+               readOnlyRootFilesystem: true
+               capabilities:
+                 drop: ["ALL"]
+             volumeMounts:
+               - name: dumps
+                 mountPath: /dumps
+                 readOnly: true
+         volumes:
+           - name: dumps
+             persistentVolumeClaim:
+               claimName: hd-dumps
+   ```
+
+2. Stop the core, run the Job and read its log, delete it, and start the core again:
+
+   ```sh
+   kubectl -n helpdesk scale deploy/hd-core --replicas=0
+   kubectl -n helpdesk apply -f hd-restore.yaml
+   kubectl -n helpdesk wait --for=condition=complete job/hd-restore --timeout=600s
+   kubectl -n helpdesk logs job/hd-restore
+   kubectl -n helpdesk delete job hd-restore
+   kubectl -n helpdesk scale deploy/hd-core --replicas=1
+   ```
 
 The log ends with `restored hd-….dump`. The restore replaces what the dump holds, in one
 transaction: one that fails changes nothing, the Job fails without trying again, `kubectl wait`
@@ -556,65 +740,67 @@ dumps off the cluster too if the cluster's storage is the only place they live.
 A dump that is not on the dumps' volume, such as one of a
 [Compose install that moves to Kubernetes](compose.md#moving-to-kubernetes) or one copied off the
 cluster, is given to `pg_restore` on its standard input, through a pod that reaches the database
-as the Job above does, while the core is stopped. For the chart's own PostgreSQL, save this as
-`hd-restore-pod.yaml`:
+as the Job above does, while the core is stopped. For the chart's own PostgreSQL:
 
-```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: hd-restore
-  labels:
-    # The labels of the dumps: with networkPolicy.enabled, only the core and the dumps reach the
-    # chart's own PostgreSQL.
-    app.kubernetes.io/name: hd
-    app.kubernetes.io/instance: hd
-    app.kubernetes.io/component: dumps
-spec:
-  restartPolicy: Never
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 10001
-    runAsGroup: 10001
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: pg-restore
-      # The image of the dumps (dumps.image), at the dump's major version or newer.
-      image: docker.io/library/postgres:18.7-trixie
-      env:
-        - name: PGHOST
-          value: hd-postgresql
-        - name: PGDATABASE
-          value: hd
-        - name: PGUSER
-          value: hd
-        - name: PGPASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: hd-postgresql
-              key: password
-        - name: PGSSLMODE
-          value: disable
-      # Waits for the dump, which kubectl exec gives pg_restore below.
-      command: ["sleep", "infinity"]
-      securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: ["ALL"]
-```
+1. Save this as `hd-restore-pod.yaml`:
 
-Then, on the machine that holds the dump, `hd-20261125T023000Z.dump` here:
+   ```yaml
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: hd-restore
+     labels:
+       # The labels of the dumps: with networkPolicy.enabled, only the core and the dumps reach the
+       # chart's own PostgreSQL.
+       app.kubernetes.io/name: hd
+       app.kubernetes.io/instance: hd
+       app.kubernetes.io/component: dumps
+   spec:
+     restartPolicy: Never
+     securityContext:
+       runAsNonRoot: true
+       runAsUser: 10001
+       runAsGroup: 10001
+       seccompProfile:
+         type: RuntimeDefault
+     containers:
+       - name: pg-restore
+         # The image of the dumps (dumps.image), at the dump's major version or newer.
+         image: docker.io/library/postgres:18.7-trixie
+         env:
+           - name: PGHOST
+             value: hd-postgresql
+           - name: PGDATABASE
+             value: hd
+           - name: PGUSER
+             value: hd
+           - name: PGPASSWORD
+             valueFrom:
+               secretKeyRef:
+                 name: hd-postgresql
+                 key: password
+           - name: PGSSLMODE
+             value: disable
+         # Waits for the dump, which kubectl exec gives pg_restore below.
+         command: ["sleep", "infinity"]
+         securityContext:
+           allowPrivilegeEscalation: false
+           readOnlyRootFilesystem: true
+           capabilities:
+             drop: ["ALL"]
+   ```
 
-```sh
-kubectl -n helpdesk apply -f hd-restore-pod.yaml
-kubectl -n helpdesk wait --for=condition=Ready pod/hd-restore --timeout=300s
-kubectl -n helpdesk exec -i hd-restore -- sh -c 'pg_restore --clean --if-exists --no-owner \
-  --no-privileges --single-transaction --dbname="$PGDATABASE" && echo restored' \
-  < hd-20261125T023000Z.dump
-kubectl -n helpdesk delete pod hd-restore
-```
+2. Then, on the machine that holds the dump, `hd-20261125T023000Z.dump` here, start the pod,
+   give it the dump, and delete it:
+
+   ```sh
+   kubectl -n helpdesk apply -f hd-restore-pod.yaml
+   kubectl -n helpdesk wait --for=condition=Ready pod/hd-restore --timeout=300s
+   kubectl -n helpdesk exec -i hd-restore -- sh -c 'pg_restore --clean --if-exists --no-owner \
+     --no-privileges --single-transaction --dbname="$PGDATABASE" && echo restored' \
+     < hd-20261125T023000Z.dump
+   kubectl -n helpdesk delete pod hd-restore
+   ```
 
 It ends with `restored`, and replaces what the dump holds as the Job does, in one transaction. The
 pod mounts no volume, so it needs no affinity. For another database, give the pod the variables
@@ -666,9 +852,11 @@ it leaves ([The upgrade guard](#the-upgrade-guard)). In this order:
      ([Uninstalling](#uninstalling));
    - the CloudNativePG cluster: `kubectl -n helpdesk delete cluster hd-db` deletes the cluster
      **with its data**: the dump or the backup of step 1 is then the only copy.
-3. Upgrade with the new mode, and restore the dump into the new database unless it holds the
-   data already. Into a database the chart makes, restore with the core still stopped: upgrade
-   with `--set core.replicas=0`, restore, then upgrade again without it.
+3. Upgrade with the new mode, to the version the release runs or a newer one such as the
+   [latest release](https://github.com/novyalive/appticket/releases/latest) (`<version>` below),
+   and restore the dump into the new database unless it holds the data already. Into a database
+   the chart makes, restore with the core still stopped: upgrade with `--set core.replicas=0`,
+   restore, then upgrade again without it.
 
 ### To a database of your own
 
@@ -829,41 +1017,46 @@ from a private authority whose certificate is in `database-ca.crt`.
 From the chart's own PostgreSQL to a cluster of the CloudNativePG operator, which must be
 installed: the same order, with a database that exists only after the upgrade.
 
-```sh
-kubectl -n helpdesk scale deploy/hd-core --replicas=0
-kubectl -n helpdesk create job --from=cronjob/hd-dumps hd-dump-before-move
-kubectl -n helpdesk wait --for=condition=complete job/hd-dump-before-move --timeout=600s
-kubectl -n helpdesk logs job/hd-dump-before-move
-kubectl -n helpdesk delete statefulset hd-postgresql
-```
+1. Stop the core, take a dump, and stop the chart's own PostgreSQL:
 
-Set `postgresql.mode: cloudnativepg` in `my-values.yaml`, with the cluster's values
-(`postgresql.instances`, `storage`, `backup`) and `dumps.enabled: true` to keep the dumps, then
-upgrade with the core stopped and wait for the cluster:
+   ```sh
+   kubectl -n helpdesk scale deploy/hd-core --replicas=0
+   kubectl -n helpdesk create job --from=cronjob/hd-dumps hd-dump-before-move
+   kubectl -n helpdesk wait --for=condition=complete job/hd-dump-before-move --timeout=600s
+   kubectl -n helpdesk logs job/hd-dump-before-move
+   kubectl -n helpdesk delete statefulset hd-postgresql
+   ```
 
-```sh
-helm upgrade hd oci://ghcr.io/novyalive/charts/hd --version <version> -n helpdesk \
-  -f my-values.yaml --set core.replicas=0
-kubectl -n helpdesk wait --for=condition=Ready cluster/hd-db --timeout=600s
-```
+2. Set `postgresql.mode: cloudnativepg` in `my-values.yaml`, with the cluster's values
+   (`postgresql.instances`, `storage`, `backup`) and `dumps.enabled: true` to keep the dumps, then
+   upgrade with the core stopped and wait for the cluster:
 
-Restore with the Job of [Restoring a dump](#restoring-a-dump), without its `affinity` (the chart's
-own PostgreSQL is stopped) and with the cluster's URL from its Secret in place of the variables
-`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` and `PGSSLMODE`:
+   ```sh
+   helm upgrade hd oci://ghcr.io/novyalive/charts/hd --version <version> -n helpdesk \
+     -f my-values.yaml --set core.replicas=0
+   kubectl -n helpdesk wait --for=condition=Ready cluster/hd-db --timeout=600s
+   ```
 
-```yaml
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: hd-db-app
-                  key: uri
-```
+3. Restore with the Job of [Restoring a dump](#restoring-a-dump), the dump's name from the log of
+   step 1 in `DUMP`, without its `affinity` (the chart's own PostgreSQL is stopped) and with the
+   cluster's URL from its Secret in place of the variables `PGHOST`, `PGDATABASE`, `PGUSER`,
+   `PGPASSWORD` and `PGSSLMODE`:
 
-and `--dbname="$DATABASE_URL"` in place of `--dbname="$PGDATABASE"`. Then start the core:
+   ```yaml
+               - name: DATABASE_URL
+                 valueFrom:
+                   secretKeyRef:
+                     name: hd-db-app
+                     key: uri
+   ```
 
-```sh
-helm upgrade hd oci://ghcr.io/novyalive/charts/hd --version <version> -n helpdesk -f my-values.yaml
-```
+   and `--dbname="$DATABASE_URL"` in place of `--dbname="$PGDATABASE"`.
+
+4. Start the core:
+
+   ```sh
+   helm upgrade hd oci://ghcr.io/novyalive/charts/hd --version <version> -n helpdesk -f my-values.yaml
+   ```
 
 Leaving the CloudNativePG cluster goes the same way, with its dumps (`dumps.enabled: true`) or a
 backup taken first and `kubectl -n helpdesk delete cluster hd-db`, which deletes the cluster with
@@ -900,12 +1093,23 @@ the data too, delete the cluster by hand (`kubectl -n helpdesk delete cluster hd
 helm upgrade hd oci://ghcr.io/novyalive/charts/hd --version <version> -n helpdesk -f my-values.yaml
 ```
 
-The chart of a version runs the core and the Assistant of that version; `core.image.tag` and
-`assistant.image.tag` set the version of either one on its own. The core is stopped, then started
-with the new version, which applies its migrations before serving: expect a short pause for agents
-and mail (mail waits in the mailbox and is read on start). Take a backup before upgrading across
-versions with migrations. The Assistant can be upgraded on its own (`assistant.image.tag`); events
-wait in the core while it restarts.
+`<version>` is the version to upgrade to, usually the
+[latest release](https://github.com/novyalive/appticket/releases/latest): read its notes, and
+this guide as its tag has it, first.
+
+The chart of a version runs the images of that version, its `appVersion`: the core
+(`ghcr.io/novyalive/hd-core`), the Assistant (`hd-assistant`), the Zabbix add-on (`hd-zabbix`)
+and the MeshCentral add-on (`hd-meshcentral`); `core.image.tag`, `assistant.image.tag`,
+`zabbix.image.tag` and `meshcentral.image.tag` set the version of each one on its own. The other
+images are fixed by the chart, and change with it: `docker.io/library/postgres` for its own
+PostgreSQL (`postgresql.standalone.image.tag`) and for the dumps (`dumps.image.tag`), and
+`docker.io/greenmail/standalone` for the test mail server (`greenmail.image.tag`). A
+CloudNativePG cluster runs the operator's default PostgreSQL image, unless
+`postgresql.imageName` names one. The core is stopped, then started with the new version, which
+applies its migrations before serving: expect a short pause for agents and mail (mail waits in
+the mailbox and is read on start). Take a backup before upgrading across versions with
+migrations. An add-on can be upgraded on its own, by its `image.tag`; the events of the Assistant
+and of the Zabbix add-on wait in the core while it restarts.
 
 ### A new major version of PostgreSQL
 
@@ -1037,7 +1241,7 @@ survive that is up to the tool: Helm leaves in place a cluster that leaves the r
 
 ### Upgrading from 0.3: verified TLS to the database
 
-From this version the core verifies the certificate of a database on another host
+From 0.4.0 the core verifies the certificate of a database on another host
 ([TLS to the database](#tls-to-the-database)); 0.3 used TLS if the server offered it, without
 verifying it. Upgrade the chart together with the core: the new core under the 0.3 chart (only
 `core.image.tag` changed) reaches the CloudNativePG cluster with `verify-full` but without its

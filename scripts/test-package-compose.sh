@@ -8,8 +8,8 @@
 # Usage:
 #   bash scripts/test-package-compose.sh
 #
-# Needs what the script it tests needs, and GNU find (for -printf) and GNU sed, as on Linux and
-# in Git Bash.
+# Needs what the script it tests needs, and GNU find (for -printf), GNU sed and GNU stat (for
+# -c %a), as on Linux and in Git Bash.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,7 +34,8 @@ expected_files() {
   local top="hd-compose-$1"
   printf '%s\n' "$top/" "$top/.env.example" "$top/Caddyfile" "$top/compose.yaml" \
     "$top/dumps.md" "$top/examples/" "$top/examples/Caddyfile" "$top/examples/nginx.conf" \
-    "$top/examples/traefik.yaml" "$top/reverse-proxy.md" "$top/secrets/" \
+    "$top/examples/traefik.yaml" "$top/meshcentral.example.toml" "$top/reverse-proxy.md" \
+    "$top/secrets/" \
     "$top/secrets/.gitignore" "$top/secrets/README.md" "$top/zabbix.example.toml"
 }
 
@@ -101,6 +102,18 @@ unpacked="$work/release/unpacked"
 [ "$(files_of "$unpacked")" = "$top" ] || fail "the archive does not unpack into $top/ alone"
 [ "$(files_of "$unpacked/$top/secrets")" = ".gitignore README.md" ] \
   || fail "the archive's secrets/ holds $(files_of "$unpacked/$top/secrets")"
+# The mode secrets/ unpacks with, which deploy/compose/secrets/README.md tells the install:
+# GNU tar gives it the archive's, as root and, masked by the umask, as another user. Checked where
+# the file system keeps modes, not in Git Bash on Windows, which gives every directory 755.
+mkdir "$work/probe"
+chmod 700 "$work/probe"
+if [ "$(stat -c %a "$work/probe")" = 700 ]; then
+  unpacked_mode=$(stat -c %a "$unpacked/$top/secrets")
+  [ "$unpacked_mode" = 700 ] || fail "the archive's secrets/ unpacks with the mode $unpacked_mode"
+  echo "ok - the archive's secrets/ unpacks with the mode 700"
+else
+  echo "skip - the mode secrets/ unpacks with: this file system keeps no modes"
+fi
 # The mode as the archive holds it, which tar gives the directory on Linux.
 secrets_mode=$(tar -tvzf "$work/release/$top.tar.gz" | { grep -E " $top/secrets/\$" || true; } \
   | cut -c1-10)
@@ -133,7 +146,8 @@ install="$unpacked/$top"
 images=$(grep -E '^ +image: ghcr\.io/novyalive/' "$install/compose.yaml" || true)
 expected_images="    image: ghcr.io/novyalive/hd-core:$version
     image: ghcr.io/novyalive/hd-assistant:$version
-    image: ghcr.io/novyalive/hd-zabbix:$version"
+    image: ghcr.io/novyalive/hd-zabbix:$version
+    image: ghcr.io/novyalive/hd-meshcentral:$version"
 [ "$images" = "$expected_images" ] || fail "the archive's compose.yaml names the images $images"
 ! grep -n HD_VERSION "$install/compose.yaml" \
   || fail "the archive's compose.yaml reads HD_VERSION"
@@ -186,6 +200,12 @@ grep -qF "]($blob/docs/external-database.md#secrets-from-files)" "$install/secre
   || fail "secrets/README.md does not link to the secrets from files at $blob"
 grep -qF "](../reverse-proxy.md)" "$install/secrets/README.md" \
   || fail "secrets/README.md no longer links to ../reverse-proxy.md, in the archive"
+# The files the add-ons' setup needs outside the install, which the archive does not hold: Zabbix's
+# media type and the script that gives the MeshCentral add-on's account its right, at the tag.
+for file in addons/zabbix/zabbix-media-type.yaml addons/meshcentral/grant-device-details.js; do
+  grep -qF "]($blob/$file)" "$install/secrets/README.md" \
+    || fail "secrets/README.md does not link to $file at $blob"
+done
 echo "ok 4 - the archive's $local_links links to its own files lead to them, and its" \
   "$(wc -l < "$work/urls") addresses of the repository's files are at v$version and lead to" \
   "tracked files"

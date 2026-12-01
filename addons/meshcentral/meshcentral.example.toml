@@ -1,0 +1,68 @@
+# The MeshCentral add-on's configuration file, read from HD_MESHCENTRAL_CONFIG (meshcentral.toml
+# in the working directory by default). Its four secrets are not here: HD_MESHCENTRAL_TOKEN and
+# HD_MESHCENTRAL_EVENT_SECRET (or their _FILE variants) hold the token and the event secret
+# `hd addon add` printed, and HD_MESHCENTRAL_LOGIN_TOKEN_USER and
+# HD_MESHCENTRAL_LOGIN_TOKEN_PASSWORD (or their _FILE variants) a login token of the add-on's
+# own MeshCentral account. There is no setting for
+# MeshCentral's server login key, which signs in as any account, and none that skips TLS
+# verification.
+
+[core]
+# The help desk core's base URL.
+url = "https://helpdesk.example.com"
+
+[meshcentral]
+# The address of MeshCentral's domain: https://<server>/ for the default domain, or
+# https://<server>/<domain>/ for a domain without a host name of its own. The add-on opens
+# <url>control.ashx.
+url = "https://meshcentral.example.com/"
+# The same domain's address as agents' browsers reach it, https:// only, for the links of a
+# device's live details (Desktop, Terminal and Files, or Open in MeshCentral). Required, and kept
+# apart from url, which may be an address only the add-on reaches.
+public_url = "https://meshcentral.example.com/"
+# The system's name as customers' external references name it (default MeshCentral).
+system = "MeshCentral"
+# A file of PEM certificates trusted besides the public roots, such as MeshCentral's own root
+# certificate (meshcentral-data/root-cert-public.crt) when its HTTPS certificate is its own; a
+# relative path is from the working directory. HD_MESHCENTRAL_CA_FILE names one instead, as the
+# chart and the Compose install set it; not both.
+# ca_file = "/etc/hd/meshcentral-root.pem"
+# Seconds each step of a session with MeshCentral may take (default 30).
+timeout_seconds = 30
+
+[sync]
+# Minutes between two rounds, besides the one at startup (default 5).
+interval_minutes = 5
+
+[addon]
+# Where the add-on answers the core's reads of live details, the URL `hd addon add` was given
+# (default 127.0.0.1:8092): an address the core reaches, when it is on another host.
+listen = "127.0.0.1:8092"
+
+[assets]
+# The asset kind of a device no rule below matches: one of the help desk's list, which a new help
+# desk starts with: Desktop, Laptop, Network device, Printer, Server. Required.
+default_kind = "Desktop"
+# Values that are no serial number, besides those the add-on always ignores (such as "To be filled
+# by O.E.M.", "Default string" and values of one repeated character, such as zeros): a device
+# whose serial field holds one of them gets the next field's serial, or none. Compared ignoring
+# case (default none).
+ignored_serials = ["Chassis Serial Number"]
+
+# The first rule whose conditions all hold for a device decides its kind. A rule has one condition
+# or more: os, the device's OS as its agent's type tells it (windows, linux, macos or other, the
+# last also for a device without an agent); os_description, a part of what MeshCentral says of its
+# OS, which only devices with an agent have; group, the name of its device group. Text compared
+# ignoring case.
+[[assets.kinds]]
+os = "windows"
+os_description = "server"
+kind = "Server"
+
+[[assets.kinds]]
+group = "Brightfield printers"
+kind = "Printer"
+
+[[assets.kinds]]
+os = "linux"
+kind = "Server"

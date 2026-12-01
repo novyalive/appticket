@@ -39,6 +39,34 @@ before the API answers. Sign in as `Admin` with the password `zabbix`. Nothing i
 containers are removed with `podman compose --profile zabbix rm -sfv zabbix-web zabbix-server
 zabbix-db` (not `down -v`, which would also remove the help desk's own database volume).
 
+A test MeshCentral 1.3.2, for the MeshCentral add-on, starts only with its profile too:
+
+```sh
+podman compose --profile meshcentral up -d meshcentral   # HTTPS on 127.0.0.1:55443
+podman compose --profile meshcentral exec meshcentral \
+  cat /opt/meshcentral/meshcentral-data/root-cert-public.crt > target/meshcentral-root.pem
+```
+
+Before the server starts, the one-shot container `meshcentral-accounts` creates its server
+administrator `admin`, with the password `meshcentral-dev-admin`; the settings are in
+`dev/meshcentral/config.json`. Besides the default domain, which the add-on works on, it has the
+domains the add-on refuses, `paged` (`maxDeviceView`), `keyed` (`loginKey`) and `twofactor`
+(`force2factor`), at `https://127.0.0.1:55443/<domain>/`, each with an account `hd-addon` of the
+same password and no second factor. It also adds the devices with an agent that no command can
+add, since only a MeshAgent makes them: those of `dev/meshcentral/seed.jq`, with the system info
+their agents would have sent, such as serial numbers, in the device group *Seeded MeshAgent
+devices* of `admin`, by exporting the database, appending them and importing it again
+(`--dbexport`, `jq`, `--dbimport`). They are never online. `meshcentral-accounts` makes each set
+of accounts, and the seeded devices, once, with a marker file on the volume for each, so on a
+volume made before them it adds them the next time it runs with the server stopped:
+`podman compose --profile meshcentral stop meshcentral`, then
+`podman compose --profile meshcentral run --rm meshcentral-accounts` and `up -d meshcentral`.
+The server makes its own root certificate at the first start, and
+its HTTPS certificate names `127.0.0.1`: verify TLS against that root, copied out as above, never
+by turning verification off. Nothing is kept once the containers and the volume are removed with
+`podman compose --profile meshcentral rm -sfv meshcentral meshcentral-accounts` and
+`podman volume rm hd-dev_meshcentral-data`.
+
 ## Configuration
 
 Create `.env` at the repository root (it is ignored by git):
@@ -158,6 +186,11 @@ cargo run -p hd-core -- addon add assistant --url http://127.0.0.1:8090   --even
 cargo run -p hd-assistant
 ```
 
+The registration prints the token and event secret once: store them right away, in `.env`. It stays
+on the development database with its name, URL, events and scopes, which cannot be changed: a second
+`addon add assistant` there is refused (`there is already an add-on called assistant`), and
+[Registering](../sdk/README.md#registering) says how a mistake is put right.
+
 There is no default provider or model; the Assistant does not start until both are set. Its
 README lists what each provider needs. With a hosted provider every message costs a model call;
 `HD_ASSISTANT_MODEL_PROVIDER=ollama` keeps the mail on this machine.
@@ -184,17 +217,59 @@ cp addons/zabbix/zabbix.example.toml zabbix.toml   # core.url http://127.0.0.1:8
 cargo run -p hd-zabbix
 ```
 
+The registration prints the token and event secret once: store them right away, in `.env`. It stays
+on the development database with its name, URL, event and scopes, which cannot be changed: a second
+`addon add zabbix` there is refused (`there is already an add-on called zabbix`), and
+[Registering](../sdk/README.md#registering) says how a mistake is put right.
+
 Its host groups then appear on a customer's page among the names to pick an external reference
 in `Zabbix` from, and the assets of its hosts show their live details from Zabbix. For alerts, add
 a `[webhook]` section with a secret file, listen on an address the Zabbix server's container
 reaches, and import and set up the media type as the add-on's README says (*Alerts*).
+
+## The MeshCentral add-on
+
+The MeshCentral add-on (`addons/meshcentral`, details in its README) sends MeshCentral's device
+groups to the core as the name list of its system, and makes the devices of the groups customers
+have into their assets, of the kind its rules give (`[[assets.kinds]]`, by OS, OS description and
+group, else `assets.default_kind`, which is required), whose live details it answers with links
+into MeshCentral at `meshcentral.public_url`. With the test MeshCentral above, give it an
+account, link the account to a group and make a login token as the README says (*Setting up
+MeshCentral*), then:
+
+```sh
+cargo run -p hd-core -- addon add meshcentral --url http://127.0.0.1:8092 \
+  --scope directory:read --scope catalog:write --scope names:write --scope conflicts:write
+cp addons/meshcentral/meshcentral.example.toml meshcentral.toml
+# core.url http://127.0.0.1:8080, meshcentral.url https://127.0.0.1:55443/,
+# meshcentral.public_url https://meshcentral.test:55443/ (see below),
+# meshcentral.ca_file target/meshcentral-root.pem; assets.default_kind and the kinds of the
+# rules are names of the help desk's list of asset kinds
+# in .env: HD_MESHCENTRAL_TOKEN=… and HD_MESHCENTRAL_EVENT_SECRET=… (printed above),
+# HD_MESHCENTRAL_LOGIN_TOKEN_USER=… and HD_MESHCENTRAL_LOGIN_TOKEN_PASSWORD=… (the login token's)
+cargo run -p hd-meshcentral -- check
+cargo run -p hd-meshcentral
+```
+
+The registration prints the token and event secret once: store them right away, in `.env`. It stays
+on the development database with its name, URL and scopes, which cannot be changed: a second `addon
+add meshcentral` there is refused (`there is already an add-on called meshcentral`), and
+[Registering](../sdk/README.md#registering) says how a mistake is put right.
+
+Its device groups then appear on a customer's page among the names to pick an external reference
+in `MeshCentral` from, and once a customer has one, the devices of that group appear among the
+customer's assets, each with its live details and links. Link the account to *Seeded MeshAgent
+devices* too to see devices with serial numbers, and with Desktop, Terminal and Files links. The
+test MeshCentral's page refuses a browser that reaches it by another address than its
+certificate's name, *meshcentral.test* ("Invalid origin in HTTP request"): that is why
+`meshcentral.public_url` names it, and the links open once the hosts file maps it to 127.0.0.1.
 
 ## Tests
 
 ```sh
 cargo test                    # needs the database: each test gets a fresh one from sqlx
 cargo test -- --ignored       # tests that also need the test mail server, Keycloak, the TLS test
-                              # database and the test Zabbix
+                              # database, the test Zabbix and the test MeshCentral
 ```
 
 The Zabbix add-on's ignored tests start the core's binary, so build it first
@@ -203,6 +278,15 @@ The Zabbix add-on's ignored tests start the core's binary, so build it first
 add-on's webhook to the Zabbix server, which reaches them at `HD_TEST_ZABBIX_WEBHOOK_HOST`
 (default `host.docker.internal`); with Podman on Windows or macOS give the host's address as its
 virtual machine sees it (the add-on's README says how).
+
+The MeshCentral add-on's ignored tests start the core's binary too, and reach the test
+MeshCentral at `HD_TEST_MESHCENTRAL_URL` (default `https://127.0.0.1:55443`), with TLS verified
+against the root certificate in the file `HD_TEST_MESHCENTRAL_CA_FILE` names (copied out as
+above), signed in as `admin` with `HD_TEST_MESHCENTRAL_ADMIN_PASSWORD` (default
+`meshcentral-dev-admin`). Each test makes its own account, login token, device groups and devices
+there, and removes them; the tests of the domains the add-on refuses sign in as `hd-addon` on
+them, and those of serial numbers link their account to the seeded group, which they leave as it
+is. CI runs them in the job `meshcentral`.
 
 The help desk supports PostgreSQL 16 and later: CI runs the core's tests on 16 and on 18, the
 version of `compose.yaml`. To run them on 16 locally, start a server of that version on a port of
