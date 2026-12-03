@@ -648,6 +648,24 @@ tr.addon-state td { padding-top: 0; white-space: normal; }
 /* Agents: long names, addresses and translated actions wrap instead of widening the panel. */
 .data.agents td { white-space: normal; overflow-wrap: anywhere; }
 .data.agents .row-actions button { white-space: nowrap; }
+/* The address under the name breaks before its @, never letter by letter. */
+.data.agents .address { display: block; color: var(--muted); font-size: 0.85rem; overflow-wrap: break-word; }
+/* An agent's customer access, changed below their row: all customers, or a list of them. */
+.customer-access {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.8rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+/* A choice of customer access, as radio buttons in a row: an agent's, or what new agents get. */
+.access-choice { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0; padding: 0; border: 0; }
+.access-choice legend { margin-bottom: 0.3rem; color: var(--muted); font-size: 0.9rem; }
+.access-choice label { display: flex; gap: 0.5rem; align-items: baseline; }
+.access-choice input { width: auto; margin: 0; }
+/* The customer access new agents get, saved beside the choice. */
+.default-access { display: grid; grid-template-columns: 1fr auto; gap: 0.6rem; align-items: center; }
 
 /* Importing: the preview before the import, and the reason of each row left out. */
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

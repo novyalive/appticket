@@ -17,7 +17,7 @@ import {
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
 import { customerHref, go, serviceHref, servicesHref } from './route'
-import { useSession } from './session'
+import { canInstallationWide, useSession } from './session'
 import { useAction, useLoad } from './useAction'
 
 const loadServices = () => listServices()
@@ -26,7 +26,8 @@ const loadCustomers = () => listCustomers()
 export function Services({ onSignedOut }: { onSignedOut: () => void }) {
   const { t, formatNumber } = useI18n()
   const services = useLoad(loadServices, onSignedOut)
-  const canManage = useSession().can('catalog.manage')
+  // Adding a service, which all customers share, belongs to the whole installation.
+  const canManage = canInstallationWide(useSession(), 'catalog.manage')
   return (
     <div className="page">
       <h1>{t('services.title')}</h1>
@@ -98,7 +99,7 @@ function AddService({ onSignedOut }: { onSignedOut: () => void }) {
 
 export function ServicePage({ id, onSignedOut }: { id: string; onSignedOut: () => void }) {
   const { t, formatTime } = useI18n()
-  const canManage = useSession().can('catalog.manage')
+  const session = useSession()
   const load = useCallback(() => getService(id), [id])
   const service = useLoad(load, onSignedOut)
 
@@ -112,17 +113,21 @@ export function ServicePage({ id, onSignedOut }: { id: string; onSignedOut: () =
     )
   }
   // A retired service stays on its tickets but gets no new links. Services are part of the
-  // catalog, changed by those who manage it.
-  const readOnly = Boolean(s.retired_at) || !canManage
+  // catalog, linked to customers and assets by those who manage it, the core narrowing it to their
+  // customers; the service itself, which all customers share, is changed only by those who also
+  // have access to all customers.
+  const retired = Boolean(s.retired_at)
+  const linksReadOnly = retired || !session.can('catalog.manage')
+  const serviceReadOnly = retired || !canInstallationWide(session, 'catalog.manage')
   return (
     <div className="page">
       <a className="back" href={servicesHref}>{t('service.back')}</a>
-      <ServiceHeading service={s} readOnly={readOnly} onChanged={service.reload} onSignedOut={onSignedOut} />
+      <ServiceHeading service={s} readOnly={serviceReadOnly} onChanged={service.reload} onSignedOut={onSignedOut} />
       <Problem error={service.error} />
       {s.retired_at && <p className="notice">{t('service.retiredNotice', { date: formatTime(s.retired_at) })}</p>}
-      <UsedBy service={s} readOnly={readOnly} onChanged={service.reload} onSignedOut={onSignedOut} />
-      <RunsOn service={s} readOnly={readOnly} onChanged={service.reload} onSignedOut={onSignedOut} />
-      {!readOnly && <Retire service={s} onChanged={service.reload} onSignedOut={onSignedOut} />}
+      <UsedBy service={s} readOnly={linksReadOnly} onChanged={service.reload} onSignedOut={onSignedOut} />
+      <RunsOn service={s} readOnly={linksReadOnly} onChanged={service.reload} onSignedOut={onSignedOut} />
+      {!serviceReadOnly && <Retire service={s} onChanged={service.reload} onSignedOut={onSignedOut} />}
     </div>
   )
 }

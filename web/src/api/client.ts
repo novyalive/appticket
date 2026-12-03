@@ -15,9 +15,12 @@ export type AssetFields = Schemas['AssetFields']
 export type AssetKind = Schemas['AssetKind']
 export type AssetLinkProposal = Schemas['AssetLinkProposal']
 export type AssetLiveDetails = Schemas['AssetLiveDetails']
+export type CustomerAccessView = Schemas['CustomerAccessView']
+export type CustomerAccessChange = Schemas['CustomerAccessChange']
 export type CustomerDetail = Schemas['CustomerDetail']
 export type CustomerEntry = Schemas['CustomerEntry']
 export type CustomerSummary = Schemas['CustomerSummary']
+export type DefaultCustomerAccess = Schemas['DefaultCustomerAccess']
 export type Draft = Schemas['Draft']
 export type DraftMode = Schemas['DraftMode']
 export type FailingReply = Schemas['FailingReply']
@@ -174,8 +177,14 @@ export function listInbox(): Promise<InboxMessage[]> {
   return json('GET', '/api/inbox')
 }
 
+/** Every active agent, whatever their customer access: for the filter "assigned to". */
 export function listAgents(): Promise<AgentEntry[]> {
   return json('GET', '/api/agents')
+}
+
+/** The active agents with access to the ticket's customer: those it can be assigned to. */
+export function listAssignableAgents(number: number): Promise<AgentEntry[]> {
+  return json('GET', `${ticketPath(number)}/assignable-agents`)
 }
 
 /** Customers that are not offboarded. */
@@ -642,6 +651,23 @@ export async function setAgentRole(id: string, roleId: string): Promise<void> {
   await call('PUT', `${adminAgentPath(id)}/role`, request)
 }
 
+/**
+ * Gives the agent access to all customers or to a list of them, from their next request; returns
+ * how many of their tickets lost them as their assignee, those of the customers taken away.
+ */
+export async function setAgentCustomerAccess(id: string, access: CustomerAccessChange): Promise<number> {
+  return (await json<Schemas['CustomerAccessSet']>('PUT', `${adminAgentPath(id)}/customer-access`, access)).unassigned
+}
+
+/** The customer access new agents get: all customers, or none until they are given some. */
+export function getDefaultCustomerAccess(): Promise<DefaultCustomerAccess> {
+  return json('GET', '/api/admin/agents/default-customer-access')
+}
+
+export async function setDefaultCustomerAccess(access: DefaultCustomerAccess): Promise<void> {
+  await call('PUT', '/api/admin/agents/default-customer-access', access)
+}
+
 /** Gives the agent a generated password, returned once; their sessions end. */
 export async function resetAgentPassword(id: string): Promise<string> {
   return (await json<Schemas['GeneratedPassword']>('POST', `${adminAgentPath(id)}/password`)).password
@@ -701,6 +727,12 @@ export function listAddons(): Promise<AddonState[]> {
 export async function setAddonEnabled(name: string, enabled: boolean): Promise<void> {
   const request: Schemas['Switch'] = { enabled }
   await call('PUT', `/api/admin/addons/${encodeURIComponent(name)}/enabled`, request)
+}
+
+/** Changes the URL the core reaches an add-on at, for its events and live details. */
+export async function setAddonUrl(name: string, url: string): Promise<void> {
+  const request: Schemas['AddonUrl'] = { url }
+  await call('PUT', `/api/admin/addons/${encodeURIComponent(name)}/url`, request)
 }
 
 /** How reading and sending mail went lately, and what waits in the outbox. */

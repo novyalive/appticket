@@ -3,6 +3,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result};
 use crate::outbound::Sender;
 
@@ -127,7 +128,7 @@ pub fn asset_details(
 /// A requester with one address.
 pub async fn requester(db: &PgPool, customer: Uuid, email: &str) -> Uuid {
     let mut tx = db.begin().await.unwrap();
-    let id = crate::requesters::create(&mut tx, customer, email, None)
+    let id = crate::requesters::create(&mut tx, customer, email, None, &CustomerAccess::All)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -270,6 +271,15 @@ pub type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, axum::http::Header
 pub async fn fake_addon(
     answer: impl Fn(&str) -> Answer + Clone + Send + Sync + 'static,
 ) -> (String, Asked) {
+    let (app, asked) = fake_addon_routes(answer);
+    (serve(app).await, asked)
+}
+
+/// The routes of [`fake_addon`], for a fake add-on that serves more routes besides them, and what
+/// it was asked.
+pub fn fake_addon_routes(
+    answer: impl Fn(&str) -> Answer + Clone + Send + Sync + 'static,
+) -> (axum::Router, Asked) {
     use axum::response::IntoResponse;
     let asked = Asked::default();
     let app = axum::Router::new().route(
@@ -294,10 +304,15 @@ pub async fn fake_addon(
             }
         }),
     );
+    (app, asked)
+}
+
+/// Serves `app` on a local port; returns its URL.
+pub async fn serve(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    (url, asked)
+    url
 }
 
 /// An add-on called `name` at `url`, whose token may write the assets it supplies.

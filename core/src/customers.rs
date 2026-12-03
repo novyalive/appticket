@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -63,7 +64,8 @@ pub struct RequesterEntry {
     pub contact_address: Option<String>,
 }
 
-/// Customer summaries: all of them (offboarded ones last), or only `$1` when it is not null.
+/// Customer summaries: all of them (offboarded ones last), or only `$1` when it is not null; of
+/// those, only the ones within the narrowing `$2` of a customer access when it is not null.
 const SUMMARIES: &str = "SELECT c.id, c.name, c.is_help_desk, c.offboarded_at,
         coalesce((SELECT array_agg(d.domain ORDER BY d.domain) FROM customer_domains d
                   WHERE d.customer_id = c.id), '{}') AS domains,
@@ -71,13 +73,14 @@ const SUMMARIES: &str = "SELECT c.id, c.name, c.is_help_desk, c.offboarded_at,
         (SELECT count(*) FROM tickets t WHERE t.customer_id = c.id AND t.state <> 'closed')
             AS active_tickets
      FROM customers c
-     WHERE $1::uuid IS NULL OR c.id = $1
+     WHERE ($1::uuid IS NULL OR c.id = $1) AND ($2::uuid[] IS NULL OR c.id = ANY($2))
      ORDER BY c.offboarded_at IS NOT NULL, c.name";
 
-/// Every customer, offboarded ones last.
-pub async fn list(db: &PgPool) -> Result<Vec<CustomerSummary>> {
+/// Every customer within `access`, offboarded ones last.
+pub async fn list(db: &PgPool, access: &CustomerAccess) -> Result<Vec<CustomerSummary>> {
     Ok(sqlx::query_as(SUMMARIES)
         .bind(None::<Uuid>)
+        .bind(access.narrowing())
         .fetch_all(db)
         .await?)
 }
@@ -85,6 +88,7 @@ pub async fn list(db: &PgPool) -> Result<Vec<CustomerSummary>> {
 pub async fn detail(db: &PgPool, id: Uuid) -> Result<CustomerDetail> {
     let summary: CustomerSummary = sqlx::query_as(SUMMARIES)
         .bind(id)
+        .bind(None::<&[Uuid]>)
         .fetch_optional(db)
         .await?
         .ok_or(Error::NotFound("customer"))?;
@@ -146,22 +150,26 @@ pub fn clean_domain(domain: &str) -> Result<String> {
     Ok(domain)
 }
 
+/// Registers `domain` on `customer`; a domain already registered is refused, naming its customer
+/// as `access` lets the agent see it.
 async fn add_domain_in(
     tx: &mut Transaction<'_, Postgres>,
     customer: Uuid,
     domain: &str,
+    access: &CustomerAccess,
 ) -> Result<()> {
     let domain = clean_domain(domain)?;
-    let owner: Option<String> = sqlx::query_scalar(
-        "SELECT c.name FROM customer_domains d JOIN customers c ON c.id = d.customer_id
+    let owner: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT c.id, c.name FROM customer_domains d JOIN customers c ON c.id = d.customer_id
          WHERE d.domain = $1",
     )
     .bind(&domain)
     .fetch_optional(&mut **tx)
     .await?;
-    if let Some(owner) = owner {
+    if let Some((owner, name)) = owner {
         return rule(format!(
-            "the domain {domain} is already registered on {owner}"
+            "the domain {domain} is already registered on {}",
+            access.name_in_refusal(owner, &name)
         ));
     }
     sqlx::query("INSERT INTO customer_domains (domain, customer_id) VALUES ($1, $2)")
@@ -209,8 +217,10 @@ pub(crate) async fn create_in(
         .bind(name)
         .execute(&mut **tx)
         .await?;
+    // Creating customers and importing need access to all customers (ADR 0012), as the command
+    // line has: the customer a domain is registered on is named.
     for domain in domains {
-        add_domain_in(tx, id, domain).await?;
+        add_domain_in(tx, id, domain, &CustomerAccess::All).await?;
     }
     Ok(id)
 }
@@ -343,10 +353,17 @@ pub(crate) fn cleaned(details: &CustomerDetails) -> Result<CustomerDetails> {
     })
 }
 
-pub async fn add_domain(db: &PgPool, id: Uuid, domain: &str) -> Result<()> {
+/// Registers a mail domain on the customer; one already registered is refused, naming its customer
+/// as `access` lets the agent see it.
+pub async fn add_domain(
+    db: &PgPool,
+    id: Uuid,
+    domain: &str,
+    access: &CustomerAccess,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
-    add_domain_in(&mut tx, id, domain).await?;
+    add_domain_in(&mut tx, id, domain, access).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -367,13 +384,20 @@ pub async fn remove_domain(db: &PgPool, id: Uuid, domain: &str) -> Result<()> {
 
 /// Registers a requester with the customer, so that their mail opens tickets directly. An
 /// address already belonging to a requester is refused, unless that requester departed from
-/// another customer: then it passes to the new requester.
-pub async fn add_requester(db: &PgPool, id: Uuid, email: &str, name: Option<&str>) -> Result<Uuid> {
+/// another customer within `access`: then it passes to the new requester. The refusal names the
+/// customer the address belongs to as `access` lets the agent see it.
+pub async fn add_requester(
+    db: &PgPool,
+    id: Uuid,
+    email: &str,
+    name: Option<&str>,
+    access: &CustomerAccess,
+) -> Result<Uuid> {
     let email = crate::requesters::clean_address(email)?;
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
     let name = name.map(str::trim).filter(|n| !n.is_empty());
-    let requester = crate::requesters::create(&mut tx, id, &email, name).await?;
+    let requester = crate::requesters::create(&mut tx, id, &email, name, access).await?;
     tx.commit().await?;
     Ok(requester)
 }
@@ -604,9 +628,15 @@ mod tests {
         let brightfield = create(&db, "Brightfield", &["brightfield.test".into()])
             .await
             .unwrap();
-        add_requester(&db, brightfield, "ada@brightfield.test", None)
-            .await
-            .unwrap();
+        add_requester(
+            &db,
+            brightfield,
+            "ada@brightfield.test",
+            None,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
         let laptop = testing::asset(&db, brightfield, "Laptop", "BF-LT-01").await;
         assert!(
@@ -651,6 +681,7 @@ mod tests {
             Some("ada@brightfield.test"),
             None,
             agent,
+            &CustomerAccess::All,
         )
         .await
         .unwrap();
@@ -662,14 +693,18 @@ mod tests {
             .await
             .unwrap();
         let harbor = create(&db, "Harbor Lane", &[]).await.unwrap();
-        let Err(Error::Rule(why)) = add_domain(&db, harbor, "BRIGHTFIELD.test").await else {
+        let Err(Error::Rule(why)) =
+            add_domain(&db, harbor, "BRIGHTFIELD.test", &CustomerAccess::All).await
+        else {
             panic!("a second owner was accepted");
         };
         assert!(why.contains("Brightfield"), "{why}");
         remove_domain(&db, brightfield, "brightfield.test")
             .await
             .unwrap();
-        add_domain(&db, harbor, "brightfield.test").await.unwrap();
+        add_domain(&db, harbor, "brightfield.test", &CustomerAccess::All)
+            .await
+            .unwrap();
         assert_eq!(
             detail(&db, harbor).await.unwrap().summary.domains,
             ["brightfield.test"]
@@ -685,11 +720,19 @@ mod tests {
             brightfield,
             "Ada@Brightfield.test",
             Some("Ada Ferrini"),
+            &CustomerAccess::All,
         )
         .await
         .unwrap();
         assert!(matches!(
-            add_requester(&db, harbor, "ada@brightfield.test", None).await,
+            add_requester(
+                &db,
+                harbor,
+                "ada@brightfield.test",
+                None,
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         let customer = detail(&db, brightfield).await.unwrap();
@@ -724,7 +767,7 @@ mod tests {
 
         let own = testing::help_desk(&db).await;
         assert!(matches!(offboard(&db, own).await, Err(Error::Rule(_))));
-        let names: Vec<String> = list(&db)
+        let names: Vec<String> = list(&db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()

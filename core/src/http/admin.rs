@@ -1,6 +1,8 @@
 //! Administration: agents and how they sign in, roles, add-ons, and the state of the mail and of
-//! the identity provider, each behind its permission (ADR 0007). Secrets never leave: no password
-//! hashes, add-on tokens, mail credentials or client secrets.
+//! the identity provider, each behind its permission (ADR 0007). All of it belongs to the whole
+//! installation and needs access to all customers too, checked first (ADR 0012): for agents and
+//! roles, so that nobody widens their own customer access or anyone else's. Secrets never leave:
+//! no password hashes, add-on tokens, mail credentials or client secrets.
 
 use axum::{
     Json,
@@ -16,14 +18,20 @@ use uuid::Uuid;
 use super::{ApiError, AppState, Problem};
 use crate::agents::{self, AgentAccount};
 use crate::auth::SignedIn;
+use crate::customer_access::{CustomerAccessChange, DefaultCustomerAccess};
 use crate::mail_status::Activity;
 use crate::roles::{self, Permission, Role};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_agents, add_agent))
+        .routes(routes!(
+            default_customer_access,
+            set_default_customer_access
+        ))
         .routes(routes!(edit_agent))
         .routes(routes!(set_role))
+        .routes(routes!(set_customer_access))
         .routes(routes!(reset_password, remove_password))
         .routes(routes!(unlink_identity))
         .routes(routes!(deactivate))
@@ -34,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_permissions))
         .routes(routes!(list_addons))
         .routes(routes!(set_addon_enabled))
+        .routes(routes!(set_addon_url))
         .routes(routes!(mail_state))
         .routes(routes!(identity_provider_state))
 }
@@ -54,6 +63,7 @@ async fn list_agents(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<Vec<AgentAccount>>, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     agent.grant.require(Permission::ManageAgents)?;
     Ok(Json(agents::list(&state.db).await?))
 }
@@ -88,6 +98,7 @@ async fn add_agent(
     agent: SignedIn,
     Json(new): Json<NewAgent>,
 ) -> Result<Json<AddedAgent>, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     let added = agents::add(
         &state.db,
         &agent.grant,
@@ -101,6 +112,36 @@ async fn add_agent(
         id: added.id,
         password: added.generated_password.unwrap_or_default(),
     }))
+}
+
+/// The customer access new agents get, added by hand or at their first sign-in through the
+/// identity provider: all customers unless it says none.
+#[utoipa::path(get, path = "/api/admin/agents/default-customer-access", tag = "admin",
+    responses((status = OK, body = DefaultCustomerAccess), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn default_customer_access(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<DefaultCustomerAccess>, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
+    agent.grant.require(Permission::ManageAgents)?;
+    Ok(Json(agents::default_customer_access(&state.db).await?))
+}
+
+/// Sets the customer access new agents get; the agents there already keep theirs, and an
+/// Administrator always gets access to all customers.
+#[utoipa::path(put, path = "/api/admin/agents/default-customer-access", tag = "admin",
+    request_body = DefaultCustomerAccess,
+    responses((status = NO_CONTENT), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn set_default_customer_access(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Json(access): Json<DefaultCustomerAccess>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
+    agents::set_default_customer_access(&state.db, &agent.grant, access).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -122,6 +163,7 @@ async fn edit_agent(
     Path(id): Path<Uuid>,
     Json(details): Json<AgentDetails>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     agents::edit(&state.db, &agent.grant, id, &details.email, &details.name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -143,8 +185,38 @@ async fn set_role(
     Path(id): Path<Uuid>,
     Json(change): Json<RoleChange>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     agents::set_role(&state.db, &agent.grant, id, change.role_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CustomerAccessSet {
+    /// Tickets that lost the agent as their assignee: those that are not closed of the customers
+    /// no longer within their access.
+    unassigned: u64,
+}
+
+/// Gives the agent access to all customers or to a list of them, from their next request; a list
+/// is refused for an Administrator, who always has access to all customers, and for oneself. Their
+/// tickets that are not closed of the customers not on the list lose their assignee, as when an
+/// agent is deactivated.
+#[utoipa::path(put, path = "/api/admin/agents/{id}/customer-access", tag = "admin",
+    params(("id" = Uuid, Path, description = "The agent")), request_body = CustomerAccessChange,
+    responses((status = OK, body = CustomerAccessSet), (status = NOT_FOUND, body = Problem,
+            description = "No such agent, or a customer of the list does not exist"),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn set_customer_access(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(access): Json<CustomerAccessChange>,
+) -> Result<Json<CustomerAccessSet>, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
+    let unassigned =
+        agents::set_customer_access(&state.db, &agent.grant, agent.id, id, &access).await?;
+    Ok(Json(CustomerAccessSet { unassigned }))
 }
 
 /// Gives the agent a new, generated password and ends their sessions.
@@ -157,6 +229,7 @@ async fn reset_password(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<GeneratedPassword>, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     let password = agents::reset_password(&state.db, &agent.grant, id, None).await?;
     Ok(Json(GeneratedPassword {
         password: password.unwrap_or_default(),
@@ -175,6 +248,7 @@ async fn remove_password(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     agents::remove_local_password(
         &state.db,
         &agent.grant,
@@ -199,6 +273,7 @@ async fn unlink_identity(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     agents::unlink_identity(&state.db, &agent.grant, agent.id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -220,6 +295,7 @@ async fn deactivate(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Deactivated>, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     let unassigned = agents::deactivate(&state.db, &agent.grant, id).await?;
     Ok(Json(Deactivated { unassigned }))
 }
@@ -234,6 +310,7 @@ async fn reactivate(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
     agents::reactivate(&state.db, &agent.grant, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -246,6 +323,9 @@ async fn list_roles(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<Vec<Role>>, ApiError> {
+    agent
+        .customer_access
+        .require_all("manage agents and roles")?;
     if !agent.grant.has(Permission::ManageAgents) {
         agent.grant.require(Permission::ManageRoles)?;
     }
@@ -272,6 +352,7 @@ async fn create_role(
     agent: SignedIn,
     Json(request): Json<RoleRequest>,
 ) -> Result<Json<Created>, ApiError> {
+    agent.customer_access.require_all("manage roles")?;
     let id = roles::create(&state.db, &agent.grant, &request.name, &request.permissions).await?;
     Ok(Json(Created { id }))
 }
@@ -288,6 +369,7 @@ async fn update_role(
     Path(id): Path<Uuid>,
     Json(request): Json<RoleRequest>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage roles")?;
     roles::update(
         &state.db,
         &agent.grant,
@@ -310,6 +392,7 @@ async fn remove_role(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage roles")?;
     roles::remove(&state.db, &agent.grant, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -325,6 +408,7 @@ async fn make_default(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage roles")?;
     roles::make_default(&state.db, &agent.grant, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -344,6 +428,7 @@ async fn list_addons(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<Vec<crate::addons::AddonState>>, ApiError> {
+    agent.customer_access.require_all("manage add-ons")?;
     agent.grant.require(Permission::ManageAddons)?;
     Ok(Json(crate::addons::states(&state.db).await?))
 }
@@ -364,8 +449,34 @@ async fn set_addon_enabled(
     Path(name): Path<String>,
     Json(switch): Json<Switch>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage add-ons")?;
     agent.grant.require(Permission::ManageAddons)?;
     crate::addons::set_enabled(&state.db, &name, switch.enabled).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct AddonUrl {
+    /// The add-on's base URL, http or https; events are sent to <url>/events.
+    url: String,
+}
+
+/// Changes the URL the core reaches an add-on at, for its events and live details; its
+/// undelivered events are retried there at once.
+#[utoipa::path(put, path = "/api/admin/addons/{name}/url", tag = "admin",
+    params(("name" = String, Path, description = "The add-on's name")), request_body = AddonUrl,
+    responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn set_addon_url(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(name): Path<String>,
+    Json(body): Json<AddonUrl>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage add-ons")?;
+    agent.grant.require(Permission::ManageAddons)?;
+    crate::addons::set_url(&state.db, &name, &body.url).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -412,6 +523,9 @@ async fn mail_state(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<MailState>, ApiError> {
+    agent
+        .customer_access
+        .require_all("view the state of the mail and of signing in")?;
     agent.grant.require(Permission::ViewMail)?;
     let (waiting, oldest_waiting_at): (i64, Option<OffsetDateTime>) = sqlx::query_as(
         "SELECT count(*), min(created_at) FROM messages
@@ -469,6 +583,9 @@ async fn identity_provider_state(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<IdentityProviderState>, ApiError> {
+    agent
+        .customer_access
+        .require_all("view the state of the mail and of signing in")?;
     agent.grant.require(Permission::ViewMail)?;
     let openid_connect = state
         .identity_provider

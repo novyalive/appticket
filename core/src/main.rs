@@ -17,6 +17,7 @@ mod auth;
 mod catalog;
 mod cli;
 mod conflicts;
+mod customer_access;
 mod customers;
 mod database;
 mod drafts;
@@ -419,6 +420,32 @@ mod tests {
             cli.database.read().unwrap(),
             Database::Url(DATABASE_URL.to_owned())
         );
+    }
+
+    #[test]
+    fn an_addon_s_new_url_and_new_token_take_its_name() {
+        let cli = parse(&[
+            "hd",
+            "addon",
+            "set-url",
+            "probe-monitor",
+            "http://192.0.2.10:8091",
+            "--database-url",
+            DATABASE_URL,
+        ])
+        .unwrap();
+        let Command::Addon(AddonCommand::SetUrl { name, url }) = cli.command else {
+            panic!("not `addon set-url`");
+        };
+        assert_eq!(
+            (name.as_str(), url.as_str()),
+            ("probe-monitor", "http://192.0.2.10:8091")
+        );
+        let cli = parse(&["hd", "addon", "new-token", "probe-monitor"]).unwrap();
+        let Command::Addon(AddonCommand::NewToken { name }) = cli.command else {
+            panic!("not `addon new-token`");
+        };
+        assert_eq!(name, "probe-monitor");
     }
 
     /// Checks that the help of `command` and of every command under it lists each of `options`.

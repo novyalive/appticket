@@ -2,6 +2,8 @@
 # Installs the Helm chart with its own PostgreSQL (postgresql.mode=standalone, ADR 0009) in a
 # throwaway kind cluster and checks what only a cluster can show:
 #
+#   0. before any cluster, that the restore Jobs of docs/kubernetes.md run one script, and that
+#      its restore from elsewhere empties the database as they do;
 #   1. the install, as docs/kubernetes.md gives it on a new cluster, with no namespace and no
 #      CloudNativePG operator: the namespace created first, a Secret created in it, then helm
 #      install with --create-namespace and the staging example's values
@@ -14,10 +16,17 @@
 #      while one with the labels of the dumps does; and the first sign-in as the guide gives it:
 #      its commands show the core's pod and the pod network that covers it, its rollout status
 #      returns, its port-forward reaches the UI, its `hd agent add` prints the first agent's
-#      password, and that agent signs in;
-#   2. an upgrade to a later version of the chart: the generated password is the same, the
-#      volume is the same, the new core reaches the database, and a row written before is there;
-#      an upgrade that moves the generated password to another key is refused;
+#      password, and that agent signs in; then the restores of the guide, their manifests and
+#      commands read from it: into the database a dump was taken of, and changed after it, the
+#      restore Job of a file that is no dump and of the dump cut inside its data, and the restore
+#      from elsewhere of the cut dump on standard input, each fail and change nothing; the guide's
+#      restore of the dump, with the Job and from elsewhere, leaves nothing added after it;
+#   2. an upgrade to a later version of the chart, after the guide's dump before upgrading: the
+#      generated password is the same, the volume is the same, the new core reaches the database,
+#      and a row written before is there; the guide's way back, after a table and a migration of
+#      the later version are added, ends with the release at the earlier chart and its core
+#      running on the dump, without them; an upgrade that moves the generated password to
+#      another key is refused;
 #   3. `helm uninstall`: the database's volume and the password's Secret are still there;
 #   4. installing again under the same name: the core reaches the same data.
 #
@@ -173,6 +182,132 @@ expect_row() {
   ok "the row written by the first install is there"
 }
 
+# The Nth block of code (the first by default) of the kind KIND (sh, yaml) in the section of
+# docs/kubernetes.md under the heading HEADING, which ends at the next heading of its level or
+# above, as it is there but for the indentation of its fence (that of a list); as
+# scripts/test-compose.sh reads docs/compose.md. It reads the guide to its end.
+guide_block() {
+  local heading=$1 kind=$2 n=${3:-1}
+  awk -v heading="$heading" -v kind="$kind" -v n="$n" '
+    BEGIN { level = index(heading, " ") - 1 }
+    { sub(/\r$/, "") }
+    done { next }
+    /^ *```/ {
+      if (fenced) { fenced = 0; if (mine) done = 1; next }
+      fenced = 1
+      if (inside && $0 ~ "^ *```" kind "$") {
+        block++
+        mine = (block == n)
+        indent = index($0, "`") - 1
+      }
+      next
+    }
+    fenced {
+      if (mine) print (substr($0, 1, indent) ~ /^ *$/ ? substr($0, indent + 1) : $0)
+      next
+    }
+    /^#+ / {
+      if ($0 == heading) inside = 1
+      else if (inside && index($0, " ") - 1 <= level) done = 1
+    }
+  ' "$root/docs/kubernetes.md"
+}
+
+# Runs the commands of docs/kubernetes.md given as the first argument, as they are there, from
+# $work/guide, which holds the files they name, against the test's cluster alone: kubectl and helm
+# read its kubeconfig. They stop at the first that fails, with its status.
+guide_commands() {
+  (cd "$work/guide" && KUBECONFIG="$work/kubeconfig" bash -euo pipefail -c "$1")
+}
+
+# Writes the restore Job of "Restoring a dump" in docs/kubernetes.md into $work/guide as
+# hd-restore.yaml, as it is there with the dump NAME in DUMP.
+restore_job() {
+  guide_block "#### Restoring a dump" yaml \
+    | sed "s/^\( *value: \)hd-20261125T023000Z\.dump\$/\1$1/" > "$work/guide/hd-restore.yaml"
+  grep -qx " *value: $1" "$work/guide/hd-restore.yaml" \
+    || fail "the restore Job of the guide has no DUMP to set: $(cat "$work/guide/hd-restore.yaml")"
+}
+
+# Expects the database to hold what it held before a restore that failed: the table added after
+# the dump, and the row written after it beside the first install's.
+expect_unchanged() {
+  [ "$(sql "select to_regclass('public.added_after_the_dump') is not null")" = t ] \
+    || fail "$1 dropped the table added after the dump"
+  [ "$(sql "select count(*) from standalone_install_check where note in ('$note', '$later_note')")" \
+    = 2 ] || fail "$1 changed the rows written before it: $(sql "select note from standalone_install_check")"
+  ok "$1 failed and changed nothing: the table added after the dump and the row written after it are there"
+}
+
+# Expects the database to hold what the dump held, and nothing added after it.
+expect_restored() {
+  [ "$(sql "select to_regclass('public.added_after_the_dump') is null")" = t ] \
+    || fail "$1 left the table added after the dump"
+  expect_row
+  ok "$1 left nothing added after the dump: the table and the row written after it are gone"
+}
+
+# The lines of the restore Job on standard input from its container's args to its security
+# context, without their indentation.
+job_script() {
+  sed -n '/^ *args:$/,/^ *securityContext:$/p' | sed 's/^ *//'
+}
+
+# The lines of a restore on standard input that empty the database, without their indentation.
+emptying() {
+  sed -n '/"BEGIN;"/,/"\\endif"/p' | sed 's/^ *//'
+}
+
+# The lines of a restore on standard input that restore the dump and commit only once pg_restore
+# has read all of it, without their indentation.
+committing() {
+  sed -n '/pg_restore --no-owner/,/grep -Fx/p' | sed 's/^ *//'
+}
+# ---------------------------------------------------------------------------------------------
+step "0. The guide's restores run one script, and the help desk keeps what that script empties"
+# The Job of Restoring a dump, which the CloudNativePG section reuses, that of To a database of
+# your own, and the restore from elsewhere, which differs from them only in reading the dump on
+# standard input.
+guide_block "#### Restoring a dump" yaml | job_script > "$work/restore-job.txt"
+guide_block "### To a database of your own" yaml | job_script > "$work/external-job.txt"
+grep -Fx '"  DROP OWNED BY CURRENT_USER;" \' "$work/restore-job.txt" > /dev/null \
+  || fail "the restore Job of the guide drops nothing the core's user owns: $(cat "$work/restore-job.txt")"
+diff "$work/restore-job.txt" "$work/external-job.txt" > "$work/diff.txt" \
+  || fail "the restore Jobs of Restoring a dump and To a database of your own differ: $(cat "$work/diff.txt")"
+guide_block "#### Restoring a dump from elsewhere" sh > "$work/elsewhere.txt"
+emptying < "$work/restore-job.txt" > "$work/restore-emptying.txt"
+emptying < "$work/elsewhere.txt" > "$work/elsewhere-emptying.txt"
+[ -s "$work/restore-emptying.txt" ] || fail "the restore Job of the guide empties no database"
+diff "$work/restore-emptying.txt" "$work/elsewhere-emptying.txt" > "$work/diff.txt" \
+  || fail "the restore from elsewhere empties the database otherwise than the Job: $(cat "$work/diff.txt")"
+# The Job's lines that restore and commit, with the dump read from standard input and named
+# nowhere, as the restore from elsewhere has them.
+committing < "$work/restore-job.txt" | sed -e 's| "/dumps/\$DUMP" \\$| \\|' \
+  -e 's|"\\echo restored \$DUMP"$|"\\echo restored"|' -e 's|grep -Fx "restored \$DUMP"$|grep -Fx restored|' \
+  > "$work/restore-committing.txt"
+committing < "$work/elsewhere.txt" | sed "s|' < hd-20261125T023000Z\.dump\$||" \
+  > "$work/elsewhere-committing.txt"
+grep -F '"COMMIT;"' "$work/restore-committing.txt" > /dev/null \
+  || fail "the restore Job of the guide commits nothing: $(cat "$work/restore-job.txt")"
+diff "$work/restore-committing.txt" "$work/elsewhere-committing.txt" > "$work/diff.txt" \
+  || fail "the restore from elsewhere restores and commits otherwise than the Job: $(cat "$work/diff.txt")"
+ok "the restore Jobs run the same script, and the restore from elsewhere runs it on standard input"
+# What that script relies on (docs/kubernetes.md, after Restoring a dump): the help desk keeps all
+# it has in the schema public, the only one the first superuser's branch empties, with no
+# extension, and no large object, whose restore pg_restore commits in a transaction of its own,
+# past the commit of the dump's end.
+grep -niE 'create[[:space:]]+(schema|extension)' "$root"/core/migrations/*.sql > "$work/schemas.txt" \
+  || true
+[ ! -s "$work/schemas.txt" ] || fail "the core's migrations create a schema or an extension, which" \
+  "the restore of docs/kubernetes.md does not empty in the chart's own PostgreSQL: change the" \
+  "restore, in every copy, and its test: $(cat "$work/schemas.txt")"
+grep -rniE '\blo_(creat|create|import|from_bytea|open|put)\b|\boid\b' "$root/core/migrations" \
+  "$root/core/src" > "$work/large-objects.txt" || true
+[ ! -s "$work/large-objects.txt" ] || fail "the core keeps large objects, which pg_restore restores" \
+  "in a transaction of their own: change the restore of docs/kubernetes.md, in every copy, so that" \
+  "a failed restore still changes nothing: $(cat "$work/large-objects.txt")"
+ok "the core's migrations create no schema and no extension, and the core keeps no large object"
+
 # ---------------------------------------------------------------------------------------------
 step "Tools"
 kind version
@@ -182,6 +317,9 @@ kubectl version --client
 step "Create the kind cluster $cluster and load the core's image $core_image"
 kind create cluster --name "$cluster" --wait 180s
 kind load docker-image "$core_image" --name "$cluster"
+# For the guide's commands, which name no context.
+kind get kubeconfig --name "$cluster" > "$work/kubeconfig"
+mkdir "$work/guide"
 
 # ---------------------------------------------------------------------------------------------
 step "1. Install the chart as the guide does, with the staging example, waiting with --wait"
@@ -337,6 +475,110 @@ grep -qF '"email":"agent@example.com"' "$work/session.json" \
 ok "signed in through the port-forward as the first agent, an administrator"
 stop_forward
 
+step "1d. Restore as the guide does: a broken dump changes nothing, a good one leaves nothing added after it"
+# Rows enough for the dump's data to run well past its table of contents, so that the dump cut in
+# half below is cut inside its data, after pg_restore has sent part of it on.
+sql "create table restore_bulk as select g as id, md5(g::text) as note from generate_series(1, 200000) g" > /dev/null
+k create job --from=cronjob/hd-dumps hd-dump-before-restore
+k wait --for=condition=complete job/hd-dump-before-restore --timeout=300s
+k logs job/hd-dump-before-restore > "$work/dump.txt"
+dump=$(sed -n 's/^dumped \(hd-[^;]*\.dump\); kept:$/\1/p' "$work/dump.txt")
+[ -n "$dump" ] || fail "the dump job named no dump: $(cat "$work/dump.txt")"
+ok "took the dump $dump"
+
+# What changes after the dump: a table, as a newer version's migrations add one, and a row.
+later_note="written after the dump"
+change_after_dump() {
+  sql "create table added_after_the_dump (id integer)" > /dev/null
+  sql "insert into standalone_install_check values ('$later_note')" > /dev/null
+}
+change_after_dump
+
+# Two broken dumps beside it on the dumps' volume, which pg_restore rejects: one that is no dump at
+# all, and the dump cut in half, whose table of contents pg_restore reads and whose data it does
+# not read to the end. The dump and the cut one are copied off the cluster too, for the restore
+# from elsewhere.
+k apply -f - > /dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hd-break-dumps
+spec:
+  restartPolicy: Never
+  containers:
+    - name: break
+      image: $image
+      command: ["sleep", "infinity"]
+      volumeMounts:
+        - name: dumps
+          mountPath: /dumps
+  volumes:
+    - name: dumps
+      persistentVolumeClaim:
+        claimName: hd-dumps
+YAML
+k wait --for=condition=Ready pod/hd-break-dumps --timeout=300s > /dev/null
+k exec hd-break-dumps -- sh -c '
+  set -eu
+  head -c 100000 /dev/urandom > /dumps/broken-garbage.dump
+  head -c $(($(wc -c < "/dumps/$1") / 2)) "/dumps/$1" > /dumps/broken-cut.dump
+  pg_restore --list /dumps/broken-cut.dump > /dev/null
+  if pg_restore --file=/dev/null /dumps/broken-cut.dump 2> /dev/null; then
+    echo "pg_restore reads the dump cut in half to its end" >&2
+    exit 1
+  fi' sh "$dump" || fail "the broken dumps were not made as they should be"
+k exec hd-break-dumps -- cat "/dumps/$dump" > "$work/dump-whole"
+k exec hd-break-dumps -- cat /dumps/broken-cut.dump > "$work/dump-cut"
+k delete pod hd-break-dumps --wait=false > /dev/null
+ok "broken-garbage.dump and broken-cut.dump beside $dump, whose table of contents pg_restore reads"
+
+k scale deploy/hd-core --replicas=0
+for broken in broken-garbage.dump broken-cut.dump; do
+  restore_job "$broken"
+  k apply -f "$work/guide/hd-restore.yaml" > /dev/null
+  k wait --for=condition=failed job/hd-restore --timeout=300s > /dev/null
+  k logs job/hd-restore > "$work/restore.txt"
+  k delete job hd-restore > /dev/null
+  grep -F 'pg_restore: error:' "$work/restore.txt" > /dev/null \
+    || fail "the restore Job of $broken did not fail on pg_restore: $(cat "$work/restore.txt")"
+  expect_unchanged "the guide's restore Job of $broken ($(tr '\n' ' ' < "$work/restore.txt"))"
+done
+
+# "Restoring a dump from elsewhere": the cut dump, on standard input, under the guide's name.
+guide_block "#### Restoring a dump from elsewhere" yaml > "$work/guide/hd-restore-pod.yaml"
+from_elsewhere=$(guide_block "#### Restoring a dump from elsewhere" sh)
+cp "$work/dump-cut" "$work/guide/hd-20261125T023000Z.dump"
+if guide_commands "$from_elsewhere" > "$work/restore.txt" 2>&1; then
+  fail "the guide's restore from elsewhere of the cut dump went through: $(cat "$work/restore.txt")"
+fi
+k delete pod hd-restore > /dev/null
+grep -F 'pg_restore: error:' "$work/restore.txt" > /dev/null \
+  || fail "the restore from elsewhere of the cut dump did not fail on pg_restore: $(cat "$work/restore.txt")"
+expect_unchanged "the guide's restore from elsewhere of the cut dump ($(tr '\n' ' ' < "$work/restore.txt"))"
+
+# The guide's restore, its commands as they are: the core stopped, the Job, the core started.
+restore_job "$dump"
+guide_commands "$(guide_block "#### Restoring a dump" sh)" > "$work/restore.txt" 2>&1 \
+  || fail "the guide's restore of $dump failed: $(cat "$work/restore.txt")"
+grep -Fx "restored $dump" "$work/restore.txt" > /dev/null \
+  || fail "the guide's restore of $dump did not say restored: $(cat "$work/restore.txt")"
+ready
+expect_restored "the guide's restore Job of $dump"
+health
+
+# And from elsewhere, the whole dump.
+change_after_dump
+cp "$work/dump-whole" "$work/guide/hd-20261125T023000Z.dump"
+k scale deploy/hd-core --replicas=0
+guide_commands "$from_elsewhere" > "$work/restore.txt" 2>&1 \
+  || fail "the guide's restore from elsewhere of $dump failed: $(cat "$work/restore.txt")"
+grep -Fx restored "$work/restore.txt" > /dev/null \
+  || fail "the guide's restore from elsewhere did not say restored: $(cat "$work/restore.txt")"
+k scale deploy/hd-core --replicas=1
+ready
+expect_restored "the guide's restore from elsewhere of $dump"
+health
+
 password_before=$(password_fingerprint)
 claim_before=$(claim_uid)
 core_before=$(core_pod_uid)
@@ -345,6 +587,16 @@ echo "    the password's fingerprint: $password_before; the volume claim: $claim
 
 # ---------------------------------------------------------------------------------------------
 step "2. Upgrade the release to a later version of the chart"
+# The dump that docs/kubernetes.md, "Upgrades", takes before upgrading: the way back of 2a. It is
+# the section's second block of commands, after the upgrade itself; the job it creates says so.
+guide_block "## Upgrades" sh 2 > "$work/before-upgrade.sh"
+grep -F 'create job --from=cronjob/hd-dumps hd-dump-before-upgrade' "$work/before-upgrade.sh" \
+  > /dev/null || fail "the second block of Upgrades is not the dump before upgrading: $(cat "$work/before-upgrade.sh")"
+guide_commands "$(cat "$work/before-upgrade.sh")" > "$work/dump.txt" 2>&1 \
+  || fail "the guide's dump before the upgrade failed: $(cat "$work/dump.txt")"
+before_upgrade=$(sed -n 's/^dumped \(hd-[^;]*\.dump\); kept:$/\1/p' "$work/dump.txt")
+[ -n "$before_upgrade" ] || fail "the guide's dump before the upgrade named no dump: $(cat "$work/dump.txt")"
+ok "took the dump $before_upgrade before the upgrade, as the guide does"
 # A copy of the chart with a later version, as the next release's chart is to this one's: its
 # labels change, which a StatefulSet accepts only outside its selector and its volume claim.
 cp -r "$chart" "$work/later"
@@ -367,7 +619,34 @@ ok "the database was not restarted: nothing of its own changed"
 health
 expect_row
 
-step "2a. An upgrade that moves the generated password to another key is refused"
+step "2a. Go back to the previous version as the guide does, with the dump taken before the upgrade"
+# What the later version's migrations would leave: a table of its own, and a migration the
+# previous core does not know, on which it refuses to start.
+sql "create table added_by_the_later_version (id integer)" > /dev/null
+sql "insert into _sqlx_migrations (version, description, success, checksum, execution_time)
+  values (9999, 'added by the later version', true, decode('00', 'hex'), 0)" > /dev/null
+restore_job "$before_upgrade"
+for n in 1 2 3; do
+  guide_block "### Going back to the previous version" sh "$n"
+done > "$work/back.sh"
+guide_commands "$(cat "$work/back.sh")" > "$work/back.txt" 2>&1 \
+  || fail "the guide's way back failed: $(cat "$work/back.txt")"
+grep -Fx "restored $before_upgrade" "$work/back.txt" > /dev/null \
+  || fail "the guide's way back did not restore $before_upgrade: $(cat "$work/back.txt")"
+earlier=$(sed -n 's/^version: *//p' "$chart/Chart.yaml" | tr -d '\r')
+[ "$(h list -o json | grep -c "\"chart\":\"hd-$earlier\"")" = 1 ] \
+  || fail "the release is not back at the chart $earlier: $(h list)"
+ok "the release is back at the chart $earlier, and its core started on the dump of before the upgrade"
+[ "$(sql "select to_regclass('public.added_by_the_later_version') is null")" = t ] \
+  || fail "the way back left the table of the later version"
+[ "$(sql "select count(*) from _sqlx_migrations where version = 9999")" = 0 ] \
+  || fail "the way back left the migration of the later version"
+ok "nothing of the later version's schema is left: neither its table nor its migration"
+ready
+health
+expect_row
+
+step "2b. An upgrade that moves the generated password to another key is refused"
 # It would generate another password under that key, which the database does not accept.
 if h upgrade hd "$work/later" "${values[@]}" --set postgresql.standalone.secretKey=other \
   > "$work/refused.txt" 2>&1; then
@@ -414,4 +693,4 @@ health
 expect_row
 
 echo
-echo "The standalone install passed: install, upgrade, uninstall and install again."
+echo "The standalone install passed: install, restores, upgrade, the way back, uninstall and install again."

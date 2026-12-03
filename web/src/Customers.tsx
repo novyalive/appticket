@@ -33,7 +33,7 @@ import { DepartedMarker } from './DepartedMarker'
 import { Problem } from './Problem'
 import { requesterLabel } from './people'
 import { customerHref, customersHref, defaultFilters, go, importHref, requesterHref, serviceHref, ticketsHref } from './route'
-import { useSession } from './session'
+import { canInstallationWide, useSession } from './session'
 import { useAction, useLoad } from './useAction'
 
 /** Domains typed into one box, separated by spaces, commas or semicolons. */
@@ -45,12 +45,13 @@ const loadServices = () => listServices()
 export function Customers({ onSignedOut }: { onSignedOut: () => void }) {
   const { t, formatNumber } = useI18n()
   const customers = useLoad(loadAll, onSignedOut)
-  const canManage = useSession().can('customers.manage')
+  // Adding, importing, offboarding and bringing back customers belong to the whole installation.
+  const canAdd = canInstallationWide(useSession(), 'customers.manage')
   return (
     <div className="page">
       <div className="title-row">
         <h1>{t('customers.title')}</h1>
-        {canManage && <a href={importHref}>{t('customers.import')}</a>}
+        {canAdd && <a href={importHref}>{t('customers.import')}</a>}
       </div>
       <Problem error={customers.error} />
       {customers.data && (
@@ -79,7 +80,7 @@ export function Customers({ onSignedOut }: { onSignedOut: () => void }) {
           </tbody>
         </table>
       )}
-      {canManage && <AddCustomer onSignedOut={onSignedOut} />}
+      {canAdd && <AddCustomer onSignedOut={onSignedOut} />}
     </div>
   )
 }
@@ -130,7 +131,8 @@ interface PageProps {
 
 export function CustomerPage({ id, onChanged, onSignedOut }: PageProps) {
   const { t, formatTime, formatNumber } = useI18n()
-  const { can } = useSession()
+  const session = useSession()
+  const { can } = session
   const load = useCallback(() => getCustomer(id), [id])
   const customer = useLoad(load, onSignedOut)
   const { reload } = customer
@@ -154,6 +156,8 @@ export function CustomerPage({ id, onChanged, onSignedOut }: PageProps) {
   const offboarded = Boolean(c.offboarded_at)
   const readOnly = offboarded || !can('customers.manage')
   const catalogReadOnly = offboarded || !can('catalog.manage')
+  // Offboarding and bringing back belong to the whole installation.
+  const offboards = canInstallationWide(session, 'customers.manage')
   return (
     <div className="page">
       <a className="back" href={customersHref}>{t('customer.back')}</a>
@@ -166,7 +170,7 @@ export function CustomerPage({ id, onChanged, onSignedOut }: PageProps) {
       {c.offboarded_at && (
         <p className="notice">{t('customer.offboardedNotice', { date: formatTime(c.offboarded_at) })}</p>
       )}
-      {offboarded && can('customers.manage') && (
+      {offboarded && offboards && (
         <BringBack customer={c} onChanged={changed} onSignedOut={onSignedOut} />
       )}
       <dl className="facts">
@@ -183,7 +187,7 @@ export function CustomerPage({ id, onChanged, onSignedOut }: PageProps) {
       <Requesters customer={c} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
       <CustomerAssets customer={c} readOnly={catalogReadOnly} onSignedOut={onSignedOut} />
       <CustomerServices customer={c} readOnly={catalogReadOnly} onSignedOut={onSignedOut} />
-      {!readOnly && <Offboard customer={c} onChanged={changed} onSignedOut={onSignedOut} />}
+      {!offboarded && offboards && <Offboard customer={c} onChanged={changed} onSignedOut={onSignedOut} />}
     </div>
   )
 }
@@ -423,6 +427,10 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
     (lists.data ?? []).find((l) => l.system.toLowerCase() === typed.trim().toLowerCase())
   const list = listOf(system)
   const nesting = useMemo(() => (list ? depths(list) : new Map<string, number>()), [list])
+  // With a list of customers no listed name can be picked: the names read are their customers',
+  // and one that no customer has yet is given by an agent with access to all customers.
+  const { allCustomers } = useSession()
+  const canPickName = !list || allCustomers
   // Listed systems first, spelled as their add-on spells them, then the others in use.
   const offered = useMemo(() => {
     const seen = new Set<string>()
@@ -498,7 +506,7 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
           <datalist id={`${id}-systems`}>
             {offered.map((s) => <option key={s} value={s} />)}
           </datalist>
-          <label>
+          {canPickName && <label>
             {t('externalReferences.name')}
             {list ? (
               <select required value={name} onChange={(e) => setName(e.target.value)}>
@@ -520,15 +528,17 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
             ) : (
               <input required value={name} onChange={(e) => setName(e.target.value)} />
             )}
-          </label>
-          <button type="submit" disabled={action.busy || !system.trim() || !name.trim()}>{t('externalReferences.add')}</button>
+          </label>}
+          <button type="submit" disabled={action.busy || !canPickName || !system.trim() || !name.trim()}>{t('externalReferences.add')}</button>
         </form>
       )}
       {!readOnly && list && (
         <p className="hint">
-          {list.names.length === 0
-            ? t('externalReferences.listedNone', { addon: list.addon, system: list.system, time: formatTime(list.updated_at) })
-            : t('externalReferences.listedBy', { addon: list.addon, system: list.system, time: formatTime(list.updated_at) })}
+          {!canPickName
+            ? t('externalReferences.listedForAllCustomers', { addon: list.addon, system: list.system })
+            : list.names.length === 0
+              ? t('externalReferences.listedNone', { addon: list.addon, system: list.system, time: formatTime(list.updated_at) })
+              : t('externalReferences.listedBy', { addon: list.addon, system: list.system, time: formatTime(list.updated_at) })}
         </p>
       )}
       <Problem error={action.error} />

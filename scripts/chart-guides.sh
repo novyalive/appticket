@@ -71,7 +71,7 @@ values_snippets=0
 for number in $(seq "$total"); do
   snippet="$work/snippets/$number.yaml"
   where=$(cat "$work/snippets/$number.where")
-  first=$(grep -vE '^[[:space:]]*(#|$)' "$snippet" | head -n 1)
+  first=$(grep -m 1 -vE '^[[:space:]]*(#|$)' "$snippet")
   key=${first%%:*}
   if [ "$key" = apiVersion ]; then
     echo "skip    $where: a Kubernetes manifest, not values"
@@ -104,7 +104,7 @@ finish "the guides hold $values_snippets snippets of chart values"
 
 # first_line FILE PATTERN: the number of the first line of FILE matching PATTERN, empty for none.
 first_line() {
-  tr -d '\r' < "$1" | grep -nE -- "$2" | head -n 1 | cut -d: -f1 || true
+  tr -d '\r' < "$1" | grep -nE -- "$2" | sed -n 1p | cut -d: -f1 || true
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -126,7 +126,8 @@ if [ -z "$my_values" ]; then
   problem "$guide shows no my-values.yaml (a \`\`\`yaml block whose first line is '# my-values.yaml')"
   finish "$guide shows my-values.yaml"
 else
-  # What a production install needs, each taking effect: helm ignores a value it does not know.
+  # What a production install needs, each taking effect, which the values schema does not show:
+  # it refuses a key the chart does not know, not a value missing or left empty.
   render --namespace "$namespace" -f "$my_values"
   ingress=$(document core.yaml Ingress hd-core)
   [ -n "$ingress" ] || problem "no Ingress"
@@ -172,8 +173,8 @@ else
   # it: the wait for the core, how to reach the UI, as the chart's notes say it with and without
   # the Ingress, the first agent, and the way on to First steps.
   tr -d '\r' < "$guide" | awk -v from="${installed:-0}" '
-    NR <= from { next }
-    /^##/ { if (headings++ || $0 != "### The first sign-in") exit }
+    done || NR <= from { next }
+    /^##/ { if (headings++ || $0 != "### The first sign-in") { done = 1; next } }
     { print }
   ' > "$work/after-install.md"
   grep -qFx -- "### The first sign-in" "$work/after-install.md" \

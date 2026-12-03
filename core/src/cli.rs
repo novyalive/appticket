@@ -478,10 +478,39 @@ pub enum AddonCommand {
     Enable { name: String },
     /// Switch an add-on off: its token is refused and its events wait.
     Disable { name: String },
+    /// Change the URL the core reaches an add-on at, for its events and live details; its
+    /// undelivered events are retried there at once.
+    SetUrl {
+        name: String,
+        /// The add-on's new base URL; events are sent to <url>/events.
+        url: String,
+    },
+    /// Issue an add-on a new token and event secret, printed once as `add` prints them: the old
+    /// token is refused from then on, and its undelivered events, retried at once, go out signed
+    /// with the new event secret. Disable the add-on first, and enable it once it has them.
+    NewToken { name: String },
+}
+
+/// The add-on's id, token and event secret, one per line: the lines the guides read the token and
+/// event secret from, the same after `add` and `new-token`.
+fn print_credentials(credentials: &crate::addons::Registered) {
+    println!("{}", credentials.id);
+    println!("token: {}", credentials.token);
+    println!("event secret: {}", credentials.event_secret);
 }
 
 pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
+    // The refusal of a name no add-on has, with the name and where the names are.
+    let unknown = |name: &str| {
+        let name = name.to_owned();
+        move |e: crate::error::Error| match e {
+            crate::error::Error::NotFound(_) => {
+                anyhow::anyhow!("there is no add-on called {name} (`hd addon list` lists them)")
+            }
+            other => fail(other),
+        }
+    };
     match command {
         AddonCommand::Add {
             name,
@@ -492,9 +521,7 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
             let added = crate::addons::register(db, &name, &url, &events, &scopes)
                 .await
                 .map_err(fail)?;
-            println!("{}", added.id);
-            println!("token: {}", added.token);
-            println!("event secret: {}", added.event_secret);
+            print_credentials(&added);
         }
         AddonCommand::List => {
             for a in crate::addons::list(db).await.map_err(fail)? {
@@ -511,10 +538,19 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
         }
         AddonCommand::Enable { name } => crate::addons::set_enabled(db, &name, true)
             .await
-            .map_err(fail)?,
+            .map_err(unknown(&name))?,
         AddonCommand::Disable { name } => crate::addons::set_enabled(db, &name, false)
             .await
-            .map_err(fail)?,
+            .map_err(unknown(&name))?,
+        AddonCommand::SetUrl { name, url } => crate::addons::set_url(db, &name, &url)
+            .await
+            .map_err(unknown(&name))?,
+        AddonCommand::NewToken { name } => {
+            let issued = crate::addons::new_token(db, &name)
+                .await
+                .map_err(unknown(&name))?;
+            print_credentials(&issued);
+        }
     }
     Ok(())
 }
@@ -763,6 +799,7 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::customer_access::CustomerAccess;
 
     #[test]
     fn the_import_help_describes_every_column() {
@@ -959,7 +996,12 @@ mod tests {
             assert!(why.contains("--left-out"), "{why}");
         }
         assert_eq!(std::fs::read_to_string(&corrected).unwrap(), content);
-        assert!(crate::customers::list(&db).await.unwrap().is_empty());
+        assert!(
+            crate::customers::list(&db, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -997,7 +1039,12 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("--apply"), "{shown}");
-        assert!(crate::customers::list(&db).await.unwrap().is_empty());
+        assert!(
+            crate::customers::list(&db, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let left_out = std::fs::read_to_string(dir.join("customers-left-out.csv")).unwrap();
         assert!(
             left_out.starts_with("name;tax_country;error\r\nHarbor Lane;ITA;"),
@@ -1009,7 +1056,7 @@ mod tests {
         import(&db, args(true), &mut out).await.unwrap();
         let shown = String::from_utf8(out).unwrap();
         assert!(shown.contains("Imported"), "{shown}");
-        let names: Vec<String> = crate::customers::list(&db)
+        let names: Vec<String> = crate::customers::list(&db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()
@@ -1060,7 +1107,10 @@ mod tests {
             ),
             "{left_out}"
         );
-        let brightfield = crate::customers::list(&db).await.unwrap()[0].id;
+        let brightfield = crate::customers::list(&db, &CustomerAccess::All)
+            .await
+            .unwrap()[0]
+            .id;
         let shown = crate::customers::detail(&db, brightfield).await.unwrap();
         assert_eq!(shown.requester_list[0].addresses, ["ada@brightfield.test"]);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1108,7 +1158,10 @@ mod tests {
             ),
             "{left_out}"
         );
-        let brightfield = crate::customers::list(&db).await.unwrap()[0].id;
+        let brightfield = crate::customers::list(&db, &CustomerAccess::All)
+            .await
+            .unwrap()[0]
+            .id;
         let assets = crate::catalog::assets_of(&db, brightfield).await.unwrap();
         assert_eq!(
             assets

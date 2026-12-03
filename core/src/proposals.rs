@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::tickets::{Priority, TicketState};
 
@@ -319,33 +320,122 @@ async fn views(db: &PgPool, rows: Vec<Row>) -> Result<Vec<ProposalView>> {
     Ok(out)
 }
 
-/// The open proposals on a ticket.
-pub async fn open_on_ticket(db: &PgPool, ticket: Uuid) -> Result<Vec<ProposalView>> {
-    let rows = sqlx::query_as(
+/// The SQL condition that the proposal `p` on a ticket names no asset outside the customer access
+/// bound as `$2`, as [`CustomerAccess::narrowing`] gives it. An assets proposal names assets of
+/// the ticket's customer when it is made, but one made before the ticket moved to another
+/// customer names assets of the customer it came from, which a limited agent who sees the ticket
+/// now may not see. Expands to a literal, to put into `concat!`.
+macro_rules! assets_within {
+    () => {
+        "($2::uuid[] IS NULL
+          OR p.kind <> 'assets'
+          OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p.content->'asset_ids')
+                                       AS proposed(asset_id)
+                         LEFT JOIN assets proposed_asset
+                                ON proposed_asset.id = proposed.asset_id::uuid
+                         WHERE proposed_asset.customer_id IS NULL
+                            OR NOT proposed_asset.customer_id = ANY($2)))"
+    };
+}
+
+/// The SQL condition that the triage proposal `p` names nothing outside the customer access bound
+/// as `$2`, as [`CustomerAccess::narrowing`] gives it: it opens a ticket for one of the customers,
+/// attaches the message to a ticket of one of them, or discards the message, which names none.
+/// For a proposal on a message shown to the agent, so that a proposal does not reveal another
+/// customer (ADR 0012); an action not known here is shown to nobody limited. Expands to a
+/// literal, to put into `concat!`.
+macro_rules! triage_within {
+    () => {
+        "($2::uuid[] IS NULL
+          OR CASE p.content->>'action'
+                 WHEN 'open_ticket' THEN (p.content->>'customer_id')::uuid = ANY($2)
+                 WHEN 'attach' THEN EXISTS (
+                     SELECT 1 FROM tickets proposed_ticket
+                     WHERE proposed_ticket.number = (p.content->>'ticket_number')::bigint
+                       AND proposed_ticket.customer_id = ANY($2))
+                 ELSE p.content->>'action' = 'discard'
+             END)"
+    };
+}
+
+/// Fails as the proposal not found unless it exists and is shown to an agent with `access`: one
+/// on a ticket when the ticket's customer and the assets it names are within the access, one on
+/// an inbox message when the message is shown to them and the proposal names nothing
+/// outside the access. Checked before anything is done on the proposal for them. Nothing is read
+/// for access to all customers, so that what is done answers as before, a refusal of the role
+/// first.
+pub async fn require_within(db: &PgPool, id: Uuid, access: &CustomerAccess) -> Result<()> {
+    if access.is_all() {
+        return Ok(());
+    }
+    let shown: Option<bool> = sqlx::query_scalar(concat!(
+        "SELECT coalesce(CASE WHEN p.ticket_id IS NOT NULL
+                              THEN t.customer_id = ANY($2) AND ",
+        assets_within!(),
+        "                     ELSE ",
+        crate::triage::attributed_customer!(),
+        " = ANY($2) AND ",
+        triage_within!(),
+        "                END, false)
+         FROM proposals p
+         LEFT JOIN tickets t ON t.id = p.ticket_id
+         LEFT JOIN messages m ON m.id = p.message_id
+         WHERE p.id = $1"
+    ))
+    .bind(id)
+    .bind(access.narrowing())
+    .fetch_optional(db)
+    .await?;
+    if shown == Some(true) {
+        Ok(())
+    } else {
+        Err(Error::NotFound("proposal"))
+    }
+}
+
+/// The open proposals on a ticket, for an agent with `access` that holds the ticket's customer: a
+/// proposal naming an asset outside the access is left out.
+pub async fn open_on_ticket(
+    db: &PgPool,
+    ticket: Uuid,
+    access: &CustomerAccess,
+) -> Result<Vec<ProposalView>> {
+    let rows = sqlx::query_as(concat!(
         "SELECT p.id, a.name AS addon, p.content, p.rationale, p.created_at
          FROM proposals p JOIN addons a ON a.id = p.addon_id
-         WHERE p.ticket_id = $1 AND p.state = 'open' ORDER BY p.kind",
-    )
+         WHERE p.ticket_id = $1 AND p.state = 'open' AND ",
+        assets_within!(),
+        " ORDER BY p.kind"
+    ))
     .bind(ticket)
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?;
     views(db, rows).await
 }
 
-/// The open triage proposal on each of `messages`, by message.
-pub async fn open_on_messages(db: &PgPool, messages: &[Uuid]) -> Result<Vec<(Uuid, ProposalView)>> {
+/// The open triage proposal on each of `messages`, by message, for an agent with `access` to whom
+/// the messages are shown: a proposal that names something outside the access is left out, the
+/// message being shown without it.
+pub async fn open_on_messages(
+    db: &PgPool,
+    messages: &[Uuid],
+    access: &CustomerAccess,
+) -> Result<Vec<(Uuid, ProposalView)>> {
     #[derive(sqlx::FromRow)]
     struct WithMessage {
         message_id: Uuid,
         #[sqlx(flatten)]
         row: Row,
     }
-    let rows: Vec<WithMessage> = sqlx::query_as(
+    let rows: Vec<WithMessage> = sqlx::query_as(concat!(
         "SELECT p.message_id, p.id, a.name AS addon, p.content, p.rationale, p.created_at
          FROM proposals p JOIN addons a ON a.id = p.addon_id
-         WHERE p.message_id = ANY($1) AND p.state = 'open'",
-    )
+         WHERE p.message_id = ANY($1) AND p.state = 'open' AND ",
+        triage_within!()
+    ))
     .bind(messages)
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|r| r.message_id).collect();
@@ -372,7 +462,13 @@ type StoredProposal = (
 
 /// Applies an open proposal through the same operations an agent would use, and records who
 /// accepted it. When the operation is refused (the situation changed), the proposal stays open.
-pub async fn accept(db: &PgPool, id: Uuid, agent: Uuid) -> Result<Accepted> {
+/// Sorting an inbox message goes through the customer access of the agent, `access`.
+pub async fn accept(
+    db: &PgPool,
+    id: Uuid,
+    agent: Uuid,
+    access: &CustomerAccess,
+) -> Result<Accepted> {
     let row: Option<StoredProposal> = sqlx::query_as(
         "SELECT p.content, p.message_id, t.number, p.state
              FROM proposals p LEFT JOIN tickets t ON t.id = p.ticket_id
@@ -390,13 +486,13 @@ pub async fn accept(db: &PgPool, id: Uuid, agent: Uuid) -> Result<Accepted> {
         (Content::Triage(triage), Some(message), _) => match triage {
             Triage::OpenTicket { customer_id } => {
                 accepted.ticket_number =
-                    Some(crate::triage::open_ticket(db, message, customer_id).await?);
+                    Some(crate::triage::open_ticket(db, message, customer_id, access).await?);
             }
             Triage::Attach { ticket_number } => {
-                crate::triage::attach(db, message, ticket_number, agent).await?;
+                crate::triage::attach(db, message, ticket_number, agent, access).await?;
                 accepted.ticket_number = Some(ticket_number);
             }
-            Triage::Discard => crate::triage::discard(db, message).await?,
+            Triage::Discard => crate::triage::discard(db, message, access).await?,
         },
         (Content::Priority { priority }, _, Some(number)) => {
             crate::tickets::set_priority(db, number, priority).await?;
@@ -547,15 +643,22 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            matches!(accept(&db, first, agent).await, Err(Error::Rule(_))),
+            matches!(
+                accept(&db, first, agent, &CustomerAccess::All).await,
+                Err(Error::Rule(_))
+            ),
             "superseded"
         );
 
-        let views = open_on_messages(&db, &[m]).await.unwrap();
+        let views = open_on_messages(&db, &[m], &CustomerAccess::All)
+            .await
+            .unwrap();
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].1.customer_name.as_deref(), Some("Brightfield"));
 
-        let done = accept(&db, second, agent).await.unwrap();
+        let done = accept(&db, second, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
         let number = done.ticket_number.unwrap();
         assert_eq!(
             crate::tickets::detail(&db, number)
@@ -565,7 +668,12 @@ mod tests {
                 .id,
             brightfield
         );
-        assert!(open_on_messages(&db, &[m]).await.unwrap().is_empty());
+        assert!(
+            open_on_messages(&db, &[m], &CustomerAccess::All)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         // The message left the inbox: a new triage proposal no longer applies.
         assert!(matches!(
             submit(&db, "assistant", Target::Message(m), &discard, &en("")).await,
@@ -623,9 +731,13 @@ mod tests {
             .fetch_one(&db)
             .await
             .unwrap();
-        let views = open_on_ticket(&db, ticket_id).await.unwrap();
+        let views = open_on_ticket(&db, ticket_id, &CustomerAccess::All)
+            .await
+            .unwrap();
         assert_eq!(views[0].services[0].name, "Hosted mail");
-        accept(&db, services, agent).await.unwrap();
+        accept(&db, services, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
         assert_eq!(
             crate::tickets::detail(&db, n).await.unwrap().services.len(),
             1
@@ -642,7 +754,9 @@ mod tests {
         )
         .await
         .unwrap();
-        accept(&db, reply, agent).await.unwrap();
+        accept(&db, reply, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
         let draft = crate::drafts::get(&db, n, agent).await.unwrap().unwrap();
         assert_eq!(draft.body, "Buongiorno Ada,");
         assert_eq!(draft.mode, crate::drafts::DraftMode::Reply);
@@ -737,11 +851,23 @@ mod tests {
             .fetch_one(&db)
             .await
             .unwrap();
-        assert_eq!(open_on_ticket(&db, ticket_id).await.unwrap().len(), 3);
+        assert_eq!(
+            open_on_ticket(&db, ticket_id, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
 
-        accept(&db, assets, agent).await.unwrap();
-        accept(&db, priority, agent).await.unwrap();
-        let drafted = accept(&db, reply, agent).await.unwrap();
+        accept(&db, assets, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
+        accept(&db, priority, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
+        let drafted = accept(&db, reply, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
         assert_eq!(drafted.reply_body.as_deref(), Some("Please restart."));
         let ticket = crate::tickets::detail(&db, n).await.unwrap();
         assert_eq!(ticket.priority, Priority::High);
@@ -752,7 +878,12 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(outbound, 0, "an accepted draft is not sent");
-        assert!(open_on_ticket(&db, ticket_id).await.unwrap().is_empty());
+        assert!(
+            open_on_ticket(&db, ticket_id, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         let again = submit(
             &db,

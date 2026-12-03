@@ -25,7 +25,9 @@ pub fn routes() -> OpenApiRouter<AppState> {
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct InboxMessage {
     id: Uuid,
-    /// The open triage proposal of an add-on, if any.
+    /// The open triage proposal of an add-on, if any. An agent limited to some customers gets it
+    /// only when it opens a ticket for one of them, attaches the message to a ticket of one of
+    /// them, or discards the message.
     #[sqlx(skip)]
     proposal: Option<crate::proposals::ProposalView>,
     from_address: String,
@@ -39,14 +41,16 @@ pub struct InboxMessage {
     received_at: OffsetDateTime,
 }
 
-/// Messages waiting in the inbox, oldest first.
+/// Messages waiting in the inbox, oldest first. An agent limited to some customers gets only the
+/// messages whose sender leads to one of them for certain: a departed requester, or an address or
+/// domain of an offboarded customer, with nothing about the sender leading to another customer.
 #[utoipa::path(get, path = "/api/inbox", tag = "inbox",
     responses((status = OK, body = Vec<InboxMessage>), (status = UNAUTHORIZED, body = Problem)))]
 async fn list_inbox(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
 ) -> Result<Json<Vec<InboxMessage>>, ApiError> {
-    let mut messages: Vec<InboxMessage> = sqlx::query_as(
+    let mut messages: Vec<InboxMessage> = sqlx::query_as(concat!(
         "SELECT m.id, m.from_address, m.from_name, m.subject, m.body_text,
                 m.created_at AS received_at, c.name AS departed_from
          FROM messages m
@@ -54,13 +58,19 @@ async fn list_inbox(
          LEFT JOIN requesters r ON r.id = a.requester_id AND r.departed_at IS NOT NULL
          LEFT JOIN customers c ON c.id = r.customer_id
          WHERE m.direction = 'inbound' AND m.ticket_id IS NULL AND m.discarded_at IS NULL
+           AND ($1::uuid[] IS NULL OR ",
+        triage::attributed_customer!(),
+        " = ANY($1))
          ORDER BY m.created_at
          LIMIT 200",
-    )
+    ))
+    .bind(agent.customer_access.narrowing())
     .fetch_all(&state.db)
     .await?;
     let ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
-    for (message, proposal) in crate::proposals::open_on_messages(&state.db, &ids).await? {
+    for (message, proposal) in
+        crate::proposals::open_on_messages(&state.db, &ids, &agent.customer_access).await?
+    {
         if let Some(m) = messages.iter_mut().find(|m| m.id == message) {
             m.proposal = Some(proposal);
         }
@@ -91,8 +101,13 @@ async fn open_ticket(
     Path(id): Path<Uuid>,
     Json(request): Json<OpenTicket>,
 ) -> Result<(StatusCode, Json<OpenedTicket>), ApiError> {
+    triage::require_within(&state.db, id, &agent.customer_access).await?;
+    agent
+        .customer_access
+        .require_customer(request.customer_id, "customer")?;
     agent.grant.require(Permission::SortInbox)?;
-    let number = triage::open_ticket(&state.db, id, request.customer_id).await?;
+    let number =
+        triage::open_ticket(&state.db, id, request.customer_id, &agent.customer_access).await?;
     Ok((StatusCode::CREATED, Json(OpenedTicket { number })))
 }
 
@@ -114,8 +129,18 @@ async fn attach(
     Path(id): Path<Uuid>,
     Json(request): Json<Attach>,
 ) -> Result<StatusCode, ApiError> {
+    triage::require_within(&state.db, id, &agent.customer_access).await?;
+    crate::tickets::require_within(&state.db, request.ticket_number, &agent.customer_access)
+        .await?;
     agent.grant.require(Permission::SortInbox)?;
-    triage::attach(&state.db, id, request.ticket_number, agent.id).await?;
+    triage::attach(
+        &state.db,
+        id,
+        request.ticket_number,
+        agent.id,
+        &agent.customer_access,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -129,7 +154,8 @@ async fn discard(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    triage::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::SortInbox)?;
-    triage::discard(&state.db, id).await?;
+    triage::discard(&state.db, id, &agent.customer_access).await?;
     Ok(StatusCode::NO_CONTENT)
 }

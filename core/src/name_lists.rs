@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::catalog::CustomerRef;
+use crate::customer_access::CustomerAccess;
 use crate::error::{Result, rule};
 
 /// The most names a list holds.
@@ -332,6 +333,16 @@ async fn refused_by_the_database(
     }
 }
 
+/// Whether an add-on lists the names of `system`, compared ignoring case.
+pub(crate) async fn lists(tx: &mut Transaction<'_, Postgres>, system: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM name_lists WHERE lower(system) = lower($1))",
+    )
+    .bind(system)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// `name` picked in `system` from the name list of the add-on that lists that system's names,
 /// both compared ignoring case: `None` when no add-on lists that system's names, and refused when
 /// the add-on does not list `name`.
@@ -388,8 +399,11 @@ struct NameRow {
 }
 
 /// Every add-on's latest list, by system; in each, every name followed by those nested in it, the
-/// names of one level by name, ignoring case and accents.
-pub async fn all(db: &PgPool) -> Result<Vec<NameList>> {
+/// names of one level by name, ignoring case and accents. Narrowed to `access`, a list holds only
+/// the names that a customer within it has: neither another customer's names nor those no customer
+/// has, and a name nested in one left out is at the top, so that nothing names what is left out.
+/// The lists themselves are the add-ons', and every agent reads them.
+pub async fn all(db: &PgPool, access: &CustomerAccess) -> Result<Vec<NameList>> {
     let lists: Vec<ListRow> = sqlx::query_as(
         "SELECT addon, system, updated_at FROM name_lists ORDER BY lower(system), addon",
     )
@@ -402,8 +416,10 @@ pub async fn all(db: &PgPool) -> Result<Vec<NameList>> {
          JOIN name_lists l ON l.addon = n.addon
          LEFT JOIN external_references r
                 ON lower(r.system) = lower(l.system) AND lower(r.name) = lower(n.name)
-         LEFT JOIN customers c ON c.id = r.customer_id",
+         LEFT JOIN customers c ON c.id = r.customer_id
+         WHERE $1::uuid[] IS NULL OR r.customer_id = ANY($1)",
     )
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?;
     let mut by_addon: HashMap<String, Vec<NameRow>> = HashMap::new();
@@ -424,7 +440,7 @@ pub async fn all(db: &PgPool) -> Result<Vec<NameList>> {
 /// Each add-on's latest name list, by add-on, with the names no external reference covers. A name
 /// an offboarded customer has is covered: it cannot be picked for another customer.
 pub async fn states(db: &PgPool) -> Result<HashMap<String, NameListState>> {
-    Ok(all(db)
+    Ok(all(db, &CustomerAccess::All)
         .await?
         .into_iter()
         .map(|list| {
@@ -505,12 +521,14 @@ fn by_name(name: &str) -> (String, String) {
     (plain, name.to_owned())
 }
 
-/// `rows` each followed by those nested in it, the names of one level by name.
+/// `rows` each followed by those nested in it, the names of one level by name; a name nested in one
+/// that is not among `rows` is at the top.
 fn in_tree_order(rows: Vec<NameRow>) -> Vec<ListedName> {
     let names: HashMap<Uuid, &str> = rows.iter().map(|r| (r.id, r.name.as_str())).collect();
+    let parent_of = |row: &NameRow| row.parent_id.filter(|p| names.contains_key(p));
     let mut below: HashMap<Option<Uuid>, Vec<&NameRow>> = HashMap::new();
     for row in &rows {
-        below.entry(row.parent_id).or_default().push(row);
+        below.entry(parent_of(row)).or_default().push(row);
     }
     for level in below.values_mut() {
         level.sort_by_cached_key(|row| by_name(&row.name));
@@ -529,9 +547,7 @@ fn in_tree_order(rows: Vec<NameRow>) -> Vec<ListedName> {
     while let Some(row) = stack.pop() {
         ordered.push(ListedName {
             name: row.name.clone(),
-            parent: row
-                .parent_id
-                .and_then(|p| names.get(&p).map(|n| (*n).to_owned())),
+            parent: parent_of(row).and_then(|p| names.get(&p).map(|n| (*n).to_owned())),
             customer: match (row.customer_id, &row.customer_name) {
                 (Some(id), Some(name)) => Some(CustomerRef {
                     id,
@@ -554,7 +570,7 @@ mod tests {
 
     /// Each list as (system, [(name, parent)]), in the order agents read it.
     async fn read(db: &PgPool) -> Vec<(String, String, Vec<(String, Option<String>)>)> {
-        all(db)
+        all(db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()
@@ -656,7 +672,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let names: Vec<String> = all(&db)
+        let names: Vec<String> = all(&db, &CustomerAccess::All)
             .await
             .unwrap()
             .remove(0)
@@ -677,9 +693,15 @@ mod tests {
             .await
             .unwrap();
         // Typed by hand before the add-on listed it, in another case.
-        crate::external_references::add(&db, harbor, "WATCHTOWER", "harbor lane")
-            .await
-            .unwrap();
+        crate::external_references::add(
+            &db,
+            harbor,
+            "WATCHTOWER",
+            "harbor lane",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         testing::addon(&db, "watchtower").await;
         replace(
             &db,
@@ -693,13 +715,19 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::external_references::add(&db, brightfield, "Watchtower", "Brightfield")
-            .await
-            .unwrap();
+        crate::external_references::add(
+            &db,
+            brightfield,
+            "Watchtower",
+            "Brightfield",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         // Offboarded, it keeps its names.
         crate::customers::offboard(&db, harbor).await.unwrap();
 
-        let named_customers: Vec<(String, Option<String>)> = all(&db)
+        let named_customers: Vec<(String, Option<String>)> = all(&db, &CustomerAccess::All)
             .await
             .unwrap()
             .remove(0)
@@ -753,13 +781,19 @@ mod tests {
             // A subgroup of a name no customer has.
             (brightfield, "Unclaimed/Lab"),
         ] {
-            crate::external_references::add(&db, customer, "Watchtower", name)
-                .await
-                .unwrap();
+            crate::external_references::add(
+                &db,
+                customer,
+                "Watchtower",
+                name,
+                &CustomerAccess::All,
+            )
+            .await
+            .unwrap();
         }
         crate::customers::offboard(&db, old_quay).await.unwrap();
 
-        let mut list = all(&db).await.unwrap().remove(0);
+        let mut list = all(&db, &CustomerAccess::All).await.unwrap().remove(0);
         let covering = |names: &[ListedName]| -> Vec<(String, Option<String>)> {
             names
                 .iter()
@@ -822,9 +856,15 @@ mod tests {
             (old_quay, "Brightfield/Archive"),
             (harbor, "Harbor Lane"),
         ] {
-            crate::external_references::add(&db, customer, "Watchtower", name)
-                .await
-                .unwrap();
+            crate::external_references::add(
+                &db,
+                customer,
+                "Watchtower",
+                name,
+                &CustomerAccess::All,
+            )
+            .await
+            .unwrap();
         }
         crate::customers::offboard(&db, old_quay).await.unwrap();
         crate::customers::offboard(&db, harbor).await.unwrap();
@@ -975,7 +1015,11 @@ mod tests {
         replace(&db, "watchtower", "Watchtower", &deep)
             .await
             .unwrap();
-        let names = all(&db).await.unwrap().remove(0).names;
+        let names = all(&db, &CustomerAccess::All)
+            .await
+            .unwrap()
+            .remove(0)
+            .names;
         assert_eq!(names.len(), MAX_NAMES);
         assert_eq!(
             names[MAX_NAMES - 1].name,

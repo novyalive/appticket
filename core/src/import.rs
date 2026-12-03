@@ -1101,7 +1101,9 @@ async fn customer_row(
     if let Some(reference) = &reference
         && named_by(tx, reference).await?.is_none()
     {
-        crate::external_references::add_in(tx, id, reference.system, reference.name).await?;
+        // Importing needs access to all customers.
+        let all = &crate::customer_access::CustomerAccess::All;
+        crate::external_references::add_in(tx, id, reference.system, reference.name, all).await?;
         changes.push("external_name");
     }
     so_far.customers.insert(id, row.line);
@@ -1841,6 +1843,7 @@ async fn write_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::customer_access::CustomerAccess;
 
     /// The UI and the import's docs list the columns these files are read with.
     #[test]
@@ -2247,7 +2250,7 @@ mod tests {
             .await
             .unwrap();
         let ivo = crate::testing::requester(&db, amberline, "ivo@amberline.test").await;
-        crate::requesters::add_address(&db, ivo, "ivo.r@amberline.test")
+        crate::requesters::add_address(&db, ivo, "ivo.r@amberline.test", &CustomerAccess::All)
             .await
             .unwrap();
         crate::testing::requester(&db, amberline, "una@amberline.test").await;
@@ -2373,7 +2376,7 @@ mod tests {
     ) -> Uuid {
         let id = crate::testing::requester(db, customer, addresses[0]).await;
         for address in &addresses[1..] {
-            crate::requesters::add_address(db, id, address)
+            crate::requesters::add_address(db, id, address, &CustomerAccess::All)
                 .await
                 .unwrap();
         }
@@ -2685,7 +2688,7 @@ mod tests {
             .await
             .unwrap();
         let ivo = crate::testing::requester(db, amberline, "ivo@amberline.test").await;
-        crate::requesters::add_address(db, ivo, "ivo.r@amberline.test")
+        crate::requesters::add_address(db, ivo, "ivo.r@amberline.test", &CustomerAccess::All)
             .await
             .unwrap();
         crate::testing::asset_kind(db, "Laptop").await;
@@ -2741,9 +2744,15 @@ mod tests {
         let brightfield = crate::customers::create(db, "Brightfield", &[])
             .await
             .unwrap();
-        crate::external_references::add(db, brightfield, "Watchtower", "BF-01")
-            .await
-            .unwrap();
+        crate::external_references::add(
+            db,
+            brightfield,
+            "Watchtower",
+            "BF-01",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         crate::sites::create(db, brightfield, "Head office", "Via dei Tigli 1")
             .await
             .unwrap();
@@ -2804,7 +2813,7 @@ mod tests {
     }
 
     async fn id_of(db: &PgPool, name: &str) -> Uuid {
-        crate::customers::list(db)
+        crate::customers::list(db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()
@@ -2960,9 +2969,15 @@ mod tests {
         crate::customers::update(&db, brightfield, &details)
             .await
             .unwrap();
-        crate::external_references::add(&db, brightfield, "Watchtower", "BF-01")
-            .await
-            .unwrap();
+        crate::external_references::add(
+            &db,
+            brightfield,
+            "Watchtower",
+            "BF-01",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let harbor = crate::customers::create(&db, "Harbor Lane", &[])
             .await
             .unwrap();
@@ -3001,7 +3016,7 @@ mod tests {
         assert_eq!(references(&shown), [("Watchtower", "BF-01")]);
         let shown = crate::customers::detail(&db, harbor).await.unwrap();
         assert_eq!(shown.website.as_deref(), Some("https://harbor.test"));
-        let copperleaf = crate::customers::list(&db)
+        let copperleaf = crate::customers::list(&db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()
@@ -3022,7 +3037,7 @@ mod tests {
         let harbor = crate::customers::create(&db, "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::external_references::add(&db, harbor, "Watchtower", "HL")
+        crate::external_references::add(&db, harbor, "Watchtower", "HL", &CustomerAccess::All)
             .await
             .unwrap();
         crate::customers::create(&db, "Copperleaf", &[])
@@ -3046,7 +3061,10 @@ mod tests {
         assert_eq!(report.files[0].rows[2].outcome, Outcome::Update);
         let phones: Vec<Option<String>> = {
             let mut phones = Vec::new();
-            for c in crate::customers::list(&db).await.unwrap() {
+            for c in crate::customers::list(&db, &CustomerAccess::All)
+                .await
+                .unwrap()
+            {
                 phones.push(crate::customers::detail(&db, c.id).await.unwrap().phone);
             }
             phones
@@ -3188,7 +3206,7 @@ mod tests {
             ["Copperleaf"],
             "no Ninefold without its reference"
         );
-        let copperleaf = crate::customers::list(&db)
+        let copperleaf = crate::customers::list(&db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()
@@ -3246,9 +3264,15 @@ mod tests {
         let brightfield = crate::customers::create(db, "Brightfield", &[])
             .await
             .unwrap();
-        crate::external_references::add(db, brightfield, "Watchtower", "BF-01")
-            .await
-            .unwrap();
+        crate::external_references::add(
+            db,
+            brightfield,
+            "Watchtower",
+            "BF-01",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let customers_file =
             format!("name,external_system,external_name,tax_country\n{customer_row}\n");
         let sites_file = format!(
@@ -3429,7 +3453,7 @@ mod tests {
         let harbor = crate::customers::create(&db, "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::external_references::add(&db, harbor, "Watchtower", "HL")
+        crate::external_references::add(&db, harbor, "Watchtower", "HL", &CustomerAccess::All)
             .await
             .unwrap();
         crate::customers::create(&db, "Copperleaf", &[])
@@ -3899,7 +3923,7 @@ mod tests {
         )
         .await;
 
-        crate::requesters::move_to_customer(&db, ada, harbor)
+        crate::requesters::move_to_customer(&db, ada, harbor, &CustomerAccess::All)
             .await
             .unwrap();
         match write_requester(&mut tx, &table, &table.rows[0], &mut so_far, found).await {
@@ -4245,7 +4269,7 @@ mod tests {
     }
 
     async fn names(db: &PgPool) -> Vec<String> {
-        let mut names: Vec<String> = crate::customers::list(db)
+        let mut names: Vec<String> = crate::customers::list(db, &CustomerAccess::All)
             .await
             .unwrap()
             .into_iter()
@@ -4274,7 +4298,10 @@ mod tests {
         assert!(applied.applied);
         assert_eq!(outcomes(&applied), outcomes(&preview));
         assert_eq!(names(&db).await, ["Brightfield", "Harbor Lane"]);
-        let brightfield = crate::customers::list(&db).await.unwrap()[0].id;
+        let brightfield = crate::customers::list(&db, &CustomerAccess::All)
+            .await
+            .unwrap()[0]
+            .id;
         assert_eq!(
             crate::customers::detail(&db, brightfield)
                 .await
@@ -4291,7 +4318,10 @@ mod tests {
         let file = "\u{feff}name;legal_name\r\nBrightfield;Brightfield Labs, S.r.l.\r\n";
         let report = import(&db, vec![customers(file)], Mode::Apply).await;
         assert_eq!(outcomes(&report), [[(2, Outcome::Create, "Brightfield")]]);
-        let brightfield = crate::customers::list(&db).await.unwrap()[0].id;
+        let brightfield = crate::customers::list(&db, &CustomerAccess::All)
+            .await
+            .unwrap()[0]
+            .id;
         let shown = crate::customers::detail(&db, brightfield).await.unwrap();
         assert_eq!(
             (shown.summary.name.as_str(), shown.legal_name.as_deref()),
@@ -4353,9 +4383,15 @@ mod tests {
         let brightfield = crate::customers::create(&db, "Brightfield", &[])
             .await
             .unwrap();
-        crate::external_references::add(&db, brightfield, "Watchtower", "BF-01")
-            .await
-            .unwrap();
+        crate::external_references::add(
+            &db,
+            brightfield,
+            "Watchtower",
+            "BF-01",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let file = "customer_external_system,customer_external_name,name,address\n\
             Watchtower,BF-01,Head office,Via dei Tigli 1\n";
         let report = import(&db, vec![sites(file)], Mode::Apply).await;
@@ -4494,7 +4530,10 @@ mod tests {
             ]],
             "a row starts on the line after the line ends inside the one before"
         );
-        let harbor = crate::customers::list(&db).await.unwrap()[1].id;
+        let harbor = crate::customers::list(&db, &CustomerAccess::All)
+            .await
+            .unwrap()[1]
+            .id;
         let shown = crate::customers::detail(&db, harbor).await.unwrap();
         assert_eq!(
             (shown.address.as_deref(), shown.notes.as_str()),

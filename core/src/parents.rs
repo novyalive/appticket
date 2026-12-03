@@ -8,6 +8,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
 use crate::tickets::{self, TicketState};
@@ -18,6 +19,18 @@ pub struct RelatedTicket {
     pub title: String,
     pub state: TicketState,
     pub customer_name: String,
+}
+
+/// A ticket's parent. An agent without access to its customer sees its number and title only, so
+/// that they know the failure is handled elsewhere, and cannot open it.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct ParentTicket {
+    pub number: i64,
+    pub title: String,
+    /// Empty when the parent's customer is outside the agent's customer access.
+    pub state: Option<TicketState>,
+    /// Empty when the parent's customer is outside the agent's customer access.
+    pub customer_name: Option<String>,
 }
 
 struct Row {
@@ -43,6 +56,32 @@ async fn lock(tx: &mut Transaction<'_, Postgres>, number: i64) -> Result<Row> {
         help_desk,
         parent,
     })
+}
+
+/// The customer of the ticket's parent, if the ticket exists and has one.
+pub async fn customer_of_parent(db: &PgPool, child: i64) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.customer_id FROM tickets t JOIN tickets p ON p.id = t.parent_id
+         WHERE t.number = $1",
+    )
+    .bind(child)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Whether ticket `number` is a parent: it has children, or sent announcements. A parent gathers
+/// what concerns every customer the failure affects, so an agent with a limited customer access
+/// sees less on it than on other tickets. False for a ticket that does not exist.
+pub async fn is_parent(db: &PgPool, number: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tickets c WHERE c.parent_id = t.id)
+                OR EXISTS (SELECT 1 FROM announcements n WHERE n.ticket_id = t.id)
+         FROM tickets t WHERE t.number = $1",
+    )
+    .bind(number)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(false))
 }
 
 /// Makes ticket `child` a child of ticket `parent`.
@@ -121,25 +160,35 @@ pub async fn detach(db: &PgPool, child: i64) -> Result<()> {
     Ok(())
 }
 
-/// The ticket's parent, if any, and its children.
+/// The ticket's parent, if any, and its children, as an agent with `access` sees them: a parent
+/// outside the access by its number and title only, and only the children within it.
 pub async fn related(
     db: &PgPool,
     ticket: Uuid,
-) -> Result<(Option<RelatedTicket>, Vec<RelatedTicket>)> {
+    access: &CustomerAccess,
+) -> Result<(Option<ParentTicket>, Vec<RelatedTicket>)> {
     let parent = sqlx::query_as(
-        "SELECT p.number, p.title, p.state, c.name AS customer_name
-         FROM tickets t JOIN tickets p ON p.id = t.parent_id JOIN customers c ON c.id = p.customer_id
+        "SELECT p.number, p.title,
+                CASE WHEN within THEN p.state END AS state,
+                CASE WHEN within THEN c.name END AS customer_name
+         FROM tickets t
+         JOIN tickets p ON p.id = t.parent_id
+         JOIN customers c ON c.id = p.customer_id
+         CROSS JOIN LATERAL (SELECT $2::uuid[] IS NULL OR p.customer_id = ANY($2) AS within) w
          WHERE t.id = $1",
     )
     .bind(ticket)
+    .bind(access.narrowing())
     .fetch_optional(db)
     .await?;
     let children = sqlx::query_as(
         "SELECT t.number, t.title, t.state, c.name AS customer_name
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-         WHERE t.parent_id = $1 ORDER BY c.name, t.number",
+         WHERE t.parent_id = $1 AND ($2::uuid[] IS NULL OR t.customer_id = ANY($2))
+         ORDER BY c.name, t.number",
     )
     .bind(ticket)
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?;
     Ok((parent, children))
@@ -349,14 +398,21 @@ mod tests {
             .fetch_one(&db)
             .await
             .unwrap();
-        let (parent, children) = related(&db, id).await.unwrap();
+        let (parent, children) = related(&db, id, &CustomerAccess::All).await.unwrap();
         assert!(parent.is_none());
         assert_eq!(
             children.iter().map(|c| c.number).collect::<Vec<_>>(),
             [a, b]
         );
         detach(&db, b).await.unwrap();
-        assert_eq!(related(&db, id).await.unwrap().1.len(), 1);
+        assert_eq!(
+            related(&db, id, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .1
+                .len(),
+            1
+        );
     }
 
     #[sqlx::test]
@@ -514,9 +570,15 @@ mod tests {
         let child = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
         attach(&db, child, outage).await.unwrap();
         crate::requesters::depart(&db, ada).await.unwrap();
-        crate::customers::add_requester(&db, harbor, "ada@brightfield.test", None)
-            .await
-            .unwrap();
+        crate::customers::add_requester(
+            &db,
+            harbor,
+            "ada@brightfield.test",
+            None,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
 
         let done = resolve_children(&db, &testing::sender(), outage, agent, "Fixed.")
             .await
@@ -536,7 +598,7 @@ mod tests {
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         for (requester, address) in [(ada, "ada@home.test"), (ivo, "ivo@home.test")] {
-            crate::requesters::add_address(&db, requester, address)
+            crate::requesters::add_address(&db, requester, address, &CustomerAccess::All)
                 .await
                 .unwrap();
         }

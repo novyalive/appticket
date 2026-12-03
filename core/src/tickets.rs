@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
 use crate::requesters::SiteRef;
@@ -60,6 +61,22 @@ pub async fn emit_opened(tx: &mut Transaction<'_, Postgres>, number: i64) -> Res
         serde_json::json!({ "ticket_number": number }),
     )
     .await
+}
+
+/// Fails as the ticket not found unless it exists and its customer is within `access`: for an
+/// agent, a ticket of a customer outside their access does not exist. Checked before anything is
+/// read or done on the ticket for them. Nothing is read for access to all customers, so that what
+/// is done answers as before, a refusal of the role first.
+pub async fn require_within(db: &PgPool, number: i64, access: &CustomerAccess) -> Result<()> {
+    if access.is_all() {
+        return Ok(());
+    }
+    let customer: Uuid = sqlx::query_scalar("SELECT customer_id FROM tickets WHERE number = $1")
+        .bind(number)
+        .fetch_optional(db)
+        .await?
+        .ok_or(Error::NotFound("ticket"))?;
+    access.require_customer(customer, "ticket")
 }
 
 /// The ticket's id and state, locked for the rest of the transaction.
@@ -285,23 +302,41 @@ async fn move_state(
     .await
 }
 
-/// Makes `agent` the ticket's assignee, or leaves it unassigned when `None`.
+/// Makes `agent` the ticket's assignee, or leaves it unassigned when `None`. The assignee must be
+/// active and have access to the ticket's customer; the refusal names no customer, and tells the
+/// caller only what the choice of assignee lists anyway.
 pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> Result<()> {
     let mut tx = db.begin().await?;
+    // The assignee is locked before the ticket, as narrowing their customer access and
+    // deactivating them lock them before their tickets: a change of theirs under way is waited
+    // for and then read, and one that comes later finds the ticket assigned and unassigns it.
+    if let Some(agent) = agent {
+        lock_agents(&mut tx, &[agent]).await?;
+    }
     let (ticket_id, state) = lock(&mut tx, number).await?;
     not_closed(state)?;
     if let Some(agent) = agent {
-        let active: Option<bool> =
-            sqlx::query_scalar("SELECT deactivated_at IS NULL FROM agents WHERE id = $1")
-                .bind(agent)
-                .fetch_optional(&mut *tx)
-                .await?;
-        match active {
+        let assignee: Option<(bool, bool)> = sqlx::query_as(concat!(
+            "SELECT a.deactivated_at IS NULL, ",
+            crate::customer_access::agent_has_ticket_customer!(),
+            " FROM agents a, tickets t WHERE a.id = $1 AND t.id = $2"
+        ))
+        .bind(agent)
+        .bind(ticket_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match assignee {
             None => return Err(Error::NotFound("agent")),
-            Some(false) => {
+            Some((false, _)) => {
                 return rule("the agent is deactivated: tickets cannot be assigned to them");
             }
-            Some(true) => {}
+            Some((true, false)) => {
+                return rule(
+                    "the agent has no access to the ticket's customer: a ticket is assigned only \
+                     to an agent with access to its customer",
+                );
+            }
+            Some((true, true)) => {}
         }
     }
     sqlx::query("UPDATE tickets SET assignee_id = $2, updated_at = now() WHERE id = $1")
@@ -526,8 +561,9 @@ impl<'a> Outgoing<'a> {
 /// Opens a ticket by hand, for example after a phone call (docs/domain-rules.md, "Incoming
 /// messages"). With a requester's address, that requester is used or, if new, registered with
 /// the customer; a departed requester, and an address that is a requester of another customer, are
-/// refused, unless that requester departed: then the address passes to the new requester. The
-/// optional note records what was said. Returns the ticket's number.
+/// refused, unless that requester departed from a customer within `access`: then the address
+/// passes to the new requester. A refusal names the customer the address belongs to as `access`
+/// lets the agent see it. The optional note records what was said. Returns the ticket's number.
 pub async fn open(
     db: &PgPool,
     customer: Uuid,
@@ -535,6 +571,7 @@ pub async fn open(
     requester_email: Option<&str>,
     note: Option<&str>,
     author: Uuid,
+    access: &CustomerAccess,
 ) -> Result<i64> {
     let title = title.trim();
     if title.is_empty() {
@@ -555,7 +592,7 @@ pub async fn open(
         None => None,
         Some(email) => {
             let email = crate::requesters::clean_address(email)?;
-            Some(crate::requesters::find_or_create(&mut tx, customer, &email, None).await?)
+            Some(crate::requesters::find_or_create(&mut tx, customer, &email, None, access).await?)
         }
     };
     let id = Uuid::new_v4();
@@ -599,16 +636,21 @@ pub struct Moved {
 
 /// Moves the ticket to another customer. A requester of the old customer either moves along,
 /// taking all of their tickets (closed ones too, see [`crate::requesters::move_requester`]), or
-/// leaves this ticket. Links that do not fit the new customer are removed.
+/// leaves this ticket. Links that do not fit the new customer are removed, and so is the assignee
+/// of a ticket that is not closed when they have no access to the new customer. A ticket whose
+/// customer is outside `access`, the mover's, is not found, as it is read in the transaction: it
+/// may have moved since the agent's request was checked.
 pub async fn move_to_customer(
     db: &PgPool,
     number: i64,
     customer: Uuid,
     requester: RequesterMove,
+    access: &CustomerAccess,
 ) -> Result<Moved> {
     let mut tx = db.begin().await?;
     // Read before any lock: locks are taken customers first, then requesters, then key
-    // requesters, then the assets the requester holds (against changes only), then tickets.
+    // requesters, then the assets the requester holds (against changes only), then the
+    // assignees (see [`lock_assignees`]), then tickets.
     let (ticket_id, state, current, requester_id): (Uuid, TicketState, Uuid, Option<Uuid>) =
         sqlx::query_as(
             "SELECT id, state, customer_id, requester_id FROM tickets WHERE number = $1",
@@ -617,22 +659,29 @@ pub async fn move_to_customer(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error::NotFound("ticket"))?;
+    access.require_customer(current, "ticket")?;
     not_closed(state)?;
     if current == customer {
         return rule("the ticket already belongs to this customer");
     }
     // The requester who moves along, if any.
     let moving = requester_id.filter(|_| requester == RequesterMove::Move);
-    if let Some(moving) = moving {
-        crate::requesters::lock_for_move(&mut tx, moving, customer).await?;
+    match moving {
+        // Locks the assignees of the requester's tickets too.
+        Some(moving) => {
+            crate::requesters::lock_for_move(&mut tx, moving, customer, access, "ticket").await?;
+        }
+        None => lock_assignees(&mut tx, &[ticket_id]).await?,
     }
     let (_, state) = lock(&mut tx, number).await?;
-    not_closed(state)?;
     let now: (Uuid, Option<Uuid>) =
         sqlx::query_as("SELECT customer_id, requester_id FROM tickets WHERE id = $1")
             .bind(ticket_id)
             .fetch_one(&mut *tx)
             .await?;
+    // Moved out of the access while this move waited for the ticket: not found, before any refusal.
+    access.require_customer(now.0, "ticket")?;
+    not_closed(state)?;
     if now != (current, requester_id) {
         return rule("the ticket has just changed; reload and try again");
     }
@@ -649,12 +698,67 @@ pub async fn move_to_customer(
             .bind(customer)
             .execute(&mut *tx)
             .await?;
+            unassign_without_access(&mut tx, &[ticket_id]).await?;
             Moved { moved: 1, unlinked }
         }
     };
     worked_on(&mut tx, ticket_id).await?;
     tx.commit().await?;
     Ok(moved)
+}
+
+/// Takes the assignee off those of `tickets`, just moved to another customer, that are not closed
+/// and whose assignee has no access to their customer now: a ticket is assigned only to an agent
+/// with access to its customer, while a closed ticket never changes.
+pub(crate) async fn unassign_without_access(
+    tx: &mut Transaction<'_, Postgres>,
+    tickets: &[Uuid],
+) -> Result<()> {
+    // The callers locked the assignees before the tickets; an assignee given to one of the tickets
+    // since is locked now, so that the access read below is never one that a narrowing under way
+    // is about to change. Waiting for that narrowing while it waits for one of these tickets is a
+    // deadlock that the database ends by failing one of the two, which leaves no assignee
+    // without access either.
+    lock_assignees(tx, tickets).await?;
+    sqlx::query(concat!(
+        "UPDATE tickets t SET assignee_id = NULL
+         WHERE t.id = ANY($1) AND t.state <> 'closed' AND t.assignee_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = t.assignee_id AND ",
+        crate::customer_access::agent_has_ticket_customer!(),
+        ")"
+    ))
+    .bind(tickets)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Locks `agents` against changes of their customer access and their deactivation, which lock
+/// them before their tickets (`agents::set_customer_access`, `agents::deactivate`), until the end
+/// of the transaction, so that what is read of them stays true until it is acted on. Taken before
+/// the tickets, in the same order.
+async fn lock_agents(tx: &mut Transaction<'_, Postgres>, agents: &[Uuid]) -> Result<()> {
+    sqlx::query("SELECT 1 FROM agents WHERE id = ANY($1) ORDER BY id FOR SHARE")
+        .bind(agents)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Locks, as [`lock_agents`] does, the assignees of those of `tickets` that are not closed, which
+/// a move to another customer may unassign.
+pub(crate) async fn lock_assignees(
+    tx: &mut Transaction<'_, Postgres>,
+    tickets: &[Uuid],
+) -> Result<()> {
+    let assignees: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT assignee_id FROM tickets
+         WHERE id = ANY($1) AND state <> 'closed' AND assignee_id IS NOT NULL",
+    )
+    .bind(tickets)
+    .fetch_all(&mut **tx)
+    .await?;
+    lock_agents(tx, &assignees).await
 }
 
 /// Guards a ticket moving alone: `customer` must exist and not be offboarded, and the ticket must
@@ -762,10 +866,16 @@ pub struct TicketDetail {
     pub assets: Vec<crate::catalog::LinkedAsset>,
     /// Services of the help desk the ticket is about.
     pub services: Vec<crate::catalog::LinkedService>,
-    /// The parent ticket tracking the failure this ticket is about, if any.
-    pub parent: Option<crate::parents::RelatedTicket>,
-    /// The customers' tickets about the failure this ticket tracks.
+    /// The parent ticket tracking the failure this ticket is about, if any: by its number and title
+    /// only when its customer is outside the agent's customer access.
+    pub parent: Option<crate::parents::ParentTicket>,
+    /// The customers' tickets about the failure this ticket tracks, those of the customers within
+    /// the agent's customer access.
     pub children: Vec<crate::parents::RelatedTicket>,
+    /// Whether the ticket is a parent: it has children or sent announcements, also when none of its
+    /// children is within the agent's customer access. A limited agent neither sees nor writes
+    /// internal notes on a parent.
+    pub is_parent: bool,
     /// Open proposals of add-ons such as the Assistant.
     pub proposals: Vec<crate::proposals::ProposalView>,
     #[serde(with = "time::serde::rfc3339")]
@@ -820,7 +930,10 @@ pub enum TimelineEntry {
     /// An internal remark, seen only by agents.
     Note(NoteEntry),
     /// An announcement sent from a parent ticket to the key requesters of the customers the
-    /// failure affects.
+    /// failure affects, with its recipients of the customers within the agent's customer access,
+    /// and for a limited agent only when it reached one of them. On a child, also its parent's
+    /// announcements that the child's customer's key requesters received, with those recipients
+    /// only.
     Announcement(crate::announcements::Announcement),
 }
 
@@ -867,7 +980,18 @@ pub struct NoteEntry {
     pub created_at: OffsetDateTime,
 }
 
+/// The ticket as an agent with access to all customers sees it, and as add-ons do.
 pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
+    detail_within(db, number, &CustomerAccess::All).await
+}
+
+/// The ticket as an agent with `access` sees it, the ticket's customer being within it: its
+/// parent, children and announcements are narrowed to the access.
+pub async fn detail_within(
+    db: &PgPool,
+    number: i64,
+    access: &CustomerAccess,
+) -> Result<TicketDetail> {
     #[derive(sqlx::FromRow)]
     struct Row {
         id: Uuid,
@@ -910,30 +1034,45 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
     .await?
     .ok_or(Error::NotFound("ticket"))?;
 
+    let is_parent = crate::parents::is_parent(db, number).await?;
+    // A parent receives the answers of key requesters of every customer the failure affects. A
+    // limited agent sees there only the messages of requesters of their customers: a sender who is
+    // nobody's requester is never guessed, as in the inbox, and is for agents with access to all
+    // customers.
     let messages: Vec<MessageEntry> = sqlx::query_as(
         "SELECT m.id, m.direction, m.from_address, m.from_name, m.to_address,
                 a.name AS author_name, m.subject, m.body_text, m.created_at, m.sent_at, m.last_error,
                 message_gave_up(m, $2) AS gave_up
          FROM messages m LEFT JOIN agents a ON a.id = m.author_id
-         WHERE m.ticket_id = $1 AND m.announcement_id IS NULL",
+         WHERE m.ticket_id = $1 AND m.announcement_id IS NULL
+           AND ($3::uuid[] IS NULL OR m.direction = 'outbound' OR NOT $4
+                OR EXISTS (SELECT 1 FROM requester_addresses ra
+                           JOIN requesters r ON r.id = ra.requester_id
+                           WHERE ra.address = m.from_address AND r.customer_id = ANY($3)))",
     )
     .bind(row.id)
     .bind(crate::outbound::MAX_ATTEMPTS)
+    .bind(access.narrowing())
+    .bind(is_parent)
     .fetch_all(db)
     .await?;
+    // Notes on a parent are about every customer the failure affects, and belong to none of them:
+    // a limited agent sees none there.
     let notes: Vec<NoteEntry> = sqlx::query_as(
         "SELECT n.id, coalesce(a.name, ad.name) AS author_name, n.addon_id IS NOT NULL AS by_addon,
                 n.body, n.created_at
          FROM notes n
          LEFT JOIN agents a ON a.id = n.author_id
          LEFT JOIN addons ad ON ad.id = n.addon_id
-         WHERE n.ticket_id = $1",
+         WHERE n.ticket_id = $1 AND ($2::uuid[] IS NULL OR NOT $3)",
     )
     .bind(row.id)
+    .bind(access.narrowing())
+    .bind(is_parent)
     .fetch_all(db)
     .await?;
     // An announcement's messages are listed as the announcement, with its recipients.
-    let announcements = crate::announcements::of_ticket(db, row.id).await?;
+    let announcements = crate::announcements::of_ticket(db, row.id, access).await?;
     let mut timeline: Vec<(OffsetDateTime, TimelineEntry)> = messages
         .into_iter()
         .map(|m| (m.created_at, TimelineEntry::Message(m)))
@@ -950,8 +1089,8 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
         .collect();
     timeline.sort_by_key(|(at, _)| *at);
     let (assets, services) = crate::catalog::ticket_links(db, row.id).await?;
-    let (parent, children) = crate::parents::related(db, row.id).await?;
-    let proposals = crate::proposals::open_on_ticket(db, row.id).await?;
+    let (parent, children) = crate::parents::related(db, row.id, access).await?;
+    let proposals = crate::proposals::open_on_ticket(db, row.id, access).await?;
     let recipient = crate::requesters::recipient(&mut *db.acquire().await?, row.id).await?;
     let key_requesters = crate::key_requesters::of_customer(db, row.customer_id).await?;
 
@@ -992,6 +1131,7 @@ pub async fn detail(db: &PgPool, number: i64) -> Result<TicketDetail> {
         services,
         parent,
         children,
+        is_parent,
         proposals,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -1188,7 +1328,7 @@ mod tests {
         let c = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test")
+        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
             .await
             .unwrap();
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
@@ -1308,9 +1448,15 @@ mod tests {
             .unwrap();
         let other = testing::ticket(&db, brightfield, None, "o1@brightfield.test").await;
 
-        let moved = move_to_customer(&db, first, harbor, RequesterMove::Move)
-            .await
-            .unwrap();
+        let moved = move_to_customer(
+            &db,
+            first,
+            harbor,
+            RequesterMove::Move,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(moved.moved, 2);
         let customer_of = |n: i64| {
             let db = db.clone();
@@ -1344,10 +1490,16 @@ mod tests {
         let second = testing::ticket(&db, brightfield, Some(r), "a2@brightfield.test").await;
 
         assert_eq!(
-            move_to_customer(&db, first, harbor, RequesterMove::Remove)
-                .await
-                .unwrap()
-                .moved,
+            move_to_customer(
+                &db,
+                first,
+                harbor,
+                RequesterMove::Remove,
+                &CustomerAccess::All
+            )
+            .await
+            .unwrap()
+            .moved,
             1
         );
         let ticket = detail(&db, first).await.unwrap();
@@ -1355,7 +1507,14 @@ mod tests {
         assert!(ticket.requester.is_none());
         assert_eq!(detail(&db, second).await.unwrap().customer.id, brightfield);
         assert!(matches!(
-            move_to_customer(&db, first, harbor, RequesterMove::Remove).await,
+            move_to_customer(
+                &db,
+                first,
+                harbor,
+                RequesterMove::Remove,
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::Rule(_))
         ));
     }
@@ -1374,6 +1533,7 @@ mod tests {
             Some("Ada@Brightfield.test"),
             Some("Called at 9."),
             a,
+            &CustomerAccess::All,
         )
         .await
         .unwrap();
@@ -1387,16 +1547,33 @@ mod tests {
         );
         assert!(!ticket.customer.is_help_desk);
 
-        let planned = open(&db, brightfield, "Renew the certificate", None, None, a)
-            .await
-            .unwrap();
+        let planned = open(
+            &db,
+            brightfield,
+            "Renew the certificate",
+            None,
+            None,
+            a,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert!(detail(&db, planned).await.unwrap().requester.is_none());
         assert!(matches!(
-            open(&db, brightfield, "x", Some("ivo@harbor.test"), None, a).await,
+            open(
+                &db,
+                brightfield,
+                "x",
+                Some("ivo@harbor.test"),
+                None,
+                a,
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            open(&db, brightfield, "  ", None, None, a).await,
+            open(&db, brightfield, "  ", None, None, a, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }
@@ -1416,6 +1593,7 @@ mod tests {
             Some("ada@brightfield.test"),
             None,
             a,
+            &CustomerAccess::All,
         )
         .await
         else {
@@ -1430,6 +1608,7 @@ mod tests {
             Some("ada@brightfield.test"),
             None,
             a,
+            &CustomerAccess::All,
         )
         .await
         .unwrap();
@@ -1482,7 +1661,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, lena, "lena@home.test")
+        crate::requesters::add_address(&db, lena, "lena@home.test", &CustomerAccess::All)
             .await
             .unwrap();
         crate::key_requesters::mark(&db, lena, Some("lena@home.test"))
@@ -1746,7 +1925,7 @@ mod tests {
         }
         let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
 
-        crate::requesters::move_to_customer(&db, ada, harbor)
+        crate::requesters::move_to_customer(&db, ada, harbor, &CustomerAccess::All)
             .await
             .unwrap();
         for n in [by_requester, by_asset, open] {
@@ -1830,10 +2009,9 @@ mod tests {
             .await
             .unwrap();
         let other = db.clone();
-        let moving =
-            tokio::spawn(
-                async move { crate::requesters::move_to_customer(&other, ada, harbor).await },
-            );
+        let moving = tokio::spawn(async move {
+            crate::requesters::move_to_customer(&other, ada, harbor, &CustomerAccess::All).await
+        });
         assert!(
             testing::some_statement_waits_for_a_lock(&db).await,
             "the move did not wait for the close"
@@ -1955,5 +2133,93 @@ mod tests {
             reply_subject("Re: PC will not start", 7),
             "Re: PC will not start [#7]"
         );
+    }
+
+    /// Bo, limited to `customers` and assigned the tickets `assigned`, and a transaction that has
+    /// begun narrowing his customer access to none, locking him as `agents::set_customer_access`
+    /// does.
+    async fn narrowing_bo(
+        db: &PgPool,
+        customers: &[Uuid],
+        assigned: &[i64],
+    ) -> (Uuid, sqlx::Transaction<'static, Postgres>) {
+        let bo: Uuid = sqlx::query_scalar(
+            "INSERT INTO agents (id, email, name, password_hash, role_id, all_customers)
+             VALUES (gen_random_uuid(), 'bo@northgate.test', 'Bo', 'x',
+                     (SELECT id FROM roles WHERE is_default), false)
+             RETURNING id",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_customers (agent_id, customer_id) SELECT $1, unnest($2::uuid[])",
+        )
+        .bind(bo)
+        .bind(customers)
+        .execute(db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE tickets SET assignee_id = $2 WHERE number = ANY($1)")
+            .bind(assigned)
+            .bind(bo)
+            .execute(db)
+            .await
+            .unwrap();
+        let mut narrowing = db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
+            .bind(bo)
+            .execute(&mut *narrowing)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM agent_customers WHERE agent_id = $1")
+            .bind(bo)
+            .execute(&mut *narrowing)
+            .await
+            .unwrap();
+        (bo, narrowing)
+    }
+
+    /// Assigning a ticket to an agent whose customer access is being narrowed waits for it, and is
+    /// then refused, so that no ticket is left assigned to an agent without access to its customer.
+    #[sqlx::test]
+    async fn assigning_waits_for_a_narrowing_of_the_assignee_under_way(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let n = testing::ticket(&db, c, None, "<a1@brightfield.test>").await;
+        let (bo, narrowing) = narrowing_bo(&db, &[c], &[]).await;
+        let assigning = tokio::spawn({
+            let db = db.clone();
+            async move { assign(&db, n, Some(bo)).await }
+        });
+        assert!(testing::some_statement_waits_for_a_lock(&db).await);
+        narrowing.commit().await.unwrap();
+        let assigned = assigning.await.unwrap();
+        assert!(matches!(assigned, Err(Error::Rule(_))), "{assigned:?}");
+    }
+
+    /// Moving a ticket to a customer its assignee is losing access to waits for the narrowing
+    /// under way, and then unassigns it.
+    #[sqlx::test]
+    async fn moving_waits_for_a_narrowing_of_the_assignee_under_way(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let harbor = testing::customer(&db, "Harbor Lane").await;
+        let n = testing::ticket(&db, c, None, "<a1@brightfield.test>").await;
+        let (_, narrowing) = narrowing_bo(&db, &[c, harbor], &[n]).await;
+        let moving = tokio::spawn({
+            let db = db.clone();
+            async move {
+                move_to_customer(&db, n, harbor, RequesterMove::Remove, &CustomerAccess::All).await
+            }
+        });
+        assert!(testing::some_statement_waits_for_a_lock(&db).await);
+        narrowing.commit().await.unwrap();
+        moving.await.unwrap().unwrap();
+        let assignee: Option<Uuid> =
+            sqlx::query_scalar("SELECT assignee_id FROM tickets WHERE number = $1")
+                .bind(n)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(assignee, None);
     }
 }

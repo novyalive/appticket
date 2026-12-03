@@ -145,6 +145,41 @@ in has it, `hd agent set-role <e-mail> Administrator` gives it back; the command
 limited by roles. Upgrading from a version without roles makes every existing agent an
 Administrator.
 
+Every agent also has a customer access
+([ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-role.md)): all customers, or
+a list of them, set in the UI under Administration, Agents by an agent who manages agents and has
+access to all customers. Agents there before the upgrade that brought it have access to all
+customers. New agents, added in the UI, with `hd agent add` or at their first sign-in through the
+identity provider, get the installation's default customer access, set there too: all customers
+unless it is switched to none, in which case a new agent sees no customer until given some. The
+Administrator always has access to all customers: an agent added with the Administrator role gets
+it whatever the default, and giving an agent the Administrator role, in the UI or with
+`hd agent set-role`, gives it to them too. What belongs to the whole installation needs access to
+all customers, whatever the role allows: an agent with a list of customers has no administration
+(agents, roles, asset kinds, add-ons, the state of the mail and of signing in), does not add,
+import, offboard or bring back customers, and does not add, change or retire services. They see
+every service, but on a service's page only their customers among those that use it and their
+customers' assets among those it runs on, with a count made of their customers. Of an add-on's name
+list they see only the names their customers have, and they give a customer none of its names,
+which an agent with access to all customers does; they still type external references in systems no
+add-on lists. In the inbox they see, and sort towards their customers and their tickets, only the
+messages of a departed requester of their customers, or from an address or domain of their
+customers once offboarded, with nothing about the sender leading to another customer; the other
+messages wait for an agent with access to all customers. Of the Assistant's proposals on those
+messages they see only the ones that open a ticket for one of their customers, attach the message
+to one of their tickets or discard it. On a child ticket of their customer whose parent belongs to
+a customer outside their access, usually the help desk's own organization, they see the parent's
+number and title only, without opening it; on a parent they see only their customers' children,
+the announcements that reached their customers with only their customers' key requesters, and the
+messages received from their customers' requesters, such as answers to an announcement, not those
+of senders who are nobody's requester. Every agent sees on a child the announcements its
+customer's key requesters received, with those recipients only. Sending an announcement, resolving
+the children of a parent, and reading and writing internal notes on a parent need access to all
+customers.
+A ticket is assigned only to an agent with access to its customer: taking a customer away from an
+agent unassigns the tickets of that customer assigned to them that are not closed, as deactivating
+them does, and the UI says how many.
+
 ### Signing in through an identity provider
 
 Agents can sign in through the organization's OpenID Connect identity provider (such as
@@ -246,12 +281,12 @@ How the provider's sign-in finds the agent:
   `email_verified: true` in the ID token links no existing agent: check that yours does.
 - The first time, when no agent has the address and the person is in the authorized group: they
   become an agent with the default role (never the Administrator role, not even on an
-  installation without agents), linked to the identity and without a local password, with the
-  name and e-mail the provider sends (the e-mail, verified or not, names them when there is no
-  name). Without an e-mail there is nobody to link and nothing to make an agent with. Add the
-  first agent with `hd agent add` before anyone signs in: once an agent exists, `hd agent add`
-  gives the default role too, and `hd agent set-role <e-mail> Administrator` hands out the
-  Administrator role.
+  installation without agents) and the default customer access, linked to the identity and
+  without a local password, with the name and e-mail the provider sends (the e-mail, verified or
+  not, names them when there is no name). Without an e-mail there is nobody to link and nothing
+  to make an agent with. Add the first agent with `hd agent add` before anyone signs in: once an
+  agent exists, `hd agent add` gives the default role too, and
+  `hd agent set-role <e-mail> Administrator` hands out the Administrator role.
 - From then on, by the provider's stable identifier (`sub`), even after the address changed
   there. The agent's name and e-mail follow the provider at every sign-in, the e-mail whether or
   not the provider says it is verified (that matters only the first time). When the provider
@@ -407,11 +442,11 @@ after the install (with `assistant.enabled=false`), in this order. With Compose,
    ```
 
    The URL is the add-on's Service, `hd-assistant` for the release `hd`; the chart's notes print
-   the command with another release's names. The registration is for good: the command prints a
-   token and an event secret once, and no command shows them again; the name, the URL, the events
-   and the scopes cannot be changed, and running the command again is refused (`there is already
-   an add-on called assistant`). [Registering](../sdk/README.md#registering) says how a mistake is
-   put right.
+   the command with another release's names. The command prints a token and an event secret once,
+   and no command shows them again; the name, the events and the scopes cannot be changed, and
+   running the command again is refused (`there is already an add-on called assistant`).
+   `hd addon set-url` changes the URL and `hd addon new-token` issues a new token and event
+   secret; [Registering](../sdk/README.md#registering) says how, and how the rest is put right.
 
 2. Put the token and event secret in a Secret right away, with the model service's key when it
    needs one:
@@ -457,11 +492,11 @@ how Zabbix is set up to send it the alerts. As for the Assistant, it comes after
    ```
 
    The URL is the add-on's Service, `hd-zabbix` for the release `hd`; the chart's notes print the
-   command with another release's names. The registration is for good: the command prints a token
-   and an event secret once, and no command shows them again; the name, the URL, the events and
-   the scopes cannot be changed, and running the command again is refused (`there is already an
-   add-on called zabbix`). [Registering](../sdk/README.md#registering) says how a mistake is put
-   right.
+   command with another release's names. The command prints a token and an event secret once, and
+   no command shows them again; the name, the events and the scopes cannot be changed, and running
+   the command again is refused (`there is already an add-on called zabbix`). `hd addon set-url`
+   changes the URL and `hd addon new-token` issues a new token and event secret;
+   [Registering](../sdk/README.md#registering) says how, and how the rest is put right.
 
 2. Put the token and event secret in a Secret right away, with the API token of the add-on's
    user in Zabbix and a webhook secret of your own, of 16 characters or more, which Zabbix's
@@ -538,11 +573,11 @@ login key. As for the other add-ons, it comes after the install (with
    ```
 
    The URL is the add-on's Service, `hd-meshcentral` for the release `hd`; the chart's notes
-   print the command with another release's names. The registration is for good: the command
-   prints a token and an event secret once, and no command shows them again; the name, the URL
-   and the scopes cannot be changed, and running the command again is refused (`there is already
-   an add-on called meshcentral`). [Registering](../sdk/README.md#registering) says how a mistake
-   is put right.
+   print the command with another release's names. The command prints a token and an event secret
+   once, and no command shows them again; the name and the scopes cannot be changed, and running
+   the command again is refused (`there is already an add-on called meshcentral`).
+   `hd addon set-url` changes the URL and `hd addon new-token` issues a new token and event
+   secret; [Registering](../sdk/README.md#registering) says how, and how the rest is put right.
 
 2. Put the token and event secret in a Secret right away, with the user and password of the
    login token of the add-on's MeshCentral account:

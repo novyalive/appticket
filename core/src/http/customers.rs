@@ -1,5 +1,11 @@
 //! Managing customers, their mail domains, their sites, their external references and their
 //! requesters with their addresses.
+//!
+//! A customer outside the agent's customer access, and its requesters and sites, are not found,
+//! checked before what the agent's role allows, so that reads and changes answer for them as for
+//! something that does not exist (ADR 0012). Creating, offboarding and bringing back customers
+//! belong to the whole installation and need access to all customers, checked before anything is
+//! looked up.
 
 use axum::{
     Json,
@@ -49,14 +55,17 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(bring_back))
 }
 
-/// Every customer, offboarded ones included (last), with counts.
+/// Every customer within the agent's customer access, offboarded ones included (last), with
+/// counts.
 #[utoipa::path(get, path = "/api/customers/all", tag = "customers",
     responses((status = OK, body = Vec<CustomerSummary>), (status = UNAUTHORIZED, body = Problem)))]
 async fn list_all(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
 ) -> Result<Json<Vec<CustomerSummary>>, ApiError> {
-    Ok(Json(customers::list(&state.db).await?))
+    Ok(Json(
+        customers::list(&state.db, &agent.customer_access).await?,
+    ))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -81,21 +90,24 @@ async fn create(
     agent: SignedIn,
     Json(new): Json<NewCustomer>,
 ) -> Result<(StatusCode, Json<CreatedCustomer>), ApiError> {
+    agent.customer_access.require_all("add customers")?;
     agent.grant.require(Permission::ManageCustomers)?;
     let id = customers::create(&state.db, &new.name, &new.domains).await?;
     Ok((StatusCode::CREATED, Json(CreatedCustomer { id })))
 }
 
-/// A customer with its domains and requesters.
+/// A customer with its domains and requesters. A customer outside the agent's customer access is
+/// not found, as one that does not exist.
 #[utoipa::path(get, path = "/api/customers/{id}", tag = "customers",
     params(("id" = Uuid, Path, description = "The customer")),
     responses((status = OK, body = CustomerDetail), (status = NOT_FOUND, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
 async fn get_customer(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<CustomerDetail>, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     Ok(Json(customers::detail(&state.db, id).await?))
 }
 
@@ -111,6 +123,7 @@ async fn update_customer(
     Path(id): Path<Uuid>,
     Json(details): Json<CustomerDetails>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
     customers::update(&state.db, id, &details).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -132,8 +145,9 @@ async fn add_domain(
     Path(id): Path<Uuid>,
     Json(new): Json<NewDomain>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::add_domain(&state.db, id, &new.domain).await?;
+    customers::add_domain(&state.db, id, &new.domain, &agent.customer_access).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -148,6 +162,7 @@ async fn remove_domain(
     agent: SignedIn,
     Path((id, domain)): Path<(Uuid, String)>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
     customers::remove_domain(&state.db, id, &domain).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -165,7 +180,7 @@ pub struct CreatedRequester {
 }
 
 /// Registers a requester with the customer. An address of a requester who departed from another
-/// customer passes to the new requester.
+/// customer within the agent's customer access passes to the new requester.
 #[utoipa::path(post, path = "/api/customers/{id}/requesters", tag = "customers",
     params(("id" = Uuid, Path, description = "The customer")), request_body = NewRequester,
     responses((status = CREATED, body = CreatedRequester), (status = NOT_FOUND, body = Problem),
@@ -176,9 +191,16 @@ async fn add_requester(
     Path(id): Path<Uuid>,
     Json(new): Json<NewRequester>,
 ) -> Result<(StatusCode, Json<CreatedRequester>), ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let requester =
-        customers::add_requester(&state.db, id, &new.email, new.name.as_deref()).await?;
+    let requester = customers::add_requester(
+        &state.db,
+        id,
+        &new.email,
+        new.name.as_deref(),
+        &agent.customer_access,
+    )
+    .await?;
     Ok((
         StatusCode::CREATED,
         Json(CreatedRequester { id: requester }),
@@ -186,16 +208,18 @@ async fn add_requester(
 }
 
 /// A requester's page: their customer, addresses and details. Their tickets are in the ticket
-/// list, by `requester`.
+/// list, by `requester`. A requester of a customer outside the agent's customer access is not
+/// found, as one that does not exist.
 #[utoipa::path(get, path = "/api/requesters/{id}", tag = "customers",
     params(("id" = Uuid, Path, description = "The requester")),
     responses((status = OK, body = requesters::RequesterDetail),
         (status = NOT_FOUND, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn get_requester(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<requesters::RequesterDetail>, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     Ok(Json(requesters::detail(&state.db, id).await?))
 }
 
@@ -210,6 +234,7 @@ async fn update_requester(
     Path(id): Path<Uuid>,
     Json(details): Json<requesters::RequesterDetails>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     requesters::update(&state.db, id, &details).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -226,6 +251,7 @@ async fn depart(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     requesters::depart(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -241,6 +267,7 @@ async fn bring_back_requester(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     requesters::bring_back(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -267,6 +294,8 @@ async fn merge_requester(
     Path(id): Path<Uuid>,
     Json(merged): Json<MergedRequester>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
+    requesters::require_within(&state.db, merged.requester_id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     requesters::merge(&state.db, id, merged.requester_id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -287,10 +316,15 @@ pub struct RequesterMoveTarget {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn preview_requester_move(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
     Query(target): Query<RequesterMoveTarget>,
 ) -> Result<Json<requesters::MovePreview>, ApiError> {
+    // Both customers, the requester's and the one moved to, as for the move itself.
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
+    agent
+        .customer_access
+        .require_customer(target.customer_id, "customer")?;
     Ok(Json(
         requesters::move_preview(&state.db, id, target.customer_id).await?,
     ))
@@ -310,9 +344,16 @@ async fn move_requester(
     Path(id): Path<Uuid>,
     Json(target): Json<RequesterMoveTarget>,
 ) -> Result<Json<Moved>, ApiError> {
+    // Both customers, the requester's and the one moved to, before the permission; the move checks
+    // the requester's again in its transaction, in case they moved since.
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
+    agent
+        .customer_access
+        .require_customer(target.customer_id, "customer")?;
     agent.grant.require(Permission::MoveTickets)?;
     Ok(Json(
-        requesters::move_to_customer(&state.db, id, target.customer_id).await?,
+        requesters::move_to_customer(&state.db, id, target.customer_id, &agent.customer_access)
+            .await?,
     ))
 }
 
@@ -336,6 +377,7 @@ async fn mark_key_requester(
     Path(id): Path<Uuid>,
     Json(mark): Json<KeyRequesterMark>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     key_requesters::mark(&state.db, id, mark.contact_address.as_deref()).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -351,6 +393,7 @@ async fn unmark_key_requester(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     key_requesters::unmark(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -373,8 +416,9 @@ async fn add_address(
     Path(id): Path<Uuid>,
     Json(new): Json<NewAddress>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    requesters::add_address(&state.db, id, &new.address).await?;
+    requesters::add_address(&state.db, id, &new.address, &agent.customer_access).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -389,6 +433,7 @@ async fn remove_address(
     agent: SignedIn,
     Path((id, address)): Path<(Uuid, String)>,
 ) -> Result<StatusCode, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     requesters::remove_address(&state.db, id, &address).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -417,6 +462,7 @@ async fn add_site(
     Path(id): Path<Uuid>,
     Json(new): Json<SiteFields>,
 ) -> Result<(StatusCode, Json<CreatedSite>), ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
     let site = sites::create(&state.db, id, &new.name, &new.address).await?;
     Ok((StatusCode::CREATED, Json(CreatedSite { id: site })))
@@ -433,6 +479,7 @@ async fn update_site(
     Path(id): Path<Uuid>,
     Json(fields): Json<SiteFields>,
 ) -> Result<StatusCode, ApiError> {
+    sites::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     sites::update(&state.db, id, &fields.name, &fields.address).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -449,6 +496,7 @@ async fn retire_site(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    sites::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     sites::retire(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -470,7 +518,9 @@ pub struct CreatedExternalReference {
 /// Gives the customer an external reference: a name another system uses for it. A name names
 /// exactly one customer within its system, ignoring case: one already in use is refused. In a
 /// system an add-on lists the names of, the name is one of them, and the reference is spelled as
-/// the list spells the system and the name.
+/// the list spells the system and the name; mapping a name of such a system needs access to all
+/// customers. A name of a customer outside the agent's customer access is refused as naming
+/// "another customer", spelled as the agent sent it.
 #[utoipa::path(post, path = "/api/customers/{id}/external-references", tag = "customers",
     params(("id" = Uuid, Path, description = "The customer")), request_body = NewExternalReference,
     responses((status = CREATED, body = CreatedExternalReference),
@@ -482,35 +532,51 @@ async fn add_external_reference(
     Path(id): Path<Uuid>,
     Json(new): Json<NewExternalReference>,
 ) -> Result<(StatusCode, Json<CreatedExternalReference>), ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let reference = external_references::add(&state.db, id, &new.system, &new.name).await?;
+    let reference = external_references::add(
+        &state.db,
+        id,
+        &new.system,
+        &new.name,
+        &agent.customer_access,
+    )
+    .await?;
     Ok((
         StatusCode::CREATED,
         Json(CreatedExternalReference { id: reference }),
     ))
 }
 
-/// The systems external references are in, across all customers: one spelling per system,
-/// ignoring case, offered so that a system is spelled alike everywhere.
+/// The systems the external references of the customers within the agent's customer access are
+/// in: one spelling per system, ignoring case, the first one given among those customers'
+/// references, offered so that a system is spelled alike everywhere.
 #[utoipa::path(get, path = "/api/external-references/systems", tag = "customers",
     responses((status = OK, body = Vec<String>), (status = UNAUTHORIZED, body = Problem)))]
 async fn external_systems(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
 ) -> Result<Json<Vec<String>>, ApiError> {
-    Ok(Json(external_references::systems(&state.db).await?))
+    Ok(Json(
+        external_references::systems(&state.db, &agent.customer_access).await?,
+    ))
 }
 
 /// The latest list of names each add-on sent of its system, by system, with the customer each
 /// name is an external reference of. In a system an add-on lists, a new external reference is
 /// one of its names, picked when no other customer has it; references typed by hand before stay.
+/// An agent with a list of customers reads every list but only the names those customers have, a
+/// name nested in one they do not read being at the top: mapping a name of a listed system needs
+/// access to all customers.
 #[utoipa::path(get, path = "/api/external-references/names", tag = "customers",
     responses((status = OK, body = Vec<NameList>), (status = UNAUTHORIZED, body = Problem)))]
 async fn listed_names(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
 ) -> Result<Json<Vec<NameList>>, ApiError> {
-    Ok(Json(name_lists::all(&state.db).await?))
+    Ok(Json(
+        name_lists::all(&state.db, &agent.customer_access).await?,
+    ))
 }
 
 /// Takes an external reference from its customer; its name is free again in its system.
@@ -523,6 +589,7 @@ async fn remove_external_reference(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    external_references::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
     external_references::remove(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -538,6 +605,7 @@ async fn offboard(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("offboard customers")?;
     agent.grant.require(Permission::ManageCustomers)?;
     customers::offboard(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -554,6 +622,9 @@ async fn bring_back(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent
+        .customer_access
+        .require_all("bring offboarded customers back")?;
     agent.grant.require(Permission::ManageCustomers)?;
     customers::bring_back(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)

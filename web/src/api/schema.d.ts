@@ -423,6 +423,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/addons/{name}/url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes the URL the core reaches an add-on at, for its events and live details; its
+         *     undelivered events are retried there at once.
+         */
+        put: operations["set_addon_url"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents": {
         parameters: {
             query?: never;
@@ -435,6 +455,30 @@ export interface paths {
         put?: never;
         /** Adds an agent with a generated password. */
         post: operations["add_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/agents/default-customer-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The customer access new agents get, added by hand or at their first sign-in through the
+         *     identity provider: all customers unless it says none.
+         */
+        get: operations["default_customer_access"];
+        /**
+         * Sets the customer access new agents get; the agents there already keep theirs, and an
+         *     Administrator always gets access to all customers.
+         */
+        put: operations["set_default_customer_access"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -454,6 +498,28 @@ export interface paths {
          *     which they come from.
          */
         put: operations["edit_agent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/agents/{id}/customer-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Gives the agent access to all customers or to a list of them, from their next request; a list
+         *     is refused for an Administrator, who always has access to all customers, and for oneself. Their
+         *     tickets that are not closed of the customers not on the list lose their assignee, as when an
+         *     agent is deactivated.
+         */
+        put: operations["set_customer_access"];
         post?: never;
         delete?: never;
         options?: never;
@@ -669,7 +735,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Agents who are not deactivated, by name: those a ticket can be assigned to. */
+        /**
+         * Agents who are not deactivated, by name, whatever their customer access: those the ticket list
+         *     can be filtered by. A ticket's choice of assignee is its own list of assignable agents.
+         */
         get: operations["list_agents"];
         put?: never;
         post?: never;
@@ -801,7 +870,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Customers that can get new tickets (offboarded ones are left out), by name. */
+        /**
+         * Customers within the agent's customer access that can get new tickets (offboarded ones are
+         *     left out), by name.
+         */
         get: operations["list_customers"];
         put?: never;
         post?: never;
@@ -818,7 +890,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every customer, offboarded ones included (last), with counts. */
+        /**
+         * Every customer within the agent's customer access, offboarded ones included (last), with
+         *     counts.
+         */
         get: operations["list_all"];
         put?: never;
         /** Adds a customer. */
@@ -836,7 +911,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A customer with its domains and requesters. */
+        /**
+         * A customer with its domains and requesters. A customer outside the agent's customer access is
+         *     not found, as one that does not exist.
+         */
         get: operations["get_customer"];
         /**
          * Corrects a customer's name and details: a legal name, a tax identifier with its country, an
@@ -977,7 +1055,9 @@ export interface paths {
          * Gives the customer an external reference: a name another system uses for it. A name names
          *     exactly one customer within its system, ignoring case: one already in use is refused. In a
          *     system an add-on lists the names of, the name is one of them, and the reference is spelled as
-         *     the list spells the system and the name.
+         *     the list spells the system and the name; mapping a name of such a system needs access to all
+         *     customers. A name of a customer outside the agent's customer access is refused as naming
+         *     "another customer", spelled as the agent sent it.
          */
         post: operations["add_external_reference"];
         delete?: never;
@@ -1014,7 +1094,7 @@ export interface paths {
         put?: never;
         /**
          * Registers a requester with the customer. An address of a requester who departed from another
-         *     customer passes to the new requester.
+         *     customer within the agent's customer access passes to the new requester.
          */
         post: operations["add_requester"];
         delete?: never;
@@ -1030,7 +1110,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The services the customer uses. */
+        /**
+         * The services the customer uses, each with the count of the customers within the agent's
+         *     customer access that use it.
+         */
         get: operations["customer_services"];
         put?: never;
         post?: never;
@@ -1068,6 +1151,9 @@ export interface paths {
          * The latest list of names each add-on sent of its system, by system, with the customer each
          *     name is an external reference of. In a system an add-on lists, a new external reference is
          *     one of its names, picked when no other customer has it; references typed by hand before stay.
+         *     An agent with a list of customers reads every list but only the names those customers have, a
+         *     name nested in one they do not read being at the top: mapping a name of a listed system needs
+         *     access to all customers.
          */
         get: operations["listed_names"];
         put?: never;
@@ -1086,8 +1172,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The systems external references are in, across all customers: one spelling per system,
-         *     ignoring case, offered so that a system is spelled alike everywhere.
+         * The systems the external references of the customers within the agent's customer access are
+         *     in: one spelling per system, ignoring case, the first one given among those customers'
+         *     references, offered so that a system is spelled alike everywhere.
          */
         get: operations["external_systems"];
         put?: never;
@@ -1181,7 +1268,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Messages waiting in the inbox, oldest first. */
+        /**
+         * Messages waiting in the inbox, oldest first. An agent limited to some customers gets only the
+         *     messages whose sender leads to one of them for certain: a departed requester, or an address or
+         *     domain of an offboarded customer, with nothing about the sender leading to another customer.
+         */
         get: operations["list_inbox"];
         put?: never;
         post?: never;
@@ -1253,7 +1344,7 @@ export interface paths {
         put?: never;
         /**
          * Accepts a proposal: it is applied as if the agent did it. A draft reply comes back to be put
-         *     in the composer; nothing is sent.
+         *     in the composer; nothing is sent. A proposal not shown to the agent is not found.
          */
         post: operations["accept_proposal"];
         delete?: never;
@@ -1271,7 +1362,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Discards a proposal. */
+        /** Discards a proposal. A proposal not shown to the agent is not found. */
         post: operations["discard_proposal"];
         delete?: never;
         options?: never;
@@ -1288,7 +1379,8 @@ export interface paths {
         };
         /**
          * A requester's page: their customer, addresses and details. Their tickets are in the ticket
-         *     list, by `requester`.
+         *     list, by `requester`. A requester of a customer outside the agent's customer access is not
+         *     found, as one that does not exist.
          */
         get: operations["get_requester"];
         /** Corrects a requester's name, phone numbers, job title, internal notes and site. */
@@ -1465,10 +1557,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every service the help desk provides, active ones first. */
+        /**
+         * Every service the help desk provides, active ones first, whatever the agent's customer access;
+         *     the count of the customers that use each is made of those within it.
+         */
         get: operations["list_services"];
         put?: never;
-        /** Adds a service; the help desk's own organization uses it from the start. */
+        /**
+         * Adds a service; the help desk's own organization uses it from the start. Adding, changing and
+         *     retiring a service, which all customers share, needs access to all customers.
+         */
         post: operations["create_service"];
         delete?: never;
         options?: never;
@@ -1483,9 +1581,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A service with the customers that use it and the assets it runs on. */
+        /**
+         * A service with the customers that use it and the assets it runs on, those within the agent's
+         *     customer access.
+         */
         get: operations["get_service"];
-        /** Renames a service or changes its description. */
+        /** Renames a service or changes its description; needs access to all customers. */
         put: operations["update_service"];
         post?: never;
         delete?: never;
@@ -1502,10 +1603,16 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Records that the service runs on the asset. */
+        /**
+         * Records that the service runs on the asset. An asset outside the agent's customer access is not
+         *     found.
+         */
         put: operations["runs_on"];
         post?: never;
-        /** Records that the service no longer runs on the asset. */
+        /**
+         * Records that the service no longer runs on the asset. An asset outside the agent's customer
+         *     access is not found.
+         */
         delete: operations["stops_running_on"];
         options?: never;
         head?: never;
@@ -1520,10 +1627,16 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** The customer starts using the service. */
+        /**
+         * The customer starts using the service. A customer outside the agent's customer access is not
+         *     found.
+         */
         put: operations["use_service"];
         post?: never;
-        /** The customer stops using the service (refused while its tickets refer to it). */
+        /**
+         * The customer stops using the service (refused while its tickets refer to it). A customer
+         *     outside the agent's customer access is not found.
+         */
         delete: operations["stop_using_service"];
         options?: never;
         head?: never;
@@ -1539,7 +1652,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Retires a service: it stays on its tickets but gets no new links or users. */
+        /**
+         * Retires a service: it stays on its tickets but gets no new links or users. Needs access to all
+         *     customers.
+         */
         post: operations["retire_service"];
         delete?: never;
         options?: never;
@@ -1554,7 +1670,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in agent, with what their role allows. */
+        /** The signed-in agent, with what their role allows and their customer access. */
         get: operations["current_session"];
         put?: never;
         /**
@@ -1692,10 +1808,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tickets, most recently updated first (at most 200). */
+        /** Tickets within the agent's customer access, most recently updated first (at most 200). */
         get: operations["list_tickets"];
         put?: never;
-        /** Opens a ticket by hand. */
+        /** Opens a ticket by hand for a customer within the agent's customer access. */
         post: operations["open_ticket"];
         delete?: never;
         options?: never;
@@ -1710,7 +1826,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A ticket with its messages and notes. */
+        /**
+         * A ticket with its messages and notes. Its parent, children and announcements leave out the
+         *     customers outside the agent's customer access: a parent of such a customer is given by its
+         *     number and title only. On a parent, a limited agent gets only the messages received from
+         *     requesters of their customers, and no internal note.
+         */
         get: operations["get_ticket"];
         put?: never;
         post?: never;
@@ -1732,7 +1853,7 @@ export interface paths {
         /**
          * Sends an announcement from this parent ticket, which is not closed, to the key requesters of
          *     its children's customers and of the customers that use the services it links, one message to
-         *     each person. No ticket changes state.
+         *     each person. No ticket changes state. Needs access to all customers.
          */
         post: operations["announce"];
         delete?: never;
@@ -1771,6 +1892,26 @@ export interface paths {
         post?: never;
         /** Unlinks an asset from the ticket. */
         delete: operations["unlink_ticket_asset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tickets/{number}/assignable-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The agents the ticket can be assigned to, for its choice of assignee: those who are not
+         *     deactivated and have access to its customer, by name.
+         */
+        get: operations["assignable_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1837,7 +1978,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Adds an internal note, seen only by agents. */
+        /**
+         * Adds an internal note, seen only by agents. On a parent ticket, which has children or sent
+         *     announcements, it needs access to all customers: notes there are about every customer the
+         *     failure affects, and a limited agent does not see them.
+         */
         post: operations["add_note"];
         delete?: never;
         options?: never;
@@ -1912,7 +2057,8 @@ export interface paths {
         put?: never;
         /**
          * Resolves every open or waiting child of this parent ticket, writing to each child's requester
-         *     and to the key requesters of each child's customer, one message to each person.
+         *     and to the key requesters of each child's customer, one message to each person. Needs access to
+         *     all customers.
          */
         post: operations["resolve_children"];
         delete?: never;
@@ -2223,9 +2369,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        AddonUrl: {
+            /** @description The add-on's base URL, http or https; events are sent to <url>/events. */
+            url: string;
+        };
         Agent: {
             /** @description Whether the agent's role is the Administrator role. */
             administrator: boolean;
+            /** @description The customers the agent may see and act on: all customers, or a list of them. */
+            customer_access: components["schemas"]["CustomerAccessView"];
             email: string;
             /**
              * @description Whether the agent has a local password to sign in and change; agents created by signing
@@ -2243,6 +2395,8 @@ export interface components {
         AgentAccount: {
             /** @description Whether the agent's role is the Administrator role. */
             administrator: boolean;
+            /** @description The customers the agent may see and act on. */
+            customer_access: components["schemas"]["CustomerAccessView"];
             /**
              * Format: date-time
              * @description When the agent was deactivated; empty while they work at the help desk.
@@ -2282,9 +2436,15 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Sent from the parent of the ticket it is listed on, a child, rather than from that ticket. */
+            from_parent: boolean;
             /** Format: uuid */
             id: string;
-            /** @description Who it went to, as they were when it was sent, by customer and address. */
+            /**
+             * @description Who it went to, as they were when it was sent, by customer and address: of the customers
+             *     within the agent's customer access, and on a child, for one from its parent or for a
+             *     limited agent, of the child's customer only.
+             */
             recipients: components["schemas"]["AnnouncementRecipient"][];
             subject: string;
         };
@@ -2481,6 +2641,32 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /** @description A customer access to give an agent. */
+        CustomerAccessChange: {
+            /** @enum {string} */
+            kind: "all";
+        } | {
+            customer_ids: string[];
+            /** @enum {string} */
+            kind: "list";
+        };
+        CustomerAccessSet: {
+            /**
+             * Format: int64
+             * @description Tickets that lost the agent as their assignee: those that are not closed of the customers
+             *     no longer within their access.
+             */
+            unassigned: number;
+        };
+        /** @description A customer access as the API shows it: all customers, or the list with the customers' names. */
+        CustomerAccessView: {
+            /** @enum {string} */
+            kind: "all";
+        } | {
+            customers: components["schemas"]["CustomerRef"][];
+            /** @enum {string} */
+            kind: "list";
+        };
         CustomerChange: {
             /** Format: uuid */
             customer_id: string;
@@ -2564,6 +2750,17 @@ export interface components {
              * @description Tickets that lost the agent as their assignee.
              */
             unassigned: number;
+        };
+        /**
+         * @description The customer access new agents get, an installation setting: all customers unless it says none.
+         *     An Administrator gets access to all customers whatever it says.
+         */
+        DefaultCustomerAccess: {
+            /** @enum {string} */
+            kind: "all";
+        } | {
+            /** @enum {string} */
+            kind: "none";
         };
         DetailField: {
             /** @description Per language; agents read theirs, else English. */
@@ -2681,8 +2878,8 @@ export interface components {
         };
         /**
          * @description CSV files to import, at most one of each kind; they are taken customers first, then sites,
-         *     then requesters, then assets. Importing needs managing customers, and managing the catalog
-         *     too for an assets file.
+         *     then requesters, then assets. Importing needs access to all customers and managing customers,
+         *     and managing the catalog too for an assets file.
          */
         ImportRequest: {
             files: components["schemas"]["ImportFile"][];
@@ -3008,6 +3205,18 @@ export interface components {
              */
             parent_number: number;
         };
+        /**
+         * @description A ticket's parent. An agent without access to its customer sees its number and title only, so
+         *     that they know the failure is handled elsewhere, and cannot open it.
+         */
+        ParentTicket: {
+            /** @description Empty when the parent's customer is outside the agent's customer access. */
+            customer_name?: string | null;
+            /** Format: int64 */
+            number: number;
+            state?: components["schemas"]["TicketState"] | null;
+            title: string;
+        };
         Party: {
             /** Format: uuid */
             id: string;
@@ -3265,7 +3474,8 @@ export interface components {
         Service: {
             /**
              * Format: int64
-             * @description How many customers use it, the help desk's own organization included.
+             * @description How many customers use it, the help desk's own organization included: for an agent with a
+             *     limited customer access, how many of their customers do, so that the total is left out.
              */
             customers: number;
             description: string;
@@ -3276,8 +3486,9 @@ export interface components {
             retired_at?: string | null;
         };
         ServiceDetail: components["schemas"]["Service"] & {
-            /** @description The assets the service runs on. */
+            /** @description The assets the service runs on, those of customers within the agent's customer access. */
             runs_on: components["schemas"]["Asset"][];
+            /** @description The customers that use it, those within the agent's customer access. */
             used_by: components["schemas"]["CustomerRef"][];
         };
         /** @description How agents can sign in, for the sign-in page. */
@@ -3402,13 +3613,22 @@ export interface components {
             /** @description Assets of the ticket's customer the ticket is about. */
             assets: components["schemas"]["LinkedAsset"][];
             assignee?: components["schemas"]["Party"] | null;
-            /** @description The customers' tickets about the failure this ticket tracks. */
+            /**
+             * @description The customers' tickets about the failure this ticket tracks, those of the customers within
+             *     the agent's customer access.
+             */
             children: components["schemas"]["RelatedTicket"][];
             /** Format: date-time */
             created_at: string;
             customer: components["schemas"]["TicketCustomer"];
             /** Format: uuid */
             id: string;
+            /**
+             * @description Whether the ticket is a parent: it has children or sent announcements, also when none of its
+             *     children is within the agent's customer access. A limited agent neither sees nor writes
+             *     internal notes on a parent.
+             */
+            is_parent: boolean;
             /**
              * @description The key requesters of the ticket's customer. Without a requester, a reply on the ticket goes
              *     to each of them, at their contact address; with none either, it cannot be replied to. Given
@@ -3422,7 +3642,7 @@ export interface components {
              *     or a message opened.
              */
             opened_by_addon?: string | null;
-            parent?: components["schemas"]["RelatedTicket"] | null;
+            parent?: components["schemas"]["ParentTicket"] | null;
             priority: components["schemas"]["Priority"];
             /** @description Open proposals of add-ons such as the Assistant. */
             proposals: components["schemas"]["ProposalView"][];
@@ -4467,6 +4687,62 @@ export interface operations {
             };
         };
     };
+    set_addon_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The add-on's name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonUrl"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_agents: {
         parameters: {
             query?: never;
@@ -4549,6 +4825,78 @@ export interface operations {
             };
         };
     };
+    default_customer_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefaultCustomerAccess"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_default_customer_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefaultCustomerAccess"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     edit_agent: {
         parameters: {
             query?: never;
@@ -4587,6 +4935,65 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_customer_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerAccessChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerAccessSet"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such agent, or a customer of the list does not exist */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5792,6 +6199,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     customer_assets: {
@@ -5815,6 +6230,14 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6207,6 +6630,14 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7481,6 +7912,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     use_service: {
@@ -8242,6 +8681,44 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    assignable_agents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEntry"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

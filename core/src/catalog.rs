@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::linked_addons::LinkedAddon;
 use crate::requesters::SiteRef;
@@ -159,7 +160,8 @@ pub struct Service {
     pub id: Uuid,
     pub name: String,
     pub description: String,
-    /// How many customers use it, the help desk's own organization included.
+    /// How many customers use it, the help desk's own organization included: for an agent with a
+    /// limited customer access, how many of their customers do, so that the total is left out.
     pub customers: i64,
     #[serde(with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
@@ -169,12 +171,13 @@ pub struct Service {
 pub struct ServiceDetail {
     #[serde(flatten)]
     pub service: Service,
+    /// The customers that use it, those within the agent's customer access.
     pub used_by: Vec<CustomerRef>,
-    /// The assets the service runs on.
+    /// The assets the service runs on, those of customers within the agent's customer access.
     pub runs_on: Vec<Asset>,
 }
 
-#[derive(Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct CustomerRef {
     pub id: Uuid,
     pub name: String,
@@ -544,52 +547,84 @@ fn only_its_source<T>(name: &str, addon: &str, what: &str) -> Result<T> {
     ))
 }
 
-const SERVICES: &str = "SELECT s.id, s.name, s.description, s.retired_at,
-        (SELECT count(*) FROM customer_services cs WHERE cs.service_id = s.id) AS customers
-     FROM services s
-     WHERE $1::uuid IS NULL OR s.id = $1
-     ORDER BY s.retired_at IS NOT NULL, s.name";
+/// The services picked by the end of the query (joins, `WHERE`, `ORDER BY`, on `services s`), each
+/// with how many customers within the access bound as `$2` ([`CustomerAccess::narrowing`]) use it.
+macro_rules! select_services {
+    ($rest:literal) => {
+        concat!(
+            "SELECT s.id, s.name, s.description, s.retired_at,
+                    (SELECT count(*) FROM customer_services u
+                     WHERE u.service_id = s.id
+                       AND ($2::uuid[] IS NULL OR u.customer_id = ANY($2))) AS customers
+             FROM services s
+             ",
+            $rest
+        )
+    };
+}
 
-pub async fn services(db: &PgPool) -> Result<Vec<Service>> {
+/// The services `$1` picks, all when null.
+const SERVICES: &str = select_services!(
+    "WHERE $1::uuid IS NULL OR s.id = $1
+     ORDER BY s.retired_at IS NOT NULL, s.name"
+);
+
+/// Every service, whatever the access, each with how many customers within it use it.
+pub async fn services(db: &PgPool, access: &CustomerAccess) -> Result<Vec<Service>> {
     Ok(sqlx::query_as(SERVICES)
         .bind(None::<Uuid>)
+        .bind(access.narrowing())
         .fetch_all(db)
         .await?)
 }
 
-/// The services a customer uses.
-pub async fn services_of(db: &PgPool, customer: Uuid) -> Result<Vec<Service>> {
-    Ok(sqlx::query_as(
-        "SELECT s.id, s.name, s.description, s.retired_at,
-                (SELECT count(*) FROM customer_services o WHERE o.service_id = s.id) AS customers
-         FROM services s JOIN customer_services cs ON cs.service_id = s.id
+/// The services a customer uses, each with how many customers within the access use it.
+pub async fn services_of(
+    db: &PgPool,
+    customer: Uuid,
+    access: &CustomerAccess,
+) -> Result<Vec<Service>> {
+    Ok(sqlx::query_as(select_services!(
+        "JOIN customer_services cs ON cs.service_id = s.id
          WHERE cs.customer_id = $1
-         ORDER BY s.retired_at IS NOT NULL, s.name",
-    )
+         ORDER BY s.retired_at IS NOT NULL, s.name"
+    ))
     .bind(customer)
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?)
 }
 
-pub async fn service_detail(db: &PgPool, id: Uuid) -> Result<ServiceDetail> {
+/// A service with the customers within the access that use it and the assets of those customers it
+/// runs on: a service does not reveal who else uses it.
+pub async fn service_detail(
+    db: &PgPool,
+    id: Uuid,
+    access: &CustomerAccess,
+) -> Result<ServiceDetail> {
     let service: Service = sqlx::query_as(SERVICES)
         .bind(id)
+        .bind(access.narrowing())
         .fetch_optional(db)
         .await?
         .ok_or(Error::NotFound("service"))?;
     let used_by = sqlx::query_as(
         "SELECT c.id, c.name, c.is_help_desk FROM customers c
          JOIN customer_services cs ON cs.customer_id = c.id
-         WHERE cs.service_id = $1 ORDER BY c.is_help_desk DESC, c.name",
+         WHERE cs.service_id = $1 AND ($2::uuid[] IS NULL OR c.id = ANY($2))
+         ORDER BY c.is_help_desk DESC, c.name",
     )
     .bind(id)
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?;
     let runs_on: Vec<AssetRow> = sqlx::query_as(select_assets!(
         "WHERE a.id IN (SELECT asset_id FROM service_assets WHERE service_id = $1)
+           AND ($2::uuid[] IS NULL OR a.customer_id = ANY($2))
          ORDER BY a.name"
     ))
     .bind(id)
+    .bind(access.narrowing())
     .fetch_all(db)
     .await?;
     Ok(ServiceDetail {
@@ -869,6 +904,21 @@ pub(crate) async fn ensure_service_fits(
         }
         Some(_) => Ok(()),
     }
+}
+
+/// Fails as the asset not found unless it exists and its customer is within `access`: for an
+/// agent, an asset of a customer outside their access does not exist. Nothing is read for access
+/// to all customers, so that what is done answers as before.
+pub async fn require_asset_within(db: &PgPool, asset: Uuid, access: &CustomerAccess) -> Result<()> {
+    if access.is_all() {
+        return Ok(());
+    }
+    let customer: Uuid = sqlx::query_scalar("SELECT customer_id FROM assets WHERE id = $1")
+        .bind(asset)
+        .fetch_optional(db)
+        .await?
+        .ok_or(Error::NotFound("asset"))?;
+    access.require_customer(customer, "asset")
 }
 
 /// Links an asset of the ticket's customer to the ticket, or unlinks it.
@@ -1418,7 +1468,14 @@ mod tests {
             stop_using_service(&db, mail, own).await,
             Err(Error::Rule(_))
         ));
-        assert_eq!(service_detail(&db, mail).await.unwrap().used_by.len(), 2);
+        assert_eq!(
+            service_detail(&db, mail, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .used_by
+                .len(),
+            2
+        );
     }
 
     /// The database keeps an asset's details within the rules even when the code above is
@@ -1602,9 +1659,10 @@ mod tests {
         link_service(&db, n, mail, true).await.unwrap();
         link_service(&db, n, backup, true).await.unwrap();
 
-        let moved = tickets::move_to_customer(&db, n, harbor, RequesterMove::Move)
-            .await
-            .unwrap();
+        let moved =
+            tickets::move_to_customer(&db, n, harbor, RequesterMove::Move, &CustomerAccess::All)
+                .await
+                .unwrap();
         assert_eq!(
             (moved.moved, moved.unlinked),
             (1, 2),
@@ -1634,7 +1692,14 @@ mod tests {
         let backup = create_service(&db, "Managed backup", "").await.unwrap();
         runs_on(&db, backup, server, true).await.unwrap();
         runs_on(&db, backup, nas, true).await.unwrap();
-        assert_eq!(service_detail(&db, backup).await.unwrap().runs_on.len(), 2);
+        assert_eq!(
+            service_detail(&db, backup, &CustomerAccess::All)
+                .await
+                .unwrap()
+                .runs_on
+                .len(),
+            2
+        );
         assert!(matches!(
             create_service(&db, "Managed backup", "").await,
             Err(Error::Rule(_))

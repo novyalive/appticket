@@ -146,6 +146,8 @@ export interface Messages {
   "entry.retrying": { plural: false; placeholders: "error"; tags: never }
   "entry.announcement": { plural: false; placeholders: never; tags: never }
   "entry.announcedTo": { plural: true; placeholders: "count"; tags: never }
+  "entry.announcedToCustomer": { plural: true; placeholders: "count"; tags: never }
+  "entry.announcedToYours": { plural: true; placeholders: "count"; tags: never }
   "composer.modes": { plural: false; placeholders: never; tags: never }
   "composer.reply": { plural: false; placeholders: never; tags: never }
   "composer.replyKeyRequesters": { plural: false; placeholders: never; tags: never }
@@ -174,6 +176,7 @@ export interface Messages {
   "composer.draftSaved": { plural: false; placeholders: never; tags: never }
   "composer.draftNotSaved": { plural: false; placeholders: "error"; tags: never }
   "composer.notAllowed": { plural: false; placeholders: never; tags: never }
+  "composer.parentNotesNeedAllCustomers": { plural: false; placeholders: never; tags: never }
   "move.to": { plural: false; placeholders: never; tags: never }
   "move.requesterBelongs": { plural: false; placeholders: "customer" | "email"; tags: never }
   "move.requesterToo": { plural: false; placeholders: never; tags: never }
@@ -206,6 +209,7 @@ export interface Messages {
   "parent.attach": { plural: false; placeholders: never; tags: never }
   "parent.attachHint": { plural: false; placeholders: never; tags: never }
   "parent.detach": { plural: false; placeholders: never; tags: never }
+  "parent.outsideAccess": { plural: false; placeholders: never; tags: never }
   "parent.children": { plural: false; placeholders: never; tags: never }
   "parent.noChildren": { plural: false; placeholders: never; tags: never }
   "parent.resolveChildren": { plural: false; placeholders: never; tags: never }
@@ -231,6 +235,7 @@ export interface Messages {
   "customers.addSubmit": { plural: false; placeholders: never; tags: never }
   "customers.import": { plural: false; placeholders: never; tags: never }
   "import.title": { plural: false; placeholders: never; tags: never }
+  "import.needsAllCustomers": { plural: false; placeholders: never; tags: never }
   "import.intro": { plural: false; placeholders: never; tags: never }
   "import.files": { plural: false; placeholders: never; tags: never }
   "import.file.customers": { plural: false; placeholders: never; tags: never }
@@ -389,6 +394,7 @@ export interface Messages {
   "externalReferences.nameOfThisCustomer": { plural: false; placeholders: "name"; tags: never }
   "externalReferences.listedBy": { plural: false; placeholders: "addon" | "system" | "time"; tags: never }
   "externalReferences.listedNone": { plural: false; placeholders: "addon" | "system" | "time"; tags: never }
+  "externalReferences.listedForAllCustomers": { plural: false; placeholders: "addon" | "system"; tags: never }
   "assets.title": { plural: false; placeholders: never; tags: never }
   "assets.hint": { plural: false; placeholders: never; tags: never }
   "assets.empty": { plural: false; placeholders: never; tags: never }
@@ -404,6 +410,7 @@ export interface Messages {
   "assets.noHolder": { plural: false; placeholders: never; tags: never }
   "assets.chooseKind": { plural: false; placeholders: never; tags: never }
   "assets.noKinds": { plural: false; placeholders: never; tags: "link" }
+  "assets.noKindsAddedByOthers": { plural: false; placeholders: never; tags: never }
   "assets.add": { plural: false; placeholders: never; tags: never }
   "assets.editNamed": { plural: false; placeholders: "name"; tags: never }
   "assets.retire": { plural: false; placeholders: never; tags: never }
@@ -532,6 +539,7 @@ export interface Messages {
   "admin.addons": { plural: false; placeholders: never; tags: never }
   "admin.mail": { plural: false; placeholders: never; tags: never }
   "admin.notAllowed": { plural: false; placeholders: never; tags: never }
+  "admin.needsAllCustomers": { plural: false; placeholders: never; tags: never }
   "admin.refresh": { plural: false; placeholders: never; tags: never }
   "agents.title": { plural: false; placeholders: never; tags: never }
   "agents.name": { plural: false; placeholders: never; tags: never }
@@ -572,7 +580,20 @@ export interface Messages {
   "agents.confirmUnlink": { plural: false; placeholders: "name"; tags: never }
   "agents.passwordRemoved": { plural: false; placeholders: "name"; tags: never }
   "agents.unlinked": { plural: false; placeholders: "name"; tags: never }
+  "agents.customerAccess": { plural: false; placeholders: never; tags: never }
+  "agents.customerAccessOf": { plural: false; placeholders: "name"; tags: never }
+  "agents.allCustomers": { plural: false; placeholders: never; tags: never }
+  "agents.listOfCustomers": { plural: false; placeholders: never; tags: never }
+  "agents.noCustomers": { plural: false; placeholders: never; tags: never }
+  "agents.noCustomersHint": { plural: false; placeholders: never; tags: never }
+  "agents.changeCustomerAccess": { plural: false; placeholders: never; tags: never }
+  "agents.customerAccessChanged": { plural: true; placeholders: "count" | "name"; tags: never }
+  "agents.customerAccessHint": { plural: false; placeholders: never; tags: never }
   "agents.signInHint": { plural: false; placeholders: never; tags: never }
+  "agents.defaultAccess": { plural: false; placeholders: never; tags: never }
+  "agents.loadingDefaultAccess": { plural: false; placeholders: never; tags: never }
+  "agents.defaultAccessChanged": { plural: false; placeholders: never; tags: never }
+  "agents.defaultAccessHint": { plural: false; placeholders: never; tags: never }
   "agents.copy": { plural: false; placeholders: never; tags: never }
   "agents.copied": { plural: false; placeholders: never; tags: never }
   "agents.dismiss": { plural: false; placeholders: never; tags: never }
@@ -603,6 +624,9 @@ export interface Messages {
   "addons.on": { plural: false; placeholders: never; tags: never }
   "addons.off": { plural: false; placeholders: never; tags: never }
   "addons.lastError": { plural: false; placeholders: "error"; tags: never }
+  "addons.changeUrl": { plural: false; placeholders: never; tags: never }
+  "addons.urlNamed": { plural: false; placeholders: "name"; tags: never }
+  "addons.urlHint": { plural: false; placeholders: never; tags: never }
   "addons.uncovered": { plural: true; placeholders: "count" | "system" | "time"; tags: never }
   "addons.uncoveredHint": { plural: false; placeholders: never; tags: never }
   "addons.allCovered": { plural: false; placeholders: "system" | "time"; tags: never }

@@ -3,7 +3,7 @@ import {
   addNote,
   getDraft,
   getTicket,
-  listAgents,
+  listAssignableAgents,
   listCustomers,
   listCustomerServices,
   moveTicket,
@@ -48,12 +48,12 @@ interface Props {
 
 export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) {
   const { t, formatTime, errorText } = useI18n()
-  const { agent, can } = useSession()
+  const { agent, can, allCustomers } = useSession()
   const canWork = can('tickets.work')
-  const allowed: Allowed = { reply: can('tickets.reply'), note: canWork }
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
   // Failures are kept as they came and put into words when shown, so they follow the language.
   const [loadError, setLoadError] = useState<unknown>(null)
+  // The agents the ticket can be assigned to: those with access to its customer.
   const [agents, setAgents] = useState<AgentEntry[]>([])
   // Customers that can get tickets, for moving the ticket to one of them.
   const [customers, setCustomers] = useState<CustomerEntry[] | null>(null)
@@ -124,9 +124,19 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
   }, [number, fail, known])
 
   useEffect(() => {
-    listAgents().then(setAgents, (error) => fail(error, setActionError))
     listCustomers().then(setCustomers, (error) => fail(error, setActionError))
   }, [fail])
+
+  // The agents with access to the ticket's customer, read again when the ticket moves to another.
+  const customerId = ticket?.customer.id
+  useEffect(() => {
+    if (customerId === undefined) return
+    let gone = false
+    listAssignableAgents(number).then((offered) => {
+      if (!gone) setAgents(offered)
+    }, (error) => fail(error, setActionError))
+    return () => { gone = true }
+  }, [number, customerId, fail])
 
   /** After a change made by one of the parts below: reloads the ticket and the lists. */
   const changed = useCallback(async () => {
@@ -191,6 +201,10 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
   // The agents the role lets the agent pick, and the current assignee whoever it is.
   const assignable = agents.filter((a) => a.id === assigneeId || mayAssign(a.id))
   const canChangeAssignee = mayAssign(null) || agents.some((a) => a.id !== assigneeId && mayAssign(a.id))
+  // Notes on a parent are about every customer the failure affects: a limited agent neither sees
+  // nor writes them there.
+  const notesClosed = ticket.is_parent && !allCustomers
+  const allowed: Allowed = { reply: can('tickets.reply'), note: canWork && !notesClosed }
   const writable = allowed.note || replyPossible(ticket, allowed)
   return (
     <div className="ticket">
@@ -203,7 +217,9 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
           <dt>{t('ticket.customer')}</dt>
           <dd>
             {ticket.customer.name}{' '}
-            {!closed && !moving && can('tickets.move') && (
+            {/* Offered only when there is another customer to move it to: an agent whose customer
+                access holds this customer alone has none. */}
+            {!closed && !moving && can('tickets.move') && customers?.some((c) => c.id !== ticket.customer.id) && (
               <button type="button" className="link" disabled={busy} onClick={() => setMoving(true)}>
                 {t('ticket.changeCustomer')}
               </button>
@@ -307,7 +323,7 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
       {closed && (
         <p className="closed-notice">{t('ticket.closedNotice')}</p>
       )}
-      {!writable && <p className="notice">{t('composer.notAllowed')}</p>}
+      {!writable && <p className="notice">{t(canWork && notesClosed ? 'composer.parentNotesNeedAllCustomers' : 'composer.notAllowed')}</p>}
       {writable && (
         <Composer ticket={ticket} allowed={allowed} body={draft} chosen={chosen} draftFrom={draftFrom}
           caretAsked={caretAsked} saveState={keeper.saveState}
@@ -338,6 +354,7 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
 
 function Entry({ entry }: { entry: TimelineEntry }) {
   const { t, formatTime } = useI18n()
+  const { allCustomers } = useSession()
   if (entry.kind === 'note') {
     return (
       <li className="entry note">
@@ -351,6 +368,10 @@ function Entry({ entry }: { entry: TimelineEntry }) {
     )
   }
   if (entry.kind === 'announcement') {
+    // The core lists the recipients of the child's customer only for an announcement of a child's
+    // parent, and of the customers within the agent's access otherwise: the summary says which.
+    const announcedTo = entry.from_parent ? 'entry.announcedToCustomer'
+      : allCustomers ? 'entry.announcedTo' : 'entry.announcedToYours'
     return (
       <li className="entry announcement outbound">
         <div className="entry-head">
@@ -362,7 +383,7 @@ function Entry({ entry }: { entry: TimelineEntry }) {
         <p className="body">{entry.body}</p>
         {/* A long list starts folded, so that the conversation around it stays readable. */}
         <details className="recipients" open={entry.recipients.length <= 5}>
-          <summary>{t('entry.announcedTo', { count: entry.recipients.length })}</summary>
+          <summary>{t(announcedTo, { count: entry.recipients.length })}</summary>
           <ul>
             {entry.recipients.map((r) => (
               <li key={r.requester_id}>

@@ -697,9 +697,17 @@ mod tests {
         let marco = testing::agent(&db, "marco@northgate.test").await;
         let watchtower = addon(&db, "watchtower").await;
         let pinger = addon(&db, "pinger").await;
-        let by_hand = crate::tickets::open(&db, brightfield, "Phone call", None, None, marco)
-            .await
-            .unwrap();
+        let by_hand = crate::tickets::open(
+            &db,
+            brightfield,
+            "Phone call",
+            None,
+            None,
+            marco,
+            &crate::customer_access::CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let raw = "From: Ada <ada@brightfield.test>\r\nTo: helpdesk@helpdesk.test\r\nMessage-ID: <a1@brightfield.test>\r\nSubject: Printer jams\r\n\r\nIt jams.\r\n";
         let mut tx = db.begin().await.unwrap();
         crate::mail::store(&mut tx, 1, raw.as_bytes())
@@ -856,9 +864,15 @@ mod tests {
         // An inbox message an agent attaches, to an open ticket: no change of state, but work.
         let attached = opened("Disk quota").await;
         let message = testing::inbox_message(&db, "someone@elsewhere.test").await;
-        crate::triage::attach(&db, message, attached, marco)
-            .await
-            .unwrap();
+        crate::triage::attach(
+            &db,
+            message,
+            attached,
+            marco,
+            &crate::customer_access::CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(testing::state(&db, attached).await, "open");
         assert!(
             worked_on(attached).await,
@@ -866,9 +880,15 @@ mod tests {
         );
 
         let moved = opened("Printer offline").await;
-        crate::tickets::move_to_customer(&db, moved, harbor, crate::tickets::RequesterMove::Remove)
-            .await
-            .unwrap();
+        crate::tickets::move_to_customer(
+            &db,
+            moved,
+            harbor,
+            crate::tickets::RequesterMove::Remove,
+            &crate::customer_access::CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert!(worked_on(moved).await, "moved to another customer");
 
         let outage = open(&db, watchtower, &ticket_for(northgate, "Mail relay down"))

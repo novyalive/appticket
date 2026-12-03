@@ -1,4 +1,5 @@
-//! Lists the UI needs to fill its choices: agents to assign, customers to open tickets for.
+//! Lists the UI needs to fill its choices: agents to filter tickets by, customers to open tickets
+//! for.
 
 use axum::{Json, extract::State};
 use serde::Serialize;
@@ -22,7 +23,8 @@ pub struct AgentEntry {
     email: String,
 }
 
-/// Agents who are not deactivated, by name: those a ticket can be assigned to.
+/// Agents who are not deactivated, by name, whatever their customer access: those the ticket list
+/// can be filtered by. A ticket's choice of assignee is its own list of assignable agents.
 #[utoipa::path(get, path = "/api/agents", tag = "directory",
     responses((status = OK, body = Vec<AgentEntry>), (status = UNAUTHORIZED, body = Problem)))]
 async fn list_agents(
@@ -46,18 +48,21 @@ pub struct CustomerEntry {
     is_help_desk: bool,
 }
 
-/// Customers that can get new tickets (offboarded ones are left out), by name.
+/// Customers within the agent's customer access that can get new tickets (offboarded ones are
+/// left out), by name.
 #[utoipa::path(get, path = "/api/customers", tag = "directory",
     responses((status = OK, body = Vec<CustomerEntry>), (status = UNAUTHORIZED, body = Problem)))]
 async fn list_customers(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
 ) -> Result<Json<Vec<CustomerEntry>>, ApiError> {
     Ok(Json(
         sqlx::query_as(
             "SELECT id, name, is_help_desk FROM customers
-             WHERE offboarded_at IS NULL ORDER BY name",
+             WHERE offboarded_at IS NULL AND ($1::uuid[] IS NULL OR id = ANY($1))
+             ORDER BY name",
         )
+        .bind(agent.customer_access.narrowing())
         .fetch_all(&state.db)
         .await?,
     ))

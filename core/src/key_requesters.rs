@@ -164,6 +164,7 @@ pub(crate) async fn unmark_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::customer_access::CustomerAccess;
     use crate::error::Error;
     use crate::testing;
 
@@ -184,7 +185,7 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test")
+        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
             .await
             .unwrap();
 
@@ -215,7 +216,7 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test")
+        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
             .await
             .unwrap();
         let refused = |requester: Uuid, contact: Option<&'static str>| {
@@ -274,10 +275,10 @@ mod tests {
             .unwrap();
         assert!(preview.key_requester);
 
-        crate::requesters::move_to_customer(&db, ada, harbor)
+        crate::requesters::move_to_customer(&db, ada, harbor, &CustomerAccess::All)
             .await
             .unwrap();
-        tickets::move_to_customer(&db, hers, harbor, RequesterMove::Move)
+        tickets::move_to_customer(&db, hers, harbor, RequesterMove::Move, &CustomerAccess::All)
             .await
             .unwrap();
         assert_eq!(contacts(&db, brightfield).await, []);
@@ -330,7 +331,16 @@ mod tests {
             .unwrap();
         let moving = tokio::spawn({
             let db = db.clone();
-            async move { tickets::move_to_customer(&db, hers, harbor, RequesterMove::Move).await }
+            async move {
+                tickets::move_to_customer(
+                    &db,
+                    hers,
+                    harbor,
+                    RequesterMove::Move,
+                    &CustomerAccess::All,
+                )
+                .await
+            }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(!moving.is_finished(), "moved while being written to");
@@ -379,7 +389,7 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         for address in ["ada@home.test", "ada.f@studio.test"] {
-            crate::requesters::add_address(&db, ada, address)
+            crate::requesters::add_address(&db, ada, address, &CustomerAccess::All)
                 .await
                 .unwrap();
         }
@@ -457,7 +467,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test")
+        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
             .await
             .unwrap();
 

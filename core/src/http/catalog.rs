@@ -71,6 +71,7 @@ async fn create_asset_kind(
     agent: SignedIn,
     Json(fields): Json<AssetKindFields>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
+    agent.customer_access.require_all("manage asset kinds")?;
     agent.grant.require(Permission::ManageCatalog)?;
     let id = asset_kinds::create(&state.db, &fields.name, fields.moves_with_holder).await?;
     Ok((StatusCode::CREATED, Json(Created { id })))
@@ -87,6 +88,7 @@ async fn update_asset_kind(
     Path(id): Path<Uuid>,
     Json(fields): Json<AssetKindFields>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage asset kinds")?;
     agent.grant.require(Permission::ManageCatalog)?;
     asset_kinds::update(&state.db, id, &fields.name, fields.moves_with_holder).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -95,12 +97,14 @@ async fn update_asset_kind(
 /// The customer's assets, active ones first.
 #[utoipa::path(get, path = "/api/customers/{id}/assets", tag = "catalog",
     params(("id" = Uuid, Path, description = "The customer")),
-    responses((status = OK, body = Vec<Asset>), (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = OK, body = Vec<Asset>), (status = NOT_FOUND, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
 async fn customer_assets(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<Asset>>, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     Ok(Json(catalog::assets_of(&state.db, id).await?))
 }
 
@@ -115,6 +119,7 @@ async fn create_asset(
     Path(id): Path<Uuid>,
     Json(fields): Json<AssetFields>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCatalog)?;
     let id = catalog::create_asset(&state.db, id, &fields).await?;
     Ok((StatusCode::CREATED, Json(Created { id })))
@@ -130,9 +135,11 @@ async fn create_asset(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn customer_asset_live_details(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<AssetLiveDetails>>, ApiError> {
+    // Before anything is read: the add-ons are not asked about another customer's assets.
+    agent.customer_access.require_customer(id, "customer")?;
     Ok(Json(
         live_details::of_customer(&state.db, &state.addon_client, id).await?,
     ))
@@ -145,9 +152,11 @@ async fn customer_asset_live_details(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn ticket_asset_live_details(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(number): Path<i64>,
 ) -> Result<Json<Vec<AssetLiveDetails>>, ApiError> {
+    // Before anything is read: the add-ons are not asked about another customer's assets.
+    crate::tickets::require_within(&state.db, number, &agent.customer_access).await?;
     Ok(Json(
         live_details::of_ticket(&state.db, &state.addon_client, number).await?,
     ))
@@ -157,13 +166,14 @@ async fn ticket_asset_live_details(
 /// that has the same serial number or name as one of them.
 #[utoipa::path(get, path = "/api/customers/{id}/asset-link-proposals", tag = "catalog",
     params(("id" = Uuid, Path, description = "The customer")),
-    responses((status = OK, body = Vec<AssetLinkProposal>),
+    responses((status = OK, body = Vec<AssetLinkProposal>), (status = NOT_FOUND, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
 async fn customer_asset_link_proposals(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<AssetLinkProposal>>, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
     Ok(Json(asset_link_proposals::open_of(&state.db, id).await?))
 }
 
@@ -181,6 +191,7 @@ async fn accept_asset_link_proposal(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    asset_link_proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
     asset_link_proposals::accept(&state.db, id, agent.id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -198,21 +209,27 @@ async fn discard_asset_link_proposal(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    asset_link_proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
     asset_link_proposals::discard(&state.db, id, agent.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The services the customer uses.
+/// The services the customer uses, each with the count of the customers within the agent's
+/// customer access that use it.
 #[utoipa::path(get, path = "/api/customers/{id}/services", tag = "catalog",
     params(("id" = Uuid, Path, description = "The customer")),
-    responses((status = OK, body = Vec<Service>), (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = OK, body = Vec<Service>), (status = NOT_FOUND, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
 async fn customer_services(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<Service>>, ApiError> {
-    Ok(Json(catalog::services_of(&state.db, id).await?))
+    agent.customer_access.require_customer(id, "customer")?;
+    Ok(Json(
+        catalog::services_of(&state.db, id, &agent.customer_access).await?,
+    ))
 }
 
 /// Changes an asset's kind, name, serial number, site and holder; those left out are cleared. The
@@ -228,6 +245,7 @@ async fn update_asset(
     Path(id): Path<Uuid>,
     Json(fields): Json<AssetFields>,
 ) -> Result<StatusCode, ApiError> {
+    catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::update_asset(&state.db, id, &fields).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -243,19 +261,23 @@ async fn retire_asset(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::retire_asset(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Every service the help desk provides, active ones first.
+/// Every service the help desk provides, active ones first, whatever the agent's customer access;
+/// the count of the customers that use each is made of those within it.
 #[utoipa::path(get, path = "/api/services", tag = "catalog",
     responses((status = OK, body = Vec<Service>), (status = UNAUTHORIZED, body = Problem)))]
 async fn list_services(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
 ) -> Result<Json<Vec<Service>>, ApiError> {
-    Ok(Json(catalog::services(&state.db).await?))
+    Ok(Json(
+        catalog::services(&state.db, &agent.customer_access).await?,
+    ))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -265,7 +287,8 @@ pub struct NewService {
     description: String,
 }
 
-/// Adds a service; the help desk's own organization uses it from the start.
+/// Adds a service; the help desk's own organization uses it from the start. Adding, changing and
+/// retiring a service, which all customers share, needs access to all customers.
 #[utoipa::path(post, path = "/api/services", tag = "catalog", request_body = NewService,
     responses((status = CREATED, body = Created), (status = CONFLICT, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -274,25 +297,30 @@ async fn create_service(
     agent: SignedIn,
     Json(new): Json<NewService>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
+    agent.customer_access.require_all("add services")?;
     agent.grant.require(Permission::ManageCatalog)?;
     let id = catalog::create_service(&state.db, &new.name, &new.description).await?;
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
-/// A service with the customers that use it and the assets it runs on.
+/// A service with the customers that use it and the assets it runs on, those within the agent's
+/// customer access.
 #[utoipa::path(get, path = "/api/services/{id}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service")),
     responses((status = OK, body = ServiceDetail), (status = NOT_FOUND, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
 async fn get_service(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ServiceDetail>, ApiError> {
-    Ok(Json(catalog::service_detail(&state.db, id).await?))
+    Ok(Json(
+        catalog::service_detail(&state.db, id, &agent.customer_access).await?,
+    ))
 }
 
-/// The customer starts using the service.
+/// The customer starts using the service. A customer outside the agent's customer access is not
+/// found.
 #[utoipa::path(put, path = "/api/services/{id}/customers/{customer}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service"),
         ("customer" = Uuid, Path, description = "The customer")),
@@ -303,12 +331,16 @@ async fn use_service(
     agent: SignedIn,
     Path((id, customer)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    agent
+        .customer_access
+        .require_customer(customer, "customer")?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::use_service(&state.db, id, customer).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The customer stops using the service (refused while its tickets refer to it).
+/// The customer stops using the service (refused while its tickets refer to it). A customer
+/// outside the agent's customer access is not found.
 #[utoipa::path(delete, path = "/api/services/{id}/customers/{customer}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service"),
         ("customer" = Uuid, Path, description = "The customer")),
@@ -319,12 +351,16 @@ async fn stop_using_service(
     agent: SignedIn,
     Path((id, customer)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    agent
+        .customer_access
+        .require_customer(customer, "customer")?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::stop_using_service(&state.db, id, customer).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Records that the service runs on the asset.
+/// Records that the service runs on the asset. An asset outside the agent's customer access is not
+/// found.
 #[utoipa::path(put, path = "/api/services/{id}/assets/{asset}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service"),
         ("asset" = Uuid, Path, description = "The asset")),
@@ -335,21 +371,25 @@ async fn runs_on(
     agent: SignedIn,
     Path((id, asset)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::runs_on(&state.db, id, asset, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Records that the service no longer runs on the asset.
+/// Records that the service no longer runs on the asset. An asset outside the agent's customer
+/// access is not found.
 #[utoipa::path(delete, path = "/api/services/{id}/assets/{asset}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service"),
         ("asset" = Uuid, Path, description = "The asset")),
-    responses((status = NO_CONTENT), (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
 async fn stops_running_on(
     State(state): State<AppState>,
     agent: SignedIn,
     Path((id, asset)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::runs_on(&state.db, id, asset, false).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -366,7 +406,12 @@ async fn link_ticket_asset(
     agent: SignedIn,
     Path((number, asset)): Path<(i64, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    crate::tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
+    // After the permission, which does not depend on the asset, so that the order tells nothing:
+    // an asset outside the access is not found, as one that does not exist, rather than refused
+    // by its name as another customer's.
+    catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
     catalog::link_asset(&state.db, number, asset, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -382,6 +427,7 @@ async fn unlink_ticket_asset(
     agent: SignedIn,
     Path((number, asset)): Path<(i64, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    crate::tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
     catalog::link_asset(&state.db, number, asset, false).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -398,6 +444,7 @@ async fn link_ticket_service(
     agent: SignedIn,
     Path((number, service)): Path<(i64, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    crate::tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
     catalog::link_service(&state.db, number, service, true).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -414,12 +461,13 @@ async fn unlink_ticket_service(
     agent: SignedIn,
     Path((number, service)): Path<(i64, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    crate::tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
     catalog::link_service(&state.db, number, service, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Renames a service or changes its description.
+/// Renames a service or changes its description; needs access to all customers.
 #[utoipa::path(put, path = "/api/services/{id}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service")), request_body = NewService,
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
@@ -430,12 +478,14 @@ async fn update_service(
     Path(id): Path<Uuid>,
     Json(fields): Json<NewService>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("change services")?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::update_service(&state.db, id, &fields.name, &fields.description).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Retires a service: it stays on its tickets but gets no new links or users.
+/// Retires a service: it stays on its tickets but gets no new links or users. Needs access to all
+/// customers.
 #[utoipa::path(post, path = "/api/services/{id}/retire", tag = "catalog",
     params(("id" = Uuid, Path, description = "The service")),
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
@@ -445,6 +495,7 @@ async fn retire_service(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("retire services")?;
     agent.grant.require(Permission::ManageCatalog)?;
     catalog::retire_service(&state.db, id).await?;
     Ok(StatusCode::NO_CONTENT)

@@ -9,6 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::directory::AgentEntry;
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::requesters::SiteRef;
@@ -27,6 +28,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(accept_proposal))
         .routes(routes!(discard_proposal))
         .routes(routes!(set_assignee))
+        .routes(routes!(assignable_agents))
         .routes(routes!(move_ticket))
         .routes(routes!(set_parent, clear_parent))
         .routes(routes!(resolve_children))
@@ -75,7 +77,7 @@ pub struct TicketFilter {
     q: Option<String>,
 }
 
-/// Tickets, most recently updated first (at most 200).
+/// Tickets within the agent's customer access, most recently updated first (at most 200).
 #[utoipa::path(get, path = "/api/tickets", tag = "tickets", params(TicketFilter),
     responses((status = OK, body = Vec<TicketSummary>), (status = BAD_REQUEST, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -142,6 +144,7 @@ async fn list_tickets(
                 OR t.title ILIKE $5 OR c.name ILIKE $5
                 OR EXISTS (SELECT 1 FROM requester_addresses ra
                            WHERE ra.requester_id = t.requester_id AND ra.address ILIKE $5))
+           AND ($9::uuid[] IS NULL OR t.customer_id = ANY($9))
          ORDER BY t.updated_at DESC
          LIMIT 200",
     )
@@ -153,6 +156,7 @@ async fn list_tickets(
     .bind(number)
     .bind(requester)
     .bind(site)
+    .bind(agent.customer_access.narrowing())
     .fetch_all(&state.db)
     .await?;
     let ids: Vec<Uuid> = tickets.iter().map(|t| t.id).collect();
@@ -174,17 +178,23 @@ fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError
     }
 }
 
-/// A ticket with its messages and notes.
+/// A ticket with its messages and notes. Its parent, children and announcements leave out the
+/// customers outside the agent's customer access: a parent of such a customer is given by its
+/// number and title only. On a parent, a limited agent gets only the messages received from
+/// requesters of their customers, and no internal note.
 #[utoipa::path(get, path = "/api/tickets/{number}", tag = "tickets",
     params(("number" = i64, Path, description = "The ticket's number")),
     responses((status = OK, body = TicketDetail), (status = NOT_FOUND, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
 async fn get_ticket(
     State(state): State<AppState>,
-    _agent: SignedIn,
+    agent: SignedIn,
     Path(number): Path<i64>,
 ) -> Result<Json<TicketDetail>, ApiError> {
-    Ok(Json(tickets::detail(&state.db, number).await?))
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
+    Ok(Json(
+        tickets::detail_within(&state.db, number, &agent.customer_access).await?,
+    ))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -192,7 +202,9 @@ pub struct NewNote {
     body: String,
 }
 
-/// Adds an internal note, seen only by agents.
+/// Adds an internal note, seen only by agents. On a parent ticket, which has children or sent
+/// announcements, it needs access to all customers: notes there are about every customer the
+/// failure affects, and a limited agent does not see them.
 #[utoipa::path(post, path = "/api/tickets/{number}/notes", tag = "tickets",
     params(("number" = i64, Path, description = "The ticket's number")),
     request_body = NewNote,
@@ -204,6 +216,12 @@ async fn add_note(
     Path(number): Path<i64>,
     Json(note): Json<NewNote>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
+    if crate::parents::is_parent(&state.db, number).await? {
+        agent
+            .customer_access
+            .require_all("write internal notes on a parent ticket")?;
+    }
     agent.grant.require(Permission::WorkTickets)?;
     tickets::add_note(&state.db, number, agent.id, &note.body).await?;
     Ok(StatusCode::CREATED)
@@ -237,6 +255,7 @@ async fn reply(
     Path(number): Path<i64>,
     Json(reply): Json<NewReply>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::Reply)?;
     let Some(sender) = &state.sender else {
         return Err(ApiError::Conflict(
@@ -273,6 +292,7 @@ async fn set_state(
     Path(number): Path<i64>,
     Json(change): Json<StateChange>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
     tickets::set_state(&state.db, number, change.state, agent.id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -296,6 +316,7 @@ async fn set_assignee(
     Path(number): Path<i64>,
     Json(change): Json<AssigneeChange>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     // Taking a ticket for oneself, or giving back one's own, is working on it; anything else is
     // assigning to others.
     let current: Option<Option<Uuid>> =
@@ -315,6 +336,39 @@ async fn set_assignee(
     })?;
     tickets::assign(&state.db, number, change.agent_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The agents the ticket can be assigned to, for its choice of assignee: those who are not
+/// deactivated and have access to its customer, by name.
+#[utoipa::path(get, path = "/api/tickets/{number}/assignable-agents", tag = "tickets",
+    params(("number" = i64, Path, description = "The ticket's number")),
+    responses((status = OK, body = Vec<AgentEntry>), (status = NOT_FOUND, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn assignable_agents(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(number): Path<i64>,
+) -> Result<Json<Vec<AgentEntry>>, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tickets WHERE number = $1)")
+            .bind(number)
+            .fetch_one(&state.db)
+            .await?;
+    if !exists {
+        return Err(ApiError::NotFound("ticket"));
+    }
+    Ok(Json(
+        sqlx::query_as(concat!(
+            "SELECT a.id, a.name, a.email FROM agents a, tickets t
+             WHERE t.number = $1 AND a.deactivated_at IS NULL AND ",
+            crate::customer_access::agent_has_ticket_customer!(),
+            " ORDER BY a.name"
+        ))
+        .bind(number)
+        .fetch_all(&state.db)
+        .await?,
+    ))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -337,9 +391,22 @@ async fn move_ticket(
     Path(number): Path<i64>,
     Json(change): Json<CustomerChange>,
 ) -> Result<Json<Moved>, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
+    // The customer moved to, like the ticket's, does not exist for the agent outside their access;
+    // the move checks the ticket's again in its transaction, in case it moved since.
+    agent
+        .customer_access
+        .require_customer(change.customer_id, "customer")?;
     agent.grant.require(Permission::MoveTickets)?;
     Ok(Json(
-        tickets::move_to_customer(&state.db, number, change.customer_id, change.requester).await?,
+        tickets::move_to_customer(
+            &state.db,
+            number,
+            change.customer_id,
+            change.requester,
+            &agent.customer_access,
+        )
+        .await?,
     ))
 }
 
@@ -361,7 +428,10 @@ async fn set_parent(
     Path(number): Path<i64>,
     Json(change): Json<ParentChange>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
+    // After the permission, which does not depend on the parent, so that the order tells nothing.
+    tickets::require_within(&state.db, change.parent_number, &agent.customer_access).await?;
     crate::parents::attach(&state.db, number, change.parent_number).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -376,7 +446,15 @@ async fn clear_parent(
     agent: SignedIn,
     Path(number): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
+    // Detaching writes on the parent too, which a limited agent may see the number of but not
+    // reach: a parent outside the access is not found, as when attaching.
+    if !agent.customer_access.is_all()
+        && let Some(customer) = crate::parents::customer_of_parent(&state.db, number).await?
+    {
+        agent.customer_access.require_customer(customer, "ticket")?;
+    }
     crate::parents::detach(&state.db, number).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -389,7 +467,8 @@ pub struct ResolveChildren {
 }
 
 /// Resolves every open or waiting child of this parent ticket, writing to each child's requester
-/// and to the key requesters of each child's customer, one message to each person.
+/// and to the key requesters of each child's customer, one message to each person. Needs access to
+/// all customers.
 #[utoipa::path(post, path = "/api/tickets/{number}/resolve-children", tag = "tickets",
     params(("number" = i64, Path, description = "The parent ticket's number")),
     request_body = ResolveChildren,
@@ -402,6 +481,11 @@ async fn resolve_children(
     Path(number): Path<i64>,
     Json(request): Json<ResolveChildren>,
 ) -> Result<Json<crate::parents::ResolvedChildren>, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
+    // It writes to the key requesters of every child's customer.
+    agent
+        .customer_access
+        .require_all("resolve the children of a parent ticket")?;
     agent.grant.require(Permission::WorkTickets)?;
     agent.grant.require(Permission::Reply)?;
     let Some(sender) = &state.sender else {
@@ -423,7 +507,7 @@ pub struct NewAnnouncement {
 
 /// Sends an announcement from this parent ticket, which is not closed, to the key requesters of
 /// its children's customers and of the customers that use the services it links, one message to
-/// each person. No ticket changes state.
+/// each person. No ticket changes state. Needs access to all customers.
 #[utoipa::path(post, path = "/api/tickets/{number}/announcements", tag = "tickets",
     params(("number" = i64, Path, description = "The parent ticket's number")),
     request_body = NewAnnouncement,
@@ -436,6 +520,11 @@ async fn announce(
     Path(number): Path<i64>,
     Json(request): Json<NewAnnouncement>,
 ) -> Result<(StatusCode, Json<crate::announcements::Announcement>), ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
+    // It writes to the key requesters of every customer the failure affects.
+    agent
+        .customer_access
+        .require_all("send announcements from a parent ticket")?;
     agent.grant.require(Permission::Reply)?;
     let Some(sender) = &state.sender else {
         return Err(ApiError::Conflict(
@@ -464,7 +553,7 @@ pub struct OpenedTicket {
     number: i64,
 }
 
-/// Opens a ticket by hand.
+/// Opens a ticket by hand for a customer within the agent's customer access.
 #[utoipa::path(post, path = "/api/tickets", tag = "tickets", request_body = NewTicket,
     responses((status = CREATED, body = OpenedTicket), (status = NOT_FOUND, body = Problem),
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
@@ -473,6 +562,9 @@ async fn open_ticket(
     agent: SignedIn,
     Json(new): Json<NewTicket>,
 ) -> Result<(StatusCode, Json<OpenedTicket>), ApiError> {
+    agent
+        .customer_access
+        .require_customer(new.customer_id, "customer")?;
     agent.grant.require(Permission::OpenTickets)?;
     let number = tickets::open(
         &state.db,
@@ -481,6 +573,7 @@ async fn open_ticket(
         new.requester_email.as_deref(),
         new.note.as_deref(),
         agent.id,
+        &agent.customer_access,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(OpenedTicket { number })))
@@ -503,13 +596,14 @@ async fn set_priority(
     Path(number): Path<i64>,
     Json(change): Json<PriorityChange>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
     tickets::set_priority(&state.db, number, change.priority).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Accepts a proposal: it is applied as if the agent did it. A draft reply comes back to be put
-/// in the composer; nothing is sent.
+/// in the composer; nothing is sent. A proposal not shown to the agent is not found.
 #[utoipa::path(post, path = "/api/proposals/{id}/accept", tag = "proposals",
     params(("id" = Uuid, Path, description = "The proposal")),
     responses((status = OK, body = crate::proposals::Accepted), (status = NOT_FOUND, body = Problem),
@@ -519,15 +613,16 @@ async fn accept_proposal(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<crate::proposals::Accepted>, ApiError> {
+    crate::proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent
         .grant
         .require(crate::proposals::needs(&state.db, id, true).await?)?;
     Ok(Json(
-        crate::proposals::accept(&state.db, id, agent.id).await?,
+        crate::proposals::accept(&state.db, id, agent.id, &agent.customer_access).await?,
     ))
 }
 
-/// Discards a proposal.
+/// Discards a proposal. A proposal not shown to the agent is not found.
 #[utoipa::path(post, path = "/api/proposals/{id}/discard", tag = "proposals",
     params(("id" = Uuid, Path, description = "The proposal")),
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
@@ -537,6 +632,7 @@ async fn discard_proposal(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    crate::proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent
         .grant
         .require(crate::proposals::needs(&state.db, id, false).await?)?;
@@ -554,6 +650,7 @@ async fn get_draft(
     agent: SignedIn,
     Path(number): Path<i64>,
 ) -> Result<Json<Option<crate::drafts::Draft>>, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     Ok(Json(crate::drafts::get(&state.db, number, agent.id).await?))
 }
 
@@ -576,6 +673,7 @@ async fn save_draft(
     Path(number): Path<i64>,
     Json(change): Json<DraftChange>,
 ) -> Result<StatusCode, ApiError> {
+    tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(match change.mode {
         crate::drafts::DraftMode::Reply => Permission::Reply,
         crate::drafts::DraftMode::Note => Permission::WorkTickets,
