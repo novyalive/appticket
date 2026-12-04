@@ -91,15 +91,20 @@ async fn written(
 /// site are named; what is left out is cleared, and its holder, whom agents choose, stays.
 ///
 /// When the add-on would create the asset and its customer already has an active one with the same
-/// serial number, else the same name, both ignoring case, that the add-on is not the source of,
-/// nothing is created: the answer is 202 with the link proposal recorded for the agents, which
-/// says which asset matched. Sending the asset again while the proposal is open answers the same
-/// proposal, with the name and serial number just sent, even when the asset it matched was renamed
-/// or retired since; once agents discard it, the next attempt creates the asset.
+/// hardware UUID, else the same serial number, else the same name, serial numbers and names
+/// compared ignoring case, that the add-on is not the source of, nothing is created: the answer is
+/// 202 with the link proposal recorded for the agents, which says which asset matched and by what.
+/// An asset whose hardware UUID differs from the one sent never matches, whatever its serial number
+/// or name; a hardware UUID missing on either side blocks nothing. Sending the asset again while
+/// the proposal is open answers the same proposal, with the name, serial number and hardware UUID
+/// just sent, even when the asset it matched was renamed or retired since; once agents discard it,
+/// the next attempt creates the asset.
 ///
 /// Once agents accept it, the add-on is linked to that asset and the reference reaches it: sending
 /// what the asset has answers it with 200 and changes nothing, while any change to its kind, name,
-/// serial number or site is refused, since only its source changes them. Scope `catalog:write`.
+/// serial number or site is refused, since only its source changes them, and so is a hardware UUID
+/// other than the asset's; one left out, or sent for an asset that has none, is not compared.
+/// Scope `catalog:write`.
 #[utoipa::path(post, path = "/api/addon/assets", tag = "add-ons", request_body = SuppliedAsset,
     responses((status = CREATED, body = AddonAsset), (status = OK, body = AddonAsset),
         (status = ACCEPTED, body = AssetLinkProposal,
@@ -128,7 +133,7 @@ async fn supply_asset(
             } else {
                 StatusCode::OK
             };
-            (status, Json(AddonAsset::seen_by(asset, &caller))).into_response()
+            (status, Json(AddonAsset::seen_by(*asset, &caller))).into_response()
         }
         Supplied::LinkProposed(proposal) => (StatusCode::ACCEPTED, Json(proposal)).into_response(),
     })
@@ -137,7 +142,8 @@ async fn supply_asset(
 /// Updates an asset the add-on is the source of, as supplying it again does, but refuses a retired
 /// one, which only supplying it again with its reference brings back; an asset entered by
 /// hand or supplied by another add-on is refused. For an asset the add-on is linked to, sending
-/// what it has changes nothing, and any change is refused. Scope `catalog:write`.
+/// what it has changes nothing, and any change is refused, as when supplying it. Scope
+/// `catalog:write`.
 #[utoipa::path(put, path = "/api/addon/assets/{id}", tag = "add-ons",
     params(("id" = Uuid, Path, description = "The asset")), request_body = SuppliedUpdate,
     responses((status = OK, body = AddonAsset), (status = NOT_FOUND, body = Problem),

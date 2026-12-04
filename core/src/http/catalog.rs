@@ -163,7 +163,7 @@ async fn ticket_asset_live_details(
 }
 
 /// The open link proposals on the customer's assets, oldest first: an add-on would supply an asset
-/// that has the same serial number or name as one of them.
+/// that has the same hardware UUID, serial number or name as one of them.
 #[utoipa::path(get, path = "/api/customers/{id}/asset-link-proposals", tag = "catalog",
     params(("id" = Uuid, Path, description = "The customer")),
     responses((status = OK, body = Vec<AssetLinkProposal>), (status = NOT_FOUND, body = Problem),
@@ -179,8 +179,10 @@ async fn customer_asset_link_proposals(
 
 /// Accepts an open link proposal: the add-on is linked to the asset it matched, with its
 /// reference, which from then on reaches that asset without changing anything of it. Refused when
-/// the asset was retired meanwhile or the add-on is linked to it already by another reference.
-/// Needs managing the catalog; an offboarded customer's proposals are not accepted.
+/// the asset was retired meanwhile, when the add-on is linked to it already by another reference,
+/// or when the hardware UUID the add-on sent last and the asset's both exist and differ by now:
+/// they are two machines, and the proposal can only be discarded. Needs managing the catalog; an
+/// offboarded customer's proposals are not accepted.
 #[utoipa::path(post, path = "/api/asset-link-proposals/{id}/accept", tag = "catalog",
     params(("id" = Uuid, Path, description = "The link proposal")),
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),

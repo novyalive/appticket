@@ -164,6 +164,7 @@ mod tests {
             kind: kind.to_owned(),
             name: name.to_owned(),
             serial_number: serial.map(str::to_owned),
+            hardware_uuid: None,
             site: site.map(str::to_owned),
         }
     }
@@ -171,7 +172,7 @@ mod tests {
     /// The proposal supplying gave instead of an asset, failing the test on anything else.
     fn proposal(supplied: Supplied) -> AssetLinkProposal {
         match supplied {
-            Supplied::LinkProposed(proposal) => proposal,
+            Supplied::LinkProposed(proposal) => *proposal,
             other => panic!("no link proposal: {other:?}"),
         }
     }

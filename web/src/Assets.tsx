@@ -1,6 +1,6 @@
-// A customer's assets, with their serial number, site and holder, and where each is: an asset whose
-// kind moves with its holder is at its holder's site while it has a holder; any other asset is at
-// its own site.
+// A customer's assets, with their serial number, hardware UUID, site and holder, and where each is:
+// an asset whose kind moves with its holder is at its holder's site while it has a holder; any
+// other asset is at its own site.
 import { useCallback, useId, useState, type FormEvent } from 'react'
 import {
   acceptAssetLinkProposal,
@@ -17,6 +17,7 @@ import {
   type CustomerDetail,
 } from './api/client'
 import { useI18n } from './i18n/context'
+import type { I18n } from './i18n/translate'
 import { liveDetailsByAsset } from './addon'
 import { LiveDetails } from './LiveDetails'
 import { requesterLabel } from './people'
@@ -26,6 +27,25 @@ import { allowedAdminTabs, useSession } from './session'
 import { useAction, useLoad } from './useAction'
 
 const none = <span className="muted">—</span>
+
+/**
+ * The hardware UUID its source supplied, under its serial number, for agents to compare with what
+ * the add-ons' systems show. Nobody types it: an asset entered by hand has none. Under the serial
+ * number rather than in a column of its own, so that its 36 characters do not squeeze the holder.
+ */
+const hardwareUuid = (a: Asset) =>
+  a.hardware_uuid && <span className="hardware-uuid">{a.hardware_uuid}</span>
+
+/** The heading of the serial numbers, with the hardware UUIDs under them. */
+function SerialNumberHeading() {
+  const { t } = useI18n()
+  return (
+    <th>
+      {t('assets.serialNumber')}
+      <span className="hardware-uuid-heading">{t('assets.hardwareUuid')}</span>
+    </th>
+  )
+}
 
 /** The add-ons the core asks for an asset's live details: its source, then those linked to it. */
 const asked = (a: Asset): string[] =>
@@ -79,7 +99,7 @@ export function HeldAssets({ assets }: { assets: Asset[] }) {
       <thead>
         <tr>
           <th>{t('assets.kind')}</th><th>{t('assets.name')}</th>
-          <th>{t('assets.serialNumber')}</th><th>{t('assets.whereItIs')}</th>
+          <SerialNumberHeading /><th>{t('assets.whereItIs')}</th>
         </tr>
       </thead>
       <tbody>
@@ -87,7 +107,7 @@ export function HeldAssets({ assets }: { assets: Asset[] }) {
           <tr key={a.id}>
             <td>{a.kind}</td>
             <td>{a.name}<AssetSource asset={a} /></td>
-            <td>{a.serial_number ?? none}</td>
+            <td>{a.serial_number ?? none}{hardwareUuid(a)}</td>
             <td><WhereItIs asset={a} /></td>
           </tr>
         ))}
@@ -127,10 +147,25 @@ interface Props {
 }
 
 /**
+ * What a link proposal says of what the two assets have in common, for each value of `matched_by`:
+ * one the core adds fails type-checking here until it is given its words.
+ */
+const sameAs: Record<
+  AssetLinkProposal['matched_by'],
+  (t: I18n['t'], p: AssetLinkProposal) => string
+> = {
+  hardware_uuid: (t) => t('assets.sameHardwareUuid'),
+  serial_number: (t, p) => t('assets.sameSerialNumber', { serialNumber: p.serial_number ?? '' }),
+  name: (t) => t('assets.sameName'),
+}
+
+/**
  * The open link proposals on the customer's assets: an add-on would create an asset with the same
- * serial number or name as one the customer has, and the core asked the agents instead. Every agent
- * sees them; those who manage the catalog accept them, linking the add-on to that asset, or discard
- * them, and the add-on then creates its own asset.
+ * hardware UUID, serial number or name as one the customer has, and the core asked the agents
+ * instead. Every agent sees them; those who manage the catalog accept them, linking the add-on to
+ * that asset, or discard them, and the add-on then creates its own asset. A proposal whose hardware
+ * UUIDs differ by now, as either changed since it was recorded, says so and is only discarded:
+ * those are two machines.
  */
 function LinkProposals({ proposals, readOnly, busy, onAccept, onDiscard }: {
   proposals: AssetLinkProposal[]
@@ -147,39 +182,57 @@ function LinkProposals({ proposals, readOnly, busy, onAccept, onDiscard }: {
       <h3 id={`${id}-title`}>{t('assets.linkProposals')}</h3>
       <p className="hint">{t('assets.linkProposalsHint')}</p>
       <ul className="proposal-list">
-        {proposals.map((p) => (
-          <li key={p.id} className="proposal">
-            <span>
-              {rich('assets.linkProposal', {
-                addon: p.addon,
-                name: p.name,
-                reference: p.reference,
-                asset: p.asset_name,
-                strong: (inner) => <strong>{inner}</strong>,
-              })}
-              {' '}
-              <span className="muted">
-                · {p.matched_by === 'serial_number'
-                  ? t('assets.sameSerialNumber', { serialNumber: p.serial_number ?? '' })
-                  : t('assets.sameName')}
+        {proposals.map((p) => {
+          // Two hardware UUIDs that both exist and differ are two machines: the core refuses to
+          // accept such a proposal, which can only be discarded.
+          const twoMachines = p.hardware_uuid && p.asset_hardware_uuid
+            && p.hardware_uuid !== p.asset_hardware_uuid
+            ? { sent: p.hardware_uuid, current: p.asset_hardware_uuid }
+            : null
+          return (
+            <li key={p.id} className="proposal">
+              <span>
+                {rich('assets.linkProposal', {
+                  addon: p.addon,
+                  name: p.name,
+                  reference: p.reference,
+                  asset: p.asset_name,
+                  strong: (inner) => <strong>{inner}</strong>,
+                })}
+                {' '}
+                <span className="muted">
+                  · {sameAs[p.matched_by](t, p)}
+                </span>
               </span>
-            </span>
-            {!readOnly && (
-              <div className="proposal-actions">
-                <button type="button" disabled={busy}
-                  aria-label={t('assets.acceptLinkNamed', { name: p.name })}
-                  onClick={() => onAccept(p)}>
-                  {t('assets.acceptLink')}
-                </button>
-                <button type="button" className="quiet" disabled={busy}
-                  aria-label={t('assets.discardLinkNamed', { name: p.name })}
-                  onClick={() => onDiscard(p)}>
-                  {t('assets.discardLink')}
-                </button>
-              </div>
-            )}
-          </li>
-        ))}
+              {twoMachines && (
+                <p className="warning" role="note">
+                  {t('assets.hardwareUuidsDiffer', {
+                    addon: p.addon,
+                    sent: twoMachines.sent,
+                    asset: p.asset_name,
+                    current: twoMachines.current,
+                  })}
+                </p>
+              )}
+              {!readOnly && (
+                <div className="proposal-actions">
+                  {!twoMachines && (
+                    <button type="button" disabled={busy}
+                      aria-label={t('assets.acceptLinkNamed', { name: p.name })}
+                      onClick={() => onAccept(p)}>
+                      {t('assets.acceptLink')}
+                    </button>
+                  )}
+                  <button type="button" className="quiet" disabled={busy}
+                    aria-label={t('assets.discardLinkNamed', { name: p.name })}
+                    onClick={() => onDiscard(p)}>
+                    {t('assets.discardLink')}
+                  </button>
+                </div>
+              )}
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
@@ -290,7 +343,7 @@ export function CustomerAssets({ customer: c, readOnly, onSignedOut }: Props) {
         <table className="data assets">
           <thead>
             <tr>
-              <th>{t('assets.kind')}</th><th>{t('assets.name')}</th><th>{t('assets.serialNumber')}</th>
+              <th>{t('assets.kind')}</th><th>{t('assets.name')}</th><SerialNumberHeading />
               <th>{t('assets.whereItIs')}</th><th>{t('assets.holder')}</th>
               <th><span className="visually-hidden">{t('table.actions')}</span></th>
             </tr>
@@ -305,7 +358,7 @@ export function CustomerAssets({ customer: c, readOnly, onSignedOut }: Props) {
                   <>
                     <td>{a.kind}</td>
                     <td>{a.name}<AssetSource asset={a} /></td>
-                    <td>{a.serial_number ?? none}</td>
+                    <td>{a.serial_number ?? none}{hardwareUuid(a)}</td>
                     <td>{a.site?.name ?? none}</td>
                   </>
                 ) : (
@@ -323,6 +376,7 @@ export function CustomerAssets({ customer: c, readOnly, onSignedOut }: Props) {
                     <td>
                       <input form={`${id}-edit`} aria-label={t('assets.serialNumber')} value={editing.serialNumber}
                         onChange={(e) => setEditing({ ...editing, serialNumber: e.target.value })} />
+                      {hardwareUuid(a)}
                     </td>
                     <td>
                       <select form={`${id}-edit`} aria-label={t('assets.ownSite')} value={editing.siteId}
@@ -363,7 +417,7 @@ export function CustomerAssets({ customer: c, readOnly, onSignedOut }: Props) {
                       asking={live.error ? [] : asked(a)} />
                   )}
                 </td>
-                <td>{a.serial_number ?? none}</td>
+                <td>{a.serial_number ?? none}{hardwareUuid(a)}</td>
                 <td><WhereItIs asset={a} /></td>
                 <td>
                   {a.holder

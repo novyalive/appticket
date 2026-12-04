@@ -166,6 +166,12 @@ linked to the asset only show their live details. The source identifies the asse
 of its own, which is not an External reference (a customer's name in another system).
 _Avoid_: Origin, owner, provider
 
+**Hardware UUID**:
+The system UUID a computer's firmware reports (SMBIOS), which identifies the machine across systems
+and stays the same when it is renamed or reinstalled; it is not its serial number. An asset has at
+most one, supplied by its source.
+_Avoid_: Machine ID, device ID, product UUID
+
 **Live details**:
 What an add-on says of an asset now, asked when agents look at it and never stored: a state (ok,
 warning or problem), a few labelled values and links into the add-on's system; unavailable when
@@ -174,8 +180,9 @@ _Avoid_: Status, telemetry, live data
 
 **Link proposal**:
 A proposal, recorded by the core, that an asset an add-on would create is one its customer already
-has, with the same name or serial number; agents who manage the catalog accept it, linking the
-add-on to that asset, or discard it.
+has, with the same hardware UUID, else serial number, else name; two assets whose hardware UUIDs
+differ are never proposed as one. Agents who manage the catalog accept it, linking the add-on to
+that asset, or discard it.
 _Avoid_: Match, duplicate, merge request
 
 **Alert**:

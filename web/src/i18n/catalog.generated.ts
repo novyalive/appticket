@@ -402,6 +402,7 @@ export interface Messages {
   "assets.kind": { plural: false; placeholders: never; tags: never }
   "assets.name": { plural: false; placeholders: never; tags: never }
   "assets.serialNumber": { plural: false; placeholders: never; tags: never }
+  "assets.hardwareUuid": { plural: false; placeholders: never; tags: never }
   "assets.whereItIs": { plural: false; placeholders: never; tags: never }
   "assets.withHolder": { plural: false; placeholders: never; tags: never }
   "assets.ownSite": { plural: false; placeholders: never; tags: never }
@@ -427,8 +428,10 @@ export interface Messages {
   "assets.linkedHint": { plural: false; placeholders: never; tags: never }
   "assets.linkProposalsHint": { plural: false; placeholders: never; tags: never }
   "assets.linkProposal": { plural: false; placeholders: "addon" | "asset" | "name" | "reference"; tags: "strong" }
+  "assets.sameHardwareUuid": { plural: false; placeholders: never; tags: never }
   "assets.sameSerialNumber": { plural: false; placeholders: "serialNumber"; tags: never }
   "assets.sameName": { plural: false; placeholders: never; tags: never }
+  "assets.hardwareUuidsDiffer": { plural: false; placeholders: "addon" | "asset" | "current" | "sent"; tags: never }
   "assets.acceptLink": { plural: false; placeholders: never; tags: never }
   "assets.acceptLinkNamed": { plural: false; placeholders: "name"; tags: never }
   "assets.confirmAcceptLink": { plural: false; placeholders: "addon" | "asset" | "reference"; tags: never }

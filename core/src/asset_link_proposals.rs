@@ -1,9 +1,11 @@
 //! Link proposals (docs/domain-rules.md, "Add-ons"; ADR 0002): when an add-on would create an asset
-//! and its customer already has an active one with the same name, ignoring case, or the same serial
-//! number, entered by hand or supplied by another add-on, the core records a proposal that the
-//! add-on's asset is that one instead of creating a second. Agents who manage the catalog accept it,
-//! linking the add-on to that asset with its reference (see linked_addons), or discard it, and the
-//! add-on's next attempt with that reference then creates its own asset.
+//! and its customer already has an active one with the same hardware UUID, else the same serial
+//! number, else the same name, serial numbers and names compared ignoring case, entered by hand or
+//! supplied by another add-on, the core records a proposal that the add-on's asset is that one
+//! instead of creating a second. Two hardware UUIDs that both exist and differ are two machines,
+//! never proposed as one. Agents who manage the catalog accept it, linking the add-on to that asset
+//! with its reference (see linked_addons), or discard it, and the add-on's next attempt with that
+//! reference then creates its own asset.
 
 use serde::Serialize;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -20,6 +22,8 @@ use crate::supplied_assets::reference_of_another_customer;
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum MatchedBy {
+    /// The same hardware UUID.
+    HardwareUuid,
     /// The same serial number, ignoring case.
     SerialNumber,
     /// The same name, ignoring case.
@@ -48,13 +52,19 @@ pub struct AssetLinkProposal {
     pub name: String,
     /// The serial number the add-on sent last, if any.
     pub serial_number: Option<String>,
-    /// What the two assets had in common when the proposal was recorded: when both a serial number
-    /// and a name match, the serial number decides.
+    /// The hardware UUID the add-on sent last, as the core keeps it, if any.
+    pub hardware_uuid: Option<Uuid>,
+    /// What the two assets had in common when the proposal was recorded: a hardware UUID decides
+    /// over a serial number, which decides over a name.
     pub matched_by: MatchedBy,
     /// The asset it matched, of the same customer.
     pub asset_id: Uuid,
     /// That asset's name as it is now.
     pub asset_name: String,
+    /// That asset's hardware UUID as it is now, if any: when both it and `hardware_uuid` exist and
+    /// differ, as they may once either changed after the proposal was recorded, the two assets are
+    /// two machines.
+    pub asset_hardware_uuid: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -65,7 +75,8 @@ macro_rules! select_proposals {
     ($rest:literal) => {
         concat!(
             "SELECT p.id, p.addon, p.reference, p.customer_id, p.name, p.serial_number,
-                    p.matched_by, p.asset_id, a.name AS asset_name, p.created_at
+                    p.hardware_uuid, p.matched_by, p.asset_id, a.name AS asset_name,
+                    a.hardware_uuid AS asset_hardware_uuid, p.created_at
              FROM asset_link_proposals p
              JOIN assets a ON a.id = p.asset_id
              ",
@@ -76,12 +87,13 @@ macro_rules! select_proposals {
 
 /// When `addon` would create the asset of `customer` it knows by `reference`, the link proposal
 /// it gets instead, if any: the open one for that reference, already recorded, now showing the
-/// `name` and `serial_number` the add-on sends, or a new one when the customer has an active asset
-/// with the same serial number, else the same name, that the add-on is not the source of. An open
-/// proposal stays open even when the asset it matched was renamed or retired since: an agent
-/// decides. None when there is no match, or when agents discarded a proposal for that reference:
-/// the add-on then creates its own asset. The caller has locked the customer, so that two attempts
-/// at once do not both find no proposal.
+/// `name`, `serial_number` and `hardware_uuid` the add-on sends, or a new one when the customer
+/// has an active asset that matches (see [`matching`]). An open proposal stays open, proposing the
+/// same asset for the same reason, even when the asset it matched was renamed or retired since, or
+/// what the add-on sends now would match another or none: an agent decides. None when there is no
+/// match, or when agents discarded a proposal for that reference: the add-on then creates its own
+/// asset. The caller has locked the customer, so that two attempts at once do not both find no
+/// proposal.
 pub(crate) async fn proposed(
     tx: &mut Transaction<'_, Postgres>,
     addon: &str,
@@ -89,6 +101,7 @@ pub(crate) async fn proposed(
     reference: &str,
     name: &str,
     serial_number: Option<&str>,
+    hardware_uuid: Option<Uuid>,
 ) -> Result<Option<AssetLinkProposal>> {
     let open: Option<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT id, customer_id FROM asset_link_proposals
@@ -104,12 +117,16 @@ pub(crate) async fn proposed(
         if owner != customer {
             return rule(reference_of_another_customer(reference));
         }
-        sqlx::query("UPDATE asset_link_proposals SET name = $2, serial_number = $3 WHERE id = $1")
-            .bind(id)
-            .bind(name)
-            .bind(serial_number)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "UPDATE asset_link_proposals SET name = $2, serial_number = $3, hardware_uuid = $4
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(serial_number)
+        .bind(hardware_uuid)
+        .execute(&mut **tx)
+        .await?;
         return Ok(Some(read(tx, id).await?));
     }
     // The open proposal for that reference may have been accepted, for another customer, while
@@ -134,15 +151,16 @@ pub(crate) async fn proposed(
     if discarded {
         return Ok(None);
     }
-    let Some((asset, matched_by)) = matching(tx, addon, customer, name, serial_number).await?
+    let Some((asset, matched_by)) =
+        matching(tx, addon, customer, name, serial_number, hardware_uuid).await?
     else {
         return Ok(None);
     };
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO asset_link_proposals (id, addon, reference, customer_id, asset_id,
-                                           matched_by, name, serial_number)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                                           matched_by, name, serial_number, hardware_uuid)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(id)
     .bind(addon)
@@ -152,6 +170,7 @@ pub(crate) async fn proposed(
     .bind(matched_by)
     .bind(name)
     .bind(serial_number)
+    .bind(hardware_uuid)
     .execute(&mut **tx)
     .await
     .map_err(|e| match e {
@@ -174,47 +193,67 @@ async fn read(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<AssetLinkP
 }
 
 /// The active asset of `customer` that `addon` is neither the source of nor linked to with the
-/// serial number, else the name, both ignoring case; the oldest when several have it.
+/// `hardware_uuid` the add-on sent, else the serial number, else the name, serial numbers and names
+/// compared ignoring case; the oldest when several have it. An asset whose hardware UUID differs
+/// from the one sent is another machine and never matches, whatever its serial number or name; two
+/// hardware UUIDs differ only when both exist, so a missing one blocks nothing.
 async fn matching(
     tx: &mut Transaction<'_, Postgres>,
     addon: &str,
     customer: Uuid,
     name: &str,
     serial_number: Option<&str>,
+    hardware_uuid: Option<Uuid>,
 ) -> Result<Option<(Uuid, MatchedBy)>> {
-    // Two assets in the add-on's system are two assets: one it is linked to is as its own.
-    macro_rules! oldest_with {
-        ($column:literal) => {
+    // Two assets in the add-on's system are two assets: one it is linked to is as its own. The
+    // assets of another machine are left out before the oldest is taken, so that an older one
+    // does not hide a younger one that is the same machine.
+    macro_rules! oldest_where {
+        ($matches:literal) => {
             concat!(
                 "SELECT a.id FROM assets a
-                 WHERE a.customer_id = $1 AND lower(a.",
-                $column,
-                ") = lower($2) AND a.retired_at IS NULL
-                   AND a.source_addon IS DISTINCT FROM $3
+                 WHERE a.customer_id = $1 AND ",
+                $matches,
+                " AND a.retired_at IS NULL
+                   AND a.source_addon IS DISTINCT FROM $2
                    AND NOT EXISTS (SELECT 1 FROM asset_linked_addons l
-                                   WHERE l.asset_id = a.id AND l.addon = $3)
+                                   WHERE l.asset_id = a.id AND l.addon = $2)
+                   AND (a.hardware_uuid IS NULL OR $3::uuid IS NULL OR a.hardware_uuid = $3)
                  ORDER BY a.created_at, a.id
                  LIMIT 1"
             )
         };
     }
-    let keys = serial_number
-        .map(|serial| {
+    let keys = hardware_uuid
+        .map(|_| {
             (
-                oldest_with!("serial_number"),
-                serial,
-                MatchedBy::SerialNumber,
+                oldest_where!("a.hardware_uuid = $3"),
+                None,
+                MatchedBy::HardwareUuid,
             )
         })
         .into_iter()
-        .chain([(oldest_with!("name"), name, MatchedBy::Name)]);
+        .chain(serial_number.map(|serial| {
+            (
+                oldest_where!("lower(a.serial_number) = lower($4)"),
+                Some(serial),
+                MatchedBy::SerialNumber,
+            )
+        }))
+        .chain([(
+            oldest_where!("lower(a.name) = lower($4)"),
+            Some(name),
+            MatchedBy::Name,
+        )]);
     for (query, value, matched_by) in keys {
-        let found: Option<Uuid> = sqlx::query_scalar(query)
+        let mut query = sqlx::query_scalar(query)
             .bind(customer)
-            .bind(value)
             .bind(addon)
-            .fetch_optional(&mut **tx)
-            .await?;
+            .bind(hardware_uuid);
+        if let Some(value) = value {
+            query = query.bind(value);
+        }
+        let found: Option<Uuid> = query.fetch_optional(&mut **tx).await?;
         if let Some(asset) = found {
             return Ok(Some((asset, matched_by)));
         }
@@ -252,7 +291,8 @@ pub async fn require_within(db: &PgPool, id: Uuid, access: &CustomerAccess) -> R
 
 /// Accepts an open link proposal, for `agent`: the add-on is linked to the asset it matched, with
 /// its reference, and from then on finds that asset by it, changing nothing of it. Refused when the
-/// asset was retired meanwhile, or when the add-on is linked to it already by another reference;
+/// asset was retired meanwhile, when the add-on is linked to it already by another reference, or
+/// when the hardware UUID the add-on sent last and the asset's both exist and differ by now;
 /// agents do not change an offboarded customer's catalog.
 pub async fn accept(db: &PgPool, id: Uuid, agent: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -273,6 +313,17 @@ pub async fn accept(db: &PgPool, id: Uuid, agent: Uuid) -> Result<()> {
             open.addon, stored.name
         ));
     }
+    // Two hardware UUIDs differ only when both exist; then the add-on's asset and this one are two
+    // machines, and the add-on, once linked, would be refused every supply for sending another.
+    if let (Some(sent), Some(its)) = (open.hardware_uuid, stored.hardware_uuid)
+        && sent != its
+    {
+        return rule(format!(
+            "{} sends the hardware UUID {sent} and {} has {its}: they are two machines, so the \
+             link proposal can only be discarded",
+            open.addon, stored.name
+        ));
+    }
     // Accepted first: the database makes a link only for an accepted proposal.
     decide(&mut tx, id, agent, State::Accepted).await?;
     crate::linked_addons::link(&mut tx, id, &open.addon, &open.reference, &stored).await?;
@@ -290,14 +341,16 @@ pub async fn discard(db: &PgPool, id: Uuid, agent: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// An open proposal, locked: its add-on, the reference it would supply an asset with, and the asset
-/// it matched.
+/// An open proposal, locked: its add-on, the reference it would supply an asset with, the asset it
+/// matched and the hardware UUID the add-on sent last.
 #[derive(sqlx::FromRow)]
 struct OpenProposal {
     state: State,
     addon: String,
     reference: String,
     asset: Uuid,
+    /// The hardware UUID the add-on sent last.
+    hardware_uuid: Option<Uuid>,
 }
 
 /// Locks the proposal's customer, refused when offboarded, then the proposal, refused unless it is
@@ -313,7 +366,8 @@ async fn lock_open(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<OpenP
             .ok_or(Error::NotFound("link proposal"))?;
     crate::customers::lock_active(tx, customer).await?;
     let proposal: OpenProposal = sqlx::query_as(
-        "SELECT state, addon, reference, asset_id AS asset FROM asset_link_proposals
+        "SELECT state, addon, reference, asset_id AS asset, hardware_uuid
+         FROM asset_link_proposals
          WHERE id = $1
          FOR UPDATE",
     )
@@ -356,6 +410,7 @@ mod tests {
             kind: "Laptop".to_owned(),
             name: name.to_owned(),
             serial_number: serial.map(str::to_owned),
+            hardware_uuid: None,
             site: None,
         }
     }
@@ -363,7 +418,7 @@ mod tests {
     /// The proposal supplying gave instead of an asset, failing the test on anything else.
     fn proposal(supplied: Supplied) -> AssetLinkProposal {
         match supplied {
-            Supplied::LinkProposed(proposal) => proposal,
+            Supplied::LinkProposed(proposal) => *proposal,
             other => panic!("no link proposal: {other:?}"),
         }
     }

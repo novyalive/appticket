@@ -19,15 +19,20 @@ export interface paths {
          *     can send its whole inventory again safely: 201 when created, 200 when updated. Its kind and its
          *     site are named; what is left out is cleared, and its holder, whom agents choose, stays.
          * @description When the add-on would create the asset and its customer already has an active one with the same
-         *     serial number, else the same name, both ignoring case, that the add-on is not the source of,
-         *     nothing is created: the answer is 202 with the link proposal recorded for the agents, which
-         *     says which asset matched. Sending the asset again while the proposal is open answers the same
-         *     proposal, with the name and serial number just sent, even when the asset it matched was renamed
-         *     or retired since; once agents discard it, the next attempt creates the asset.
+         *     hardware UUID, else the same serial number, else the same name, serial numbers and names
+         *     compared ignoring case, that the add-on is not the source of, nothing is created: the answer is
+         *     202 with the link proposal recorded for the agents, which says which asset matched and by what.
+         *     An asset whose hardware UUID differs from the one sent never matches, whatever its serial number
+         *     or name; a hardware UUID missing on either side blocks nothing. Sending the asset again while
+         *     the proposal is open answers the same proposal, with the name, serial number and hardware UUID
+         *     just sent, even when the asset it matched was renamed or retired since; once agents discard it,
+         *     the next attempt creates the asset.
          *
          *     Once agents accept it, the add-on is linked to that asset and the reference reaches it: sending
          *     what the asset has answers it with 200 and changes nothing, while any change to its kind, name,
-         *     serial number or site is refused, since only its source changes them. Scope `catalog:write`.
+         *     serial number or site is refused, since only its source changes them, and so is a hardware UUID
+         *     other than the asset's; one left out, or sent for an asset that has none, is not compared.
+         *     Scope `catalog:write`.
          */
         post: operations["supply_asset"];
         delete?: never;
@@ -48,7 +53,8 @@ export interface paths {
          * Updates an asset the add-on is the source of, as supplying it again does, but refuses a retired
          *     one, which only supplying it again with its reference brings back; an asset entered by
          *     hand or supplied by another add-on is refused. For an asset the add-on is linked to, sending
-         *     what it has changes nothing, and any change is refused. Scope `catalog:write`.
+         *     what it has changes nothing, and any change is refused, as when supplying it. Scope
+         *     `catalog:write`.
          */
         put: operations["update_supplied_asset"];
         post?: never;
@@ -795,8 +801,10 @@ export interface paths {
         /**
          * Accepts an open link proposal: the add-on is linked to the asset it matched, with its
          *     reference, which from then on reaches that asset without changing anything of it. Refused when
-         *     the asset was retired meanwhile or the add-on is linked to it already by another reference.
-         *     Needs managing the catalog; an offboarded customer's proposals are not accepted.
+         *     the asset was retired meanwhile, when the add-on is linked to it already by another reference,
+         *     or when the hardware UUID the add-on sent last and the asset's both exist and differ by now:
+         *     they are two machines, and the proposal can only be discarded. Needs managing the catalog; an
+         *     offboarded customer's proposals are not accepted.
          */
         post: operations["accept_asset_link_proposal"];
         delete?: never;
@@ -937,7 +945,7 @@ export interface paths {
         };
         /**
          * The open link proposals on the customer's assets, oldest first: an add-on would supply an asset
-         *     that has the same serial number or name as one of them.
+         *     that has the same hardware UUID, serial number or name as one of them.
          */
         get: operations["customer_asset_link_proposals"];
         put?: never;
@@ -2234,6 +2242,12 @@ export interface components {
             /** Format: uuid */
             customer_id: string;
             customer_name: string;
+            /**
+             * Format: uuid
+             * @description The system UUID its firmware reports (SMBIOS), in the 8-4-4-4-12 form, lower case: supplied
+             *     by its source, when it has one.
+             */
+            hardware_uuid?: string | null;
             /** Format: uuid */
             id: string;
             /** @description The name of its asset kind: laptop, printer, application, licence… */
@@ -2471,6 +2485,12 @@ export interface components {
             /** Format: uuid */
             customer_id: string;
             customer_name: string;
+            /**
+             * Format: uuid
+             * @description The system UUID its firmware reports (SMBIOS), which identifies the machine across
+             *     systems, in the 8-4-4-4-12 form, lower case: supplied by its source, when it has one.
+             */
+            hardware_uuid?: string | null;
             holder?: components["schemas"]["Holder"] | null;
             /** Format: uuid */
             id: string;
@@ -2537,6 +2557,13 @@ export interface components {
             addon: string;
             /**
              * Format: uuid
+             * @description That asset's hardware UUID as it is now, if any: when both it and `hardware_uuid` exist and
+             *     differ, as they may once either changed after the proposal was recorded, the two assets are
+             *     two machines.
+             */
+            asset_hardware_uuid?: string | null;
+            /**
+             * Format: uuid
              * @description The asset it matched, of the same customer.
              */
             asset_id: string;
@@ -2546,11 +2573,16 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             customer_id: string;
+            /**
+             * Format: uuid
+             * @description The hardware UUID the add-on sent last, as the core keeps it, if any.
+             */
+            hardware_uuid?: string | null;
             /** Format: uuid */
             id: string;
             /**
-             * @description What the two assets had in common when the proposal was recorded: when both a serial number
-             *     and a name match, the serial number decides.
+             * @description What the two assets had in common when the proposal was recorded: a hardware UUID decides
+             *     over a serial number, which decides over a name.
              */
             matched_by: components["schemas"]["MatchedBy"];
             /** @description The name the add-on sent last. */
@@ -2975,7 +3007,7 @@ export interface components {
          * @description What the asset the add-on would supply has in common with the asset it matched.
          * @enum {string}
          */
-        MatchedBy: "serial_number" | "name";
+        MatchedBy: "hardware_uuid" | "serial_number" | "name";
         MergedRequester: {
             /**
              * Format: uuid
@@ -3565,6 +3597,13 @@ export interface components {
          *     holder, whom agents choose.
          */
         SuppliedDetails: {
+            /**
+             * @description The system UUID the computer's firmware reports (SMBIOS), in any case, with or without
+             *     surrounding braces: kept in the 8-4-4-4-12 form, lower case. A value that is not such a
+             *     UUID, or one of the placeholders some firmware reports (all zeros, all F,
+             *     `03000200-0400-0500-0006-000700080009`), is stored as none; left out for none.
+             */
+            hardware_uuid?: string | null;
             /** @description The name of its asset kind, one of the help desk's list, compared ignoring case. */
             kind: string;
             name: string;
