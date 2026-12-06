@@ -5,6 +5,10 @@
 export interface Messages {
   "app.title": { plural: false; placeholders: never; tags: never }
   "language.label": { plural: false; placeholders: never; tags: never }
+  "theme.label": { plural: false; placeholders: never; tags: never }
+  "theme.system": { plural: false; placeholders: never; tags: never }
+  "theme.light": { plural: false; placeholders: never; tags: never }
+  "theme.dark": { plural: false; placeholders: never; tags: never }
   "error.unreachable": { plural: false; placeholders: never; tags: never }
   "error.loadFailed": { plural: false; placeholders: never; tags: never }
   "signIn.email": { plural: false; placeholders: never; tags: never }
@@ -23,13 +27,41 @@ export interface Messages {
   "signIn.refused.notAnAgent": { plural: false; placeholders: never; tags: never }
   "signIn.refused.deactivated": { plural: false; placeholders: never; tags: never }
   "signIn.refused.failed": { plural: false; placeholders: never; tags: never }
+  "signIn.ended.inactivity": { plural: false; placeholders: never; tags: never }
+  "signIn.ended.maximum": { plural: false; placeholders: never; tags: never }
+  "desk.sections": { plural: false; placeholders: never; tags: never }
   "desk.tickets": { plural: false; placeholders: never; tags: never }
   "desk.inbox": { plural: false; placeholders: never; tags: never }
+  "desk.assets": { plural: false; placeholders: never; tags: never }
+  "desk.problems": { plural: true; placeholders: "count"; tags: never }
   "desk.customers": { plural: false; placeholders: never; tags: never }
   "desk.services": { plural: false; placeholders: never; tags: never }
   "desk.admin": { plural: false; placeholders: never; tags: never }
   "desk.account": { plural: false; placeholders: never; tags: never }
   "desk.signOut": { plural: false; placeholders: never; tags: never }
+  "pageHead.trail": { plural: false; placeholders: never; tags: never }
+  "session.inactivitySoon": { plural: false; placeholders: never; tags: never }
+  "session.timeLeft": { plural: false; placeholders: "left"; tags: never }
+  "session.staySignedIn": { plural: false; placeholders: never; tags: never }
+  "session.maximumSoon": { plural: false; placeholders: "time"; tags: never }
+  "portal.title": { plural: false; placeholders: never; tags: never }
+  "portal.ask.intro": { plural: false; placeholders: never; tags: never }
+  "portal.ask.address": { plural: false; placeholders: never; tags: never }
+  "portal.ask.submit": { plural: false; placeholders: never; tags: never }
+  "portal.ask.unavailable": { plural: false; placeholders: never; tags: never }
+  "portal.sent.heading": { plural: false; placeholders: never; tags: never }
+  "portal.sent.text": { plural: false; placeholders: "address"; tags: never }
+  "portal.sent.another": { plural: false; placeholders: never; tags: never }
+  "portal.follow.intro": { plural: false; placeholders: never; tags: never }
+  "portal.follow.submit": { plural: false; placeholders: never; tags: never }
+  "portal.follow.refused": { plural: false; placeholders: never; tags: never }
+  "portal.follow.askAgain": { plural: false; placeholders: never; tags: never }
+  "portal.ended.inactivity": { plural: false; placeholders: never; tags: never }
+  "portal.ended.maximum": { plural: false; placeholders: never; tags: never }
+  "portal.signOut": { plural: false; placeholders: never; tags: never }
+  "portal.greeting": { plural: false; placeholders: "name"; tags: never }
+  "portal.tickets": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.none": { plural: false; placeholders: never; tags: never }
   "action.save": { plural: false; placeholders: never; tags: never }
   "action.cancel": { plural: false; placeholders: never; tags: never }
   "action.edit": { plural: false; placeholders: never; tags: never }
@@ -68,6 +100,8 @@ export interface Messages {
   "permissionHint.customers.manage": { plural: false; placeholders: never; tags: never }
   "permission.catalog.manage": { plural: false; placeholders: never; tags: never }
   "permissionHint.catalog.manage": { plural: false; placeholders: never; tags: never }
+  "permission.topics.manage": { plural: false; placeholders: never; tags: never }
+  "permissionHint.topics.manage": { plural: false; placeholders: never; tags: never }
   "permission.agents.manage": { plural: false; placeholders: never; tags: never }
   "permissionHint.agents.manage": { plural: false; placeholders: never; tags: never }
   "permission.roles.manage": { plural: false; placeholders: never; tags: never }
@@ -76,6 +110,8 @@ export interface Messages {
   "permissionHint.addons.manage": { plural: false; placeholders: never; tags: never }
   "permission.mail.view": { plural: false; placeholders: never; tags: never }
   "permissionHint.mail.view": { plural: false; placeholders: never; tags: never }
+  "permission.assets.remote_control": { plural: false; placeholders: never; tags: never }
+  "permissionHint.assets.remote_control": { plural: false; placeholders: never; tags: never }
   "customer.helpDesk": { plural: false; placeholders: "name"; tags: never }
   "customer.choose": { plural: false; placeholders: never; tags: never }
   "customer.loading": { plural: false; placeholders: never; tags: never }
@@ -91,10 +127,15 @@ export interface Messages {
   "tickets.state": { plural: false; placeholders: never; tags: never }
   "tickets.priority": { plural: false; placeholders: never; tags: never }
   "tickets.updated": { plural: false; placeholders: never; tags: never }
+  "tickets.countLine": { plural: false; placeholders: "notClosed" | "unassigned"; tags: never }
+  "tickets.notClosedCount": { plural: true; placeholders: "count"; tags: never }
+  "tickets.unassignedCount": { plural: true; placeholders: "count"; tags: never }
   "newTicket.customer": { plural: false; placeholders: never; tags: never }
+  "newTicket.asset": { plural: false; placeholders: never; tags: never }
   "newTicket.title": { plural: false; placeholders: never; tags: never }
   "newTicket.requester": { plural: false; placeholders: never; tags: never }
   "newTicket.requesterHint": { plural: false; placeholders: never; tags: never }
+  "newTicket.holderHint": { plural: false; placeholders: never; tags: never }
   "newTicket.note": { plural: false; placeholders: never; tags: never }
   "newTicket.notePlaceholder": { plural: false; placeholders: never; tags: never }
   "newTicket.noteHint": { plural: false; placeholders: never; tags: never }
@@ -112,11 +153,14 @@ export interface Messages {
   "filters.offboarded": { plural: false; placeholders: never; tags: never }
   "filters.site": { plural: false; placeholders: never; tags: never }
   "filters.allSites": { plural: false; placeholders: never; tags: never }
+  "filters.asset": { plural: false; placeholders: never; tags: never }
+  "filters.anyAsset": { plural: false; placeholders: never; tags: never }
   "filters.retiredSites": { plural: false; placeholders: never; tags: never }
   "filters.search": { plural: false; placeholders: never; tags: never }
   "filters.searchPlaceholder": { plural: false; placeholders: never; tags: never }
   "filters.reset": { plural: false; placeholders: never; tags: never }
   "ticket.back": { plural: false; placeholders: never; tags: never }
+  "ticket.details": { plural: false; placeholders: never; tags: never }
   "ticket.customer": { plural: false; placeholders: never; tags: never }
   "ticket.changeCustomer": { plural: false; placeholders: never; tags: never }
   "ticket.requester": { plural: false; placeholders: never; tags: never }
@@ -144,6 +188,8 @@ export interface Messages {
   "entry.gaveUp": { plural: false; placeholders: "error"; tags: never }
   "entry.unknownError": { plural: false; placeholders: never; tags: never }
   "entry.retrying": { plural: false; placeholders: "error"; tags: never }
+  "entry.remoteSession": { plural: false; placeholders: never; tags: never }
+  "entry.remoteSessionBody": { plural: false; placeholders: "addon" | "asset" | "view"; tags: "link" }
   "entry.announcement": { plural: false; placeholders: never; tags: never }
   "entry.announcedTo": { plural: true; placeholders: "count"; tags: never }
   "entry.announcedToCustomer": { plural: true; placeholders: "count"; tags: never }
@@ -202,6 +248,87 @@ export interface Messages {
   "links.noServiceLeft": { plural: false; placeholders: never; tags: never }
   "links.unlinkNamed": { plural: false; placeholders: "name"; tags: never }
   "asset.choose": { plural: false; placeholders: never; tags: never }
+  "asset.back": { plural: false; placeholders: never; tags: never }
+  "asset.notFound": { plural: false; placeholders: never; tags: never }
+  "asset.notFoundHint": { plural: false; placeholders: never; tags: never }
+  "asset.refresh": { plural: false; placeholders: never; tags: never }
+  "asset.openTicket": { plural: false; placeholders: never; tags: never }
+  "asset.remoteAccess": { plural: false; placeholders: never; tags: never }
+  "asset.viewThrough": { plural: false; placeholders: "view"; tags: never }
+  "asset.through": { plural: false; placeholders: "addon"; tags: never }
+  "asset.notAsked": { plural: false; placeholders: never; tags: never }
+  "asset.stateLabel": { plural: false; placeholders: never; tags: never }
+  "asset.noState": { plural: false; placeholders: never; tags: never }
+  "asset.noStateRead": { plural: false; placeholders: never; tags: never }
+  "asset.noAddons": { plural: false; placeholders: never; tags: never }
+  "asset.retiredOn": { plural: false; placeholders: "date"; tags: never }
+  "asset.retiredHint": { plural: false; placeholders: never; tags: never }
+  "asset.source": { plural: false; placeholders: never; tags: never }
+  "asset.linked": { plural: false; placeholders: never; tags: never }
+  "asset.unavailable": { plural: false; placeholders: never; tags: never }
+  "asset.unavailableHint": { plural: false; placeholders: never; tags: never }
+  "asset.data": { plural: false; placeholders: never; tags: never }
+  "asset.customer": { plural: false; placeholders: never; tags: never }
+  "asset.whereFrom": { plural: false; placeholders: never; tags: never }
+  "asset.reference": { plural: false; placeholders: "reference"; tags: never }
+  "asset.enteredHere": { plural: false; placeholders: never; tags: never }
+  "asset.noRemoteSessions": { plural: false; placeholders: never; tags: never }
+  "asset.remoteSessionThrough": { plural: false; placeholders: "addon"; tags: never }
+  "asset.remoteSessionFrom": { plural: false; placeholders: "number"; tags: "link" }
+  "asset.moreRemoteSessions": { plural: false; placeholders: "count"; tags: never }
+  "asset.tickets": { plural: false; placeholders: never; tags: never }
+  "asset.noTickets": { plural: false; placeholders: never; tags: never }
+  "asset.allTickets": { plural: false; placeholders: never; tags: never }
+  "asset.ticketUnassigned": { plural: false; placeholders: never; tags: never }
+  "ticketAssets.label": { plural: false; placeholders: never; tags: never }
+  "ticketAssets.showDetails": { plural: false; placeholders: never; tags: never }
+  "ticketAssets.hideDetails": { plural: false; placeholders: never; tags: never }
+  "ticketAssets.showDetailsOf": { plural: false; placeholders: "name"; tags: never }
+  "ticketAssets.hideDetailsOf": { plural: false; placeholders: "name"; tags: never }
+  "ticketAssets.heldBy": { plural: false; placeholders: "holder"; tags: never }
+  "ticketAssets.otherTickets": { plural: false; placeholders: never; tags: never }
+  "ticketAssets.noOtherTickets": { plural: false; placeholders: never; tags: never }
+  "assetState.problem": { plural: false; placeholders: never; tags: never }
+  "assetState.warning": { plural: false; placeholders: never; tags: never }
+  "assetState.no_answer": { plural: false; placeholders: never; tags: never }
+  "assetState.ok": { plural: false; placeholders: never; tags: never }
+  "assetList.countLine": { plural: false; placeholders: "assets" | "customers"; tags: never }
+  "assetList.assetCount": { plural: true; placeholders: "count"; tags: never }
+  "assetList.customerCount": { plural: true; placeholders: "count"; tags: never }
+  "assetList.loading": { plural: false; placeholders: never; tags: never }
+  "assetList.empty": { plural: false; placeholders: never; tags: never }
+  "assetList.customerEmpty": { plural: false; placeholders: never; tags: never }
+  "assetList.noMatch": { plural: false; placeholders: never; tags: never }
+  "assetList.groupEmpty": { plural: false; placeholders: "group"; tags: never }
+  "assetList.tally": { plural: false; placeholders: never; tags: never }
+  "assetList.group.problem": { plural: false; placeholders: never; tags: never }
+  "assetList.group.warning": { plural: false; placeholders: never; tags: never }
+  "assetList.group.no_answer": { plural: false; placeholders: never; tags: never }
+  "assetList.group.fine": { plural: false; placeholders: never; tags: never }
+  "assetList.groupHeading": { plural: false; placeholders: "count" | "group"; tags: never }
+  "assetList.asset": { plural: false; placeholders: never; tags: never }
+  "assetList.state": { plural: false; placeholders: never; tags: never }
+  "assetList.addonsSay": { plural: false; placeholders: never; tags: never }
+  "assetList.customerAndSite": { plural: false; placeholders: never; tags: never }
+  "assetList.site": { plural: false; placeholders: never; tags: never }
+  "assetList.noAddons": { plural: false; placeholders: never; tags: never }
+  "assetList.activeTickets": { plural: false; placeholders: never; tags: never }
+  "assetList.activeTicketsOf": { plural: true; placeholders: "count" | "name"; tags: never }
+  "assetList.retiredNotAsked": { plural: false; placeholders: never; tags: never }
+  "assetList.offboardedNotAsked": { plural: false; placeholders: never; tags: never }
+  "assetList.addonNoState": { plural: false; placeholders: never; tags: never }
+  "assetList.addonsNoState": { plural: false; placeholders: never; tags: never }
+  "assetList.addonNoAnswer": { plural: false; placeholders: never; tags: never }
+  "assetList.openView": { plural: false; placeholders: "addon" | "name" | "view"; tags: never }
+  "assetList.viewOffline": { plural: false; placeholders: "addon" | "name" | "view"; tags: never }
+  "assetList.showMore": { plural: false; placeholders: "count"; tags: never }
+  "assetList.notShown": { plural: true; placeholders: "count"; tags: never }
+  "assetList.filters": { plural: false; placeholders: never; tags: never }
+  "assetList.searchPlaceholder": { plural: false; placeholders: never; tags: never }
+  "assetList.allKinds": { plural: false; placeholders: never; tags: never }
+  "assetList.addon": { plural: false; placeholders: never; tags: never }
+  "assetList.allAddons": { plural: false; placeholders: never; tags: never }
+  "assetList.retiredToo": { plural: false; placeholders: never; tags: never }
   "service.choose": { plural: false; placeholders: never; tags: never }
   "parent.title": { plural: false; placeholders: never; tags: never }
   "parent.none": { plural: false; placeholders: never; tags: never }
@@ -384,8 +511,13 @@ export interface Messages {
   "sites.confirmRetireWithRequestersAndAssets": { plural: true; placeholders: "assets" | "count" | "name" | "requesterCount" | "requesters"; tags: never }
   "externalReferences.title": { plural: false; placeholders: never; tags: never }
   "externalReferences.hint": { plural: false; placeholders: never; tags: never }
+  "externalReferences.hintNamingSystems": { plural: false; placeholders: "systems"; tags: never }
+  "externalReferences.hintUse": { plural: false; placeholders: never; tags: never }
   "externalReferences.empty": { plural: false; placeholders: never; tags: never }
   "externalReferences.system": { plural: false; placeholders: never; tags: never }
+  "externalReferences.chooseSystem": { plural: false; placeholders: never; tags: never }
+  "externalReferences.otherSystem": { plural: false; placeholders: never; tags: never }
+  "externalReferences.otherSystemName": { plural: false; placeholders: never; tags: never }
   "externalReferences.name": { plural: false; placeholders: never; tags: never }
   "externalReferences.add": { plural: false; placeholders: never; tags: never }
   "externalReferences.removeNamed": { plural: false; placeholders: "name" | "system"; tags: never }
@@ -397,7 +529,6 @@ export interface Messages {
   "externalReferences.listedForAllCustomers": { plural: false; placeholders: "addon" | "system"; tags: never }
   "assets.title": { plural: false; placeholders: never; tags: never }
   "assets.hint": { plural: false; placeholders: never; tags: never }
-  "assets.empty": { plural: false; placeholders: never; tags: never }
   "assets.noneHeld": { plural: false; placeholders: never; tags: never }
   "assets.kind": { plural: false; placeholders: never; tags: never }
   "assets.name": { plural: false; placeholders: never; tags: never }
@@ -425,7 +556,6 @@ export interface Messages {
   "assets.suppliedHint": { plural: false; placeholders: never; tags: never }
   "assets.linkProposals": { plural: false; placeholders: never; tags: never }
   "assets.linkedAddon": { plural: false; placeholders: "addon"; tags: never }
-  "assets.linkedHint": { plural: false; placeholders: never; tags: never }
   "assets.linkProposalsHint": { plural: false; placeholders: never; tags: never }
   "assets.linkProposal": { plural: false; placeholders: "addon" | "asset" | "name" | "reference"; tags: "strong" }
   "assets.sameHardwareUuid": { plural: false; placeholders: never; tags: never }
@@ -439,10 +569,16 @@ export interface Messages {
   "assets.discardLinkNamed": { plural: false; placeholders: "name"; tags: never }
   "assets.confirmDiscardLink": { plural: false; placeholders: "addon" | "asset" | "name"; tags: never }
   "liveDetails.asking": { plural: false; placeholders: "addon"; tags: never }
-  "liveDetails.unavailable": { plural: false; placeholders: "addon"; tags: never }
   "liveDetails.ok": { plural: false; placeholders: never; tags: never }
   "liveDetails.warning": { plural: false; placeholders: never; tags: never }
   "liveDetails.problem": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.label": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.desktop": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.terminal": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.files": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.offline": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.opening": { plural: false; placeholders: never; tags: never }
+  "remoteAccess.blocked": { plural: false; placeholders: never; tags: never }
   "kinds.title": { plural: false; placeholders: never; tags: never }
   "kinds.hint": { plural: false; placeholders: never; tags: never }
   "kinds.empty": { plural: false; placeholders: never; tags: never }
@@ -452,6 +588,27 @@ export interface Messages {
   "kinds.movesWithHolder": { plural: false; placeholders: never; tags: never }
   "kinds.staysAtSite": { plural: false; placeholders: never; tags: never }
   "kinds.add": { plural: false; placeholders: never; tags: never }
+  "kinds.icon": { plural: false; placeholders: never; tags: never }
+  "topics.title": { plural: false; placeholders: never; tags: never }
+  "topics.hint": { plural: false; placeholders: never; tags: never }
+  "topics.empty": { plural: false; placeholders: never; tags: never }
+  "topics.nameIn": { plural: false; placeholders: "language"; tags: never }
+  "topics.rename": { plural: false; placeholders: never; tags: never }
+  "topics.renameNamed": { plural: false; placeholders: "name"; tags: never }
+  "topics.under": { plural: false; placeholders: never; tags: never }
+  "topics.atTheTop": { plural: false; placeholders: never; tags: never }
+  "topics.add": { plural: false; placeholders: never; tags: never }
+  "kindIcon.workstation": { plural: false; placeholders: never; tags: never }
+  "kindIcon.laptop": { plural: false; placeholders: never; tags: never }
+  "kindIcon.server": { plural: false; placeholders: never; tags: never }
+  "kindIcon.firewall": { plural: false; placeholders: never; tags: never }
+  "kindIcon.switch": { plural: false; placeholders: never; tags: never }
+  "kindIcon.nas": { plural: false; placeholders: never; tags: never }
+  "kindIcon.printer": { plural: false; placeholders: never; tags: never }
+  "kindIcon.phone": { plural: false; placeholders: never; tags: never }
+  "kindIcon.application": { plural: false; placeholders: never; tags: never }
+  "kindIcon.licence": { plural: false; placeholders: never; tags: never }
+  "kindIcon.generic": { plural: false; placeholders: never; tags: never }
   "customerServices.title": { plural: false; placeholders: never; tags: never }
   "customerServices.empty": { plural: false; placeholders: never; tags: never }
   "customerServices.helpDeskUsesAll": { plural: false; placeholders: never; tags: never }
@@ -539,11 +696,47 @@ export interface Messages {
   "admin.agents": { plural: false; placeholders: never; tags: never }
   "admin.roles": { plural: false; placeholders: never; tags: never }
   "admin.kinds": { plural: false; placeholders: never; tags: never }
+  "admin.topics": { plural: false; placeholders: never; tags: never }
   "admin.addons": { plural: false; placeholders: never; tags: never }
   "admin.mail": { plural: false; placeholders: never; tags: never }
+  "admin.remoteSessions": { plural: false; placeholders: never; tags: never }
   "admin.notAllowed": { plural: false; placeholders: never; tags: never }
   "admin.needsAllCustomers": { plural: false; placeholders: never; tags: never }
   "admin.refresh": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.title": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.hint": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.filters": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.agent": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.anyAgent": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.customer": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.asset": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.anyAsset": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.from": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.to": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.clear": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.empty": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.started": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.view": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.ticket": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.outcome": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.sessionId": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.opening": { plural: false; placeholders: never; tags: never }
+  "remoteSessions.openUntil": { plural: false; placeholders: "time"; tags: never }
+  "remoteSessions.ended": { plural: false; placeholders: "time"; tags: never }
+  "remoteSessions.endedAtLinkEnd": { plural: false; placeholders: "time"; tags: never }
+  "remoteSessions.limit": { plural: false; placeholders: "count"; tags: never }
+  "refusal.no_permission": { plural: false; placeholders: never; tags: never }
+  "refusal.no_customer_access": { plural: false; placeholders: never; tags: never }
+  "refusal.asset_retired": { plural: false; placeholders: never; tags: never }
+  "refusal.customer_offboarded": { plural: false; placeholders: never; tags: never }
+  "refusal.addon_switched_off": { plural: false; placeholders: never; tags: never }
+  "refusal.addon_unavailable": { plural: false; placeholders: never; tags: never }
+  "refusal.not_offered": { plural: false; placeholders: never; tags: never }
+  "refusal.not_on_ticket": { plural: false; placeholders: never; tags: never }
+  "refusal.device_offline": { plural: false; placeholders: never; tags: never }
+  "refusal.addon_no_rights": { plural: false; placeholders: never; tags: never }
+  "refusal.addon_error": { plural: false; placeholders: never; tags: never }
+  "refusal.unanswered": { plural: false; placeholders: never; tags: never }
   "agents.title": { plural: false; placeholders: never; tags: never }
   "agents.name": { plural: false; placeholders: never; tags: never }
   "agents.email": { plural: false; placeholders: never; tags: never }

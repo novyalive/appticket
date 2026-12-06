@@ -1,14 +1,5 @@
-import type { AssetLiveDetails } from './api/client'
-
-/** The live details the add-ons gave of each asset, by the asset's id; null until they came. */
-export function liveDetailsByAsset(
-  details: AssetLiveDetails[] | null,
-): ReadonlyMap<string, AssetLiveDetails[]> | null {
-  if (!details) return null
-  const map = new Map<string, AssetLiveDetails[]>()
-  for (const d of details) map.set(d.asset_id, [...(map.get(d.asset_id) ?? []), d])
-  return map
-}
+import type { AssetLiveDetails, AssetWithState } from './api/client'
+import type { Loaded } from './useAction'
 
 /** An add-on's name as a name: `assistant` reads as "Assistant". */
 export const addonName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
@@ -21,4 +12,41 @@ export const addonName = (name: string) => name.charAt(0).toUpperCase() + name.s
 export function inLanguage(texts: Readonly<Record<string, string>>, locale: string): string | null {
   const given = (language: string) => texts[language]?.trim() || null
   return given(locale) ?? given('en') ?? Object.keys(texts).map(given).find((r) => r !== null) ?? null
+}
+
+/**
+ * Why an asset has a problem or a warning: the entry of the first of its add-ons, its source then
+ * those linked to it, that gives it that state in their reads of all their assets; null for any
+ * other asset state.
+ */
+export function whyOf(a: AssetWithState): AssetWithState['state_by_addon'][number] | null {
+  const state = a.state
+  if (state !== 'problem' && state !== 'warning') return null
+  return a.state_by_addon.find((e) => e.state === state) ?? null
+}
+
+/**
+ * The add-on's word on an asset that a ticket shows beside it: why it has a problem or a warning,
+ * or, for an ok one, the first of its add-ons that says something of it in a summary; null for an
+ * asset without an answer, without add-ons or retired, which have no state from them.
+ */
+export function summaryOf(a: AssetWithState): AssetWithState['state_by_addon'][number] | null {
+  if (a.state === 'ok') {
+    const says = (e: AssetWithState['state_by_addon'][number]) =>
+      e.state === 'ok' && Object.values(e.summary ?? {}).some((text) => text.trim())
+    return a.state_by_addon.find(says) ?? null
+  }
+  return whyOf(a)
+}
+
+/**
+ * What `addon` says of an asset now, from the read of the asset's live details: undefined while
+ * it is asked, null when it did not say or the read failed.
+ */
+export function detailsFrom(
+  live: Loaded<AssetLiveDetails[] | null>,
+  addon: string,
+): AssetLiveDetails['details'] | undefined {
+  if (!live.data) return live.error ? null : undefined
+  return live.data.find((d) => d.addon === addon)?.details ?? null
 }

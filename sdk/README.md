@@ -13,7 +13,8 @@ hd addon add assistant --url https://assistant.example.com --event message.recei
 ```
 
 The core prints two secrets once: the add-on's **token**, for its calls to the core, and its
-**event secret**, to check the events it receives and the core's reads of live details:
+**event secret**, to check the events it receives and the core's reads of live details and requests
+for links:
 
 - The token and the event secret are printed once: the core keeps only a hash of the token, and no
   command shows either again. Store them where the add-on reads them right away;
@@ -43,9 +44,9 @@ change it on the Administration page, on the add-on's row.
 
 `hd addon new-token <name>` issues the add-on a new token and a new event secret together,
 printed once in the lines `hd addon add` prints: the old token is refused from then on, and the
-core signs its events and its reads of live details with the new event secret. Events not
-delivered yet are not lost: they wait, and go out signed with the new event secret, those whose
-delivery failed before retried at once. In this order:
+core signs its events, its reads of live details and its requests for links with the new event
+secret. Events not delivered yet are not lost: they wait, and go out signed with the new event
+secret, those whose delivery failed before retried at once. In this order:
 
 1. `hd addon disable <name>`: its events wait.
 2. `hd addon new-token <name>`.
@@ -138,9 +139,9 @@ announced by `ticket.opened` or `message.received`.
 
 ## Live details: core to add-on
 
-Whenever agents look at an asset, on a customer's assets or on a ticket, the core asks the add-on
-the asset comes from (its source) and each add-on linked to it for the asset's live details, each
-with its own reference for it:
+Whenever agents look at an asset, on its page, beside a customer's assets or on a ticket, the core
+asks the add-on the asset comes from (its source) and each add-on linked to it for the asset's live
+details, each with its own reference for it:
 
 ```
 GET <url>/assets/{reference}
@@ -186,6 +187,160 @@ Retired assets and the assets of offboarded customers are not asked about. Being
 scope. A linked add-on is asked with the reference it was linked by, the one its link proposal
 carried.
 
+## Asset states: core to add-on
+
+Agents see the assets of all their customers in one list, grouped by their asset state, and the
+number of assets with a problem beside it
+([ADR 0015](../docs/adr/0015-the-asset-list-reads-every-add-on-s-states-at-once-and-keeps-them-only-in-memory.md)).
+Asking for the live details of hundreds of assets one at a time would be too slow, so an add-on
+may also answer, in one read, the state of every asset it supplies or is linked to:
+
+```
+GET <url>/assets
+```
+
+The read is optional: an add-on that does not offer it answers 404 and keeps working as before,
+its assets having no state from it in the list. The request carries `hd-timestamp` and
+`hd-signature`, made as for events but over `GET /assets` in place of a body: check them before
+answering. The add-on answers 200 with:
+
+```json
+{ "assets": [
+    { "reference": "host-1042", "state": "problem",
+      "summary": { "en": "2 problems, severity High", "it": "2 problemi, gravità Alta" },
+      "remote_access": { "views": ["desktop", "terminal"], "online": true } },
+    { "reference": "host-1043", "state": "ok", "summary": "online for 3 days" } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `reference` | The add-on's reference for the asset: the one it supplied the asset with, or was linked by. Each asset once. |
+| `state` | `ok`, `warning` or `problem`, as in the asset's live details. |
+| `summary` | Why, in a line, written as a label is in live details, at most 200 characters in each language; agents read it as the add-on wrote it. Optional. |
+| `remote_access` | The views of remote access the add-on offers on the asset, as in its [live details](#offering-it). Optional. |
+
+The answer lists at most 10,000 assets and weighs at most 4 MiB. The core asks each switched-on
+add-on that is the source of, or is linked to, an asset an agent's list, count or single asset
+read is about to show, waits for it at most 5 seconds and keeps what it answered, or that it did
+not, 30 seconds in its memory, shared by every agent; it never stores it. Meanwhile it asks the
+add-on no more, and agents asking while a read is under way wait for that one. Each replica of
+the core keeps its own.
+
+What agents see of each of the add-on's assets in the list:
+
+- the state and summary it gave;
+- no answer, when it did not answer within 5 seconds or could not be reached, or left the asset
+  out of its answer;
+- nothing from it, when it answered any other status (404 included) or anything that does not
+  keep to the above as a whole (an unknown state, an asset given twice, a summary too long, more
+  than 10,000 assets or 4 MiB); the core's log says why.
+
+The asset's state is the worst its add-ons give: problem, then warning, then no answer, then ok.
+The list never falls back to asking for live details one asset at a time; beside a customer's
+assets and on a ticket, live details are asked as before. Answer from what the add-on already
+knows, as for live details, rather than asking its own system on every read. Being asked needs
+no scope.
+
+## Remote access: core to add-on
+
+An add-on can offer agents remote access to the assets it supplies or is linked to: one view of
+the device, its `desktop`, `terminal` or `files`, opened through a link that ends after a while
+and is made at each opening
+([ADR 0014](../docs/adr/0014-remote-access-by-short-lived-links-an-add-on-makes-for-one-device.md)).
+It is off unless the add-on's configuration turns it on, since the add-on's account in its system
+then needs the rights to control devices remotely. The help desk decides who may open it: agents
+whose role controls assets remotely, on assets of their customers. It records every remote
+session and refused attempt, since in the add-on's system the session runs as the add-on's
+account, labelled with the agent's name.
+
+### Offering it
+
+The add-on says in the asset's [live details](#live-details-core-to-add-on) which views it offers
+and whether the device can be reached now:
+
+```json
+{ "state": "ok",
+  "remote_access": { "views": ["desktop", "terminal", "files"], "online": true } }
+```
+
+| Field | Meaning |
+|---|---|
+| `views` | The views it opens on that asset. A view the core does not know is left out, and an empty list, like no `remote_access` at all, offers none. |
+| `online` | Whether the device can be reached now: agents see the views of a device that is offline, but cannot open them. |
+
+Agents whose role allows it see Desktop, Terminal and Files on the asset's page, and beside it
+on a customer's assets and on a ticket, for the views offered.
+
+### The link
+
+When an agent opens a view, the core checks the agent's permission and customer access, that the
+asset is active and the add-on switched on, and reads the asset's live details again: the view
+must be offered and the device online. It records the remote session, then asks the add-on:
+
+```
+POST <url>/assets/{reference}/remote-access
+```
+
+```json
+{ "view": "desktop", "agent_name": "Marco Bellini" }
+```
+
+The reference is percent-encoded as one path segment, as for live details. The request carries
+`hd-timestamp` and `hd-signature`, made as for events but over `POST
+/assets/<reference>/remote-access`, a line feed and the raw body, with the reference as the add-on
+gave it (not percent-encoded), in place of the body alone: check them before answering. Label the
+session in the add-on's system with `agent_name`, so that its log shows who it was for. The
+add-on answers 200 with:
+
+```json
+{ "url": "https://mesh.example.com/sharing?c=…", "ends_at": "2026-12-04T10:00:00Z",
+  "id": "a1b2c3" }
+```
+
+| Field | Meaning |
+|---|---|
+| `url` | An `http` or `https` URL, at most 2000 characters as written and once percent-encoded, that opens that view of that device without signing in. The agent's browser goes there in a window of its own. |
+| `ends_at` | When the link ends (RFC 3339), and with it the session: the add-on chooses, 60 minutes unless it is set otherwise. It must be later than now and at most 485 minutes from now: the longest session, 480 minutes, and five for the clocks to differ. |
+| `id` | The add-on's identifier for the session, such as the share's id in its system: once trimmed, not empty, at most 255 characters, without control characters, and given before to no other session or refused attempt. The help desk's record keeps it, so that a session in the add-on's system's log is matched to the agent. |
+
+or 409 with the reason it gives no link:
+
+| `refused` | When |
+|---|---|
+| `offline` | The device cannot be reached now. |
+| `no_rights` | The add-on's account in its system lacks the rights to open it. |
+| `not_offered` | The add-on no longer offers that view on the asset, or does not know the asset by that reference. |
+
+The core waits 10 seconds and follows no redirect. Anything else (another status, no answer in
+time, a link that is not `http` or `https` or is longer than 2000 characters, an `ends_at` already
+past or too far ahead, an `id` that is empty, longer than 255 characters, has control characters
+or was given before to another session or refused attempt, more than 16 KiB) is the add-on's
+failure: the record says so, the agent reads that the core's log says why, and the log does, and
+the agent's browser gets no link. A link the core refuses for its `url` or its `ends_at` keeps its
+`id` in the record, unless given before, so that what the add-on made in its system is matched to
+the attempt, which is no session. The link itself goes to the agent's browser and nowhere else: the core neither keeps
+nor logs it, and an add-on should keep it no longer than its system needs to end the session.
+
+### The end
+
+With the scope `remote_sessions:write`, the add-on says when a session ended, such as when its
+system reports that the agent closed it:
+
+```
+POST /api/addon/remote-sessions/end
+```
+
+```json
+{ "id": "a1b2c3" }
+```
+
+The core ends the session in its record then (204). Saying so again, or after the link's end,
+changes nothing (204 again); an `id` the add-on gave no session, another add-on's or that of a
+link the core refused included, is not found (404). The call is optional: a session whose end the
+add-on never says has ended at the link's end, which the record says. The scopes of a registered
+add-on do not change (see [Registering](#registering)), so an add-on registered without this one
+tells the core nothing, and its sessions end at their links' end.
+
 ## Calls: add-on to core
 
 The add-on calls the core's API with `Authorization: Bearer <token>`. Each operation needs a scope
@@ -200,7 +355,7 @@ sentence saying which scope is missing.
 | `GET /api/addon/customers/{id}/assets` | `directory:read` | A customer's active assets. |
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, and whether an agent has worked on it; internal notes and announcements are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, and whether an agent has worked on it; internal notes, announcements and remote sessions are never given to add-ons. |
 | `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
 | `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
@@ -213,6 +368,7 @@ sentence saying which scope is missing.
 | `POST /api/addon/tickets/{number}/resolve` | `tickets:write` | Resolves a ticket the add-on opened. |
 | `PUT /api/addon/names` | `names:write` | Replaces the name list of the add-on's system, which agents pick customers' external references from. |
 | `PUT /api/addon/conflicts` | `conflicts:write` | Replaces the list of conflicts the add-on reports, which those who manage add-ons read in its state. |
+| `POST /api/addon/remote-sessions/end` | `remote_sessions:write` | Says that a remote session the add-on opened has ended (see [Remote access](#the-end)). |
 
 A requester has one or more e-mail addresses, each belonging to exactly one requester. A ticket's
 `requester` carries them all in `addresses`, the first registered first; `reply_to` is the address
@@ -244,7 +400,8 @@ nothing of it is imported (see below).
 
 The full request and response shapes are in the core's OpenAPI specification
 (`hd openapi`, or `/api/openapi.json` on a running core), which also describes the body of
-`ticket.state_changed` and the read of live details (`live_details`) among its `webhooks`.
+`ticket.state_changed`, the read of live details (`live_details`) and the request for a link
+(`remote_access`) among its `webhooks`.
 
 ### Supplying assets
 
@@ -267,7 +424,8 @@ else.
 - `kind` is the name of an asset kind of the help desk's list and `site` the name of one of the
   customer's active sites, both compared ignoring case; the add-on maps its own kinds and places
   to them in its configuration. An unknown kind, or a site that is not one of the customer's
-  active sites, is refused (409) with a sentence saying which.
+  active sites, is refused (409) with a sentence saying which. A kind's icon is the agents' to
+  choose: nothing an add-on sends sets it.
 - `hardware_uuid` is the system UUID the computer's firmware reports (SMBIOS), which identifies
   the machine across systems. The core keeps it in the 8-4-4-4-12 form, lower case
   (`7d3a9c1e-5b2f-4e8a-9c61-0f2b8d4e6a13` above), whatever the case, surrounding white space or

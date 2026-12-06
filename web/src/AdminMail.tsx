@@ -1,14 +1,15 @@
 // How reading and sending mail goes, what waits in the outbox, and how signing in through the
 // identity provider goes. It only shows: the settings live in the server's configuration, not here.
-import { useCallback, useEffect, useId, type ReactNode } from 'react'
-import { getIdentityProviderState, getMailState, type Activity } from './api/client'
+import { useCallback, useId, type ReactNode } from 'react'
+import { getIdentityProviderState, getMailState, type Activity, type OwnRefresh } from './api/client'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
 import { ticketHref } from './route'
 import { useLoad } from './useAction'
+import { usePoll } from './usePoll'
 
-const loadMail = () => getMailState()
-const loadIdentityProvider = () => getIdentityProviderState()
+const loadMail = (ownRefresh: OwnRefresh) => getMailState(ownRefresh)
+const loadIdentityProvider = (ownRefresh: OwnRefresh) => getIdentityProviderState(ownRefresh)
 
 export function AdminMail({ onSignedOut }: { onSignedOut: () => void }) {
   const { t, formatTime, formatNumber } = useI18n()
@@ -18,15 +19,12 @@ export function AdminMail({ onSignedOut }: { onSignedOut: () => void }) {
   const { reload: reloadProvider } = provider
   const id = useId()
 
-  const reload = useCallback(async () => {
-    await Promise.all([reloadMail(), reloadProvider()])
+  const reload = useCallback(async (ownRefresh: OwnRefresh = false) => {
+    await Promise.all([reloadMail(ownRefresh), reloadProvider(ownRefresh)])
   }, [reloadMail, reloadProvider])
 
-  useEffect(() => {
-    // Mail is read and sent every few seconds; the screen follows while it is open.
-    const timer = setInterval(() => void reload(), 10_000)
-    return () => clearInterval(timer)
-  }, [reload])
+  // Mail is read and sent every few seconds; the screen follows while it is open.
+  usePoll(reload)
 
   const m = mail.data
   const p = provider.data
@@ -60,7 +58,7 @@ export function AdminMail({ onSignedOut }: { onSignedOut: () => void }) {
             {m.outbox.failing.length > 0 && (
               <>
                 <h3>{t('mail.failing')}</h3>
-                <table className="data">
+                <table className="data outbox-failing">
                   <thead>
                     <tr>
                       <th>{t('mail.ticket')}</th><th>{t('mail.subject')}</th><th>{t('mail.to')}</th>

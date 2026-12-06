@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
+  getAsset,
   getCustomer,
   listAgents,
   listAllCustomers,
@@ -13,6 +14,8 @@ import {
 import { DepartedMarker } from './DepartedMarker'
 import { useI18n } from './i18n/context'
 import { NewTicket } from './NewTicket'
+import { PageHead } from './PageHead'
+import { breakAfterAt } from './people'
 import {
   allStates,
   defaultFilters,
@@ -47,12 +50,11 @@ export function Tickets({ filters, tickets, error, onSignedOut }: Props) {
   const canOpen = useSession().can('tickets.open')
   return (
     <div className="tickets-screen">
-      <div className="tickets-top">
-        <TicketFilterBar filters={filters} onSignedOut={onSignedOut} />
-        {canOpen && !opening && (
-          <button type="button" className="new-ticket" onClick={() => setOpening(true)}>{t('tickets.new')}</button>
-        )}
-      </div>
+      <PageHead title={t('desk.tickets')} line={tickets && <CountLine tickets={tickets} />}
+        actions={canOpen && !opening && (
+        <button type="button" className="new-ticket" onClick={() => setOpening(true)}>{t('tickets.new')}</button>
+      )} />
+      <TicketFilterBar filters={filters} onSignedOut={onSignedOut} />
       {canOpen && opening && (
         // A customer picked in the filter is the likely one for the new ticket.
         <NewTicket customerId={filters.customer} onCancel={() => setOpening(false)} onSignedOut={onSignedOut} />
@@ -65,12 +67,34 @@ export function Tickets({ filters, tickets, error, onSignedOut }: Props) {
       {tickets !== null && tickets.length === 0 && (
         <p className="empty">{filtered ? t('tickets.noMatch') : t('tickets.empty')}</p>
       )}
-      {tickets !== null && tickets.length > 0 && <TicketTable tickets={tickets} />}
+      {tickets !== null && tickets.length > 0 && (
+        // In a narrow window the table scrolls on its own, under the filters, rather than the page.
+        <div className="table-scroll"><TicketTable tickets={tickets} /></div>
+      )}
     </div>
   )
 }
 
-/** Tickets as rows, each a link to its ticket. */
+/**
+ * The state of the queue among the tickets listed: how many are not closed, and how many of those
+ * are unassigned (a closed ticket is no work left, assigned or not). The core lists at most 200, the
+ * most recently updated, so this counts those (as the sidebar's count does).
+ */
+function CountLine({ tickets }: { tickets: TicketSummary[] }) {
+  const { t } = useI18n()
+  const notClosed = tickets.filter((ticket) => ticket.state !== 'closed')
+  return t('tickets.countLine', {
+    notClosed: t('tickets.notClosedCount', { count: notClosed.length }),
+    unassigned: t('tickets.unassignedCount', { count: notClosed.filter((ticket) => !ticket.assignee_name).length }),
+  })
+}
+
+/**
+ * Tickets as rows, each a link to its ticket; resolved and closed ones dimmed (index.css). The
+ * requester goes under the title, so that a narrow window leaves the title its width; a ticket
+ * without one, for example planned work or one an add-on opened, has no line there. Customer, sites
+ * and assignee wrap too, so that the table fits a narrower window before it scrolls.
+ */
 export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
   const { t, formatTime } = useI18n()
   return (
@@ -78,7 +102,7 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
       <thead>
         <tr>
           <th>{t('tickets.number')}</th><th>{t('tickets.title')}</th><th>{t('tickets.customer')}</th>
-          <th>{t('tickets.sites')}</th><th>{t('tickets.requester')}</th><th>{t('tickets.assignee')}</th><th>{t('tickets.state')}</th>
+          <th>{t('tickets.sites')}</th><th>{t('tickets.assignee')}</th><th>{t('tickets.state')}</th>
           <th>{t('tickets.priority')}</th>
           <th>{t('tickets.updated')}</th>
         </tr>
@@ -86,16 +110,22 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
       <tbody>
         {tickets.map((ticket) => (
           // The title is the link; the rest of the row is a larger target for the mouse.
-          <tr key={ticket.id} onClick={() => go(ticketHref(ticket.number))}>
+          <tr key={ticket.id} className={ticket.state} onClick={() => go(ticketHref(ticket.number))}>
             <td className="number">{ticket.number}</td>
-            <td><a href={ticketHref(ticket.number)}>{ticket.title}</a></td>
-            <td>{ticket.customer_name}</td>
-            <td>{ticket.sites.length > 0 ? ticket.sites.map((s) => s.name).join(', ') : '—'}</td>
-            <td>
-              {ticket.requester_email ?? '—'}
-              {ticket.requester_departed && <DepartedMarker />}
+            <td className="title">
+              <a href={ticketHref(ticket.number)}>{ticket.title}</a>
+              {(ticket.requester_email || ticket.requester_departed) && (
+                // A departed requester whose addresses passed to someone else has none left.
+                <span className="requester">
+                  <span className="visually-hidden">{t('tickets.requester')}: </span>
+                  {ticket.requester_email ? breakAfterAt(ticket.requester_email) : '—'}
+                  {ticket.requester_departed && <DepartedMarker />}
+                </span>
+              )}
             </td>
-            <td>{ticket.assignee_name ?? '—'}</td>
+            <td className="wraps">{ticket.customer_name}</td>
+            <td className="wraps">{ticket.sites.length > 0 ? ticket.sites.map((s) => s.name).join(', ') : '—'}</td>
+            <td className="wraps">{ticket.assignee_name ?? '—'}</td>
             <td><span className={`state ${ticket.state}`}>{t(`state.${ticket.state}`)}</span></td>
             <td><span className={`priority ${ticket.priority}`}>{t(`priority.${ticket.priority}`)}</span></td>
             <td className="when">{formatTime(ticket.updated_at)}</td>
@@ -106,20 +136,15 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
   )
 }
 
-type StateChoice = 'all' | 'notClosed' | TicketState | 'custom'
-
-function stateChoice(states: TicketState[]): StateChoice {
+/** The pill pressed for the states asked for; 'other' for any set an address names by hand. */
+function stateChoice(states: TicketState[]): 'all' | 'notClosed' | 'other' {
   if (states.length === allStates.length) return 'all'
   if (states.length === notClosed.length && notClosed.every((s) => states.includes(s))) return 'notClosed'
-  if (states.length === 1) return states[0]
-  return 'custom'
+  return 'other'
 }
 
-function statesOf(choice: Exclude<StateChoice, 'custom'>): TicketState[] {
-  if (choice === 'all') return allStates
-  if (choice === 'notClosed') return notClosed
-  return [choice]
-}
+/** The pills an assignee is picked with; an agent's id comes only from an address. */
+const assigneePills = [['', 'filters.anyone'], ['me', 'filters.me'], ['none', 'filters.unassigned']] as const
 
 /** The filters in the address now, which may be newer than the ones this render saw. */
 function currentFilters(): TicketFilters {
@@ -135,11 +160,13 @@ function setFilters(change: Partial<TicketFilters>) {
   replace(ticketsHref({ ...currentFilters(), ...change }))
 }
 
-const loadAgents = () => listAgents()
 const loadCustomers = () => listAllCustomers()
 
 function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onSignedOut: () => void }) {
   const { t } = useI18n()
+  // Agents are named only for an agent's id in the address; the pills need none.
+  const byAgent = !assigneePills.some(([value]) => value === filters.assignee)
+  const loadAgents = useCallback(() => (byAgent ? listAgents() : Promise.resolve([])), [byAgent])
   const agents = useLoad<AgentEntry[]>(loadAgents, onSignedOut)
   const customers = useLoad<CustomerSummary[]>(loadCustomers, onSignedOut)
   // A site is picked among the chosen customer's: site names are only unique within a customer.
@@ -147,6 +174,12 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
     () => (filters.customer ? getCustomer(filters.customer).then((c) => c.sites) : Promise.resolve([])),
     [filters.customer])
   const sites = useLoad<CustomerDetail['sites']>(loadSites, onSignedOut)
+  // An asset is named only for an asset's id in the address, which its page and the asset list
+  // link to: the bar has no list of assets to pick from.
+  const loadAsset = useCallback(
+    () => (filters.asset ? getAsset(filters.asset).then((a) => a.name) : Promise.resolve(null)),
+    [filters.asset])
+  const assetName = useLoad<string | null>(loadAsset, onSignedOut)
   const choice = stateChoice(filters.states)
   const isDefault = ticketsHref(filters) === ticketsHref(defaultFilters)
 
@@ -174,8 +207,7 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
   const activeSites = sites.data?.filter((s) => !s.retired_at) ?? []
   const retiredSites = sites.data?.filter((s) => s.retired_at) ?? []
   const knownSite = !filters.site || sites.data?.some((s) => s.id === filters.site)
-  const knownAssignee = ['', 'me', 'none'].includes(filters.assignee)
-    || agents.data?.some((a) => a.id === filters.assignee)
+  const agentName = agents.data?.find((a) => a.id === filters.assignee)?.name
 
   return (
     <form className="filters" role="search" aria-label={t('filters.label')}
@@ -184,29 +216,30 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
         clearTimeout(timer.current)
         setFilters({ q: text.trim() })
       }}>
-      <label>
-        {t('filters.state')}
-        <select value={choice}
-          onChange={(e) => setFilters({ states: statesOf(e.target.value as Exclude<StateChoice, 'custom'>) })}>
-          <option value="notClosed">{t('filters.notClosed')}</option>
-          <option value="all">{t('filters.allStates')}</option>
-          {allStates.map((s) => <option key={s} value={s}>{t(`state.${s}`)}</option>)}
-          {choice === 'custom' && (
-            <option value="custom" disabled>{filters.states.map((s) => t(`state.${s}`)).join(', ')}</option>
-          )}
-        </select>
-      </label>
-      <label>
-        {t('filters.assignee')}
-        <select value={filters.assignee} onChange={(e) => setFilters({ assignee: e.target.value })}>
-          <option value="">{t('filters.anyone')}</option>
-          <option value="me">{t('filters.me')}</option>
-          <option value="none">{t('filters.unassigned')}</option>
-          {agents.data?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          {/* An address typed by hand keeps showing what it asks for. */}
-          {!knownAssignee && <option value={filters.assignee}>{filters.assignee}</option>}
-        </select>
-      </label>
+      <Pills label={t('filters.state')}>
+        <Pill pressed={choice === 'notClosed'} onPress={() => setFilters({ states: notClosed })}>
+          {t('filters.notClosed')}
+        </Pill>
+        <Pill pressed={choice === 'all'} onPress={() => setFilters({ states: allStates })}>
+          {t('filters.allStates')}
+        </Pill>
+        {choice === 'other' && <Pill pressed>{filters.states.map((s) => t(`state.${s}`)).join(', ')}</Pill>}
+      </Pills>
+      <Pills label={t('filters.assignee')}>
+        {assigneePills.map(([value, label]) => (
+          <Pill key={value} pressed={filters.assignee === value} onPress={() => setFilters({ assignee: value })}>
+            {t(label)}
+          </Pill>
+        ))}
+        {byAgent && <Pill pressed>{agentName ?? filters.assignee}</Pill>}
+      </Pills>
+      {filters.asset && (
+        // An asset outside the agent's customer access reads as one that does not exist: by its id.
+        <Pills label={t('filters.asset')}>
+          <Pill pressed={false} onPress={() => setFilters({ asset: '' })}>{t('filters.anyAsset')}</Pill>
+          <Pill pressed>{assetName.data ?? (assetName.error ? filters.asset : '…')}</Pill>
+        </Pills>
+      )}
       <label>
         {t('filters.customer')}
         <select value={filters.customer} onChange={(e) => setFilters({ customer: e.target.value, site: '' })}>
@@ -249,5 +282,30 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
         }}>{t('filters.reset')}</button>
       )}
     </form>
+  )
+}
+
+/** A filter's choices as a row of pills, named by the filter's label. */
+function Pills({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId()
+  return (
+    <div className="filter-pills">
+      <span id={id}>{label}</span>
+      <div role="group" aria-labelledby={id}>{children}</div>
+    </div>
+  )
+}
+
+/**
+ * One choice of a filter, pressed when it is the one in the address. Without `onPress` it is what
+ * an address asks for that no pill offers (one state, an agent, an asset): shown pressed so the
+ * list says what narrows it, and inert, since only the other pills change it.
+ */
+function Pill({ pressed, onPress, children }: { pressed: boolean; onPress?: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className="pill" aria-pressed={pressed} aria-disabled={onPress ? undefined : true}
+      onClick={onPress}>
+      {children}
+    </button>
   )
 }

@@ -26,15 +26,18 @@ import {
   type CustomerDetail,
   type NameList,
 } from './api/client'
+import { addonName } from './addon'
 import { CustomerAssets } from './Assets'
 import { countries, countryName } from './countries'
 import { useI18n } from './i18n/context'
 import { DepartedMarker } from './DepartedMarker'
+import { PageHead } from './PageHead'
 import { Problem } from './Problem'
-import { requesterLabel } from './people'
+import { breakAfterAt, requesterLabel } from './people'
 import { customerHref, customersHref, defaultFilters, go, importHref, requesterHref, serviceHref, ticketsHref } from './route'
 import { canInstallationWide, useSession } from './session'
 import { useAction, useLoad } from './useAction'
+import { usePoll } from './usePoll'
 
 /** Domains typed into one box, separated by spaces, commas or semicolons. */
 const splitDomains = (text: string) => text.split(/[\s,;]+/).filter(Boolean)
@@ -49,10 +52,7 @@ export function Customers({ onSignedOut }: { onSignedOut: () => void }) {
   const canAdd = canInstallationWide(useSession(), 'customers.manage')
   return (
     <div className="page">
-      <div className="title-row">
-        <h1>{t('customers.title')}</h1>
-        {canAdd && <a href={importHref}>{t('customers.import')}</a>}
-      </div>
+      <PageHead title={t('customers.title')} actions={canAdd && <a href={importHref}>{t('customers.import')}</a>} />
       <Problem error={customers.error} />
       {customers.data && (
         <table className="data rows">
@@ -145,7 +145,7 @@ export function CustomerPage({ id, onChanged, onSignedOut }: PageProps) {
   if (!c) {
     return (
       <div className="page">
-        <a className="back" href={customersHref}>{t('customer.back')}</a>
+        <PageHead back={{ href: customersHref, label: t('customer.back') }} />
         <Problem error={customer.error} />
       </div>
     )
@@ -159,13 +159,12 @@ export function CustomerPage({ id, onChanged, onSignedOut }: PageProps) {
   // Offboarding and bringing back belong to the whole installation.
   const offboards = canInstallationWide(session, 'customers.manage')
   return (
-    <div className="page">
-      <a className="back" href={customersHref}>{t('customer.back')}</a>
-      <div className="title-row">
-        <h1>{c.name}</h1>
-        {c.is_help_desk && <span className="marker">{t('marker.helpDesk')}</span>}
-        {c.offboarded_at && <span className="marker offboarded">{t('marker.offboarded')}</span>}
-      </div>
+    <div className="page customer-page">
+      <PageHead back={{ href: customersHref, label: t('customer.back') }} title={c.name}
+        line={(c.is_help_desk || c.offboarded_at) ? <>
+          {c.is_help_desk && <span className="marker">{t('marker.helpDesk')}</span>}
+          {c.offboarded_at && <span className="marker offboarded">{t('marker.offboarded')}</span>}
+        </> : null} />
       <Problem error={customer.error} />
       {c.offboarded_at && (
         <p className="notice">{t('customer.offboardedNotice', { date: formatTime(c.offboarded_at) })}</p>
@@ -266,7 +265,7 @@ function CustomerDetails({ customer: c, readOnly, onChanged, onSignedOut }: Part
       <h2 id={`${id}-title`}>{t('customer.details')}</h2>
       {draft === null ? (
         <>
-          <dl className="facts customer-facts">
+          <dl className="label-values customer-facts">
             <div><dt>{t('customer.legalName')}</dt><dd>{c.legal_name ?? none}</dd></div>
             <div>
               <dt>{t('customer.taxId')}</dt>
@@ -281,8 +280,8 @@ function CustomerDetails({ customer: c, readOnly, onChanged, onSignedOut }: Part
               <dt>{t('customer.website')}</dt>
               <dd>{c.website ? <a href={c.website} target="_blank" rel="noopener noreferrer">{c.website}</a> : none}</dd>
             </div>
-            <div className="wide"><dt>{t('customer.address')}</dt><dd className="lines">{c.address ?? none}</dd></div>
-            <div className="wide"><dt>{t('customer.notes')}</dt><dd className="lines">{c.notes || none}</dd></div>
+            <div><dt>{t('customer.address')}</dt><dd className="lines">{c.address ?? none}</dd></div>
+            <div><dt>{t('customer.notes')}</dt><dd className="lines">{c.notes || none}</dd></div>
           </dl>
           {!readOnly && (
             <button type="button" className="link" onClick={edit}>{t('customer.edit')}</button>
@@ -411,6 +410,10 @@ function depths(list: NameList): Map<string, number> {
   return depth
 }
 
+/** The value of the choice "Other…" among the systems: no system's name starts with a space, since
+ * the core trims them. */
+const OTHER_SYSTEM = ' other'
+
 function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: PartProps) {
   const { t, formatTime } = useI18n()
   const action = useAction(onSignedOut)
@@ -423,24 +426,47 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
   // The names add-ons list of their systems: in such a system a name is picked, not typed.
   const lists = useLoad(listNameLists, onSignedOut)
   const { reload: reloadLists } = lists
+  // Both follow the add-ons while the page is open: a new add-on's system is offered once the
+  // add-on sends its list.
+  usePoll((ownRefresh) => Promise.all([reloadSystems(ownRefresh), reloadLists(ownRefresh)]))
   const listOf = (typed: string) =>
     (lists.data ?? []).find((l) => l.system.toLowerCase() === typed.trim().toLowerCase())
   const list = listOf(system)
+  // What the hint under the form names: the add-on, as the rest of the UI names it, its system and
+  // when it last sent the list.
+  const listed = list && { addon: addonName(list.addon), system: list.system, time: formatTime(list.updated_at) }
   const nesting = useMemo(() => (list ? depths(list) : new Map<string, number>()), [list])
   // With a list of customers no listed name can be picked: the names read are their customers',
   // and one that no customer has yet is given by an agent with access to all customers.
   const { allCustomers } = useSession()
   const canPickName = !list || allCustomers
-  // Listed systems first, spelled as their add-on spells them, then the others in use.
+  // The systems whose add-ons list names, spelled as their add-on spells them; an add-on whose
+  // list is empty lists none.
+  const listedSystems = useMemo(
+    () => (lists.data ?? []).filter((l) => l.names.length > 0).map((l) => l.system),
+    [lists.data],
+  )
+  // Listed systems first, then the others in use.
   const offered = useMemo(() => {
     const seen = new Set<string>()
-    return [...(lists.data ?? []).map((l) => l.system), ...(systems.data ?? [])].filter((s) => {
+    return [...listedSystems, ...(systems.data ?? [])].filter((s) => {
       const key = s.toLowerCase()
       if (seen.has(key)) return false
       seen.add(key)
       return true
     })
-  }, [lists.data, systems.data])
+  }, [listedSystems, systems.data])
+  // The system offered as `typed`, ignoring case, as it is offered: a list loaded after the
+  // systems in use can spell a system another way.
+  const offeredAs = (typed: string) =>
+    offered.find((s) => s.toLowerCase() === typed.trim().toLowerCase())
+  // "Other…" was chosen, to type a system with no add-on, such as one only imports use.
+  const [otherChosen, setOtherChosen] = useState(false)
+  // With no system to offer there is nothing to pick: the system is typed.
+  const noneOffered = lists.data !== null && systems.data !== null && offered.length === 0
+  // A system chosen that is no longer offered, its last reference removed, stays typed, so that
+  // the dropdown never shows a system other than the one added.
+  const systemTyped = noneOffered || otherChosen || (system !== '' && !offeredAs(system))
 
   // A name typed for one system is no name picked from another's list, nor the other way round.
   function chooseSystem(typed: string) {
@@ -448,11 +474,23 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
     setSystem(typed)
   }
 
+  function pickSystem(value: string) {
+    setOtherChosen(value === OTHER_SYSTEM)
+    chooseSystem(value === OTHER_SYSTEM ? '' : value)
+  }
+
   function add(event: FormEvent) {
     event.preventDefault()
     if (!system.trim() || !name.trim()) return
-    void action.run(() => addExternalReference(c.id, system.trim(), name.trim())).then(async (ok) => {
+    // A system offered is added as it is offered, also when typed after "Other…" in another case.
+    // It is matched here rather than while typing, where picking it would take the field away
+    // from an agent typing a longer name that begins the same.
+    const spelled = offeredAs(system) ?? system.trim()
+    void action.run(() => addExternalReference(c.id, spelled, name.trim())).then(async (ok) => {
       if (!ok) return
+      // The system added is in use from now on: the dropdown shows it, as its own spelling.
+      setOtherChosen(false)
+      setSystem(spelled)
       setName('')
       await Promise.all([onChanged(), reloadSystems(), reloadLists()])
     })
@@ -467,7 +505,13 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
   return (
     <section className="panel" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>{t('externalReferences.title')}</h2>
-      <p className="hint">{t('externalReferences.hint')}</p>
+      <p className="hint">
+        {/* The systems named are those installed, through the add-ons that list their names. */}
+        {listedSystems.length > 0
+          ? t('externalReferences.hintNamingSystems', { systems: listedSystems.join(', ') })
+          : t('externalReferences.hint')}{' '}
+        {t('externalReferences.hintUse')}
+      </p>
       {c.external_references.length === 0 ? (
         <p className="empty">{t('externalReferences.empty')}</p>
       ) : (
@@ -499,13 +543,18 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
       )}
       {!readOnly && (
         <form className="inline-form" onSubmit={add}>
-          <label>
+          {!noneOffered && <label>
             {t('externalReferences.system')}
-            <input required value={system} list={`${id}-systems`} onChange={(e) => chooseSystem(e.target.value)} />
-          </label>
-          <datalist id={`${id}-systems`}>
-            {offered.map((s) => <option key={s} value={s} />)}
-          </datalist>
+            <select required value={systemTyped ? OTHER_SYSTEM : (offeredAs(system) ?? '')} onChange={(e) => pickSystem(e.target.value)}>
+              <option value="">{t('externalReferences.chooseSystem')}</option>
+              {offered.map((s) => <option key={s} value={s}>{s}</option>)}
+              <option value={OTHER_SYSTEM}>{t('externalReferences.otherSystem')}</option>
+            </select>
+          </label>}
+          {systemTyped && <label>
+            {noneOffered ? t('externalReferences.system') : t('externalReferences.otherSystemName')}
+            <input required value={system} onChange={(e) => chooseSystem(e.target.value)} />
+          </label>}
           {canPickName && <label>
             {t('externalReferences.name')}
             {list ? (
@@ -532,13 +581,13 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
           <button type="submit" disabled={action.busy || !canPickName || !system.trim() || !name.trim()}>{t('externalReferences.add')}</button>
         </form>
       )}
-      {!readOnly && list && (
+      {!readOnly && list && listed && (
         <p className="hint">
           {!canPickName
-            ? t('externalReferences.listedForAllCustomers', { addon: list.addon, system: list.system })
+            ? t('externalReferences.listedForAllCustomers', listed)
             : list.names.length === 0
-              ? t('externalReferences.listedNone', { addon: list.addon, system: list.system, time: formatTime(list.updated_at) })
-              : t('externalReferences.listedBy', { addon: list.addon, system: list.system, time: formatTime(list.updated_at) })}
+              ? t('externalReferences.listedNone', listed)
+              : t('externalReferences.listedBy', listed)}
         </p>
       )}
       <Problem error={action.error} />
@@ -750,12 +799,14 @@ function Requesters({ customer: c, readOnly, onChanged, onSignedOut }: PartProps
                 const label = requesterLabel(t, r.name, r.addresses[0])
                 return (
                   <tr key={r.id}>
-                    <td>
-                      <a href={requesterHref(r.id)}>{label}</a>
+                    {/* Names and addresses wrap, addresses after their @, so that the table keeps
+                        to its panel. */}
+                    <td className="wrap">
+                      <a href={requesterHref(r.id)}>{breakAfterAt(label)}</a>
                       {r.departed && <DepartedMarker />}
                     </td>
-                    <td>
-                      <ul className="plain">{r.addresses.map((a) => <li key={a}>{a}</li>)}</ul>
+                    <td className="wrap">
+                      <ul className="plain">{r.addresses.map((a) => <li key={a}>{breakAfterAt(a)}</li>)}</ul>
                     </td>
                     <td>{siteName(r.site_id) ?? <span className="muted">—</span>}</td>
                     <td>

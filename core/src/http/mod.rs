@@ -19,7 +19,7 @@ use utoipa::{OpenApi, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use crate::auth::{self, SESSION_COOKIE, SESSION_DAYS, SignedIn};
+use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::sign_in_limits::{Guarded, SignInLimits};
@@ -37,7 +37,10 @@ mod directory;
 mod identity_provider;
 mod imports;
 mod inbox;
+mod portal;
+mod remote_access;
 mod tickets;
+mod topics;
 mod web;
 
 pub use client_address::{TrustedProxies, parse_proxies};
@@ -48,9 +51,23 @@ pub use web::with_web;
 #[openapi(
     info(
         title = "Help desk core API",
-        description = "API of the help desk core."
+        description = "API of the help desk core.\n\nAn agent's requests carry the session \
+            cookie `hd_session`. A request that also carries the header `hd-refresh`, with any \
+            value, is one the UI makes on its own, such as a periodic refresh: it needs a live \
+            session, on every route, but is no activity of the agent's and does not keep the \
+            session open (ADR 0013).\n\nA requester's requests to the portal's API, under \
+            `/api/portal`, carry the session cookie `hd_portal_session` instead, which the \
+            browser sends there only; each cookie opens its own API and not the other. The \
+            header `hd-refresh` means the same there."
     ),
-    components(schemas(TicketStateChangedEvent, crate::live_details::LiveDetails))
+    components(schemas(
+        TicketStateChangedEvent,
+        crate::live_details::LiveDetails,
+        crate::asset_states::AssetStatesAnswer,
+        crate::remote_access::RemoteAccessLinkRequest,
+        crate::remote_access::RemoteAccessLinkAnswer,
+        crate::remote_access::RemoteAccessRefused
+    ))
 )]
 struct ApiDoc;
 
@@ -104,26 +121,107 @@ fn with_events(mut spec: utoipa::openapi::OpenApi) -> utoipa::openapi::OpenApi {
                 "live_details",
                 PathItem::new(HttpMethod::Get, live_details()),
             )
+            .path(
+                "asset_states",
+                PathItem::new(HttpMethod::Get, asset_states()),
+            )
+            .path(
+                "remote_access",
+                PathItem::new(HttpMethod::Post, remote_access_link()),
+            )
             .build(),
     );
     spec
 }
 
+/// A path or header parameter of a request the core makes of an add-on.
+fn addon_parameter(
+    name: &str,
+    place: utoipa::openapi::path::ParameterIn,
+    description: &str,
+) -> utoipa::openapi::path::Parameter {
+    use utoipa::openapi::{
+        Required,
+        path::ParameterBuilder,
+        schema::{ObjectBuilder, Type},
+    };
+    ParameterBuilder::new()
+        .name(name)
+        .parameter_in(place)
+        .required(Required::True)
+        .description(Some(description))
+        .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+        .build()
+}
+
+/// The request the core makes of an add-on for a link to one view of an asset (sdk/README.md,
+/// "Remote access").
+fn remote_access_link() -> utoipa::openapi::path::Operation {
+    use utoipa::openapi::{
+        ContentBuilder, Ref, Required, Response, path::OperationBuilder, path::ParameterIn,
+        request_body::RequestBodyBuilder,
+    };
+    let json = |schema: &str| {
+        ContentBuilder::new()
+            .schema(Some(Ref::from_schema_name(schema)))
+            .build()
+    };
+    OperationBuilder::new()
+        .summary(Some("A link to one view of an asset"))
+        .description(Some(format!(
+            "Asked as `POST <url>/assets/{{reference}}/remote-access` of the add-on an agent opens \
+             remote access through, which offers the view in its live details, once the core has \
+             checked the agent's permission and customer access and recorded the remote session. \
+             The core waits {} seconds at most; any answer but these two, or none in time, is the \
+             add-on's failure, recorded so. The link goes to the agent's browser only: the core \
+             neither keeps nor logs it.",
+            crate::remote_access::LINK_TIMEOUT.as_secs(),
+        )))
+        .parameter(addon_parameter(
+            "reference",
+            ParameterIn::Path,
+            "The add-on's reference for the asset, percent-encoded as one path segment.",
+        ))
+        .parameter(addon_parameter(
+            crate::addons::HEADER_TIMESTAMP,
+            ParameterIn::Header,
+            "Seconds since the Unix epoch when the core asked.",
+        ))
+        .parameter(addon_parameter(
+            crate::addons::HEADER_SIGNATURE,
+            ParameterIn::Header,
+            "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.POST \
+             /assets/<reference>/remote-access`, a line feed and the raw body, the reference not \
+             percent-encoded, keyed with the add-on's event secret.",
+        ))
+        .request_body(Some(
+            RequestBodyBuilder::new()
+                .content("application/json", json("RemoteAccessLinkRequest"))
+                .required(Some(Required::True))
+                .build(),
+        ))
+        .response(
+            "200",
+            Response::builder()
+                .description("The link, its end and the add-on's identifier for the session.")
+                .content("application/json", json("RemoteAccessLinkAnswer"))
+                .build(),
+        )
+        .response(
+            "409",
+            Response::builder()
+                .description("The add-on gives no link, for the reason it names.")
+                .content("application/json", json("RemoteAccessRefused"))
+                .build(),
+        )
+        .build()
+}
+
 /// The read the core makes of an add-on for an asset's live details (sdk/README.md).
 fn live_details() -> utoipa::openapi::path::Operation {
     use utoipa::openapi::{
-        ContentBuilder, Ref, Required, Response,
-        path::{OperationBuilder, ParameterBuilder, ParameterIn},
-        schema::{ObjectBuilder, Type},
-    };
-    let parameter = |name: &str, place: ParameterIn, description: &str| {
-        ParameterBuilder::new()
-            .name(name)
-            .parameter_in(place)
-            .required(Required::True)
-            .description(Some(description))
-            .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
-            .build()
+        ContentBuilder, Ref, Response,
+        path::{OperationBuilder, ParameterIn},
     };
     OperationBuilder::new()
         .summary(Some("The live details of an asset"))
@@ -138,17 +236,17 @@ fn live_details() -> utoipa::openapi::path::Operation {
             crate::live_details::READS_PER_ADDON,
             crate::live_details::TIMEOUT.as_secs(),
         )))
-        .parameter(parameter(
+        .parameter(addon_parameter(
             "reference",
             ParameterIn::Path,
             "The add-on's reference for the asset, percent-encoded as one path segment.",
         ))
-        .parameter(parameter(
+        .parameter(addon_parameter(
             crate::addons::HEADER_TIMESTAMP,
             ParameterIn::Header,
             "Seconds since the Unix epoch when the core asked.",
         ))
-        .parameter(parameter(
+        .parameter(addon_parameter(
             crate::addons::HEADER_SIGNATURE,
             ParameterIn::Header,
             "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets/<reference>`, \
@@ -169,6 +267,56 @@ fn live_details() -> utoipa::openapi::path::Operation {
         .build()
 }
 
+/// The bulk read the core makes of an add-on for the states of all its assets (sdk/README.md).
+fn asset_states() -> utoipa::openapi::path::Operation {
+    use crate::asset_states::{KEPT, MAX_ANSWER_BYTES, MAX_ASSETS, TIMEOUT};
+    use utoipa::openapi::{
+        ContentBuilder, Ref, Response,
+        path::{OperationBuilder, ParameterIn},
+    };
+    OperationBuilder::new()
+        .summary(Some("The states of all the add-on's assets"))
+        .description(Some(format!(
+            "Optional. Asked as `GET <url>/assets` of each switched-on add-on that is the source \
+             of, or is linked to, an asset in the agents' asset list, problem count or single \
+             asset read, for every asset it supplies or is linked to. The core waits {} seconds at most and keeps the \
+             answer, or the lack of one, {} seconds in memory, never in the database, shared by \
+             every agent, with one read of an add-on at a time. An add-on that does not answer in \
+             time has no answer for its assets; one that answers another status (404 too, as one \
+             that does not offer the read) or something that is not asset states (an unknown \
+             state, more than {MAX_ASSETS} assets, more than {} MiB) gives them no state. An asset \
+             it leaves out has no answer from it. A summary may also be a single string, taken as \
+             English.",
+            TIMEOUT.as_secs(),
+            KEPT.as_secs(),
+            MAX_ANSWER_BYTES / (1024 * 1024),
+        )))
+        .parameter(addon_parameter(
+            crate::addons::HEADER_TIMESTAMP,
+            ParameterIn::Header,
+            "Seconds since the Unix epoch when the core asked.",
+        ))
+        .parameter(addon_parameter(
+            crate::addons::HEADER_SIGNATURE,
+            ParameterIn::Header,
+            "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets`, keyed with the \
+             add-on's event secret.",
+        ))
+        .response(
+            "200",
+            Response::builder()
+                .description("The state of each of its assets.")
+                .content(
+                    "application/json",
+                    ContentBuilder::new()
+                        .schema(Some(Ref::from_schema_name("AssetStatesAnswer")))
+                        .build(),
+                )
+                .build(),
+        )
+        .build()
+}
+
 /// What every handler can reach.
 #[derive(Clone)]
 pub struct AppState {
@@ -179,6 +327,8 @@ pub struct AppState {
     pub mail: MailStatus,
     /// The limits on failed sign-ins.
     pub sign_in_limits: SignInLimits,
+    /// How long agents' sessions last.
+    pub session_limits: SessionLimits,
     /// The reverse proxies whose forwarded client addresses are believed.
     pub trusted_proxies: TrustedProxies,
     /// The OpenID Connect identity provider agents may sign in through, when configured.
@@ -187,6 +337,13 @@ pub struct AppState {
     pub identity_provider_activity: Option<crate::mail_status::Tracker>,
     /// The client the core asks add-ons for the live details of assets with.
     pub addon_client: reqwest::Client,
+    /// The time remote sessions are recorded and read by, and the add-ons' bulk reads of asset
+    /// states kept.
+    pub clock: crate::clock::Clock,
+    /// The add-ons' bulk reads of asset states, kept in memory and shared by every agent.
+    pub asset_states: crate::asset_states::Cache,
+    /// Where requesters' sign-in links lead and who sends them, when the deployment says both.
+    pub portal_links: Option<crate::portal::LinkSender>,
 }
 
 #[cfg(test)]
@@ -198,9 +355,16 @@ impl AppState {
             sender: Some(crate::testing::sender()),
             mail: MailStatus::default(),
             sign_in_limits: SignInLimits::for_tests(5, std::time::Duration::from_secs(15 * 60)),
+            session_limits: SessionLimits::for_tests(),
             trusted_proxies: TrustedProxies::default(),
             identity_provider: None,
             identity_provider_activity: None,
+            clock: crate::clock::Clock::shifted(),
+            asset_states: crate::asset_states::Cache::default(),
+            portal_links: Some(crate::portal::LinkSender::new(
+                "https://helpdesk.example.com",
+                crate::testing::sender(),
+            )),
         }
     }
 }
@@ -263,6 +427,7 @@ fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(with_events(ApiDoc::openapi()))
         .routes(routes!(health))
         .routes(routes!(current_session, sign_in, sign_out))
+        .routes(routes!(time_left))
         .routes(routes!(change_password))
         .routes(routes!(sign_in_options))
         .merge(identity_provider::routes())
@@ -272,8 +437,11 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(customers::routes())
         .merge(imports::routes())
         .merge(catalog::routes())
+        .merge(topics::routes())
+        .merge(remote_access::routes())
         .merge(addon::routes())
         .merge(admin::routes())
+        .merge(portal::routes())
 }
 
 pub fn router(state: AppState) -> Router {
@@ -306,6 +474,9 @@ pub enum ApiError {
     },
     /// A local password while local sign-in is off: the same answer for every account.
     LocalSignInOff,
+    /// A sign-in link asked for while the deployment does not say where links lead or who sends
+    /// them: the same answer for every address.
+    SignInLinksUnavailable,
     Internal(anyhow::Error),
 }
 
@@ -348,6 +519,13 @@ impl IntoResponse for ApiError {
                     "local sign-in is off: sign in through the identity provider".to_owned(),
                 )
             }
+            ApiError::SignInLinksUnavailable => {
+                code = Some(ProblemCode::SignInLinksUnavailable);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the help desk cannot send sign-in links: write to it by e-mail".to_owned(),
+                )
+            }
             ApiError::Internal(error) => {
                 tracing::error!(error = format!("{error:#}"), "request failed");
                 (
@@ -379,7 +557,10 @@ fn whole_seconds(wait: std::time::Duration) -> u64 {
     wait.as_secs() + u64::from(wait.subsec_nanos() > 0)
 }
 
-/// Shown to agents as is: capitalised and ending with a full stop.
+/// Every error the API answers (bad request, forbidden, conflict, not found), shown as is:
+/// capitalised and ending with a full stop. No message therefore starts with a name or other
+/// data, which would lose its case: "the asset mac-03 is offline", not "mac-03 is offline"; "the
+/// add-on meshcentral offers no desktop on …", not "meshcentral offers …".
 fn sentence(text: &str) -> String {
     let mut chars = text.trim().chars();
     let mut out: String = match chars.next() {
@@ -390,6 +571,17 @@ fn sentence(text: &str) -> String {
         out.push('.');
     }
     out
+}
+
+/// The id a filter names, or `None` when it is left out or empty; `what` names it in the refusal
+/// ("customer must be a customer's id").
+fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(id) => Uuid::parse_str(id)
+            .map(Some)
+            .map_err(|_| ApiError::BadRequest(format!("{what} must be a {what}'s id"))),
+    }
 }
 
 /// Why a request failed, in words an agent can read.
@@ -408,9 +600,17 @@ pub struct Problem {
 pub enum ProblemCode {
     /// A local password while local sign-in is off.
     LocalSignInOff,
+    /// A sign-in link to the portal asked for while the help desk cannot send them.
+    SignInLinksUnavailable,
 }
 
-/// Requires a signed-in agent.
+/// The header with which the UI says that a request is one it makes on its own, such as a
+/// periodic refresh, and not the agent's activity: whatever its value, the request needs a live
+/// session but does not keep it open (ADR 0013).
+pub const REFRESH_HEADER: &str = "hd-refresh";
+
+/// Requires a signed-in agent, in a live session. Unless the request carries [`REFRESH_HEADER`],
+/// it is the agent's activity, and starts the time without activity again.
 impl FromRequestParts<AppState> for SignedIn {
     type Rejection = ApiError;
 
@@ -418,14 +618,28 @@ impl FromRequestParts<AppState> for SignedIn {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let jar = CookieJar::from_headers(&parts.headers);
-        let Some(cookie) = jar.get(SESSION_COOKIE) else {
-            return Err(ApiError::Unauthorized);
-        };
-        auth::agent_for(&state.db, cookie.value())
+        let (token, activity) = session_token(parts, SESSION_COOKIE)?;
+        auth::agent_for(&state.db, &token, &state.session_limits, activity)
             .await?
             .ok_or(ApiError::Unauthorized)
     }
+}
+
+/// The session token a request carries in the cookie `name`, and whether the request is the
+/// person's activity or, with [`REFRESH_HEADER`], one the UI makes on its own. Unauthorized
+/// without the cookie.
+fn session_token(parts: &Parts, name: &str) -> Result<(String, Activity), ApiError> {
+    let jar = CookieJar::from_headers(&parts.headers);
+    let token = jar
+        .get(name)
+        .map(|cookie| cookie.value().to_owned())
+        .ok_or(ApiError::Unauthorized)?;
+    let activity = if parts.headers.contains_key(REFRESH_HEADER) {
+        Activity::OwnRefresh
+    } else {
+        Activity::Person
+    };
+    Ok((token, activity))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -496,6 +710,29 @@ async fn current_session(
         has_local_password: agent.has_local_password,
         role_name: agent.role_name,
     }))
+}
+
+/// How long the session has left before it ends, in whole seconds.
+#[derive(Serialize, ToSchema)]
+struct TimeLeft {
+    /// Until the session ends unless the agent does something, whichever tab they do it in.
+    inactivity_seconds: i64,
+    /// Until the session reaches its maximum from the sign-in, which nothing extends.
+    maximum_seconds: i64,
+}
+
+/// How long the session has left, for the UI to warn before either limit. Asked with the header
+/// `hd-refresh`, as the UI's periodic refreshes ask, it is no activity; asked without, it is, and
+/// keeps the agent signed in.
+#[utoipa::path(get, path = "/api/session/time-left", tag = "session",
+    params(("hd-refresh" = Option<String>, Header,
+        description = "Any value: a request the UI makes on its own, which is no activity")),
+    responses((status = OK, body = TimeLeft), (status = UNAUTHORIZED, body = Problem)))]
+async fn time_left(agent: SignedIn) -> Json<TimeLeft> {
+    Json(TimeLeft {
+        inactivity_seconds: agent.time_left.inactivity.whole_seconds(),
+        maximum_seconds: agent.time_left.maximum.whole_seconds(),
+    })
 }
 
 /// How agents can sign in, for the sign-in page.
@@ -576,7 +813,8 @@ async fn sign_in(
     if !crate::local_sign_in::is_on(&state.db).await? {
         return Err(ApiError::LocalSignInOff);
     }
-    let check = auth::sign_in(&state.db, &request.email, &request.password);
+    let now = state.session_limits.now();
+    let check = auth::sign_in(&state.db, &request.email, &request.password, now);
     let token = match state
         .sign_in_limits
         .guard(&state.db, &request.email, address, check)
@@ -593,33 +831,51 @@ async fn sign_in(
         }
         Err(error) => return Err(error.into()),
     };
-    let cookie = session_cookie(token, time::Duration::days(SESSION_DAYS.into()));
+    let cookie = session_cookie(SESSION_COOKIE, "/", token);
     Ok((jar.add(cookie), StatusCode::NO_CONTENT))
 }
 
-/// The cookie that carries a session's token, for as long as the session lasts.
-fn session_cookie(token: String, lifetime: time::Duration) -> Cookie<'static> {
-    Cookie::build((SESSION_COOKIE, token))
-        .path("/")
+/// The cookie `name` that carries a session's token to the API under `path`. It has no expiry, so
+/// that the browser forgets it when it closes; how long the session lasts is the core's to say
+/// (ADR 0013).
+fn session_cookie(name: &'static str, path: &'static str, token: String) -> Cookie<'static> {
+    Cookie::build((name, token))
+        .path(path)
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
-        .max_age(lifetime)
         .build()
 }
 
-/// Signs the agent out.
-#[utoipa::path(delete, path = "/api/session", tag = "session", responses((status = NO_CONTENT)))]
+/// What is left to do once the help desk's session has ended.
+#[derive(Serialize, ToSchema)]
+struct SignedOut {
+    /// Where to send the browser for the identity provider to end its session too, which then
+    /// sends it back to the sign-in page: for a live session opened through a provider that
+    /// offers it. Null otherwise, and when the provider cannot be reached.
+    identity_provider_sign_out: Option<String>,
+}
+
+/// Signs the agent out of the help desk, and says where the browser goes to sign out of the
+/// identity provider too.
+#[utoipa::path(delete, path = "/api/session", tag = "session",
+    responses((status = OK, body = SignedOut)))]
 async fn sign_out(
     State(state): State<AppState>,
     jar: CookieJar,
-) -> Result<(CookieJar, StatusCode), ApiError> {
-    if let Some(cookie) = jar.get(SESSION_COOKIE) {
-        auth::sign_out(&state.db, cookie.value()).await?;
+) -> Result<(CookieJar, Json<SignedOut>), ApiError> {
+    let mut identity_provider_sign_out = None;
+    if let Some(cookie) = jar.get(SESSION_COOKIE)
+        && let Some(id_token) =
+            auth::sign_out(&state.db, cookie.value(), &state.session_limits).await?
+    {
+        identity_provider_sign_out = identity_provider::sign_out(&state, &id_token).await;
     }
     Ok((
         jar.remove(Cookie::build(SESSION_COOKIE).path("/")),
-        StatusCode::NO_CONTENT,
+        Json(SignedOut {
+            identity_provider_sign_out,
+        }),
     ))
 }
 

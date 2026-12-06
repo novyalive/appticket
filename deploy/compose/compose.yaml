@@ -66,6 +66,8 @@ services:
       - HD_IMAP_IMPORT_EXISTING
       - HD_SIGN_IN_FAILURES
       - HD_SIGN_IN_WINDOW_SECONDS
+      - HD_SESSION_IDLE_MINUTES
+      - HD_SESSION_MAX_HOURS
       # The install's network (networks:, below) unless .env sets it, empty for none: the proxy
       # on the host and Caddy reach the core from addresses of it (reverse-proxy.md).
       - HD_TRUSTED_PROXIES=${HD_TRUSTED_PROXIES-${HD_SUBNET:-172.16.0.0/24}}
@@ -73,6 +75,8 @@ services:
       - HD_OIDC_CLIENT_ID
       - HD_OIDC_CLIENT_SECRET_${HD_SECRET_OIDC_CLIENT_SECRET:+FILE=/run/secrets/oidc_client_secret}
       - HD_OIDC_LABEL
+      # Gone: passed on only so that the core, which refuses it, says what replaces it
+      # when an older .env still sets it.
       - HD_OIDC_SESSION_HOURS
       - HD_OIDC_AUTHORIZED_GROUP
       - HD_OIDC_GROUP_CLAIM
@@ -371,15 +375,15 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 
-  # The Zabbix add-on, which the core reaches at http://zabbix:8091 for live details and events,
-  # and Zabbix's media type at /webhook on its port, published on the host for the reverse proxy
-  # in front of the install, on the host's loopback address unless HD_ZABBIX_ADDRESS says
-  # otherwise (reverse-proxy.md); Caddy of the profile https passes /webhook on to it. It needs
-  # the token and event secret that registering it on the core prints, the API token of its
-  # Zabbix user and the webhook's secret, in secrets/zabbix_token, secrets/zabbix_event_secret,
-  # secrets/zabbix_api_token and secrets/zabbix_webhook_secret (secrets/README.md), and its
-  # configuration file zabbix.toml beside this file, made from zabbix.example.toml, so it is
-  # started after that. Its settings are in addons/zabbix/README.md.
+  # The Zabbix add-on, which the core reaches at http://zabbix:8091 for live details, asset states
+  # and events, and Zabbix's media type at /webhook on its port, published on the host for the
+  # reverse proxy in front of the install, on the host's loopback address unless
+  # HD_ZABBIX_ADDRESS says otherwise (reverse-proxy.md); Caddy of the profile https passes
+  # /webhook on to it. It needs the token and event secret that registering it on the core
+  # prints, the API token of its Zabbix user and the webhook's secret, in secrets/zabbix_token,
+  # secrets/zabbix_event_secret, secrets/zabbix_api_token and secrets/zabbix_webhook_secret
+  # (secrets/README.md), and its configuration file zabbix.toml beside this file, made from
+  # zabbix.example.toml, so it is started after that. Its settings are in addons/zabbix/README.md.
   zabbix:
     profiles: [zabbix]
     image: ghcr.io/novyalive/hd-zabbix:${HD_VERSION:?set HD_VERSION in .env, such as 1.2.3}
@@ -403,9 +407,9 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 
-  # The MeshCentral add-on, which the core reaches at http://meshcentral:8092 for live details;
-  # nothing else reaches it, so its port is not published on the host. It needs the token and
-  # event secret that registering it on the core prints and the login token of its own
+  # The MeshCentral add-on, which the core reaches at http://meshcentral:8092 for live details and
+  # asset states; nothing else reaches it, so its port is not published on the host. It needs the
+  # token and event secret that registering it on the core prints and the login token of its own
   # MeshCentral account, never MeshCentral's server login key, in secrets/meshcentral_token,
   # secrets/meshcentral_event_secret, secrets/meshcentral_login_token_user and
   # secrets/meshcentral_login_token_password (secrets/README.md), and its configuration file

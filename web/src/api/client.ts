@@ -13,8 +13,10 @@ export type Announcement = Schemas['Announcement']
 export type Asset = Schemas['Asset']
 export type AssetFields = Schemas['AssetFields']
 export type AssetKind = Schemas['AssetKind']
+export type AssetKindIcon = Schemas['AssetKindIcon']
 export type AssetLinkProposal = Schemas['AssetLinkProposal']
 export type AssetLiveDetails = Schemas['AssetLiveDetails']
+export type AssetWithState = Schemas['AssetWithState']
 export type CustomerAccessView = Schemas['CustomerAccessView']
 export type CustomerAccessChange = Schemas['CustomerAccessChange']
 export type CustomerDetail = Schemas['CustomerDetail']
@@ -37,6 +39,11 @@ export type NameList = Schemas['NameList']
 export type Permission = Schemas['Permission']
 export type Priority = Schemas['Priority']
 export type Proposal = Schemas['ProposalView']
+export type RemoteAccessOffer = Schemas['RemoteAccess']
+export type RemoteAccessView = Schemas['View']
+export type RemoteSession = Schemas['RemoteSession']
+export type AssetRemoteSession = Schemas['AssetRemoteSession']
+export type AssetRemoteSessions = Schemas['AssetRemoteSessions']
 export type RequesterDetail = Schemas['RequesterDetail']
 export type ResolvedChildren = Schemas['ResolvedChildren']
 export type Role = Schemas['Role']
@@ -46,6 +53,8 @@ export type TicketDetail = Schemas['TicketDetail']
 export type TicketState = Schemas['TicketState']
 export type TicketSummary = Schemas['TicketSummary']
 export type TimelineEntry = Schemas['TimelineEntry']
+export type TimeLeft = Schemas['TimeLeft']
+export type Topic = Schemas['Topic']
 
 export class Unauthorized extends Error {}
 
@@ -64,12 +73,30 @@ export class Refused extends Error {
   }
 }
 
-async function call(method: string, path: string, body?: unknown, keepalive = false): Promise<Response> {
+/**
+ * Whether a request is one of the UI's own refreshes, which it makes on a timer whatever the agent
+ * does: true sends the header `hd-refresh`, and the core then needs a live session but takes the
+ * request for no activity of the agent, so that a help desk left open in a tab still ends
+ * (ADR 0013). Every refresh on a timer passes true; what the agent asks for, by opening a page or
+ * with a button, passes nothing.
+ */
+export type OwnRefresh = boolean
+
+interface CallOptions {
+  /** The request outlives the page, as a draft saved while leaving it. */
+  keepalive?: boolean
+  ownRefresh?: OwnRefresh
+}
+
+async function call(method: string, path: string, body?: unknown, { keepalive = false, ownRefresh = false }: CallOptions = {}): Promise<Response> {
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['content-type'] = 'application/json'
+  if (ownRefresh) headers['hd-refresh'] = '1'
   const response = await fetch(path, {
     method,
     keepalive,
     credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (response.status === 401) throw new Unauthorized()
@@ -97,13 +124,13 @@ async function problem(response: Response, method: string, path: string): Promis
   return { message, code }
 }
 
-async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
-  return (await (await call(method, path, body)).json()) as T
+async function json<T>(method: string, path: string, body?: unknown, options?: CallOptions): Promise<T> {
+  return (await (await call(method, path, body, options)).json()) as T
 }
 
-export async function currentAgent(): Promise<Agent | null> {
+export async function currentAgent(ownRefresh: OwnRefresh = false): Promise<Agent | null> {
   try {
-    return await json<Agent>('GET', '/api/session')
+    return await json<Agent>('GET', '/api/session', undefined, { ownRefresh })
   } catch (error) {
     if (error instanceof Unauthorized) return null
     throw error
@@ -138,8 +165,22 @@ export function signInOptions(): Promise<Schemas['SignInOptions']> {
  */
 export const identityProviderSignIn = '/api/session/identity-provider'
 
-export async function signOut(): Promise<void> {
-  await call('DELETE', '/api/session')
+/**
+ * Ends the agent's session. For one opened through an identity provider that offers it, returns
+ * where to send the browser so that the provider ends its session too and sends it back to the
+ * sign-in page; null when only the help desk's session ended.
+ */
+export async function signOut(): Promise<string | null> {
+  const signedOut = await json<Schemas['SignedOut']>('DELETE', '/api/session')
+  return signedOut.identity_provider_sign_out ?? null
+}
+
+/**
+ * How long the session has left before each of its limits. As an own refresh it is no activity;
+ * otherwise it is, and keeps the agent signed in.
+ */
+export function getTimeLeft(ownRefresh: OwnRefresh): Promise<TimeLeft> {
+  return json('GET', '/api/session/time-left', undefined, { ownRefresh })
 }
 
 /**
@@ -153,7 +194,7 @@ export async function changeOwnPassword(currentPassword: string, newPassword: st
 }
 
 /** What the ticket list is narrowed to; a field left out or empty does not narrow it. */
-export interface TicketQuery {
+export type TicketQuery = {
   /** Comma-separated states. */
   state?: string
   /** `me`, `none` or an agent's id. */
@@ -163,18 +204,25 @@ export interface TicketQuery {
   requester?: string
   /** A site's id, retired ones included. */
   site?: string
+  /** An asset's id, retired ones included: the tickets linking it. */
+  asset?: string
   q?: string
 }
 
-export function listTickets(query: TicketQuery = {}): Promise<TicketSummary[]> {
+export function listTickets(query: TicketQuery = {}, ownRefresh: OwnRefresh = false): Promise<TicketSummary[]> {
+  return json('GET', withQuery('/api/tickets', query), undefined, { ownRefresh })
+}
+
+/** `path` with the parts of `query` that are set as its query string, if any. */
+function withQuery(path: string, query: Readonly<Record<string, string | undefined>>): string {
   const params = new URLSearchParams()
   for (const [name, value] of Object.entries(query)) if (value) params.set(name, value)
   const search = params.toString()
-  return json('GET', search ? `/api/tickets?${search}` : '/api/tickets')
+  return search ? `${path}?${search}` : path
 }
 
-export function listInbox(): Promise<InboxMessage[]> {
-  return json('GET', '/api/inbox')
+export function listInbox(ownRefresh: OwnRefresh = false): Promise<InboxMessage[]> {
+  return json('GET', '/api/inbox', undefined, { ownRefresh })
 }
 
 /** Every active agent, whatever their customer access: for the filter "assigned to". */
@@ -201,8 +249,8 @@ export async function openTicket(request: Schemas['NewTicket']): Promise<number>
 }
 
 /** Every customer, offboarded ones included (last), with counts. */
-export function listAllCustomers(): Promise<CustomerSummary[]> {
-  return json('GET', '/api/customers/all')
+export function listAllCustomers(ownRefresh: OwnRefresh = false): Promise<CustomerSummary[]> {
+  return json('GET', '/api/customers/all', undefined, { ownRefresh })
 }
 
 const ticketPath = (number: number) => `/api/tickets/${encodeURIComponent(number)}`
@@ -211,8 +259,8 @@ const customerPath = (id: string) => `/api/customers/${encodeURIComponent(id)}`
 const assetPath = (id: string) => `/api/assets/${encodeURIComponent(id)}`
 const servicePath = (id: string) => `/api/services/${encodeURIComponent(id)}`
 
-export function getTicket(number: number): Promise<TicketDetail> {
-  return json('GET', ticketPath(number))
+export function getTicket(number: number, ownRefresh: OwnRefresh = false): Promise<TicketDetail> {
+  return json('GET', ticketPath(number), undefined, { ownRefresh })
 }
 
 /** A note is internal: it is never sent to anyone. */
@@ -242,7 +290,7 @@ export function getDraft(number: number): Promise<Draft | null> {
  */
 export async function saveDraft(number: number, mode: DraftMode, body: string, keepalive = false): Promise<void> {
   const request: Schemas['DraftChange'] = { mode, body }
-  await call('PUT', `${ticketPath(number)}/draft`, request, keepalive)
+  await call('PUT', `${ticketPath(number)}/draft`, request, { keepalive })
 }
 
 export async function setPriority(number: number, priority: Priority): Promise<void> {
@@ -349,8 +397,8 @@ export async function createCustomer(name: string, domains: string[]): Promise<s
   return (await json<Schemas['CreatedCustomer']>('POST', '/api/customers/all', request)).id
 }
 
-export function getCustomer(id: string): Promise<CustomerDetail> {
-  return json('GET', customerPath(id))
+export function getCustomer(id: string, ownRefresh: OwnRefresh = false): Promise<CustomerDetail> {
+  return json('GET', customerPath(id), undefined, { ownRefresh })
 }
 
 /** Corrects the customer's name and details; a detail left empty is cleared. */
@@ -400,13 +448,13 @@ export async function addExternalReference(customer: string, system: string, nam
 }
 
 /** The systems external references are in, across all customers, one spelling each. */
-export function listExternalSystems(): Promise<string[]> {
-  return json('GET', '/api/external-references/systems')
+export function listExternalSystems(ownRefresh: OwnRefresh = false): Promise<string[]> {
+  return json('GET', '/api/external-references/systems', undefined, { ownRefresh })
 }
 
 /** The latest list of names each add-on sent of its system, with the customer each name names. */
-export function listNameLists(): Promise<NameList[]> {
-  return json('GET', '/api/external-references/names')
+export function listNameLists(ownRefresh: OwnRefresh = false): Promise<NameList[]> {
+  return json('GET', '/api/external-references/names', undefined, { ownRefresh })
 }
 
 /** What importing `files` would create, update and leave out; nothing changes. */
@@ -516,14 +564,33 @@ export function listAssetKinds(): Promise<AssetKind[]> {
 }
 
 /** No two kinds have names that differ only in case. */
-export async function createAssetKind(name: string, movesWithHolder: boolean): Promise<void> {
-  const request: Schemas['AssetKindFields'] = { name, moves_with_holder: movesWithHolder }
+export async function createAssetKind(name: string, movesWithHolder: boolean, icon: AssetKindIcon): Promise<void> {
+  const request: Schemas['AssetKindFields'] = { name, moves_with_holder: movesWithHolder, icon }
   await call('POST', '/api/asset-kinds', request)
 }
 
-export async function updateAssetKind(id: string, name: string, movesWithHolder: boolean): Promise<void> {
-  const request: Schemas['AssetKindFields'] = { name, moves_with_holder: movesWithHolder }
+export async function updateAssetKind(
+  id: string, name: string, movesWithHolder: boolean, icon: AssetKindIcon,
+): Promise<void> {
+  const request: Schemas['AssetKindFields'] = { name, moves_with_holder: movesWithHolder, icon }
   await call('PUT', `/api/asset-kinds/${encodeURIComponent(id)}`, request)
+}
+
+/** The whole list of topics as a tree, each level by English name, retired topics included. */
+export function listTopics(): Promise<Topic[]> {
+  return json('GET', '/api/topics')
+}
+
+/** A topic under `parentId`, or at the top of the list when null, named in every language of the product. */
+export async function createTopic(parentId: string | null, names: Record<string, string>): Promise<void> {
+  const request: Schemas['NewTopic'] = { parent_id: parentId, names }
+  await call('POST', '/api/topics', request)
+}
+
+/** The names replace the topic's own, one in every language of the product. */
+export async function renameTopic(id: string, names: Record<string, string>): Promise<void> {
+  const request: Schemas['TopicNames'] = { names }
+  await call('PUT', `/api/topics/${encodeURIComponent(id)}/names`, request)
 }
 
 /** The customer's assets, active ones first. */
@@ -543,28 +610,89 @@ export async function updateAsset(id: string, fields: AssetFields): Promise<void
   await call('PUT', assetPath(id), fields)
 }
 
+/** What the asset list is narrowed to; a field left out or empty does not narrow it. */
+export type AssetQuery = {
+  /** Found in the name, the serial number, the hardware UUID or the holder's name. */
+  q?: string
+  customer?: string
+  site?: string
+  kind?: string
+  /** An add-on's name: the assets it is the source of or is linked to. */
+  addon?: string
+  /** A ticket's number: the assets it links. */
+  ticket?: string
+  /** `true` to list retired assets too. */
+  include_retired?: string
+}
+
+/**
+ * The assets of every customer within the agent's customer access that the query picks, by name,
+ * each with its asset state and what each of its add-ons says of it in their reads of all their
+ * assets at once (ADR 0015); the core may wait up to 5 seconds for an add-on.
+ */
+export function listAssets(query: AssetQuery = {}, ownRefresh: OwnRefresh = false): Promise<AssetWithState[]> {
+  return json('GET', withQuery('/api/assets', query), undefined, { ownRefresh })
+}
+
+/** How many active assets within the agent's customer access have a problem, from the same reads. */
+export async function countAssetProblems(ownRefresh: OwnRefresh = false): Promise<number> {
+  return (await json<Schemas['ProblemCount']>('GET', '/api/assets/problem-count', undefined, { ownRefresh })).problems
+}
+
+/**
+ * One asset, retired or not, with its asset state and what each of its add-ons says of it in their
+ * bulk reads; one of a customer outside the agent's customer access is not found, as an unknown one.
+ */
+export function getAsset(id: string, ownRefresh: OwnRefresh = false): Promise<AssetWithState> {
+  return json('GET', assetPath(id), undefined, { ownRefresh })
+}
+
 /** The asset stays on the tickets that refer to it but gets no new links. */
 export async function retireAsset(id: string): Promise<void> {
   await call('POST', `${assetPath(id)}/retire`)
 }
 
 /**
- * The live details of the customer's active assets, asked now of the source of each and the
- * add-ons linked to it: the
- * core waits up to 2 seconds for them, so they may come after the assets themselves.
+ * The live details of one asset, asked now of its source and the add-ons linked to it, as a
+ * customer's are; none for a retired asset or one of an offboarded customer, whose add-ons are not
+ * asked. Not found outside the agent's customer access, as an unknown asset.
  */
-export function listCustomerAssetLiveDetails(customerId: string): Promise<AssetLiveDetails[]> {
-  return json('GET', `${customerPath(customerId)}/assets/live-details`)
+export function getAssetLiveDetails(id: string, ownRefresh: OwnRefresh = false): Promise<AssetLiveDetails[]> {
+  return json('GET', `${assetPath(id)}/live-details`, undefined, { ownRefresh })
 }
 
-/** The live details of the ticket's active assets, asked as a customer's are. */
-export function listTicketAssetLiveDetails(number: number): Promise<AssetLiveDetails[]> {
-  return json('GET', `${ticketPath(number)}/assets/live-details`)
+/**
+ * Opens a view of an asset through the add-on that offers it, from a ticket or not: the core checks
+ * the agent's permission and customer access, records the remote session and answers a link that
+ * ends after a while. Go there in a window of its own; never show the link nor keep it.
+ */
+export function openRemoteAccess(
+  assetId: string,
+  addon: string,
+  view: RemoteAccessView,
+  ticketNumber: number | null,
+): Promise<Schemas['RemoteAccessLink']> {
+  const request: Schemas['RemoteAccessRequest'] = { addon, view, ticket_number: ticketNumber }
+  return json('POST', `${assetPath(assetId)}/remote-sessions`, request)
+}
+
+/**
+ * A page of the asset's remote sessions and refused attempts, the most recent first, 20 at a time:
+ * those before `before`, the `next` of the page read last, when given. Every agent with access to
+ * the asset's customer reads them; not found outside it, as an unknown asset.
+ */
+export function listAssetRemoteSessions(
+  id: string,
+  before: string | null,
+  ownRefresh: OwnRefresh = false,
+): Promise<AssetRemoteSessions> {
+  return json('GET', withQuery(`${assetPath(id)}/remote-sessions`, { before: before ?? undefined }), undefined,
+    { ownRefresh })
 }
 
 /** The open link proposals on the customer's assets, oldest first. */
-export function listAssetLinkProposals(customerId: string): Promise<AssetLinkProposal[]> {
-  return json('GET', `${customerPath(customerId)}/asset-link-proposals`)
+export function listAssetLinkProposals(customerId: string, ownRefresh: OwnRefresh = false): Promise<AssetLinkProposal[]> {
+  return json('GET', `${customerPath(customerId)}/asset-link-proposals`, undefined, { ownRefresh })
 }
 
 /** Accepts a link proposal: the add-on is linked to the asset it matched, with its reference. */
@@ -735,12 +863,91 @@ export async function setAddonUrl(name: string, url: string): Promise<void> {
   await call('PUT', `/api/admin/addons/${encodeURIComponent(name)}/url`, request)
 }
 
+/** What the record of remote sessions is narrowed to; a field left out or empty does not narrow it. */
+export type RemoteSessionQuery = {
+  agent?: string
+  customer?: string
+  asset?: string
+  /** Started at or after this time (RFC 3339). */
+  from?: string
+  /** Started before this time (RFC 3339). */
+  to?: string
+}
+
+/** Remote sessions and refused attempts, the most recent first, up to the core's limit. */
+export function listRemoteSessions(query: RemoteSessionQuery = {}): Promise<RemoteSession[]> {
+  return json('GET', withQuery('/api/admin/remote-sessions', query))
+}
+
 /** How reading and sending mail went lately, and what waits in the outbox. */
-export function getMailState(): Promise<MailState> {
-  return json('GET', '/api/admin/mail')
+export function getMailState(ownRefresh: OwnRefresh = false): Promise<MailState> {
+  return json('GET', '/api/admin/mail', undefined, { ownRefresh })
 }
 
 /** Whether an identity provider is configured and how signing in through it went lately. */
-export function getIdentityProviderState(): Promise<IdentityProviderState> {
-  return json('GET', '/api/admin/identity-provider')
+export function getIdentityProviderState(ownRefresh: OwnRefresh = false): Promise<IdentityProviderState> {
+  return json('GET', '/api/admin/identity-provider', undefined, { ownRefresh })
+}
+
+// The portal's API, for requesters (ADR 0017): under /api/portal, with a session cookie of its own
+// that the browser sends there only. An agent's session opens nothing there, nor a requester's
+// anything else.
+
+export type PortalLanguage = Schemas['Language']
+export type PortalSession = Schemas['PortalSession']
+
+/**
+ * Asks for a link to sign in to the portal at `address`, written in `language` until the
+ * requester has chosen one: `sent` whether or not the address leads to a requester, as the core
+ * answers the same; `unavailable` when the help desk cannot send links.
+ */
+export async function askSignInLink(address: string, language: PortalLanguage): Promise<'sent' | 'unavailable'> {
+  const request: Schemas['SignInLinkRequest'] = { address, language }
+  try {
+    await call('POST', '/api/portal/sign-in-link', request)
+    return 'sent'
+  } catch (error) {
+    if (error instanceof Refused && error.code === 'sign_in_links_unavailable') return 'unavailable'
+    throw error
+  }
+}
+
+/**
+ * Follows a sign-in link with its token: the requester, now signed in, or null when the link does
+ * not work any more (used, ended, or never one). `language` becomes theirs at their first sign-in.
+ */
+export async function followSignInLink(token: string, language: PortalLanguage): Promise<PortalSession | null> {
+  const request: Schemas['FollowedLink'] = { token, language }
+  try {
+    return await json<PortalSession>('POST', '/api/portal/session', request)
+  } catch (error) {
+    if (error instanceof Unauthorized) return null
+    throw error
+  }
+}
+
+/** The requester signed in to the portal, or null when nobody is. */
+export async function currentRequester(ownRefresh: OwnRefresh = false): Promise<PortalSession | null> {
+  try {
+    return await json<PortalSession>('GET', '/api/portal/session', undefined, { ownRefresh })
+  } catch (error) {
+    if (error instanceof Unauthorized) return null
+    throw error
+  }
+}
+
+/** How long the requester's session has left; as an own refresh it is no activity. */
+export function getPortalTimeLeft(ownRefresh: OwnRefresh): Promise<TimeLeft> {
+  return json('GET', '/api/portal/session/time-left', undefined, { ownRefresh })
+}
+
+/** Signs the requester out of the portal. */
+export async function portalSignOut(): Promise<void> {
+  await call('DELETE', '/api/portal/session')
+}
+
+/** Keeps the language the requester chose, which the portal then speaks wherever they sign in. */
+export async function choosePortalLanguage(language: PortalLanguage): Promise<void> {
+  const request: Schemas['LanguageChoice'] = { language }
+  await call('PUT', '/api/portal/language', request)
 }

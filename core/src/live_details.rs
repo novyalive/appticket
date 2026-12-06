@@ -13,7 +13,9 @@ use sqlx::PgPool;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::addons::{NotWebUrl, ToAsk, read_answer, send, web_url};
 use crate::error::Result;
+use crate::remote_access::View;
 
 /// How long the core waits for an add-on's live details: the whole exchange, from connecting to
 /// the last byte of the answer.
@@ -28,6 +30,18 @@ pub struct LiveDetails {
     pub state: DetailState,
     pub fields: Vec<DetailField>,
     pub links: Vec<DetailLink>,
+    /// The remote access the add-on offers on the asset; left out when it offers none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_access: Option<RemoteAccess>,
+}
+
+/// The views of the asset an add-on opens through remote access, and whether it can now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct RemoteAccess {
+    /// In the product's order, each once; never empty.
+    pub views: Vec<View>,
+    /// Whether the device can be reached now: when not, agents see the views but cannot open them.
+    pub online: bool,
 }
 
 /// How the asset is doing, as the add-on sees it.
@@ -88,27 +102,19 @@ pub fn http_client() -> anyhow::Result<reqwest::Client> {
     crate::http_client::http_client(reqwest::redirect::Policy::none())
 }
 
-/// An add-on to ask for the live details of an asset, with the reference it knows the asset by.
-/// Not `Debug`: it holds the add-on's event secret.
-#[derive(Clone, sqlx::FromRow)]
-pub struct ToAsk {
-    pub asset_id: Uuid,
-    pub addon: String,
-    pub url: String,
-    pub event_secret: String,
-    /// A switched-off add-on is not asked: its details are unavailable.
-    pub enabled: bool,
-    pub reference: String,
-}
-
 /// The one place that says which add-ons are asked for the live details of `assets`, and with
 /// which reference: for each active asset of a customer that is not offboarded, its source with
 /// the reference it supplied the asset with, then each add-on linked to it, by name, with the
 /// reference that add-on knows it by. A retired asset left its source's system, and an
-/// offboarded customer's assets are no longer the add-ons' to report on.
+/// offboarded customer's assets are no longer the add-ons' to report on. `assets` may be the
+/// whole asset list, so they are ordered by their position joined in, not looked up in the array
+/// once per row.
 pub async fn addons_to_ask(db: &PgPool, assets: &[Uuid]) -> Result<Vec<ToAsk>> {
     Ok(sqlx::query_as(
-        "WITH asked (asset_id, addon, reference, is_source) AS (
+        "WITH listed (id, position) AS (
+             SELECT * FROM unnest($1::uuid[]) WITH ORDINALITY
+         ),
+         asked (asset_id, addon, reference, is_source) AS (
              SELECT id, source_addon, source_ref, true FROM assets
              WHERE id = ANY($1) AND source_addon IS NOT NULL AND source_ref IS NOT NULL
              UNION ALL
@@ -118,11 +124,13 @@ pub async fn addons_to_ask(db: &PgPool, assets: &[Uuid]) -> Result<Vec<ToAsk>> {
          SELECT a.id AS asset_id, d.name AS addon, d.url, d.event_secret, d.enabled,
                 k.reference
          FROM asked k
+         JOIN (SELECT id, min(position) AS position FROM listed GROUP BY id) l
+           ON l.id = k.asset_id
          JOIN assets a ON a.id = k.asset_id
          JOIN customers c ON c.id = a.customer_id
          JOIN addons d ON d.name = k.addon
          WHERE a.retired_at IS NULL AND c.offboarded_at IS NULL
-         ORDER BY array_position($1, a.id), k.is_source DESC, d.name",
+         ORDER BY l.position, k.is_source DESC, d.name",
     )
     .bind(assets)
     .fetch_all(db)
@@ -195,6 +203,23 @@ pub async fn of_customer(
     of_assets(db, client, &assets).await
 }
 
+/// The live details of one asset: none for a retired asset or one of an offboarded customer, as
+/// [`addons_to_ask`] says.
+pub async fn of_asset(
+    db: &PgPool,
+    client: &reqwest::Client,
+    asset: Uuid,
+) -> Result<Vec<AssetLiveDetails>> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM assets WHERE id = $1)")
+        .bind(asset)
+        .fetch_one(db)
+        .await?;
+    if !exists {
+        return Err(crate::error::Error::NotFound("asset"));
+    }
+    of_assets(db, client, &[asset]).await
+}
+
 /// The live details of the assets a ticket links.
 pub async fn of_ticket(
     db: &PgPool,
@@ -218,16 +243,9 @@ pub async fn of_ticket(
     of_assets(db, client, &assets).await
 }
 
-/// What the core signs for a read of the live details of the asset an add-on knows by
-/// `reference`, in place of a body: `GET /assets/<reference>`, the reference as it is, not
-/// percent-encoded.
-pub fn signed_read(reference: &str) -> String {
-    format!("GET /assets/{reference}")
-}
-
 /// One read, ended by `deadline`: the live details, or none when they are unavailable, with the
 /// reason in the log. A switched-off add-on is not asked.
-async fn read(
+pub(crate) async fn read(
     client: &reqwest::Client,
     one: &ToAsk,
     deadline: tokio::time::Instant,
@@ -247,45 +265,17 @@ async fn read(
 
 /// Asks one add-on; anything but a 200 with live details is an error.
 async fn ask(client: &reqwest::Client, one: &ToAsk) -> anyhow::Result<LiveDetails> {
-    use anyhow::{Context, bail};
-    let mut url = url::Url::parse(&one.url).context("the add-on's URL")?;
-    url.path_segments_mut()
-        .map_err(|()| anyhow::anyhow!("the add-on's URL cannot have a path"))?
-        .pop_if_empty()
-        .push("assets")
-        .push(&one.reference);
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs();
-    let signature = crate::addons::signature(
-        &one.event_secret,
-        timestamp,
-        signed_read(&one.reference).as_bytes(),
-    );
-    let mut response = client
-        .get(url)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(crate::addons::HEADER_TIMESTAMP, timestamp.to_string())
-        .header(crate::addons::HEADER_SIGNATURE, signature)
-        .send()
-        .await?;
+    let response = send(client, one, reqwest::Method::GET, None, None).await?;
     if response.status() != reqwest::StatusCode::OK {
-        bail!("the add-on answered {}", response.status());
+        anyhow::bail!("the add-on answered {}", response.status());
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
-            bail!("the answer is larger than {MAX_ANSWER_BYTES} bytes");
-        }
-        body.extend_from_slice(&chunk);
-    }
-    parse(&body).map_err(anyhow::Error::msg)
+    parse(&read_answer(response, MAX_ANSWER_BYTES).await?).map_err(anyhow::Error::msg)
 }
 
 /// A label as an add-on sends it: one per language, or a single one taken as English.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum LabelInput {
+pub(crate) enum LabelInput {
     PerLanguage(Label),
     English(String),
 }
@@ -309,6 +299,31 @@ struct AnswerInput {
     fields: Vec<FieldInput>,
     #[serde(default)]
     links: Vec<LinkInput>,
+    #[serde(default)]
+    remote_access: Option<RemoteAccessInput>,
+}
+
+/// Remote access as an add-on declares it: the views by name, those the core does not know left
+/// out.
+#[derive(Deserialize)]
+pub(crate) struct RemoteAccessInput {
+    views: Vec<String>,
+    online: bool,
+}
+
+impl RemoteAccessInput {
+    /// The remote access offered: the views the core knows, in the product's order, each once;
+    /// none when no view is left.
+    pub(crate) fn offered(self) -> Option<RemoteAccess> {
+        let views: Vec<View> = View::ALL
+            .into_iter()
+            .filter(|view| self.views.iter().any(|name| name == view.as_str()))
+            .collect();
+        (!views.is_empty()).then_some(RemoteAccess {
+            views,
+            online: self.online,
+        })
+    }
 }
 
 /// Live details out of an add-on's answer, or why it is not live details: it breaks the
@@ -331,7 +346,7 @@ pub fn parse(body: &[u8]) -> std::result::Result<LiveDetails, String> {
                 return Err(format!("a value is longer than {MAX_VALUE} characters"));
             }
             Ok(DetailField {
-                label: clean_label(field.label)?,
+                label: clean_label(field.label, MAX_LABEL)?,
                 value: value.to_owned(),
             })
         })
@@ -341,15 +356,19 @@ pub fn parse(body: &[u8]) -> std::result::Result<LiveDetails, String> {
         .into_iter()
         .map(|link| {
             let url = link.url.trim();
-            if url.chars().count() > MAX_URL {
-                return Err(format!("a link is longer than {MAX_URL} characters"));
+            match web_url(url, MAX_URL) {
+                Ok(_) => {}
+                Err(NotWebUrl::TooLong) => {
+                    return Err(format!("a link is longer than {MAX_URL} characters"));
+                }
+                Err(NotWebUrl::NotUrl) => return Err(format!("{url:?} is not a URL")),
+                Err(NotWebUrl::NotHttp) => {
+                    return Err(format!("the link {url:?} is not http or https"));
+                }
             }
-            let parsed = url::Url::parse(url).map_err(|_| format!("{url:?} is not a URL"))?;
-            if !matches!(parsed.scheme(), "http" | "https") {
-                return Err(format!("the link {url:?} is not http or https"));
-            }
+            // Kept as the add-on wrote it.
             Ok(DetailLink {
-                label: clean_label(link.label)?,
+                label: clean_label(link.label, MAX_LABEL)?,
                 url: url.to_owned(),
             })
         })
@@ -358,12 +377,14 @@ pub fn parse(body: &[u8]) -> std::result::Result<LiveDetails, String> {
         state: answer.state,
         fields,
         links,
+        remote_access: answer.remote_access.and_then(RemoteAccessInput::offered),
     })
 }
 
 /// A label with language tags of 2 to 8 lowercase letters, each text trimmed and not longer
-/// than [`MAX_LABEL`], empty ones dropped, and at least one left.
-fn clean_label(label: LabelInput) -> std::result::Result<Label, String> {
+/// than `max` characters ([`MAX_LABEL`] for fields and links), empty ones dropped, and at least
+/// one left.
+pub(crate) fn clean_label(label: LabelInput, max: usize) -> std::result::Result<Label, String> {
     let label = match label {
         LabelInput::PerLanguage(label) => label,
         LabelInput::English(text) => Label::from([("en".to_owned(), text)]),
@@ -376,8 +397,8 @@ fn clean_label(label: LabelInput) -> std::result::Result<Label, String> {
             return Err(format!("{language:?} is not a language tag"));
         }
         let text = text.trim();
-        if text.chars().count() > MAX_LABEL {
-            return Err(format!("a label is longer than {MAX_LABEL} characters"));
+        if text.chars().count() > max {
+            return Err(format!("a label is longer than {max} characters"));
         }
         if !text.is_empty() {
             clean.insert(language, text.to_owned());
@@ -439,6 +460,7 @@ mod tests {
                         label: label(&[("en", "Open in Watchtower")]),
                         url: "https://watchtower.example.com/hosts/1042".into(),
                     }],
+                    remote_access: None,
                 }),
             }]
         );
@@ -526,6 +548,7 @@ mod tests {
                             label: label(&[("en", "Open")]),
                             url: "https://watchtower.example.com/hosts/1042".into(),
                         }],
+                        remote_access: None,
                     }),
                 },
                 AssetLiveDetails {
@@ -803,6 +826,57 @@ mod tests {
         assert_eq!(asked, ["host-1"]);
     }
 
+    /// An add-on that offers remote access on an asset says in its live details which views and
+    /// whether the device can be reached now. The views come in the product's order, each once;
+    /// one the core does not know is left out, so that a newer add-on keeps its details, and an
+    /// add-on that names none, or says nothing of remote access, offers none.
+    #[test]
+    fn live_details_say_which_views_of_remote_access_the_addon_offers() {
+        use crate::remote_access::View;
+        let offered = |remote_access: Value| {
+            parse(
+                json!({"state": "ok", "remote_access": remote_access})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .map(|d| d.remote_access)
+        };
+        assert_eq!(
+            offered(json!({"views": ["files", "desktop", "printer", "desktop"], "online": false})),
+            Ok(Some(RemoteAccess {
+                views: vec![View::Desktop, View::Files],
+                online: false
+            }))
+        );
+        assert_eq!(
+            offered(json!({"views": ["terminal"], "online": true})),
+            Ok(Some(RemoteAccess {
+                views: vec![View::Terminal],
+                online: true
+            }))
+        );
+        assert_eq!(offered(json!({"views": [], "online": true})), Ok(None));
+        assert_eq!(offered(Value::Null), Ok(None));
+        assert_eq!(
+            parse(br#"{"state": "ok"}"#).map(|d| d.remote_access),
+            Ok(None)
+        );
+        for (why, remote_access) in [
+            ("no views", json!({"online": true})),
+            (
+                "views that are no list",
+                json!({"views": "desktop", "online": true}),
+            ),
+            ("no online", json!({"views": ["desktop"]})),
+            (
+                "online that is no boolean",
+                json!({"views": ["desktop"], "online": "yes"}),
+            ),
+        ] {
+            assert!(offered(remote_access).is_err(), "{why}");
+        }
+    }
+
     /// What an add-on answers is checked as a whole: a state of the list, at most 20 fields and
     /// 10 links, labels with language tags, values and links within their length, and links to
     /// http or https only, since agents open them.
@@ -815,7 +889,8 @@ mod tests {
             LiveDetails {
                 state: DetailState::Ok,
                 fields: vec![],
-                links: vec![]
+                links: vec![],
+                remote_access: None,
             }
         );
         let trimmed = parsed(json!({"state": "problem", "fields": [

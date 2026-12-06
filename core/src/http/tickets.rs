@@ -10,8 +10,9 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::directory::AgentEntry;
-use super::{ApiError, AppState, Problem};
+use super::{ApiError, AppState, Problem, optional_id};
 use crate::auth::SignedIn;
+use crate::catalog;
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
 use crate::tickets::{self, Moved, Priority, RequesterMove, TicketDetail, TicketState};
@@ -72,6 +73,8 @@ pub struct TicketFilter {
     requester: Option<String>,
     /// A site's id, retired ones included: the tickets at that site.
     site: Option<String>,
+    /// An asset's id, retired ones included: the tickets linking that asset.
+    asset: Option<String>,
     /// Text found in the title, any of the requester's addresses or the customer's name; `#12` or
     /// `12` also finds ticket 12.
     q: Option<String>,
@@ -113,16 +116,10 @@ async fn list_tickets(
     let customer = optional_id(filter.customer.as_deref(), "customer")?;
     let requester = optional_id(filter.requester.as_deref(), "requester")?;
     let site = optional_id(filter.site.as_deref(), "site")?;
+    let asset = optional_id(filter.asset.as_deref(), "asset")?;
     let q = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let number: Option<i64> = q.and_then(|q| q.trim_start_matches('#').parse().ok());
-    let pattern = q.map(|q| {
-        format!(
-            "%{}%",
-            q.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        )
-    });
+    let pattern = q.map(crate::catalog::containing);
 
     let mut tickets: Vec<TicketSummary> = sqlx::query_as(
         "SELECT t.id, t.number, t.title, t.state, t.priority, c.name AS customer_name,
@@ -145,6 +142,8 @@ async fn list_tickets(
                 OR EXISTS (SELECT 1 FROM requester_addresses ra
                            WHERE ra.requester_id = t.requester_id AND ra.address ILIKE $5))
            AND ($9::uuid[] IS NULL OR t.customer_id = ANY($9))
+           AND ($10::uuid IS NULL
+                OR EXISTS (SELECT 1 FROM ticket_assets ta WHERE ta.ticket_id = t.id AND ta.asset_id = $10))
          ORDER BY t.updated_at DESC
          LIMIT 200",
     )
@@ -157,6 +156,7 @@ async fn list_tickets(
     .bind(requester)
     .bind(site)
     .bind(agent.customer_access.narrowing())
+    .bind(asset)
     .fetch_all(&state.db)
     .await?;
     let ids: Vec<Uuid> = tickets.iter().map(|t| t.id).collect();
@@ -165,17 +165,6 @@ async fn list_tickets(
         ticket.sites = sites.remove(&ticket.id).unwrap_or_default();
     }
     Ok(Json(tickets))
-}
-
-/// The id a filter names, or `None` when it is left out or empty; `what` names it in the refusal
-/// ("customer must be a customer's id").
-fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError> {
-    match value.map(str::trim) {
-        None | Some("") => Ok(None),
-        Some(id) => Uuid::parse_str(id)
-            .map(Some)
-            .map_err(|_| ApiError::BadRequest(format!("{what} must be a {what}'s id"))),
-    }
 }
 
 /// A ticket with its messages and notes. Its parent, children and announcements leave out the
@@ -193,7 +182,8 @@ async fn get_ticket(
 ) -> Result<Json<TicketDetail>, ApiError> {
     tickets::require_within(&state.db, number, &agent.customer_access).await?;
     Ok(Json(
-        tickets::detail_within(&state.db, number, &agent.customer_access).await?,
+        tickets::detail_within(&state.db, number, &agent.customer_access, state.clock.now())
+            .await?,
     ))
 }
 
@@ -536,46 +526,44 @@ async fn announce(
     Ok((StatusCode::CREATED, Json(sent)))
 }
 
-#[derive(Deserialize, ToSchema)]
-pub struct NewTicket {
-    customer_id: Uuid,
-    title: String,
-    /// The requester's address; a new one is registered with the customer, and one of a requester
-    /// who departed from another customer passes to a new requester. A departed requester of
-    /// this customer is refused. Omit it for planned work without a requester.
-    requester_email: Option<String>,
-    /// An internal note recording what was said, e.g. on the phone.
-    note: Option<String>,
-}
+/// The most assets a ticket opened by hand links as it is opened: far more than one ticket is
+/// about, and few enough that checking each stays quick.
+const MAX_ASSETS_ON_OPENING: usize = 100;
 
 #[derive(Serialize, ToSchema)]
 pub struct OpenedTicket {
     number: i64,
 }
 
-/// Opens a ticket by hand for a customer within the agent's customer access.
-#[utoipa::path(post, path = "/api/tickets", tag = "tickets", request_body = NewTicket,
-    responses((status = CREATED, body = OpenedTicket), (status = NOT_FOUND, body = Problem),
-        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+/// Opens a ticket by hand for a customer within the agent's customer access, with the assets it is
+/// about linked; an asset outside that access is not found.
+#[utoipa::path(post, path = "/api/tickets", tag = "tickets", request_body = tickets::NewTicket,
+    responses((status = CREATED, body = OpenedTicket), (status = BAD_REQUEST, body = Problem),
+        (status = NOT_FOUND, body = Problem), (status = CONFLICT, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
 async fn open_ticket(
     State(state): State<AppState>,
     agent: SignedIn,
-    Json(new): Json<NewTicket>,
+    Json(new): Json<tickets::NewTicket>,
 ) -> Result<(StatusCode, Json<OpenedTicket>), ApiError> {
     agent
         .customer_access
         .require_customer(new.customer_id, "customer")?;
     agent.grant.require(Permission::OpenTickets)?;
-    let number = tickets::open(
-        &state.db,
-        new.customer_id,
-        &new.title,
-        new.requester_email.as_deref(),
-        new.note.as_deref(),
-        agent.id,
-        &agent.customer_access,
-    )
-    .await?;
+    // Each asset is read on its own: a bound keeps one request from asking for thousands.
+    if new.asset_ids.len() > MAX_ASSETS_ON_OPENING {
+        return Err(ApiError::BadRequest(format!(
+            "a ticket links at most {MAX_ASSETS_ON_OPENING} assets as it is opened: open it with \
+             fewer, and link the others from the ticket"
+        )));
+    }
+    // After the permission, which does not depend on the assets, so that the order tells nothing:
+    // an asset outside the access is not found, as one that does not exist, rather than refused
+    // by its name as another customer's.
+    for &asset in &new.asset_ids {
+        catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
+    }
+    let number = tickets::open(&state.db, &new, agent.id, &agent.customer_access).await?;
     Ok((StatusCode::CREATED, Json(OpenedTicket { number })))
 }
 

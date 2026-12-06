@@ -27,17 +27,19 @@ Lena, Otto and Piet are in the group `helpdesk-agents`, which the client sends i
 `groups` claim; Nadia is not.
 These are for development and CI only. `podman compose up -d keycloak` starts it alone.
 
-A test Zabbix 7.0, for the Zabbix add-on, starts only with its profile:
+A test Zabbix 7.0, for the Zabbix add-on, starts only with its profile, naming its three
+services (database, server, frontend):
 
 ```sh
-podman compose --profile zabbix up -d    # its frontend and API on 127.0.0.1:55180
+podman compose --profile zabbix up -d zabbix-db zabbix-server zabbix-web
 ```
 
-Its server, frontend and database are three containers (`zabbix-server`, `zabbix-web`,
-`zabbix-db`); at the first start the server sets up the database, which takes a minute or two
-before the API answers. Sign in as `Admin` with the password `zabbix`. Nothing is kept once the
-containers are removed with `podman compose --profile zabbix rm -sfv zabbix-web zabbix-server
-zabbix-db` (not `down -v`, which would also remove the help desk's own database volume).
+Without the names, `up -d` would also start every service that has no profile, Keycloak included.
+Its frontend and API are on 127.0.0.1:55180. At the first start the server sets up the database,
+which takes a minute or two before the API answers. Sign in as `Admin` with the password `zabbix`.
+Nothing is kept once the containers are removed with
+`podman compose --profile zabbix rm -sfv zabbix-web zabbix-server zabbix-db` (not `down -v`, which
+would also remove the help desk's own database volume).
 
 A test MeshCentral 1.3.2, for the MeshCentral add-on, starts only with its profile too:
 
@@ -161,6 +163,13 @@ cd web
 npm install
 npm run dev                   # http://localhost:5173, /api is proxied to the core
 ```
+
+The requesters' portal is at http://localhost:5173/portal/. Its sign-in links need
+`HD_PUBLIC_URL=http://localhost:5173` in `.env` besides `HD_MAIL_FROM`; ask for one with the
+address of a requester, such as one who wrote a [test mail](#sending-a-test-mail), and the core
+sends it to the test mail server, which keeps it in that address's mailbox (GreenMail creates
+one per address, with the address as user and password). Until the outbox sends it, the e-mail
+also waits in the table `portal_sign_in_mail`.
 
 ## Sending a test mail
 
@@ -334,6 +343,11 @@ server's user, is a PostgreSQL superuser.
 
 `cargo run -p hd-core -- openapi` prints the OpenAPI specification without touching the database; the running
 core also serves it at `/api/openapi.json`.
+
+Every route an agent calls takes the header `hd-refresh` (any value), which its description states
+once: the request is one the UI makes on its own, on a timer, and needs a live session without
+counting as the agent's activity (ADR 0013). In the UI, `usePoll` (`web/src/usePoll.ts`) sends it
+for every poll; a request the agent causes goes without it.
 
 `npm run api` (in `web/`) regenerates `web/openapi.json` and the TypeScript types in
 `web/src/api/schema.d.ts` from the core; run it after changing the API. It runs openapi-typescript

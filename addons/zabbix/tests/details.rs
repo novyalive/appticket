@@ -5,16 +5,18 @@
 
 mod common;
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::{Core, TestZabbix, live_details, zabbix_url};
 use hd_addon_sdk::api::{SuppliedAsset, SuppliedDetails};
 use hd_addon_sdk::events::{HEADER_SIGNATURE, HEADER_TIMESTAMP};
 use hd_addon_sdk::signature::{sign, signed_read};
-use hd_zabbix::details::{DEADLINE, Details};
+use hd_zabbix::details::{DEADLINE, Details, STATES_DEADLINE};
 use hd_zabbix::kinds::Kinds;
 use hd_zabbix::zabbix::Zabbix;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn servers() -> Kinds {
     Kinds {
@@ -211,7 +213,8 @@ async fn a_host_zabbix_cannot_reach_is_not_available_and_a_problem() {
     let (listener, url) = common::listener().await;
     let core = Core::start_at(&url).await;
     let mut zabbix = TestZabbix::connect().await;
-    common::serve(listener, zabbix.details(), &core.event_secret);
+    let details = Arc::new(zabbix.details());
+    common::serve(listener, details.clone(), &core.event_secret);
     let harbor = core.customer("Harbor Lane").await;
     let group = zabbix.group("Harbor Lane").await;
     // Nothing answers at that address: the server's polls fail.
@@ -240,7 +243,12 @@ async fn a_host_zabbix_cannot_reach_is_not_available_and_a_problem() {
         )
         .await;
     core.reference(harbor, &zabbix.name("Harbor Lane")).await;
-    zabbix.addon(&core, servers()).run().await.unwrap();
+    zabbix
+        .addon(&core, servers())
+        .with_details(details)
+        .run()
+        .await
+        .unwrap();
 
     let started = Instant::now();
     while zabbix.availability(&host).await != ["2"] {
@@ -265,6 +273,15 @@ async fn a_host_zabbix_cannot_reach_is_not_available_and_a_problem() {
             "gw-01.harbor.invalid"
         )),
         "{fields:?}"
+    );
+    // The asset list says so too, from the bulk read.
+    assert_eq!(
+        listed(&core, harbor)
+            .await
+            .into_values()
+            .collect::<Vec<_>>(),
+        [json!({"addon": common::ADDON, "state": "problem",
+                "summary": {"en": "not available", "it": "non disponibile"}})]
     );
     zabbix.clean_up().await;
 }
@@ -369,4 +386,235 @@ async fn when_zabbix_does_not_answer_the_details_are_unavailable_in_time() {
         took >= DEADLINE && took < hd_addon_sdk::live_details::TIMEOUT,
         "took {took:?}"
     );
+}
+
+/// The add-on's entry in the asset list of each of the customer's assets, by asset id.
+async fn listed(core: &Core, customer: uuid::Uuid) -> HashMap<String, Value> {
+    let list = core.get(&format!("/api/assets?customer={customer}")).await;
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|asset| {
+            let said: Vec<&Value> = asset["state_by_addon"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|said| said["addon"] == common::ADDON)
+                .collect();
+            assert_eq!(said.len(), 1, "{asset}");
+            (asset["id"].as_str().unwrap().to_owned(), said[0].clone())
+        })
+        .collect()
+}
+
+/// The asset list shows, from the bulk read, the state and summary of each host as its live
+/// details say: one the add-on supplied, with a High problem and an Average one, and one linked to
+/// an asset the customer had, with that Average problem alone, of a trigger on both hosts.
+#[tokio::test]
+#[ignore = "needs the Zabbix in containers and the test database"]
+async fn the_asset_list_shows_each_host_s_state_and_summary_as_its_live_details() {
+    let (listener, url) = common::listener().await;
+    let core = Core::start_at(&url).await;
+    let mut zabbix = TestZabbix::connect().await;
+    let details = Arc::new(zabbix.details());
+    common::serve(listener, details.clone(), &core.event_secret);
+    let brightfield = core.customer("Brightfield").await;
+    let server = core.asset_kind("Server").await;
+    let by_hand = core
+        .create(
+            &format!("/api/customers/{brightfield}/assets"),
+            json!({"kind_id": server, "name": "Brightfield storage", "serial_number": "SN-4471"}),
+        )
+        .await;
+    let group = zabbix.group("Brightfield").await;
+    let srv = zabbix
+        .host(
+            "srv-01",
+            &[&group],
+            json!({"interfaces": [{"type": 1, "main": 1, "useip": 1, "ip": "192.0.2.10",
+                                   "dns": "", "port": "10050"}]}),
+        )
+        .await;
+    let nas = zabbix
+        .host(
+            "nas-01",
+            &[&group],
+            json!({"interfaces": [{"type": 1, "main": 1, "useip": 0, "ip": "",
+                                   "dns": "nas-01.brightfield.example.com", "port": "10050"}],
+                   "inventory_mode": 0, "inventory": {"serialno_a": "SN-4471"}}),
+        )
+        .await;
+    // A High problem on srv-01 and an Average one of a trigger on both hosts, raised before the
+    // list is read, which the core keeps 30 seconds.
+    let item = json!({"key_": "disk.errors", "type": 2, "value_type": 3});
+    let errors = zabbix.item(&srv, "Disk errors", item.clone()).await;
+    zabbix.item(&nas, "Disk errors", item).await;
+    let last = |host: &str| format!("last(/{}/disk.errors)>0", zabbix.host_name(host));
+    zabbix
+        .trigger("Disk errors on srv-01", &last("srv-01"), 4)
+        .await;
+    zabbix
+        .trigger(
+            "Disk errors in Brightfield's storage",
+            &format!("{} or {}", last("srv-01"), last("nas-01")),
+            3,
+        )
+        .await;
+    zabbix
+        .push_until_problems(&errors, "3", &srv, |problems| problems.len() == 2)
+        .await;
+    core.reference(brightfield, &zabbix.name("Brightfield"))
+        .await;
+    let round = zabbix
+        .addon(&core, servers())
+        .with_details(details.clone())
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(
+        (round.created, round.proposed, round.refused),
+        (1, 1, 0),
+        "{round:?}"
+    );
+    let proposals = core
+        .get(&format!(
+            "/api/customers/{brightfield}/asset-link-proposals"
+        ))
+        .await;
+    let proposal = proposals[0]["id"].as_str().unwrap();
+    let (status, accepted) = core
+        .call(
+            "POST",
+            &format!("/api/asset-link-proposals/{proposal}/accept"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{accepted}");
+
+    let listed = listed(&core, brightfield).await;
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    let by_hand = by_hand.to_string();
+    let supplied = listed.keys().find(|id| **id != by_hand).unwrap().clone();
+    assert_eq!(
+        listed[&supplied],
+        json!({"addon": common::ADDON, "state": "problem",
+               "summary": {"en": "2 problems, severity High", "it": "2 problemi, gravità Alta"}})
+    );
+    assert_eq!(
+        listed[&by_hand],
+        json!({"addon": common::ADDON, "state": "warning",
+               "summary": {"en": "1 problem, severity Average",
+                           "it": "1 problema, gravità Media"}})
+    );
+    // Each as its live details say, read of its host alone: the state, the number of problems
+    // and the highest severity.
+    let read = core
+        .get(&format!("/api/customers/{brightfield}/assets/live-details"))
+        .await;
+    assert_eq!(read.as_array().unwrap().len(), 2, "{read}");
+    for live in read.as_array().unwrap() {
+        let asset = live["asset_id"].as_str().unwrap();
+        let field = |label: &str| {
+            live["details"]["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["label"]["en"] == label)
+                .map(|f| f["value"].as_str().unwrap().to_owned())
+                .unwrap_or_else(|| panic!("no {label} in {live}"))
+        };
+        assert_eq!(
+            live["details"]["state"], listed[asset]["state"],
+            "{live} {listed:?}"
+        );
+        let summary = listed[asset]["summary"]["en"].as_str().unwrap();
+        let (open, highest) = (field("Open problems"), field("Highest severity"));
+        assert!(
+            summary.starts_with(&format!("{open} problem"))
+                && summary.ends_with(&format!(", severity {highest}")),
+            "{summary:?} beside {open} open problems, the highest {highest}"
+        );
+    }
+    zabbix.clean_up().await;
+}
+
+/// When Zabbix does not answer, the add-on answers the bulk read with no entry before the core's
+/// 5 seconds run out: the asset list shows no answer from Zabbix, not a state from it.
+#[tokio::test]
+#[ignore = "needs the test database"]
+async fn when_zabbix_does_not_answer_the_asset_list_shows_no_answer_in_time() {
+    let silent = silent_zabbix().await;
+    let (listener, url) = common::listener().await;
+    let core = Core::start_at(&url).await;
+    let details = Arc::new(Details::new(
+        Zabbix::new(&silent, "a-token", DEADLINE).unwrap(),
+        "https://zabbix.example.com",
+    ));
+    common::serve(listener, details.clone(), &core.event_secret);
+    let oakmont = core.customer("Oakmont").await;
+    let references: Vec<String> = ["10801", "10802"]
+        .iter()
+        .map(|host| format!("{host}@{oakmont}"))
+        .collect();
+    for reference in &references {
+        core.addon()
+            .supply_asset(&SuppliedAsset {
+                reference: reference.clone(),
+                customer_id: oakmont,
+                details: SuppliedDetails {
+                    kind: "Server".into(),
+                    name: format!("srv-{}", &reference[..5]),
+                    serial_number: None,
+                    hardware_uuid: None,
+                    site: None,
+                },
+            })
+            .await
+            .unwrap();
+    }
+    // As a round that read Zabbix's hosts before it stopped answering.
+    details.set_references(references);
+
+    // Read straight from the add-on: no entry, by its deadline, within the core's 5 seconds.
+    let started = Instant::now();
+    let (status, answer) = bulk_read(&url, &core.event_secret).await;
+    let took = started.elapsed();
+    assert_eq!(
+        (status, answer),
+        (reqwest::StatusCode::OK, json!({"assets": []}))
+    );
+    assert!(
+        took >= STATES_DEADLINE && took < hd_addon_sdk::asset_states::TIMEOUT,
+        "took {took:?}"
+    );
+
+    // Read by the core: no answer from Zabbix, within its 5 seconds.
+    let started = Instant::now();
+    let listed = listed(&core, oakmont).await;
+    let took = started.elapsed();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    for said in listed.values() {
+        assert_eq!(said, &json!({"addon": common::ADDON, "state": "no_answer"}));
+    }
+    assert!(
+        took < hd_addon_sdk::asset_states::TIMEOUT + Duration::from_millis(500),
+        "took {took:?}"
+    );
+}
+
+/// The status and answer of the add-on at `url` to the bulk read, signed as the core signs it.
+async fn bulk_read(url: &str, event_secret: &str) -> (reqwest::StatusCode, Value) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let answer = hd_addon_sdk::http_client(Duration::from_secs(10))
+        .unwrap()
+        .get(format!("{url}/assets"))
+        .header(HEADER_TIMESTAMP, now.to_string())
+        .header(HEADER_SIGNATURE, sign(event_secret, now, b"GET /assets"))
+        .send()
+        .await
+        .unwrap();
+    (answer.status(), answer.json().await.unwrap())
 }

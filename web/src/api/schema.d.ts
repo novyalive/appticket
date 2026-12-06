@@ -245,6 +245,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/addon/remote-sessions/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says that a remote session the add-on opened has ended, such as when its system reports that
+         *     the agent closed it: the record ends it now. Saying so again, or after the link's end, which
+         *     ended it already, changes nothing (204 again). An identifier the add-on gave no session, as
+         *     that of a link the core refused, is not found. Optional: a session the add-on never says ended
+         *     has ended at the link's end. Scope `remote_sessions:write`.
+         */
+        post: operations["end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/addon/tickets": {
         parameters: {
             query?: never;
@@ -321,10 +344,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A ticket with its messages and links, without internal notes, announcements and its customer's
-         *     key requesters; `worked_on_by_agent` says whether an agent has worked on it all the same, and
-         *     `reference` is given to the add-on that opened it with a ticket reference. Scope
-         *     `tickets:read`.
+         * A ticket with its messages and links, without internal notes, announcements, remote sessions
+         *     and its customer's key requesters; `worked_on_by_agent` says whether an agent has worked on it
+         *     all the same, and `reference` is given to the add-on that opened it with a ticket reference.
+         *     Scope `tickets:read`.
          */
         get: operations["ticket"];
         put?: never;
@@ -681,6 +704,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/remote-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The record of remote sessions
+         * @description Every remote session and refused attempt to open one, the most recent first, at most 500: narrow by agent, customer, asset and period to see older ones. A session the add-on did not say ended has ended at its link's end once that is past. Nobody changes or deletes them. Needs access to all customers, whatever the role allows.
+         */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/roles": {
         parameters: {
             query?: never;
@@ -764,7 +807,10 @@ export interface paths {
         /** Every asset kind the help desk manages, by name. */
         get: operations["list_asset_kinds"];
         put?: never;
-        /** Adds an asset kind; no two kinds have names that differ only in case. */
+        /**
+         * Adds an asset kind; no two kinds have names that differ only in case. Its icon is generic
+         *     unless one is chosen.
+         */
         post: operations["create_asset_kind"];
         delete?: never;
         options?: never;
@@ -780,7 +826,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Renames an asset kind or changes whether its assets move with their holder. */
+        /**
+         * Renames an asset kind, changes whether its assets move with their holder, or gives it another
+         *     icon; a kind changed without an icon keeps its own.
+         */
         put: operations["update_asset_kind"];
         post?: never;
         delete?: never;
@@ -833,6 +882,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The assets of every customer within the agent's customer access, by name; the whole list the
+         *     filters pick, each with its asset state and what each of its add-ons says of it now, from the
+         *     add-ons' bulk reads (ADR 0015). Those are kept 30 seconds in memory; an add-on not read within
+         *     them is waited for at most 5 seconds.
+         */
+        get: operations["list_assets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/problem-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The number of active assets within the agent's customer access whose asset state is a
+         *     problem, from the same bulk reads as the list of assets.
+         */
+        get: operations["asset_problem_count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}": {
         parameters: {
             query?: never;
@@ -840,7 +931,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * One asset, retired or not, with what the list of assets says of it, its asset state included,
+         *     from the same bulk reads. An asset of a customer outside the agent's customer access is not
+         *     found, as one that does not exist.
+         */
+        get: operations["get_asset"];
         /**
          * Changes an asset's kind, name, serial number, site and holder; those left out are cleared. The
          *     site and the holder belong to the asset's customer; the site is not retired, the holder has not
@@ -848,6 +944,60 @@ export interface paths {
          */
         put: operations["update_asset"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/live-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The live details of one asset, for its page: from its source, then each add-on linked to it, by
+         *     name, asked when this is read, as for a customer's assets. A retired asset, and one of an
+         *     offboarded customer, is asked about of no add-on and has none: the list is empty. An asset of a
+         *     customer outside the agent's customer access is not found, as one that does not exist, and no
+         *     add-on is asked about it.
+         */
+        get: operations["asset_live_details"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/remote-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The asset's remote sessions and refused attempts, the most recent first, 20 at a time, for
+         *     every agent with access to the asset's customer, whatever the role allows: retired assets'
+         *     too. A session the add-on did not say ended has ended at its link's end once that is past. The
+         *     ticket it was opened from shows only when that ticket's customer is within the agent's customer
+         *     access. An asset of a customer outside it is not found, as one that does not exist.
+         */
+        get: operations["of_asset"];
+        put?: never;
+        /**
+         * Opens a view of an asset through the add-on that offers it: the core checks that the agent's
+         *     role controls assets remotely and that the asset's customer is within the agent's customer
+         *     access (not found otherwise), that the asset is active and the add-on switched on and offering
+         *     the view on a device it can reach now; it records the remote session, then asks the add-on for
+         *     a link. Every refusal of an asset that exists is recorded with its reason, the add-on's too.
+         *     The answer is not to be cached nor shown: the browser goes to the link in a window of its own.
+         */
+        post: operations["open"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1341,6 +1491,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portal/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keeps the language the requester chose for the portal, which it then speaks to them wherever
+         *     they sign in, and writes their sign-in links in.
+         */
+        put: operations["choose_language"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The requester signed in to the portal. */
+        get: operations["current_session"];
+        put?: never;
+        /**
+         * Follows a sign-in link: signs the requester in and sets the portal's session cookie, ending the
+         *     session the browser had, if any. A link
+         *     works once, and not after it ends; one that does not work any more is refused (401), the same
+         *     for every reason.
+         */
+        post: operations["follow_sign_in_link"];
+        /** Signs the requester out of the portal. */
+        delete: operations["sign_out"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/session/time-left": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How long the requester's session has left, for the portal to warn before either limit. Asked
+         *     with the header `hd-refresh` it is no activity; asked without, it is, and keeps the requester
+         *     signed in.
+         */
+        get: operations["time_left"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/sign-in-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a link to sign in to the portal to the address, when it is one of a requester's, valid
+         *     once for 15 minutes. The answer is the same whether or not the address leads to anyone. Refused
+         *     (503) when the deployment does not say the help desk's public address or its own address, which
+         *     links need.
+         */
+        post: operations["ask_sign_in_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proposals/{id}/accept": {
         parameters: {
             query?: never;
@@ -1688,7 +1925,10 @@ export interface paths {
          *     off every attempt is refused before anything is checked, the same way for every account.
          */
         post: operations["sign_in"];
-        /** Signs the agent out. */
+        /**
+         * Signs the agent out of the help desk, and says where the browser goes to sign out of the
+         *     identity provider too.
+         */
         delete: operations["sign_out"];
         options?: never;
         head?: never;
@@ -1772,6 +2012,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/time-left": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How long the session has left, for the UI to warn before either limit. Asked with the header
+         *     `hd-refresh`, as the UI's periodic refreshes ask, it is no activity; asked without, it is, and
+         *     keeps the agent signed in.
+         */
+        get: operations["time_left"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{id}": {
         parameters: {
             query?: never;
@@ -1819,7 +2080,10 @@ export interface paths {
         /** Tickets within the agent's customer access, most recently updated first (at most 200). */
         get: operations["list_tickets"];
         put?: never;
-        /** Opens a ticket by hand for a customer within the agent's customer access. */
+        /**
+         * Opens a ticket by hand for a customer within the agent's customer access, with the assets it is
+         *     about linked; an asset outside that access is not found.
+         */
         post: operations["open_ticket"];
         delete?: never;
         options?: never;
@@ -2110,8 +2374,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The whole list of topics as a tree, each level by English name, retired topics included. */
+        get: operations["list_topics"];
+        put?: never;
+        /**
+         * Adds a topic at the top of the list or under another, at most three levels deep. Topics under
+         *     the same parent, or at the top, have different names in each language, ignoring case.
+         */
+        post: operations["create_topic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{id}/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Renames a topic, in one language or more: the names given replace its names, one in each
+         *     language of the product.
+         */
+        put: operations["rename_topic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export interface webhooks {
+    asset_states: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The states of all the add-on's assets
+         * @description Optional. Asked as `GET <url>/assets` of each switched-on add-on that is the source of, or is linked to, an asset in the agents' asset list, problem count or single asset read, for every asset it supplies or is linked to. The core waits 5 seconds at most and keeps the answer, or the lack of one, 30 seconds in memory, never in the database, shared by every agent, with one read of an add-on at a time. An add-on that does not answer in time has no answer for its assets; one that answers another status (404 too, as one that does not offer the read) or something that is not asset states (an unknown state, more than 10000 assets, more than 4 MiB) gives them no state. An asset it leaves out has no answer from it. A summary may also be a single string, taken as English.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Seconds since the Unix epoch when the core asked. */
+                    "hd-timestamp": string;
+                    /** @description `sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets`, keyed with the add-on's event secret. */
+                    "hd-signature": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The state of each of its assets. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AssetStatesAnswer"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     live_details: {
         parameters: {
             query?: never;
@@ -2153,6 +2502,66 @@ export interface webhooks {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    remote_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A link to one view of an asset
+         * @description Asked as `POST <url>/assets/{reference}/remote-access` of the add-on an agent opens remote access through, which offers the view in its live details, once the core has checked the agent's permission and customer access and recorded the remote session. The core waits 10 seconds at most; any answer but these two, or none in time, is the add-on's failure, recorded so. The link goes to the agent's browser only: the core neither keeps nor logs it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Seconds since the Unix epoch when the core asked. */
+                    "hd-timestamp": string;
+                    /** @description `sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.POST /assets/<reference>/remote-access`, a line feed and the raw body, the reference not percent-encoded, keyed with the add-on's event secret. */
+                    "hd-signature": string;
+                };
+                path: {
+                    /** @description The add-on's reference for the asset, percent-encoded as one path segment. */
+                    reference: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RemoteAccessLinkRequest"];
+                };
+            };
+            responses: {
+                /** @description The link, its end and the add-on's identifier for the session. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RemoteAccessLinkAnswer"];
+                    };
+                };
+                /** @description The add-on gives no link, for the reason it names. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RemoteAccessRefused"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2272,6 +2681,15 @@ export interface components {
             /** @description The add-on it came from, when an add-on supplies it. */
             source_addon?: string | null;
         };
+        /** @description What one add-on says of an asset now in its bulk read. */
+        AddonAssetState: {
+            /** @description The add-on, the asset's source or linked to it. */
+            addon: string;
+            remote_access?: components["schemas"]["RemoteAccess"] | null;
+            /** @description `ok`, `warning` or `problem` as the add-on says, or `no_answer`. */
+            state: components["schemas"]["AssetState"];
+            summary?: components["schemas"]["BTreeMap"] | null;
+        };
         AddonCustomer: {
             /** @description Mail domains that identify the customer's requesters. */
             domains: string[];
@@ -2320,6 +2738,8 @@ export interface components {
         AddonNote: {
             body: string;
         };
+        /** @enum {string} */
+        AddonRefusal: "offline" | "no_rights" | "not_offered";
         /** @description An add-on as the command line and those who manage add-ons see it; never its secrets. */
         AddonRow: {
             enabled: boolean;
@@ -2481,6 +2901,12 @@ export interface components {
             sent_at?: string | null;
         };
         Asset: {
+            /**
+             * Format: int64
+             * @description How many of the tickets linking it are not closed. They are all of its customer's, so that
+             *     whoever reads the asset may read them.
+             */
+            active_tickets: number;
             at_site?: components["schemas"]["SiteRef"] | null;
             /** Format: uuid */
             customer_id: string;
@@ -2496,6 +2922,8 @@ export interface components {
             id: string;
             /** @description The name of its asset kind: laptop, printer, application, licence… */
             kind: string;
+            /** @description The icon of its asset kind, which the UI draws beside its name. */
+            kind_icon: components["schemas"]["AssetKindIcon"];
             /** Format: uuid */
             kind_id: string;
             /**
@@ -2540,6 +2968,7 @@ export interface components {
             site_id?: string | null;
         };
         AssetKind: {
+            icon: components["schemas"]["AssetKindIcon"];
             /** Format: uuid */
             id: string;
             /** @description Whether its assets move with their holder; otherwise they stay at their site. */
@@ -2547,10 +2976,17 @@ export interface components {
             name: string;
         };
         AssetKindFields: {
+            icon?: components["schemas"]["AssetKindIcon"] | null;
             /** @description Whether its assets move with their holder; otherwise they stay at their site. */
             moves_with_holder: boolean;
             name: string;
         };
+        /**
+         * @description The icon the UI draws for the assets of a kind, from a fixed set: generic until those who
+         *     manage the catalog choose another. Add-ons never set it.
+         * @enum {string}
+         */
+        AssetKindIcon: "workstation" | "laptop" | "server" | "firewall" | "switch" | "nas" | "printer" | "phone" | "application" | "licence" | "generic";
         /** @description A proposal that the asset an add-on would supply is an asset its customer already has. */
         AssetLinkProposal: {
             /** @description The add-on that would supply the asset. */
@@ -2599,6 +3035,80 @@ export interface components {
             /** Format: uuid */
             asset_id: string;
             details?: components["schemas"]["LiveDetails"] | null;
+        };
+        /**
+         * @description A remote session or a refused attempt, as the asset's page lists it: not the add-on's
+         *     identifier for it, which matches it to the add-on's own log in Administration. It holds no
+         *     link.
+         */
+        AssetRemoteSession: {
+            /** @description The add-on asked; null when the add-on named does not reach the asset. */
+            addon?: string | null;
+            agent_name: string;
+            /**
+             * Format: date-time
+             * @description When it ended; null while it lasts.
+             */
+            ended_at?: string | null;
+            ended_by?: components["schemas"]["EndedBy"] | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            link_ends_at?: string | null;
+            refused?: components["schemas"]["Refusal"] | null;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: int64
+             * @description The ticket it was opened from, when that ticket's customer is within the agent's customer
+             *     access: null as well for one outside it, such as a ticket moved since to another customer.
+             */
+            ticket_number?: number | null;
+            view: components["schemas"]["View"];
+        };
+        /** @description A page of an asset's remote sessions and refused attempts, the most recent first. */
+        AssetRemoteSessions: {
+            /** @description What to read the next 20 with, as `before`; null when there are no older ones. */
+            next?: string | null;
+            /** @description At most 20. */
+            remote_sessions: components["schemas"]["AssetRemoteSession"][];
+        };
+        /**
+         * @description The state of an asset: the worst its add-ons give it, or one add-on's entry for it. Declared
+         *     from the best to the worst, so that the worst of several is their greatest.
+         * @enum {string}
+         */
+        AssetState: "ok" | "no_answer" | "warning" | "problem";
+        /** @description The state of one asset in an add-on's bulk read. */
+        AssetStateAnswer: {
+            /** @description The add-on's reference for the asset, as it supplied it or was linked by it. */
+            reference: string;
+            remote_access?: components["schemas"]["RemoteAccess"] | null;
+            /** @description How the asset is doing in the add-on's system, as in its live details. */
+            state: components["schemas"]["DetailState"];
+            /**
+             * @description Why, in a line, in each language of the agents' UI (at most 200 characters each), or a
+             *     single string taken as English. Optional.
+             */
+            summary?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** @description The bulk read of asset states an add-on answers (sdk/README.md). */
+        AssetStatesAnswer: {
+            /** @description Every asset the add-on supplies or is linked to, each once; at most 10,000. */
+            assets: components["schemas"]["AssetStateAnswer"][];
+        };
+        /** @description An asset of the asset list, with what its add-ons say of it now. */
+        AssetWithState: components["schemas"]["Asset"] & {
+            state?: components["schemas"]["AssetState"] | null;
+            /**
+             * @description The entry of each add-on that answered the bulk read or did not answer it in time: its
+             *     source first, then the add-ons linked to it, by name. An add-on that does not offer the
+             *     read, answers it with anything but asset states or is switched off gives none; nor does
+             *     any for a retired asset or one of an offboarded customer, which are not asked about.
+             */
+            state_by_addon: components["schemas"]["AddonAssetState"][];
         };
         AssigneeChange: {
             /**
@@ -2831,6 +3341,15 @@ export interface components {
          * @enum {string}
          */
         DraftMode: "reply" | "note";
+        /**
+         * @description How a remote session ended.
+         * @enum {string}
+         */
+        EndedBy: "addon" | "link_end";
+        EndedRemoteSession: {
+            /** @description The add-on's identifier for the session, as it answered the core's request for the link. */
+            id: string;
+        };
         /** @description A name another system uses for a customer, such as a group in a monitoring tool. */
         ExternalReference: {
             /** Format: uuid */
@@ -2853,6 +3372,15 @@ export interface components {
             /** Format: int64 */
             ticket_number?: number | null;
             to_address?: string | null;
+        };
+        /** @description The token of a sign-in link, as the portal's page found it in the link. */
+        FollowedLink: {
+            /**
+             * @description The language the portal speaks in the requester's browser, which becomes theirs at their
+             *     first sign-in.
+             */
+            language: components["schemas"]["Language"];
+            token: string;
         };
         /** @description A password made by the core, shown once to the agent who asked for it. */
         GeneratedPassword: {
@@ -2964,6 +3492,15 @@ export interface components {
              */
             contact_address?: string | null;
         };
+        /**
+         * @description The languages the portal speaks to requesters.
+         * @enum {string}
+         */
+        Language: "en" | "it";
+        /** @description The language a requester chooses for the portal. */
+        LanguageChoice: {
+            language: components["schemas"]["Language"];
+        };
         /** @description An add-on linked to an asset, which is not its source, with the reference it knows it by. */
         LinkedAddon: {
             addon: string;
@@ -2994,6 +3531,7 @@ export interface components {
         LiveDetails: {
             fields: components["schemas"]["DetailField"][];
             links: components["schemas"]["DetailLink"][];
+            remote_access?: components["schemas"]["RemoteAccess"] | null;
             state: components["schemas"]["DetailState"];
         };
         MailState: {
@@ -3184,7 +3722,14 @@ export interface components {
             description?: string;
             name: string;
         };
+        /** @description A ticket an agent opens by hand. */
         NewTicket: {
+            /**
+             * @description Active assets of the customer the ticket is about, linked as it is opened, such as the asset
+             *     whose page it is opened from: at most 100, each linked once. Opening tickets is enough to
+             *     link them here.
+             */
+            asset_ids?: string[];
             /** Format: uuid */
             customer_id: string;
             /** @description An internal note recording what was said, e.g. on the phone. */
@@ -3196,6 +3741,15 @@ export interface components {
              */
             requester_email?: string | null;
             title: string;
+        };
+        NewTopic: {
+            /** @description Its name in each language of the product, `{"en": "...", "it": "..."}`, each required. */
+            names: components["schemas"]["BTreeMap"];
+            /**
+             * Format: uuid
+             * @description The topic to add it under; none to add it at the top of the list.
+             */
+            parent_id?: string | null;
         };
         NoteEntry: {
             /** @description The name of the agent who wrote it, or of the add-on. */
@@ -3263,7 +3817,18 @@ export interface components {
          *     stored permissions against it (migration 0012), so a new one needs a migration too.
          * @enum {string}
          */
-        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view";
+        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control";
+        /** @description The requester signed in to the portal. */
+        PortalSession: {
+            /** @description The address they signed in with. */
+            address: string;
+            /** @description Their customer's name. */
+            customer: string;
+            /** @description The language the portal speaks to them. */
+            language: components["schemas"]["Language"];
+            /** @description Their name, when the help desk knows it. */
+            name?: string | null;
+        };
         /**
          * @description How soon a ticket needs attention.
          * @enum {string}
@@ -3281,7 +3846,12 @@ export interface components {
          * @description A refusal the UI recognises, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "local_sign_in_off";
+        ProblemCode: "local_sign_in_off" | "sign_in_links_unavailable";
+        /** @description The number of assets with a problem. */
+        ProblemCount: {
+            /** @description The active assets within the agent's customer access whose asset state is `problem`. */
+            problems: number;
+        };
         ProposalCreated: {
             /** Format: uuid */
             id: string;
@@ -3325,12 +3895,139 @@ export interface components {
             /** @description What the sign-in button names. */
             label: string;
         };
+        /**
+         * @description Why an attempt to open remote access was refused.
+         * @enum {string}
+         */
+        Refusal: "no_permission" | "no_customer_access" | "asset_retired" | "customer_offboarded" | "addon_switched_off" | "addon_unavailable" | "not_offered" | "not_on_ticket" | "device_offline" | "addon_no_rights" | "addon_error" | "unanswered";
         RelatedTicket: {
             customer_name: string;
             /** Format: int64 */
             number: number;
             state: components["schemas"]["TicketState"];
             title: string;
+        };
+        /** @description The views of the asset an add-on opens through remote access, and whether it can now. */
+        RemoteAccess: {
+            /** @description Whether the device can be reached now: when not, agents see the views but cannot open them. */
+            online: boolean;
+            /** @description In the product's order, each once; never empty. */
+            views: components["schemas"]["View"][];
+        };
+        /** @description A link to open in a window of its own, at once: it is shown nowhere and kept nowhere. */
+        RemoteAccessLink: {
+            /**
+             * Format: date-time
+             * @description When the link ends, and with it the remote session.
+             */
+            ends_at: string;
+            url: string;
+        };
+        /** @description A link to one view of an asset, as the add-on answers it (200). */
+        RemoteAccessLinkAnswer: {
+            /**
+             * Format: date-time
+             * @description When the link ends, and with it the session (RFC 3339): later than now, and at most 485
+             *     minutes from now.
+             */
+            ends_at: string;
+            /**
+             * @description The add-on's identifier for the session, at most 255 characters, given to no other
+             *     session: the add-on names it when it says that the session ended.
+             */
+            id: string;
+            /**
+             * @description An `http` or `https` URL of at most 2000 characters, as written and once percent-encoded,
+             *     that opens the view without signing in.
+             */
+            url: string;
+        };
+        /** @description The core's request for a link to one view of an asset, as the add-on receives it. */
+        RemoteAccessLinkRequest: {
+            /** @description The agent the link is for, to label the session with in the add-on's system. */
+            agent_name: string;
+            view: components["schemas"]["View"];
+        };
+        /** @description Why the add-on gives no link (409). */
+        RemoteAccessRefused: {
+            refused: components["schemas"]["AddonRefusal"];
+        };
+        RemoteAccessRequest: {
+            /**
+             * @description The add-on to open it through, which offers the view in its live details: the asset's
+             *     source or an add-on linked to it.
+             */
+            addon: string;
+            /**
+             * Format: int64
+             * @description The ticket it is opened from, which links the asset: the remote session shows in its
+             *     history.
+             */
+            ticket_number?: number | null;
+            view: components["schemas"]["View"];
+        };
+        /** @description A remote session or a refused attempt, as Administration lists it. It holds no link. */
+        RemoteSession: {
+            /** @description The add-on asked; null when the add-on named does not reach the asset. */
+            addon?: string | null;
+            /**
+             * @description The add-on's identifier for the session, as its system's log names it (with MeshCentral,
+             *     the share); null unless it opened, or was refused as the add-on's failure after the add-on
+             *     made a link the core did not hand over.
+             */
+            addon_session_id?: string | null;
+            /** Format: uuid */
+            agent_id: string;
+            agent_name: string;
+            /** Format: uuid */
+            asset_id: string;
+            asset_name: string;
+            /**
+             * Format: uuid
+             * @description The asset's customer when it was opened.
+             */
+            customer_id: string;
+            customer_name: string;
+            /**
+             * Format: date-time
+             * @description When it ended; null while it lasts.
+             */
+            ended_at?: string | null;
+            ended_by?: components["schemas"]["EndedBy"] | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            link_ends_at?: string | null;
+            refused?: components["schemas"]["Refusal"] | null;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: int64
+             * @description The ticket it was opened from.
+             */
+            ticket_number?: number | null;
+            view: components["schemas"]["View"];
+        };
+        /** @description A remote session opened from a ticket, as the ticket's history shows it. It holds no link. */
+        RemoteSessionEntry: {
+            addon: string;
+            agent_name: string;
+            /** Format: uuid */
+            asset_id: string;
+            asset_name: string;
+            /**
+             * Format: date-time
+             * @description When it ended; null while it lasts.
+             */
+            ended_at?: string | null;
+            ended_by?: components["schemas"]["EndedBy"] | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            link_ends_at: string;
+            /** Format: date-time */
+            started_at: string;
+            view: components["schemas"]["View"];
         };
         /** @description A conflict as the add-on reports it. */
         ReportedConflict: {
@@ -3523,6 +4220,16 @@ export interface components {
             /** @description The customers that use it, those within the agent's customer access. */
             used_by: components["schemas"]["CustomerRef"][];
         };
+        /** @description An address to send a sign-in link to. */
+        SignInLinkRequest: {
+            /** @description One of the requester's addresses. */
+            address: string;
+            /**
+             * @description The language of the page that asks, which the e-mail is written in until the requester has
+             *     chosen one for the portal.
+             */
+            language: components["schemas"]["Language"];
+        };
         /** @description How agents can sign in, for the sign-in page. */
         SignInOptions: {
             identity_provider?: components["schemas"]["IdentityProviderButton"] | null;
@@ -3535,6 +4242,15 @@ export interface components {
         SignInRequest: {
             email: string;
             password: string;
+        };
+        /** @description What is left to do once the help desk's session has ended. */
+        SignedOut: {
+            /**
+             * @description Where to send the browser for the identity provider to end its session too, which then
+             *     sends it back to the sign-in page: for a live session opened through a provider that
+             *     offers it. Null otherwise, and when the provider cannot be reached.
+             */
+            identity_provider_sign_out?: string | null;
         };
         Site: {
             address: string;
@@ -3689,7 +4405,7 @@ export interface components {
             /** @description Services of the help desk the ticket is about. */
             services: components["schemas"]["LinkedService"][];
             state: components["schemas"]["TicketState"];
-            /** @description Messages and notes, oldest first. */
+            /** @description Messages, notes, announcements and remote sessions opened from the ticket, oldest first. */
             timeline: components["schemas"]["TimelineEntry"][];
             title: string;
             /** Format: date-time */
@@ -3761,6 +4477,19 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description How long the session has left before it ends, in whole seconds. */
+        TimeLeft: {
+            /**
+             * Format: int64
+             * @description Until the session ends unless the agent does something, whichever tab they do it in.
+             */
+            inactivity_seconds: number;
+            /**
+             * Format: int64
+             * @description Until the session reaches its maximum from the sign-in, which nothing extends.
+             */
+            maximum_seconds: number;
+        };
         TimelineEntry: (components["schemas"]["MessageEntry"] & {
             /** @enum {string} */
             kind: "message";
@@ -3770,7 +4499,44 @@ export interface components {
         }) | (components["schemas"]["Announcement"] & {
             /** @enum {string} */
             kind: "announcement";
+        }) | (components["schemas"]["RemoteSessionEntry"] & {
+            /** @enum {string} */
+            kind: "remote_session";
         });
+        /** @description A topic as the list shows it, with the topics under it. */
+        Topic: {
+            /** @description The topics under it, by English name. */
+            children: components["schemas"]["Topic"][];
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Its name in each language of the product, `{"en": "...", "it": "..."}`: in English where it
+             *     has none in a language the product speaks since it was named.
+             */
+            names: components["schemas"]["BTreeMap"];
+            /**
+             * Format: uuid
+             * @description None at the top of the list.
+             */
+            parent_id?: string | null;
+            /**
+             * @description Its place in the list, from the top, in each language of the product as `names` gives it:
+             *     `{"en": "Account › Unlock", "it": "Account › Sblocco"}`.
+             */
+            path: components["schemas"]["BTreeMap"];
+            /**
+             * Format: date-time
+             * @description When it was retired; a retired topic stays on the tickets that have it.
+             */
+            retired_at?: string | null;
+            /** @description Whether requesters may choose it in the portal. */
+            seen_by_requesters: boolean;
+        };
+        /** @description A topic's names to give it: one in each language of the product. */
+        TopicNames: {
+            /** @description `{"en": "...", "it": "..."}`, each required. */
+            names: components["schemas"]["BTreeMap"];
+        };
         Triage: {
             /** @enum {string} */
             action: "open_ticket";
@@ -3797,6 +4563,11 @@ export interface components {
             /** @description The name it is nested in; none at the top. */
             parent?: string | null;
         };
+        /**
+         * @description What of a device remote access opens.
+         * @enum {string}
+         */
+        View: "desktop" | "terminal" | "files";
     };
     responses: never;
     parameters: never;
@@ -4270,6 +5041,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Problem"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndedRemoteSession"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -5452,6 +6268,52 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: {
+                /** @description Those of this agent. */
+                agent?: string;
+                /** @description Those on assets of this customer. */
+                customer?: string;
+                /** @description Those on this asset. */
+                asset?: string;
+                /** @description Those started at or after this time (RFC 3339). */
+                from?: string;
+                /** @description Those started before this time (RFC 3339). */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteSession"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_roles: {
         parameters: {
             query?: never;
@@ -5769,6 +6631,14 @@ export interface operations {
                     "application/json": components["schemas"]["Created"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5808,6 +6678,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             401: {
                 headers: {
@@ -5939,6 +6817,127 @@ export interface operations {
             };
         };
     };
+    list_assets: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Text found, ignoring case, in the name, the serial number or the holder's name, or a
+                 *     hardware UUID, whole or from 8 of its digits on, with or without its hyphens and braces.
+                 */
+                q?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /**
+                 * @description A site's id: the assets at that site, which for a kind that moves with its holder is the
+                 *     holder's site while it has one.
+                 */
+                site?: string;
+                /** @description An asset kind's id. */
+                kind?: string;
+                /** @description An add-on's name: the assets it is the source of or is linked to. */
+                addon?: string;
+                /** @description A ticket's number: the assets it links, which the ticket shows above its conversation. */
+                ticket?: number;
+                /** @description `true` to list retired assets too, which are left out otherwise. */
+                include_retired?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetWithState"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    asset_problem_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemCount"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetWithState"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     update_asset: {
         parameters: {
             query?: never;
@@ -5962,6 +6961,151 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    asset_live_details: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLiveDetails"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    of_asset: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the page read last, to read the 20 before it; left out for the most recent. */
+                before?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetRemoteSessions"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    open: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteAccessRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteAccessLink"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7136,6 +8280,179 @@ export interface operations {
             };
         };
     };
+    choose_language: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LanguageChoice"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    current_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalSession"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    follow_sign_in_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowedLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalSession"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_out: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    time_left: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any value: a request the portal makes on its own, which is no activity */
+                "hd-refresh"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeLeft"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_sign_in_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Sent, if the address leads to a requester */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The help desk cannot send sign-in links: `code` is `sign_in_links_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     accept_proposal: {
         parameters: {
             query?: never;
@@ -8181,11 +9498,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SignedOut"];
+                };
             };
         };
     };
@@ -8321,6 +9640,36 @@ export interface operations {
             };
         };
     };
+    time_left: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any value: a request the UI makes on its own, which is no activity */
+                "hd-refresh"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeLeft"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     update_site: {
         parameters: {
             query?: never;
@@ -8426,6 +9775,8 @@ export interface operations {
                 requester?: string;
                 /** @description A site's id, retired ones included: the tickets at that site. */
                 site?: string;
+                /** @description An asset's id, retired ones included: the tickets linking that asset. */
+                asset?: string;
                 /**
                  * @description Text found in the title, any of the requester's addresses or the customer's name; `#12` or
                  *     `12` also finds ticket 12.
@@ -8483,6 +9834,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenedTicket"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             401: {
@@ -9344,6 +10703,144 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTopic"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rename_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The topic */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicNames"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

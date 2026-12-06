@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::asset_kinds::AssetKindIcon;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::linked_addons::LinkedAddon;
@@ -20,6 +21,8 @@ pub struct Asset {
     pub kind_id: Uuid,
     /// The name of its asset kind: laptop, printer, application, licence…
     pub kind: String,
+    /// The icon of its asset kind, which the UI draws beside its name.
+    pub kind_icon: AssetKindIcon,
     /// Whether its kind moves with its holder; otherwise it stays at its own site.
     pub moves_with_holder: bool,
     pub name: String,
@@ -44,6 +47,9 @@ pub struct Asset {
     pub linked_addons: Vec<LinkedAddon>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
+    /// How many of the tickets linking it are not closed. They are all of its customer's, so that
+    /// whoever reads the asset may read them.
+    pub active_tickets: i64,
 }
 
 /// The requester an asset has been given to.
@@ -63,6 +69,7 @@ struct AssetRow {
     customer_name: String,
     kind_id: Uuid,
     kind: String,
+    kind_icon: AssetKindIcon,
     moves_with_holder: bool,
     name: String,
     serial_number: Option<String>,
@@ -78,6 +85,7 @@ struct AssetRow {
     source_ref: Option<String>,
     linked_addons: sqlx::types::Json<Vec<LinkedAddon>>,
     retired_at: Option<OffsetDateTime>,
+    active_tickets: i64,
 }
 
 impl From<AssetRow> for Asset {
@@ -91,6 +99,7 @@ impl From<AssetRow> for Asset {
             customer_name: row.customer_name,
             kind_id: row.kind_id,
             kind: row.kind,
+            kind_icon: row.kind_icon,
             moves_with_holder: row.moves_with_holder,
             name: row.name,
             serial_number: row.serial_number,
@@ -106,18 +115,20 @@ impl From<AssetRow> for Asset {
             reference: row.source_ref,
             linked_addons: row.linked_addons.0,
             retired_at: row.retired_at,
+            active_tickets: row.active_tickets,
         }
     }
 }
 
 /// The assets picked by the end of the query (`WHERE`, `ORDER BY`, on `assets a` and `asset_kinds
-/// k`), with their site and holder, the site each is at (the `asset_sites` view follows its kind)
-/// and the add-ons linked to each, by name.
+/// k`), with their site and holder, the site each is at (the `asset_sites` view follows its kind),
+/// the add-ons linked to each, by name, and how many of the tickets linking each are not closed. The
+/// end may be in parts, as `concat!` takes them.
 macro_rules! select_assets {
-    ($rest:literal) => {
+    ($($rest:tt)+) => {
         concat!(
             "SELECT a.id, a.customer_id, c.name AS customer_name, a.kind_id, k.name AS kind,
-                    k.moves_with_holder, a.name, a.serial_number, a.hardware_uuid,
+                    k.icon AS kind_icon, k.moves_with_holder, a.name, a.serial_number, a.hardware_uuid,
                     a.site_id, s.name AS site_name,
                     a.holder_id, h.name AS holder_name,
                     (SELECT ha.address FROM requester_addresses ha WHERE ha.requester_id = h.id
@@ -129,7 +140,9 @@ macro_rules! select_assets {
                                               ORDER BY l.addon)
                               FROM asset_linked_addons l WHERE l.asset_id = a.id),
                              '[]') AS linked_addons,
-                    a.retired_at
+                    a.retired_at,
+                    (SELECT count(*) FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+                     WHERE ta.asset_id = a.id AND t.state <> 'closed') AS active_tickets
              FROM assets a
              JOIN customers c ON c.id = a.customer_id
              JOIN asset_kinds k ON k.id = a.kind_id
@@ -138,7 +151,7 @@ macro_rules! select_assets {
              JOIN asset_sites w ON w.asset_id = a.id
              LEFT JOIN sites ws ON ws.id = w.site_id
              ",
-            $rest
+            $($rest)+
         )
     };
 }
@@ -208,6 +221,119 @@ pub async fn assets_of(db: &PgPool, customer: Uuid) -> Result<Vec<Asset>> {
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Asset::from).collect())
+}
+
+/// Which assets to list; together, every part given applies.
+#[derive(Debug)]
+pub struct AssetFilter {
+    /// Text found, ignoring case, in the name, the serial number or the holder's name; or part of
+    /// the hardware UUID, when it has at least [`HARDWARE_UUID_DIGITS_SEARCHED`] hex digits once
+    /// its hyphens and braces are left out ([`hardware_uuid_digits`]).
+    pub search: Option<String>,
+    pub customer: Option<Uuid>,
+    /// The site the asset is at: its holder's while it has one, for a kind that moves with its
+    /// holder, its own otherwise.
+    pub site: Option<Uuid>,
+    pub kind: Option<Uuid>,
+    /// The add-on, by name, that is the asset's source or is linked to it.
+    pub addon: Option<String>,
+    /// A ticket's number: the assets it links. A ticket of a customer outside the access links
+    /// none within it, as a number no ticket has.
+    pub ticket: Option<i64>,
+    /// Retired assets too; otherwise they are left out.
+    pub include_retired: bool,
+}
+
+/// The fewest digits of a hardware UUID a search finds it by: fewer would find hardware UUIDs by
+/// chance in short words, such as a holder called Ada.
+const HARDWARE_UUID_DIGITS_SEARCHED: usize = 8;
+
+/// The digits of a hardware UUID `search` may be part of, as an agent types it: in any case, with
+/// or without its hyphens and braces. Lower case, as in the stored form without its hyphens;
+/// `None` when `search` is anything else, or has too few digits.
+fn hardware_uuid_digits(search: &str) -> Option<String> {
+    let digits: String = search
+        .chars()
+        .filter(|c| !matches!(c, '-' | '{' | '}'))
+        .collect();
+    (digits.len() >= HARDWARE_UUID_DIGITS_SEARCHED && digits.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| digits.to_ascii_lowercase())
+}
+
+/// The `LIKE` pattern finding `text` anywhere, its `%`, `_` and `\` standing for themselves; the
+/// searches of assets and of tickets use it.
+pub(crate) fn containing(text: &str) -> String {
+    format!(
+        "%{}%",
+        text.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
+}
+
+/// The condition that the asset `a` is of a customer within the access bound as `$1`, its
+/// [`CustomerAccess::narrowing`]: the one place the reads of assets within an access say it.
+macro_rules! within_access {
+    () => {
+        "($1::uuid[] IS NULL OR a.customer_id = ANY($1))"
+    };
+}
+
+/// The assets of every customer within the access that `filter` picks, by name.
+pub async fn assets_within(
+    db: &PgPool,
+    access: &CustomerAccess,
+    filter: &AssetFilter,
+) -> Result<Vec<Asset>> {
+    let search = filter
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|search| !search.is_empty());
+    let rows: Vec<AssetRow> = sqlx::query_as(select_assets!(
+        "WHERE ",
+        within_access!(),
+        "
+           AND ($2 OR a.retired_at IS NULL)
+           AND ($3::text IS NULL OR a.name ILIKE $3 OR a.serial_number ILIKE $3
+                OR h.name ILIKE $3
+                OR replace(a.hardware_uuid::text, '-', '') LIKE '%' || $4::text || '%')
+           AND ($5::uuid IS NULL OR a.customer_id = $5)
+           AND ($6::uuid IS NULL OR w.site_id = $6)
+           AND ($7::uuid IS NULL OR a.kind_id = $7)
+           AND ($8::text IS NULL OR a.source_addon = $8
+                OR EXISTS (SELECT 1 FROM asset_linked_addons l
+                           WHERE l.asset_id = a.id AND l.addon = $8))
+           AND ($9::bigint IS NULL
+                OR EXISTS (SELECT 1 FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+                           WHERE ta.asset_id = a.id AND t.number = $9))
+         ORDER BY lower(a.name), lower(c.name), a.id"
+    ))
+    .bind(access.narrowing())
+    .bind(filter.include_retired)
+    .bind(search.map(containing))
+    .bind(search.and_then(hardware_uuid_digits))
+    .bind(filter.customer)
+    .bind(filter.site)
+    .bind(filter.kind)
+    .bind(filter.addon.as_deref())
+    .bind(filter.ticket)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(Asset::from).collect())
+}
+
+/// The ids of the active assets of every customer within the access: those the list of assets
+/// shows without a filter, for what counts them.
+pub async fn active_asset_ids_within(db: &PgPool, access: &CustomerAccess) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT a.id FROM assets a WHERE ",
+        within_access!(),
+        " AND a.retired_at IS NULL"
+    ))
+    .bind(access.narrowing())
+    .fetch_all(db)
+    .await?)
 }
 
 /// One asset, retired or not, with its site, holder and source, as [`assets_of`] lists it; such
@@ -549,7 +675,7 @@ pub async fn retire_asset(db: &PgPool, id: Uuid) -> Result<()> {
 /// Refuses an agent's change to an asset `addon` supplied: only its source does `what`.
 fn only_its_source<T>(name: &str, addon: &str, what: &str) -> Result<T> {
     rule(format!(
-        "{name} comes from the add-on {addon}: only its source {what}"
+        "the asset {name} comes from the add-on {addon}: only its source {what}"
     ))
 }
 
@@ -881,6 +1007,41 @@ pub(crate) async fn ensure_asset_fits(
     }
 }
 
+/// Refuses `assets` for a ticket of `customer` being opened unless each fits it
+/// ([`ensure_asset_fits`]), each then shared-locked until the transaction ends. Checked before the
+/// ticket is written, so that a refused ticket takes no number; [`link_on_opening`] links them once
+/// it is.
+pub(crate) async fn ensure_assets_fit(
+    conn: &mut PgConnection,
+    assets: &[Uuid],
+    customer: Uuid,
+) -> Result<()> {
+    for &asset in assets {
+        ensure_asset_fits(&mut *conn, asset, customer).await?;
+    }
+    Ok(())
+}
+
+/// Links `assets`, checked by [`ensure_assets_fit`], to the ticket of `customer` just written, each
+/// once however many times it is named.
+pub(crate) async fn link_on_opening(
+    conn: &mut PgConnection,
+    ticket: Uuid,
+    customer: Uuid,
+    assets: &[Uuid],
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO ticket_assets (ticket_id, customer_id, asset_id)
+         SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(ticket)
+    .bind(customer)
+    .bind(assets)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Refuses a service that a ticket of `customer` cannot link: one that is retired, or that the
 /// customer does not use; the refusal names it. The service stays shared-locked until the
 /// transaction ends, so that retiring it waits for the link; the link's key to the customer's use
@@ -905,9 +1066,9 @@ pub(crate) async fn ensure_service_fits(
     match row {
         None => Err(Error::NotFound("service")),
         Some((name, true, _, _)) => rule(format!("the service {name} is retired")),
-        Some((name, _, false, customer_name)) => {
-            rule(format!("{customer_name} does not use the service {name}"))
-        }
+        Some((name, _, false, customer_name)) => rule(format!(
+            "the customer {customer_name} does not use the service {name}"
+        )),
         Some(_) => Ok(()),
     }
 }
@@ -1245,10 +1406,10 @@ mod tests {
             ..Default::default()
         };
         crate::requesters::update(&db, ada, &at_lab).await.unwrap();
-        let laptop = crate::asset_kinds::create(&db, "Laptop", true)
+        let laptop = crate::asset_kinds::create(&db, "Laptop", true, AssetKindIcon::Generic)
             .await
             .unwrap();
-        let printer = crate::asset_kinds::create(&db, "Printer", false)
+        let printer = crate::asset_kinds::create(&db, "Printer", false, AssetKindIcon::Generic)
             .await
             .unwrap();
         let add = |kind: Uuid, name: &'static str, holder: Option<Uuid>| {
@@ -1300,10 +1461,10 @@ mod tests {
         );
 
         // Where it is follows the kind and the holder.
-        crate::asset_kinds::update(&db, laptop, "Laptop", false)
+        crate::asset_kinds::update(&db, laptop, "Laptop", false, None)
             .await
             .unwrap();
-        crate::asset_kinds::update(&db, printer, "Printer", true)
+        crate::asset_kinds::update(&db, printer, "Printer", true, None)
             .await
             .unwrap();
         let assets = assets_of(&db, brightfield).await.unwrap();
@@ -1396,8 +1557,8 @@ mod tests {
             };
             assert_eq!(
                 why,
-                "PC-0042 comes from the add-on watchtower: only its source changes its kind, \
-                 name, serial number and site, while agents give it a holder"
+                "the asset PC-0042 comes from the add-on watchtower: only its source changes its \
+                 kind, name, serial number and site, while agents give it a holder"
             );
         }
         let Err(Error::Rule(why)) = retire_asset(&db, pc).await else {
@@ -1405,8 +1566,8 @@ mod tests {
         };
         assert_eq!(
             why,
-            "PC-0042 comes from the add-on watchtower: only its source retires it, when it leaves \
-             the add-on's system"
+            "the asset PC-0042 comes from the add-on watchtower: only its source retires it, when \
+             it leaves the add-on's system"
         );
         let asset = &assets_of(&db, brightfield).await.unwrap()[0];
         assert_eq!(
@@ -1435,7 +1596,9 @@ mod tests {
             Err(Error::Rule(_))
         ));
         retire_asset(&db, pc).await.unwrap();
-        let ticket = tickets::detail(&db, n).await.unwrap();
+        let ticket = tickets::detail_without_remote_sessions(&db, n)
+            .await
+            .unwrap();
         assert_eq!(
             ticket.assets.len(),
             1,
@@ -1675,7 +1838,9 @@ mod tests {
             (1, 2),
             "the asset and backup go, mail stays"
         );
-        let ticket = tickets::detail(&db, n).await.unwrap();
+        let ticket = tickets::detail_without_remote_sessions(&db, n)
+            .await
+            .unwrap();
         assert!(ticket.assets.is_empty());
         assert_eq!(
             ticket.services.iter().map(|s| s.id).collect::<Vec<_>>(),

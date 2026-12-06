@@ -1,70 +1,83 @@
+/* The theme: every colour once, as light-dark(<light>, <dark>). The root's color-scheme picks one:
+   the system's unless the agent chose Light or Dark (data-theme, set in index.html before the first
+   paint and by the theme switch). Forms, scrollbars and pop-ups follow it too. scripts/contrast.mjs
+   checks the pairs in both themes. */
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --text: #1c2330;
-  --muted: #5d6675;
-  --line: #dfe3e8;
-  --accent: #2f5fd0;
-  --on-accent: #ffffff;
-  --danger: #b42318;
-  --open: #2f5fd0;
-  --waiting: #a15c00;
-  --resolved: #2e7d32;
-  --closed: #6b7280;
+  --bg: light-dark(#f6f4fa, #161026);
+  --surface: light-dark(#ffffff, #1d1531);
+  /* Rows and entries that sit a step above the surface. */
+  --raised: light-dark(#fbfafd, #251b3d);
+  --text: light-dark(#1c1430, #f2eff9);
+  --muted: light-dark(#5a5172, #b3a9cc);
+  --line: light-dark(#e2dcee, #31264d);
+  /* Fields need a border that shows (3:1) on every surface; a separating line does not. */
+  --field-line: color-mix(in srgb, var(--muted) 70%, var(--line));
+  --accent: light-dark(#0e7468, #2dd4bf);
+  --on-accent: light-dark(#ffffff, #052420);
+  /* Colour marks only what asks for attention: the states of a ticket that are not open stay quiet. */
+  --open: var(--accent);
+  --waiting: var(--muted);
+  --resolved: var(--muted);
+  --closed: var(--muted);
+  --danger: light-dark(#b3261e, #ff8f8f);
+  --danger-bg: light-dark(#fdeeee, #3a1620);
+  --danger-line: light-dark(#f1c4c1, #7a2f3f);
+  --on-danger: var(--surface);
+  --warn: light-dark(#a3400b, #ffb592);
+  --warn-bg: light-dark(#ffefe5, #36200f);
+  --warn-line: light-dark(#f5cdb4, #6e4222);
   /* Notes are internal: everything about them is tinted, so they never pass for a reply. */
-  --note-bg: #fff6d6;
-  --note-line: #e3c25a;
-  --note-ink: #7a5300;
-  --note-button: #8a5a00;
-  --note-button-text: #ffffff;
-  --reply-bg: #eef3ff;
+  --note-bg: light-dark(#fff5d6, #2b2313);
+  --note-line: light-dark(#e0be57, #6e5a24);
+  --note-ink: light-dark(#6e4b00, #f4cd72);
+  --note-button: var(--note-ink);
+  --note-button-text: var(--surface);
+  --reply-bg: light-dark(#e8f6f3, #132a2c);
+  --reply-line: light-dark(#b9e3da, #1f4c4a);
   /* Suggestions of add-ons: a quiet tint of their own, never the colour of something done. */
-  --suggest: #6a4fb3;
-  --suggest-bg: #f6f3fd;
-  --suggest-line: #d8cdf2;
-  --on-danger: #ffffff;
-  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --suggest: light-dark(#5b3db5, #cdb8ff);
+  --suggest-bg: light-dark(#f3eefe, #251a42);
+  --suggest-line: light-dark(#d9ccf7, #4a3880);
+  /* The priority badge's colours, for high and urgent in the ticket list. */
+  --prio-bg: light-dark(#ffeee4, #3a1f14);
+  --prio-ink: light-dark(#a3400b, #ffa477);
+  /* The sidebar, and the mark of its current section. */
+  --shell-bg: light-dark(#ffffff, #120c1f);
+  --shell-text: var(--text);
+  --shell-muted: var(--muted);
+  --shell-line: light-dark(#e2dcee, #2a2043);
+  --shell-active-bg: light-dark(#ecf7f5, #221838);
+  --shell-active: var(--accent);
+  /* The page's one decoration, in dark only: a faint teal glow at its top right. This is its
+     brightest point, which the contrast check measures text on; in light it is the background. */
+  --glow: light-dark(var(--bg), color-mix(in srgb, var(--accent) 7%, var(--bg)));
+  color-scheme: light dark;
+  /* Native checkboxes, radios and ranges in the accent too. */
+  accent-color: var(--accent);
+  /* Titles are in Quicksand (h1-h3 below); everything else in Figtree, its figures lined up (body). */
+  font: 15px/1.45 Figtree, system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14171c;
-    --surface: #1c2027;
-    --text: #e6e8eb;
-    --muted: #9aa3af;
-    --line: #2d333c;
-    --accent: #7aa2ff;
-    --on-accent: #14171c;
-    --danger: #ff8a80;
-    --open: #7aa2ff;
-    --waiting: #f0b35a;
-    --resolved: #7bc67e;
-    --closed: #9aa3af;
-    --note-bg: #2c2615;
-    --note-line: #6e5b23;
-    --note-ink: #f0c96a;
-    --note-button: #f0c96a;
-    --note-button-text: #14171c;
-    --reply-bg: #1a2336;
-    --suggest: #b9a5ff;
-    --suggest-bg: #1e1b2b;
-    --suggest-line: #3f365f;
-    --on-danger: #14171c;
-  }
-}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+/* Not beside the font shorthand above: the build puts the shorthand last, which would reset it. */
+body { margin: 0; font-variant-numeric: tabular-nums; }
+/* Quicksand has only the weights 600 and 700: titles never ask for another. */
+h1, h2, h3 { font-family: Quicksand, Figtree, system-ui, sans-serif; font-weight: 700; }
 h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+/* Every control shows where the keyboard is: a 2 px ring in the accent, 2 px away. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-button {
+/* A file field's own button is drawn as the other buttons, not in the browser's grey. */
+button, input[type='file']::file-selector-button {
   font: inherit;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--text);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 0.4rem 0.8rem;
   cursor: pointer;
 }
@@ -77,8 +90,8 @@ input, select, textarea {
   width: 100%;
   margin-top: 0.25rem;
   padding: 0.45rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text);
 }
@@ -97,55 +110,166 @@ button.danger { color: var(--danger); }
 }
 .muted { color: var(--muted); }
 
+/* The pages before signing in (the sign-in page, and the one saying the help desk cannot be
+   reached): centred on the page's ground, with the desk's glow in dark (below, with .desk). */
 .center { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
+/* Their panel: the wordmark at its top, the ways in (or why there is none), then the language and
+   the theme under a line. */
 .sign-in {
-  width: min(22rem, 100%);
+  width: min(24rem, 100%);
   display: grid;
-  gap: 0.9rem;
+  gap: 1rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 1.5rem;
+  border-radius: 12px;
+  padding: 2rem 1.75rem 1.25rem;
 }
-.sign-in label { display: block; color: var(--muted); font-size: 0.9rem; }
+/* Its heading is the wordmark: the product's name, in the sidebar's face, at the page title's size
+   (with .page-head h1). */
+.sign-in h1 { margin: 0 0 0.5rem; text-align: center; }
+.sign-in label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
+.sign-in label > input { margin-top: 0; font-size: 1rem; }
+/* Why the last session ended: raised off the panel, whose surface would hide its dashed line in dark. */
+.sign-in .notice { background: var(--raised); }
+/* The identity provider's way in, a button outlined in the accent; the password's, filled. */
 .sign-in a.provider {
   display: block;
   text-align: center;
   text-decoration: none;
   border: 1px solid var(--accent);
-  border-radius: 6px;
-  padding: 0.5rem 0.8rem;
+  border-radius: 8px;
+  padding: 0.55rem 0.8rem;
   color: var(--accent);
-  background: var(--surface);
 }
 .sign-in a.provider:hover { background: var(--accent); color: var(--on-accent); }
+.sign-in button[type='submit'] { padding: 0.55rem 0.8rem; }
+.sign-in .preferences {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
 .error { color: var(--danger); margin: 0; }
 .empty { color: var(--muted); }
 
-.desk header {
+select.language, select.theme { font-size: 0.85rem; color: var(--muted); }
+
+/* The desk: the sidebar beside the page, which scrolls on its own; under 900 px a bar above it.
+   On the 15 px root, 1.7333rem is the page title's 26 px and 0.8667rem the secondary 13 px. */
+.desk { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+/* The glow fades out before the middle of a wide page; in light, --glow is the background. */
+.desk > main, .center { background: radial-gradient(48rem 28rem at 100% 0, var(--glow), transparent); }
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
-  background: var(--surface);
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 1.25rem 0.75rem 1rem;
+  background: var(--shell-bg);
+  color: var(--shell-text);
+  border-right: 1px solid var(--shell-line);
+}
+.sidebar :focus-visible { outline-color: var(--shell-active); }
+.wordmark {
+  margin: 0 0.75rem;
+  font: 700 1.5rem/1.2 Quicksand, Figtree, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.sections { display: flex; flex-direction: column; gap: 2px; }
+/* The current section: its own background, bolder words and a bar in the mark colour. */
+.sections a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  color: var(--shell-muted);
+  text-decoration: none;
+}
+.sections a:hover { color: var(--shell-text); background: var(--shell-active-bg); }
+.sections a[aria-current='page'] {
+  color: var(--shell-text);
+  background: var(--shell-active-bg);
+  border-left-color: var(--shell-active);
+  font-weight: 600;
+}
+.section-count { color: var(--shell-muted); font-size: 0.8667rem; font-weight: 400; }
+/* The agent, their preferences and the way out, at the bottom. */
+.agent {
+  margin-top: auto;
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 0.75rem 0;
+  border-top: 1px solid var(--shell-line);
+}
+/* Within .agent: the conversation's entries have a .who of their own. */
+.agent .who { margin: 0; display: grid; }
+.agent .who .name { font-weight: 600; overflow-wrap: anywhere; }
+.agent .who .role { color: var(--shell-muted); font-size: 0.8667rem; }
+.sidebar .preferences { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.sidebar select { background: var(--shell-bg); color: var(--shell-muted); }
+.leave { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 1rem; color: var(--shell-muted); font-size: 0.8667rem; }
+.leave a, .leave button.link { color: inherit; font-size: inherit; text-decoration: underline; }
+.leave a:hover, .leave button.link:hover { color: var(--shell-text); }
+.leave a[aria-current='page'] { color: var(--shell-text); font-weight: 600; }
+
+/* The page head: what the page declares with <PageHead>, drawn by the shell above every page. */
+.page-head {
+  display: grid;
+  gap: 0.3rem;
+  padding: 1.25rem 1.5rem 1rem;
   border-bottom: 1px solid var(--line);
 }
-.desk nav { display: flex; gap: 0.4rem; margin-right: auto; }
-.desk nav button.current { border-color: var(--accent); color: var(--accent); }
-.count {
-  display: inline-block;
-  min-width: 1.4em;
-  margin-left: 0.3rem;
-  padding: 0 0.35em;
-  border-radius: 999px;
-  background: var(--line);
-  font-size: 0.8rem;
-  text-align: center;
+.page-head:empty { display: none; }
+.page-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 1rem; }
+:is(.page-head, .sign-in) h1 { font-size: 1.7333rem; line-height: 1.2; overflow-wrap: anywhere; }
+.page-head h1 { margin: 0; }
+.page-head h1 .number { color: var(--muted); font-weight: 600; }
+.page-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; margin: 0; color: var(--muted); }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; align-self: center; }
+/* A table wider than the window scrolls here, and so does what is placed in it out of sight
+   (.visually-hidden), rather than widening the window. */
+.page-body { position: relative; padding: 1.25rem 1.5rem; overflow-x: auto; }
+
+@media (width < 900px) {
+  /* The bar keeps its own height; the page takes the rest. */
+  .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .sidebar {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.6rem 1rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--shell-line);
+  }
+  .wordmark { margin: 0; font-size: 1.25rem; }
+  .sections { flex-direction: row; flex-wrap: wrap; }
+  /* The bar of the current section goes under it. */
+  .sections a { padding: 0.35rem 0.6rem; border-left: 0; border-bottom: 3px solid transparent; }
+  .sections a[aria-current='page'] { border-bottom-color: var(--shell-active); }
+  .agent {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border-top: 0;
+  }
+  .page-head { padding: 1rem 1rem 0.8rem; }
+  .page-body { padding: 1rem; }
 }
-.who { color: var(--muted); }
-select.language { font-size: 0.85rem; color: var(--muted); }
-.sign-in select.language { justify-self: end; }
-.desk main { padding: 1rem; overflow-x: auto; }
 
 table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
 th, td { text-align: left; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -153,43 +277,107 @@ th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
 td:nth-child(2) { white-space: normal; }
 .number, .when { color: var(--muted); font-variant-numeric: tabular-nums; }
 .state { font-size: 0.85rem; font-weight: 500; }
-.state.open { color: var(--open); }
-.state.waiting { color: var(--waiting); }
-.state.resolved { color: var(--resolved); }
-.state.closed { color: var(--closed); }
+/* A ticket's state is a small shape and its word, the word in its row's colour: open a filled dot
+   in the accent, waiting a ring, resolved a small filled square, closed a hollow square, the last
+   three muted. Wherever a state is shown as text: the ticket list's rows, the requester page's
+   tickets and a related ticket's state in the ticket view; beside the ticket view's state field,
+   whose word is in the field, the shape alone. */
+span.state { display: inline-flex; align-items: center; gap: 0.45em; white-space: nowrap; }
+span.state::before {
+  content: '';
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--open);
+  border-radius: 50%;
+  background: var(--open);
+}
+span.state.waiting::before { border-color: var(--waiting); background: transparent; }
+span.state.resolved::before { width: 7px; height: 7px; border-color: var(--resolved); border-radius: 1px; background: var(--resolved); }
+span.state.closed::before { border-color: var(--closed); border-radius: 1px; background: transparent; }
+/* Forced colours drop backgrounds: the filled shapes keep theirs, in the system's text colour. The
+   states are named so that the border outweighs each state's own border colour above. */
+@media (forced-colors: active) {
+  span.state::before { forced-color-adjust: none; }
+  span.state:is(.open, .waiting, .resolved, .closed)::before { border-color: CanvasText; }
+  span.state:is(.open, .resolved)::before { background: CanvasText; }
+}
 
-.inbox { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
-.inbox li { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0.8rem 1rem; }
-.inbox .from { display: flex; justify-content: space-between; gap: 1rem; color: var(--muted); font-size: 0.9rem; }
-.inbox .subject { font-weight: 600; margin-top: 0.2rem; }
-.inbox .body { margin: 0.4rem 0 0; white-space: pre-wrap; color: var(--text); }
+/* The inbox, as wide as the other pages: each message as the ticket view shows what came in, on
+   the surface, its sender in the text colour and its time muted; what the agent can do with it
+   below, the open and attach forms under a line. */
+.inbox-page > :is(.done, .empty) { margin: 0; }
+.inbox { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.inbox > li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 0.8rem 1rem; }
+.inbox .from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+  color: var(--muted);
+  font-size: 0.8667rem;
+}
+/* The sender as the ticket view's entries show it (.entry-head .who), long addresses wrapping. */
+.inbox .from .who { overflow-wrap: anywhere; }
+.inbox .subject { font-weight: 600; margin-top: 0.3rem; }
+.inbox .body { margin: 0.4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .tickets tbody tr { cursor: pointer; }
 .tickets tbody tr:hover { background: var(--bg); }
 .tickets td a { color: inherit; text-decoration: none; }
 .tickets td a:hover, .tickets td a:focus-visible { text-decoration: underline; }
+/* The title keeps a readable width, and the customer, sites and assignee wrap, so that the table
+   fits a narrower window; one that needs more scrolls instead (.table-scroll). The requester goes
+   under the title, muted and smaller, a long address breaking after its @ and, where a part is
+   still wider than the cell, anywhere in it. */
+.tickets td.title { min-width: 14rem; }
+.tickets td.wraps { white-space: normal; }
+.tickets .requester { display: block; color: var(--muted); font-size: 0.8667rem; overflow-wrap: anywhere; }
+/* Resolved and closed tickets are dimmed, so that the open work stands out: in muted text, their
+   priority badge too, which the contrast check covers on the surface, on a hovered row (--bg) and on
+   the badge, rather than an opacity it cannot see. */
+.tickets tr:is(.resolved, .closed) td { color: var(--muted); }
+.tickets tr:is(.resolved, .closed) span.priority { color: var(--muted); }
+.tickets tr:is(.resolved, .closed) span.priority.urgent { border-color: var(--muted); }
 
 .done { margin: 0 0 0.6rem; }
-.inbox .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
+.inbox .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.75rem; }
 .inbox .actions button.current { border-color: var(--accent); color: var(--accent); }
 .inbox .action-form {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-  padding-top: 0.6rem;
+  gap: 0.5rem 0.6rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--line);
 }
-.inbox .action-form label { color: var(--muted); font-size: 0.9rem; }
+.inbox .action-form label { color: var(--muted); font-size: 0.8667rem; }
+.inbox .action-form select { max-width: 100%; color: var(--text); padding: 0.45rem 0.6rem; }
 .inbox .action-form input { width: 8rem; margin-top: 0; }
 .inbox .error { margin-top: 0.5rem; }
 
-.ticket { max-width: 56rem; margin: 0 auto; display: grid; gap: 0.9rem; }
-.ticket h1 { margin: 0; }
-.ticket h1 .number { font-weight: 400; }
+/* The ticket view: the conversation on the left, under the ticket's assets; on the right the side, in
+   this order: what add-ons suggest, the ticket's details, what it links to. From 1000 px of window
+   up; below, one column, the conversation first, as in the page's order. The side keeps between 18
+   and 22 rem. An asset's page has the same columns: what its add-ons say and its remote sessions on
+   the left, its data on the right. */
+.ticket, .asset-page { max-width: 80rem; display: grid; gap: 1rem 1.5rem; align-items: start; }
+:is(.ticket, .asset-page) > .error { grid-column: 1 / -1; }
+@media (width >= 1000px) {
+  .ticket, .asset-page { grid-template-columns: minmax(0, 1fr) clamp(18rem, 32%, 22rem); }
+}
+.conversation, .ticket-side, .asset-main, .asset-side { display: grid; gap: 0.9rem; align-content: start; min-width: 0; }
 .back { justify-self: start; text-decoration: none; font-size: 0.9rem; }
+/* The side's panels and the move form keep to the column's width: a long name in a field (a
+   customer chosen to move to) wraps or is cut rather than widening them out of it. */
+:is(.ticket-side, .asset-side) :is(.panel, .move) { grid-template-columns: minmax(0, 1fr); }
+.ticket-side select { max-width: 100%; }
+.ticket-side .panel.proposals h2 { color: var(--suggest); }
 
+/* A customer's counts, side by side in a strip of the panels' shape above them. */
 .facts {
   display: flex;
   flex-wrap: wrap;
@@ -198,37 +386,69 @@ td:nth-child(2) { white-space: normal; }
   padding: 0.8rem 1rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
 }
-.facts dt { color: var(--muted); font-size: 0.8rem; }
+.facts dt { color: var(--muted); font-size: 0.8667rem; }
 .facts dd { margin: 0.15rem 0 0; }
-select.state { font-weight: 500; }
 
-.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+/* Labels in one column, values in the other: the ticket's details, the agent's own on the account
+   page, and a customer's and a requester's details. The ticket's fields are as wide as their
+   column. */
+.label-values {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.55rem 0.9rem;
+  margin: 0;
+}
+.label-values > div { display: contents; }
+.label-values dt { color: var(--muted); font-size: 0.8667rem; }
+.label-values dd { margin: 0; overflow-wrap: break-word; }
+.ticket-facts select { width: 100%; max-width: 22rem; }
+/* The state's shape beside its field; the field ends where the priority and assignee fields do. */
+.field-with-state { display: flex; align-items: center; gap: 0.5rem; }
+.field-with-state select { flex: 1 1 auto; width: auto; min-width: 0; max-width: calc(22rem - 8px - 0.5rem); }
+/* Priority: Low and Normal a plain field; High and Urgent take the priority badge's colours (with
+   the badge, below); the list of choices stays plain. */
+.ticket-facts select.priority { font-size: inherit; color: var(--text); }
+.ticket-facts select.priority option { background: var(--surface); color: var(--text); font-weight: 400; }
+
+/* The conversation. What came in sits on the surface; a reply sent is tinted in the reply colours
+   and set in, on the help desk's side; a note is in the note colours with a dashed border, so that
+   it never passes for a reply. Announcements and remote sessions keep the bar on their left. Each
+   says what it is in its tag. */
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
 .entry {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-left-width: 4px;
-  border-radius: 8px;
-  padding: 0.7rem 1rem;
+  border-radius: 12px;
+  padding: 0.8rem 1rem;
 }
-.entry.inbound { border-left-color: var(--line); }
-.entry.outbound { border-left-color: var(--accent); }
-.entry.note { background: var(--note-bg); border-color: var(--note-line); border-style: dashed; border-left-style: solid; }
-.entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; font-size: 0.9rem; }
-.entry-head .when { margin-left: auto; font-size: 0.85rem; }
-.entry .subject { font-weight: 600; margin-top: 0.2rem; }
+.entry.message.outbound { margin-left: 3rem; background: var(--reply-bg); border-color: var(--reply-line); }
+@media (width < 600px) { .entry.message.outbound { margin-left: 1.5rem; } }
+.entry.note { background: var(--note-bg); border: 1px dashed var(--note-line); }
+.entry:is(.announcement, .remote-session) { border-left-width: 4px; }
+.entry.announcement { border-left-color: var(--accent); }
+.entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; color: var(--muted); font-size: 0.8667rem; }
+:is(.entry-head, .inbox .from) .who { color: var(--text); font-size: 0.9333rem; font-weight: 600; }
+.entry-head .who .muted { font-size: 0.8667rem; font-weight: 400; }
+.entry.note .entry-head .who { color: var(--note-ink); }
+.entry-head .when { margin-left: auto; }
+.entry .subject { font-weight: 600; margin-top: 0.3rem; }
 .entry .body { margin: 0.4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .entry .error { margin-top: 0.4rem; font-size: 0.9rem; }
 .tag {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  padding: 0 0.45em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .entry.outbound .tag { color: var(--accent); }
-.tag.note-tag { color: var(--note-ink); }
+.entry.message.outbound .tag { border-color: var(--reply-line); }
+.tag.note-tag { border-color: var(--note-line); color: var(--note-ink); }
 .entry .recipients { margin-top: 0.5rem; font-size: 0.9rem; }
 .entry .recipients summary { color: var(--muted); cursor: pointer; }
 .entry .recipients ul { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.2rem; }
@@ -242,37 +462,51 @@ select.state { font-weight: 500; }
   margin: 0;
   padding: 0.8rem 1rem;
   border: 1px dashed var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--muted);
 }
 
-/* The composer's mode must be impossible to miss: colour, border, hint and button all change. */
+/* The composer's mode must be impossible to miss: the tint, the border, the mode's tab, the hint and
+   the button all change. A reply is written in the reply colours, a note in the note colours with a
+   dashed border, as they show in the conversation once written. */
 .composer {
   display: grid;
   gap: 0.6rem;
-  padding: 0.8rem 1rem 1rem;
-  border: 2px solid var(--accent);
-  border-radius: 10px;
+  padding: 0 1rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
   background: var(--reply-bg);
 }
 .composer.note { border-color: var(--note-line); border-style: dashed; background: var(--note-bg); }
-.composer .modes { display: flex; gap: 0.4rem; margin: 0; padding: 0; border: 0; }
+/* The modes are tabs across the composer's top, the current one underlined; each keeps its radio. */
+.composer .modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  margin: 0 -1rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--reply-line);
+}
+.composer.note .modes { border-bottom-color: var(--note-line); }
 .composer .modes label {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.35rem 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
+  margin-bottom: -1px;
+  padding: 0.6rem 0.4rem 0.5rem;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
   cursor: pointer;
-  font-weight: 500;
+  font-weight: 600;
 }
 .composer .modes label:has(input:disabled) { opacity: 0.5; cursor: default; }
+/* The mode's label carries the ring, not the radio inside it. */
 .composer .modes label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.composer .modes input { width: auto; margin: 0; accent-color: var(--accent); }
-.composer.reply .modes label.current { border-color: var(--accent); color: var(--accent); }
-.composer.note .modes label.current { border-color: var(--note-line); color: var(--note-ink); }
+.composer .modes input:focus-visible { outline: 0; }
+.composer .modes input { width: auto; margin: 0; }
+.composer.reply .modes label.current { border-bottom-color: var(--accent); color: var(--accent); }
+.composer.note .modes label.current { border-bottom-color: var(--note-ink); color: var(--note-ink); }
 .composer.note .modes input { accent-color: var(--note-button); }
 .composer .mode-hint { margin: 0; font-size: 0.9rem; }
 .composer.reply .mode-hint { color: var(--accent); }
@@ -320,24 +554,38 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); fon
 .filters select, .inline-form select { color: var(--text); padding: 0.45rem 0.6rem; }
 .filters .search { flex: 1 1 14rem; }
 .filters input { margin-top: 0; }
+/* The state and assignee filters: one click each, the pressed pill filled with the accent. */
+.filter-pills { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.filter-pills [role='group'] { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+button.pill {
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--field-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  white-space: nowrap;
+}
+button.pill:hover { background: var(--raised); }
+button.pill[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.pill[aria-disabled='true'] { cursor: default; }
+/* Forced colours drop the fill: the pressed pill takes the system's selected colours instead. */
+@media (forced-colors: active) {
+  button.pill[aria-pressed='true'] { forced-color-adjust: none; border-color: SelectedItem; background: SelectedItem; color: SelectedItemText; }
+}
 
-/* The ticket list's head: the filters, and opening a ticket by hand next to them. */
-.tickets-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.8rem; }
-.tickets-top .filters { flex: 1 1 40rem; margin-bottom: 0; }
 button.new-ticket { background: var(--accent); border-color: var(--accent); color: var(--on-accent); white-space: nowrap; }
-.new-ticket-form { max-width: 56rem; margin-bottom: 0.8rem; }
+.new-ticket-form { max-width: var(--page-measure); margin-bottom: 0.8rem; }
 .stacked { display: grid; gap: 0.5rem; }
-.stacked > label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.stacked > label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
 .stacked > label > input, .stacked > label > textarea { margin-top: 0; color: var(--text); }
 .stacked > label > input[type='email'] { max-width: 28rem; }
 
-/* A requester's and a customer's details: notes and addresses keep their lines, a whole row each.
-   A requester's phone numbers are edited one per row. */
-.requester-facts .wide, .customer-facts .wide { flex-basis: 100%; }
+/* A requester's and a customer's details, labels and values as in the ticket's (.label-values):
+   notes and addresses keep their lines. A requester's phone numbers are edited one per row. */
 .requester-facts .notes, .customer-facts .lines { white-space: pre-wrap; }
 ul.plain { list-style: none; margin: 0; padding: 0; }
 .stacked fieldset { display: grid; gap: 0.4rem; margin: 0; padding: 0; border: 0; }
-.stacked legend { margin-bottom: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.stacked legend { margin-bottom: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
 .stacked .row { display: flex; gap: 0.5rem; align-items: center; }
 .stacked .row input { max-width: 20rem; margin: 0; }
 .stacked > label > select { margin-top: 0; max-width: 28rem; }
@@ -346,14 +594,14 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 /* A customer's details: long values wrap; the tax identifier sits beside its country. */
 .customer-facts dd { overflow-wrap: anywhere; }
 .stacked > .row { flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
-.stacked > .row > label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.stacked > .row > label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
 .stacked > .row > label > input, .stacked > .row > label > select { margin-top: 0; color: var(--text); }
 
 /* Screens about customers and services, and the parts of a ticket that refer to them. */
-.page { max-width: 56rem; margin: 0 auto; display: grid; gap: 0.9rem; }
-.page h1 { margin: 0; }
+/* The measure of a page of panels, and of the forms that keep to it. */
+:root { --page-measure: 56rem; }
+.page { max-width: var(--page-measure); display: grid; gap: 0.9rem; }
 .title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.75rem; }
-.title-row h1 { margin: 0; }
 .description { margin: 0; color: var(--muted); }
 .panel {
   display: grid;
@@ -363,13 +611,26 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
   padding: 0.8rem 1rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
 }
-.panel h2 { margin: 0; font-size: 1rem; }
+/* On the 15 px root, 1.0667rem is the panel titles' 16 px. */
+.panel h2 { margin: 0; font-size: 1.0667rem; }
 .panel .empty, .panel .done { margin: 0; }
 .panel table { border: 0; }
 .panel tr:last-child td { border-bottom: 0; }
-.hint { margin: 0; color: var(--muted); font-size: 0.9rem; }
+/* A table wider than its panel, as in a narrow window, scrolls inside the panel rather than running
+   out of it, while the panel's title, hints and forms keep to its width; the panel's padding keeps
+   the focus ring of what sits at its edges within it. A requester's tickets, the ticket list's
+   columns in a panel, wrap in every column, so that the title is not left a word wide. What a
+   table places out of sight (.visually-hidden) stays in its panel too, rather than widening the
+   page in a narrow window. The customer's assets, the asset list in a panel, keep to its width
+   likewise, their table scrolling on its own. */
+.panel:has(> table) { position: relative; grid-template-columns: minmax(0, 1fr); overflow-x: auto; }
+.panel:has(> .asset-list) { grid-template-columns: minmax(0, 1fr); }
+.panel > table.tickets td { white-space: normal; }
+.hint { margin: 0; color: var(--muted); font-size: 0.8667rem; }
+/* What a page or a panel says of the state of what it shows (offboarded, retired, a preview): quiet,
+   with a dashed line and the fields' radius. */
 .notice {
   margin: 0;
   padding: 0.8rem 1rem;
@@ -377,107 +638,341 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
   border-radius: 8px;
   color: var(--muted);
 }
+/* A marker is a pill with the text size and padding of the conversation's tags (.tag); what has
+   ended (offboarded, retired, departed) has a dashed outline, so that the shape says it too. */
 .marker {
   display: inline-block;
   padding: 0 0.45em;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   font-weight: 600;
   white-space: nowrap;
   vertical-align: 0.1em;
 }
 .marker.offboarded, .marker.retired, .marker.departed { border-style: dashed; color: var(--closed); }
-/* What an add-on says of an asset now, beside the asset. */
-.live-details { display: grid; gap: 0.2rem; margin-top: 0.25rem; font-size: 0.85rem; flex-basis: 100%; }
-.live { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; white-space: normal; }
+/* What an add-on says of an asset now, in its live details. */
 .marker.live-ok { color: var(--accent); border-color: var(--accent); }
-.marker.live-warning { color: var(--waiting); border-color: var(--waiting); }
+.marker.live-warning { color: var(--warn); border-color: var(--warn); }
 .marker.live-problem { color: var(--danger); border-color: var(--danger); }
+.remote-access { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.5rem; }
+.remote-access .error { flex-basis: 100%; margin: 0; }
 .marker.unavailable { border-style: dashed; }
-tr.offboarded td, tr.retired td { color: var(--muted); }
+tr.offboarded td, tr.retired td, tr.refused td { color: var(--muted); }
+
+/* An asset's page. Before its name, its kind's icon. */
+.page-head h1 .kind-icon { margin-right: 0.4rem; vertical-align: -0.2em; color: var(--muted); }
+@media (forced-colors: active) {
+  .page-head h1 .kind-icon { color: CanvasText; }
+}
+/* Remote access at the top of the page; a view several add-ons offer opens a small menu naming them,
+   over the page below the head, so that no panel clips it: raised, with the fields' border and a
+   shadow, so that it stands off the page in both themes. */
+.head-remote-access { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.view-menu { position: relative; }
+.view-menu-list {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 10;
+  display: grid;
+  gap: 2px;
+  min-width: 100%;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  background: var(--raised);
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px color-mix(in srgb, black 35%, transparent);
+}
+.view-menu-list button { width: 100%; border-color: transparent; background: transparent; text-align: left; white-space: nowrap; }
+.view-menu-list button:hover:not(:disabled) { background: var(--line); }
+/* Offline, beside the views it keeps from being opened: at the secondary size, not a tag's. */
+.head-remote-access .marker { font-size: 0.8667rem; }
+/* The asset state and why, across the top of the page, with a bar on its left: a problem and a
+   warning in their colours, as warnings are (.warning); no answer and a retired asset with a dashed
+   line, as what has ended or is missing; the word is always there beside its shape. */
+.state-band {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--muted);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.state-band.state-problem { border-color: var(--danger-line); border-left-color: var(--danger); background: var(--danger-bg); }
+.state-band.state-warning { border-color: var(--warn-line); border-left-color: var(--warn); background: var(--warn-bg); }
+.state-band.state-ok { border-left-color: var(--accent); }
+.state-band:is(.state-no_answer, .state-retired) { border-style: dashed; border-left-style: solid; }
+.state-why { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; }
+/* "Open a ticket" on the band's right, across its lines; the form it opens spans the page's columns
+   under it. */
+.state-band:has(> .band-action) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; }
+.state-band > :not(.band-action) { grid-column: 1; }
+.state-band > .band-action { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.asset-page > .new-ticket-form { grid-column: 1 / -1; }
+/* The asset's data: Edit beside its title; edited in place, each value's field as wide as its
+   column. */
+.data-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.3rem 0.6rem; }
+.asset-edit { display: grid; gap: 0.6rem; }
+.asset-edit dd :is(input, select) { width: 100%; margin: 0; }
+/* An asset state is a word beside a shape: problem a diamond in the danger colour, warning a triangle
+   in the warning's, no answer a ring, ok a dot in the accent. */
+/* Each asset state's colour, set where its class is and read by whatever marks that state: its
+   word and shape here, a row's bar and an add-on's line in the asset list, the numbers above it. */
+.state-ok { --state-colour: var(--accent); }
+.state-warning { --state-colour: var(--warn); }
+.state-problem { --state-colour: var(--danger); }
+.asset-state { display: inline-flex; align-items: center; gap: 0.45em; color: var(--muted); font-weight: 700; white-space: nowrap; }
+.asset-state:not(.state-none)::before { content: ''; flex: none; box-sizing: border-box; width: 10px; height: 10px; background: currentColor; }
+.asset-state:is(.state-ok, .state-warning, .state-problem) { color: var(--state-colour); }
+.asset-state.state-ok::before { border-radius: 50%; }
+.asset-state.state-warning::before { width: 12px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.asset-state.state-problem::before { width: 9px; height: 9px; transform: rotate(45deg); }
+.asset-state.state-no_answer::before { border: 2px solid currentColor; border-radius: 50%; background: transparent; }
+@media (forced-colors: active) {
+  .asset-state::before { forced-color-adjust: none; background: CanvasText; }
+  .asset-state.state-no_answer::before { border-color: CanvasText; background: transparent; }
+}
+/* An add-on's panel: its name, Source or Linked, and its state, in a line. */
+.addon-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; }
+/* An asset's remote sessions, a row each between lines: who, which view and from which ticket, the
+   start on the right; how it went below, a refusal in the danger colour beside its word. In a
+   narrow window the start goes under the rest. An asset's tickets are rows alike (below). */
+:is(.remote-sessions, .asset-tickets) { list-style: none; margin: 0; padding: 0; }
+:is(.remote-sessions, .asset-tickets) li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem 1rem;
+  align-items: baseline;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+:is(.remote-sessions, .asset-tickets) li:first-child { border-top: 0; padding-top: 0; }
+.remote-sessions p { margin: 0; overflow-wrap: anywhere; }
+.remote-sessions .when { color: var(--muted); font-size: 0.8667rem; white-space: nowrap; }
+.remote-sessions .outcome { grid-column: 1 / -1; color: var(--muted); font-size: 0.8667rem; }
+.remote-sessions .outcome.refused { color: var(--danger); font-weight: 600; }
+@media (width < 600px) {
+  :is(.remote-sessions, .asset-tickets) li { grid-template-columns: minmax(0, 1fr); }
+}
+/* An asset's tickets: the number and title on the left, the last update on the right, the state and
+   assignee below; "All tickets of this asset" under them, as wide as its words. */
+.asset-tickets a { overflow-wrap: anywhere; }
+.asset-tickets .when { color: var(--muted); font-size: 0.8667rem; white-space: nowrap; }
+.asset-tickets p { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; font-size: 0.8667rem; }
+.asset-tickets + a { justify-self: start; }
+/* A ticket's assets, above its conversation, each in a box of its own: its head (kind icon, name,
+   asset state, what it is and where, remote access and the button that opens or closes it) and,
+   open, the worst add-on's summary on its state's tint, a panel per add-on side by side where there
+   is room, and its other tickets, each part under a line. An asset with a problem or a warning has
+   a bar in its colour on its left, as in the asset list, as a border so that the summary's tint
+   does not cover it; the state's word says which. Nothing is clipped at the box's edge, so that the
+   menu of a view several add-ons offer opens over what is below. */
+.ticket-assets { display: grid; gap: 0.6rem; min-width: 0; }
+.ticket-assets > .error { margin: 0; }
+.ticket-asset { display: grid; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.ticket-asset:is(.state-problem, .state-warning) { border-color: color-mix(in srgb, var(--state-colour) 35%, var(--line)); border-left: 4px solid var(--state-colour); }
+.ticket-asset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.6rem 1rem; }
+.ticket-asset-head > [aria-hidden] { display: inline-flex; color: var(--muted); }
+.ticket-asset-head .kind-icon { width: 1.5rem; height: 1.5rem; }
+@media (forced-colors: active) {
+  .ticket-asset-head > [aria-hidden] { color: CanvasText; }
+}
+.ticket-asset-who { flex: 1 1 14rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; }
+.ticket-asset-who h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.ticket-asset-sub { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 0.8667rem; }
+.ticket-asset-toggle { padding: 0.2rem 0.6rem; font-size: 0.8667rem; }
+/* The views' buttons wrap under the name in a narrow column, to the box's left: a view's menu opens
+   from its button's left edge, rather than from its right as at the top of the asset's page, so
+   that it stays in the window. */
+.ticket-asset-head .view-menu-list { right: auto; left: 0; }
+.ticket-asset-body { display: grid; min-width: 0; }
+.ticket-asset-body > :is(.hint, .error) { margin: 0; padding: 0 1rem 0.5rem; }
+.ticket-asset-why { margin: 0; padding: 0.5rem 1rem; border-top: 1px solid var(--line); }
+.ticket-asset.state-problem .ticket-asset-why { background: var(--danger-bg); }
+.ticket-asset.state-warning .ticket-asset-why { background: var(--warn-bg); }
+.ticket-asset-addons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+.ticket-asset-body .panel { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
+
+/* The number of assets with a problem beside Assets in the sidebar: in the danger colour, and in
+   words, so that the colour is never all that says it. */
+.section-count.problems { color: var(--danger); font-weight: 600; }
+/* A breadcrumb above a page's title, such as Assets / the customer on an asset's page. */
+.trail a { text-decoration: none; }
+
+/* The asset list: its numbers and filters keep to the page's width, and its table scrolls on its
+   own when wider, what it places out of sight (.visually-hidden) staying inside it. */
+.asset-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; align-content: start; }
+.table-scroll { position: relative; overflow-x: auto; }
+.asset-list > :is(.filters, .empty, p) { margin: 0; }
+/* The loading line stays in the page while empty, so that its words are heard when they come: out
+   of the flow then, taking no gap. */
+.asset-list > .loading-line:empty { position: absolute; }
+/* The four numbers on top, one per group: each pressed shows its group alone. A pressed one has the
+   accent's outline, twice as thick, and the raised surface. */
+.tally { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.tally button {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 10rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 12px;
+  text-align: left;
+}
+.tally button[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--raised); }
+.tally-number { font: 700 1.6rem/1.1 Quicksand, Figtree, system-ui, sans-serif; }
+/* A number is in its state's colour while its group has assets with a problem or a warning; a
+   group without assets asks for no attention, and its words and shape are muted too. */
+.tally-number { color: var(--state-colour, var(--text)); }
+.tally .asset-state { font-size: 0.8667rem; font-weight: 600; }
+/* The fourth number's words: the dot of ok in the accent, the words in the secondary colour, since
+   what is fine needs no attention. */
+.tally-fine .asset-state { color: var(--muted); }
+.tally-fine .asset-state::before { background: var(--state-colour); }
+.tally button.none .asset-state { color: var(--muted); }
+/* Fine's dot muted too; the other shapes are muted already, the no-answer ring staying a ring. */
+.tally button.none .asset-state.state-ok::before { background: currentColor; }
+/* Forced colours drop the shadow: the pressed number's outline is twice as thick instead. */
+@media (forced-colors: active) {
+  .tally button[aria-pressed='true'] { border: 2px solid Highlight; }
+  .tally-fine .asset-state::before { background: CanvasText; }
+}
+.asset-table td { white-space: normal; vertical-align: top; }
+.asset-table td:nth-child(3) { min-width: 14rem; }
+/* Each group under its heading with its count, across the table. */
+.asset-table .group-row th { background: var(--raised); color: var(--muted); font-size: 0.8667rem; font-weight: 600; }
+/* A row with a problem or a warning has a bar in its colour on its left; the state beside it says
+   which in words. */
+.asset-table tr:is(.state-problem, .state-warning) > td:first-child { box-shadow: inset 4px 0 0 var(--state-colour); }
+/* Forced colours drop the shadow: the bar is a border in the system's text colour instead. */
+@media (forced-colors: active) {
+  .asset-table tr:is(.state-problem, .state-warning) > td:first-child { border-left: 4px solid CanvasText; }
+}
+.asset-name { display: flex; align-items: flex-start; gap: 0.5rem; }
+.asset-name .kind-icon { color: var(--muted); }
+@media (forced-colors: active) {
+  .asset-name .kind-icon { color: CanvasText; }
+}
+/* Names and the views stay whole: in a narrow window the table scrolls rather than breaking them. */
+.asset-name a { font-weight: 600; white-space: nowrap; }
+.asset-kind, .asset-site { display: block; color: var(--muted); font-size: 0.8667rem; }
+/* What each add-on says, a line each: its name, then its state's shape (as an asset state's) before
+   its summary, in the text's colour; the state's word is there for screen readers. */
+.addon-lines { display: grid; gap: 0.15rem; margin: 0; padding: 0; list-style: none; font-size: 0.9rem; }
+.asset-state.addon-says { display: inline; color: var(--text); font-weight: 400; white-space: normal; }
+.asset-state.addon-says::before { display: inline-block; margin: 0 0.4em 0 0.15em; vertical-align: 0.05em; background: var(--state-colour); }
+.addon-lines .asset-state.state-no_answer { font-weight: 400; white-space: normal; }
+@media (forced-colors: active) {
+  .addon-lines .asset-state.addon-says::before { background: CanvasText; }
+}
+.row-remote-access { display: flex; align-items: center; gap: 0.3rem; }
+.row-remote-access button { padding: 0.15rem 0.55rem; font-size: 0.85rem; }
+.row-remote-access .muted { font-size: 0.85rem; }
+.asset-table .more-row td { text-align: center; }
+.filters label.check { display: flex; align-items: center; gap: 0.4rem; align-self: center; color: var(--text); font-size: 0.9rem; }
+.filters label.check input { width: auto; margin: 0; }
+.filters > .error { flex-basis: 100%; margin: 0; }
 
 .inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
-.inline-form label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.inline-form label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
 .inline-form input { width: 14rem; max-width: 100%; margin-top: 0; }
 .inline-form label.wide input { width: 22rem; }
 
 .data td.wrap { white-space: normal; }
 .data input { margin-top: 0; }
-/* The asset being edited keeps to the panel: its fields share the row's width. */
-.data.assets td { padding-left: 0.4rem; padding-right: 0.4rem; }
-.data.assets select { width: 100%; min-width: 6.5rem; }
-.data.assets input { min-width: 5rem; }
 /* An asset's hardware UUID, under its serial number: read digit by digit against another system's,
    so in a font whose digits line up. */
 .hardware-uuid, .hardware-uuid-heading { display: block; font-size: 0.8em; }
 .hardware-uuid { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 .hardware-uuid-heading { color: var(--muted); font-weight: normal; }
+/* An asset kind's icon, in lines of the colour around it, as tall as the text beside it. */
+.kind-icon { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
+.icon-named { display: inline-flex; align-items: center; gap: 0.4rem; }
+:is(.icon-named, .icon-choice) > [aria-hidden] { display: inline-flex; }
+/* The icon a kind would get, beside the select it is chosen in. */
+.icon-choice { display: flex; align-items: center; gap: 0.5rem; }
+.icon-choice .kind-icon { width: 1.5rem; height: 1.5rem; color: var(--text); }
 .figure { text-align: right; font-variant-numeric: tabular-nums; }
 .row-actions { text-align: right; }
 .row-actions > * + * { margin-left: 0.7rem; }
+/* A list of customers or services, a row each: the lists' 12 px radius, which a collapsed table
+   cannot have, its rows clipped to it. */
+table.rows { border-collapse: separate; border-spacing: 0; border-radius: 12px; overflow: hidden; }
+.rows tr:last-child td { border-bottom: 0; }
 .rows tbody tr { cursor: pointer; }
 .rows tbody tr:hover { background: var(--bg); }
 .rows td a { color: inherit; text-decoration: none; }
 .rows td a:hover, .rows td a:focus-visible { text-decoration: underline; }
 button.link.danger { color: var(--danger); }
 
+/* Domains and addresses: pills a step above the panel. */
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .chips li {
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
-  padding: 0.15rem 0.7rem;
+  padding: 0.2rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--raised);
+  overflow-wrap: anywhere;
 }
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
 .items li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; }
 .items li button.link { margin-left: auto; }
+/* An add-on's reference for an asset may be one long word, such as a device's identifier: it breaks
+   anywhere rather than running out of its card. */
+.where-from .reference { overflow-wrap: anywhere; }
 .related { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; }
 .related a { text-decoration: none; }
 .related a:hover, .related a:focus-visible { text-decoration: underline; }
 .related .number { color: var(--muted); }
 .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
+/* Offboarding a customer and retiring a service: the panel's line in the danger colours, besides the
+   button's word and its confirmation. */
+.panel.danger-zone { border-color: var(--danger-line); }
 
-/* Assets and services side by side; the parent or children below them, across. */
-.ticket-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
-@media (max-width: 40rem) { .ticket-links { grid-template-columns: minmax(0, 1fr); } }
-.ticket-links .family { grid-column: 1 / -1; }
-.ticket-links .panel:not(.family) .inline-form label { flex: 1 1 12rem; min-width: 0; }
-.ticket-links .panel:not(.family) .inline-form select { width: 100%; }
+/* Linking an asset or a service: the choice takes the panel's width, its button beside or below. */
+.ticket-side .panel:not(.family) .inline-form label { flex: 1 1 12rem; min-width: 0; }
+.ticket-side .panel:not(.family) .inline-form select { width: 100%; }
 .resolve { display: grid; gap: 0.5rem; }
-.resolve > label { color: var(--muted); font-size: 0.9rem; }
+.resolve > label { color: var(--muted); font-size: 0.8667rem; }
 
-/* What a move will unlink: said before the agent moves, not after. */
+/* What a move will unlink, and other consequences said before the agent acts, not after: in the
+   warning colours, with a bar on the left in the warning's ink, so that the shape marks it too. */
 .warning {
-  padding: 0.5rem 0.75rem;
-  border-left: 4px solid var(--waiting);
-  border-radius: 4px;
-  background: var(--bg);
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--warn-line);
+  border-left: 4px solid var(--warn);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--text);
 }
 .warning p { margin: 0; }
+/* The session's end, above every page: now that it is tinted, it keeps the page's gap below it. */
+.warning.session-ending { margin-bottom: 1rem; }
 .warning ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 
 /* Editing a service: name and description share the row with its buttons. */
 .inline-form.service-edit label.wide { flex: 1 1 14rem; min-width: 0; }
 .inline-form.service-edit label.wide input { width: 100%; }
 
-/* Priority: low and normal stay quiet; high stands out, urgent most of all. */
+/* Priority: low and normal are quiet text; only high and urgent are a badge, urgent bolder and
+   outlined, so that the word and the shape tell them apart, not a colour. The ticket view's priority
+   field takes the same colours for high and urgent, from the same rules. */
 .priority { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
-.priority.high { color: var(--waiting); font-weight: 600; }
-.priority.urgent {
-  padding: 0 0.5em;
-  border-radius: 999px;
-  background: var(--danger);
-  color: var(--on-danger);
-  font-weight: 700;
+span.priority:is(.high, .urgent) { padding: 0.05em 0.6em; border: 1px solid transparent; border-radius: 999px; }
+:is(span.priority, .ticket-facts select.priority):is(.high, .urgent) {
+  background: var(--prio-bg);
+  color: var(--prio-ink);
+  font-weight: 600;
 }
-select.priority { font-size: inherit; color: var(--text); padding: 0.3rem 0.5rem; border-radius: 6px; background: var(--bg); }
-select.priority.high { color: var(--waiting); border-color: var(--waiting); }
-select.priority.urgent { color: var(--danger); border-color: var(--danger); background: var(--bg); }
+:is(span.priority, .ticket-facts select.priority).urgent { border-color: var(--prio-ink); font-weight: 700; }
 
 /* Proposals of add-ons: marked as suggestions, with their reason, never loud. */
 .suggestion-tag {
@@ -497,7 +992,7 @@ select.priority.urgent { color: var(--danger); border-color: var(--danger); back
   padding: 0.6rem 0.8rem;
   background: var(--suggest-bg);
   border: 1px solid var(--suggest-line);
-  border-radius: 6px;
+  border-radius: 8px;
 }
 .link-proposals h3 { margin: 0; font-size: 0.95rem; }
 .link-proposals .proposal + .proposal { padding-top: 0.4rem; border-top: 1px solid var(--suggest-line); }
@@ -507,7 +1002,9 @@ select.priority.urgent { color: var(--danger); border-color: var(--danger); back
 .panel.proposals .proposal + .proposal { padding-top: 0.6rem; border-top: 1px solid var(--suggest-line); }
 .rationale { margin: 0; color: var(--muted); font-size: 0.9rem; font-style: italic; }
 .proposal-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.proposal-actions button:not(.quiet) { border-color: var(--suggest); color: var(--suggest); }
+/* Accepting is filled in the suggestions' colour, never the accent of something done; discarding
+   stays quiet. */
+.proposal-actions button:not(.quiet) { border-color: var(--suggest); background: var(--suggest); color: var(--surface); }
 .draft {
   margin: 0.3rem 0 0;
   padding: 0.4rem 0.7rem;
@@ -520,10 +1017,10 @@ select.priority.urgent { color: var(--danger); border-color: var(--danger); back
   display: grid;
   gap: 0.4rem;
   justify-items: start;
-  margin-top: 0.6rem;
+  margin-top: 0.75rem;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--suggest-line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--suggest-bg);
 }
 .inbox-proposal .proposal-list { justify-self: stretch; }
@@ -536,7 +1033,6 @@ select.priority.urgent { color: var(--danger); border-color: var(--danger); back
   color: var(--text);
   font-size: 0.9rem;
 }
-.inbox .inbox-proposal li.proposal { padding: 0; border: 0; border-radius: 0; background: none; }
 
 /* The composer grows with its text up to a limit (set by the code), then scrolls. */
 .composer textarea { overflow-y: auto; min-height: 7.5rem; }
@@ -544,59 +1040,78 @@ select.priority.urgent { color: var(--danger); border-color: var(--danger); back
 .composer-foot .draft-status.error { color: var(--danger); }
 .composer-foot:has(.draft-status) label { margin-right: 0; }
 
-/* The agent's name in the header leads to their account. */
-.desk header a.who { text-decoration: none; }
-.desk header a.who:hover, .desk header a.who:focus-visible, .desk header a.who.current { color: var(--accent); text-decoration: underline; }
-
-/* Administration: one tab per part the agent's role allows. */
-.desk nav.tabs { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-right: 0; border-bottom: 1px solid var(--line); }
+/* Administration: one tab per part the agent's role allows, as links along a line. The current tab
+   is marked as the sidebar marks its section: the text colour, bolder words and a bar in the accent,
+   here under it. Only the current tab has a border: forced colours paint every border, transparent
+   ones too, so the others make up the bar's height with padding. On a narrow window the tabs wrap,
+   each bar staying under its own tab. */
+.tabs {
+  --tab-bar: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
 .tabs a {
-  padding: 0.4rem 0.9rem;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 6px 6px 0 0;
+  margin-bottom: -1px;
+  padding: 0.5rem 0.25rem calc(0.5rem + var(--tab-bar));
   color: var(--muted);
   text-decoration: none;
-  margin-bottom: -1px;
 }
 .tabs a:hover { color: var(--text); }
-.tabs a[aria-current='page'] { border-color: var(--line); background: var(--surface); color: var(--accent); font-weight: 500; }
+.tabs a[aria-current='page'] {
+  padding-bottom: 0.5rem;
+  border-bottom: var(--tab-bar) solid var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
 .page.narrow { max-width: 36rem; }
-.panel h3 { margin: 0.3rem 0 0; font-size: 0.9rem; color: var(--muted); font-weight: 500; }
+/* A customer's page takes the whole width, as the asset list of the Assets section does, so that its
+   assets' table scrolls only when the window is narrower than it; the form of its details keeps
+   its fields as wide as in a panel of the page's measure. */
+.page.customer-page { max-width: none; }
+.customer-page .panel > form.stacked { max-width: calc(var(--page-measure) - 2rem - 2px); }
+/* Administration's forms in a row (adding an agent or an asset kind, an add-on's URL, the record of
+   remote sessions' filters): every field one height, since the browser draws a date a few pixels
+   taller than a select, and a date only as wide as it needs. */
+.admin .inline-form :is(input, select) { height: 2.4rem; }
+.admin .inline-form input[type='date'] { width: auto; }
+/* The list of topics as the tree it is: each level under its parent, set in by a line that runs
+   along the topics under it, as nested lists that screen readers announce with their levels. */
+.topic-tree { list-style: none; margin: 0; padding: 0; }
+.topic-tree .topic-tree { margin-left: 0.6rem; padding-left: 1rem; border-left: 1px solid var(--line); }
+.topic-tree li { padding: 0.15rem 0; }
+.topic-row { display: flex; align-items: baseline; gap: 0.8rem; min-height: 1.9rem; }
+.topic-tree .inline-form { padding: 0.3rem 0; }
+.panel h3 { margin: 0.3rem 0 0; font-size: 0.9rem; color: var(--muted); font-weight: 600; }
 .small { font-size: 0.85rem; }
 .panel > p { margin: 0; }
 code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 0.9em; }
 
-/* A generated password: shown once, so it stands out until the agent dismisses it. */
-.secret {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0.8rem 1rem;
-  border: 2px solid var(--waiting);
-  border-radius: 8px;
-  background: var(--surface);
-}
-.secret p { margin: 0; }
+/* A generated password: shown once, so it stands out as a warning (.warning) until the agent
+   dismisses it, the password on the surface. Copying it is the one thing to do there: its button is
+   the primary one. */
+.secret { display: grid; gap: 0.5rem; }
 .secret-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .secret code {
   padding: 0.3rem 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  border-radius: 8px;
+  background: var(--surface);
   font-size: 1rem;
   overflow-wrap: anywhere;
   user-select: all;
 }
-.secret-warning { color: var(--waiting); font-weight: 600; }
+.secret-warning { color: var(--warn); font-weight: 600; }
 
 /* Roles: each permission with what it allows. */
 .permissions { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.5rem 1rem; }
 .permissions label { display: flex; align-items: flex-start; gap: 0.5rem; color: var(--text); font-size: 0.9rem; cursor: pointer; }
 .permissions label:has(input:disabled) { cursor: default; opacity: 0.7; }
-.permissions input { width: auto; margin: 0.2rem 0 0; accent-color: var(--accent); }
+.permissions input { width: auto; margin: 0.2rem 0 0; }
 .permissions strong { display: block; font-weight: 500; }
 .permissions .hint { display: block; font-size: 0.8rem; }
-.stacked > label.role-name > input { max-width: 22rem; }
+.stacked > label.role-name > input { max-width: 22rem; font-size: 1rem; }
 .role-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 
 /* Add-ons: a switch per add-on. */
@@ -607,7 +1122,7 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
   height: 1.25rem;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: 999px;
   background: var(--line);
   position: relative;
@@ -622,15 +1137,28 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
   width: 0.95rem;
   height: 0.95rem;
   border-radius: 50%;
-  background: var(--surface);
+  /* Off, the knob must show on the track (3:1): the surface would not. */
+  background: var(--field-line);
   transition: transform 0.15s;
 }
 .switch input:checked { background: var(--accent); border-color: var(--accent); }
-.switch input:checked::after { transform: translateX(0.95rem); }
-.switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:checked::after { transform: translateX(0.95rem); background: var(--surface); }
 .switch input:disabled { opacity: 0.6; cursor: default; }
+/* Forced colours drop backgrounds, the knob's too: it keeps one in the system's text colour, so that
+   where it sits still says on or off beside the word. */
+@media (forced-colors: active) {
+  .switch input::after, .switch input:checked::after { forced-color-adjust: none; background: CanvasText; }
+}
 td.figure.error { color: var(--danger); font-weight: 600; }
+/* Why the add-on's latest delivery failed, under its row in the danger's tint. */
 tr.addon-error td { padding-top: 0; white-space: normal; }
+tr.addon-error .error {
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--danger-line);
+  border-radius: 8px;
+  background: var(--danger-bg);
+  overflow-wrap: anywhere;
+}
 .data tr:has(+ tr.addon-error) td { border-bottom: 0; }
 /* An add-on's state: the names no external reference covers and the conflicts it reports. */
 tr.addon-state td { padding-top: 0; white-space: normal; }
@@ -643,12 +1171,16 @@ tr.addon-state td { padding-top: 0; white-space: normal; }
 .uncovered-names { list-style: none; overflow-wrap: anywhere; }
 .conflicts li { overflow-wrap: anywhere; }
 
-/* Mail: reading and sending side by side, the outbox below. */
-.mail-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+/* Mail: reading and sending side by side, the outbox below. Each fact's label sits above its value,
+   which leaves a long server name or error the panel's whole width. */
+.mail-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
 @media (max-width: 40rem) { .mail-sides { grid-template-columns: minmax(0, 1fr); } }
-.mail-facts { display: grid; gap: 0.4rem; margin: 0; }
-.mail-facts dt { color: var(--muted); font-size: 0.8rem; }
+.mail-facts { display: grid; gap: 0.5rem; margin: 0; }
+.mail-facts dt { color: var(--muted); font-size: 0.8667rem; }
 .mail-facts dd { margin: 0.1rem 0 0; overflow-wrap: anywhere; }
+/* A reply that failed: its subject and why keep a readable width, the table scrolling in its panel
+   on a narrow window rather than leaving them a word wide. */
+.outbox-failing td.wrap { min-width: 16rem; overflow-wrap: anywhere; }
 
 /* Agents: long names, addresses and translated actions wrap instead of widening the panel. */
 .data.agents td { white-space: normal; overflow-wrap: anywhere; }
@@ -662,7 +1194,7 @@ tr.addon-state td { padding-top: 0; white-space: normal; }
   padding: 0.8rem 1rem;
   background: var(--surface);
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: 12px;
 }
 /* A choice of customer access, as radio buttons in a row: an agent's, or what new agents get. */
 .access-choice { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0; padding: 0; border: 0; }
@@ -674,6 +1206,9 @@ tr.addon-state td { padding-top: 0; white-space: normal; }
 
 /* Importing: the preview before the import, and the reason of each row left out. */
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* The file fields' buttons (with every button, at the top) sit inside their field, a step in. */
+input[type='file'] { padding: 0.35rem; }
+input[type='file']::file-selector-button { margin-right: 0.75rem; padding: 0.3rem 0.8rem; }
 .import-actions, .import-left-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 0.75rem; }
 /* Labels and reasons wrap anywhere, long addresses included; the line and the outcome stay whole. */
 .import-rows td.wrap { white-space: normal; overflow-wrap: anywhere; }

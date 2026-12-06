@@ -112,15 +112,16 @@ pub fn transport(raw: &str, ca_file: Option<&PathBuf>) -> anyhow::Result<Transpo
     Ok(builder.build())
 }
 
-/// Sends what is due in the outbox every `interval`, forever.
+/// Sends what is due in the outbox every `interval`, forever. Sign-in links end by `clock`.
 pub async fn deliver(
     db: PgPool,
     transport: Transport,
     interval: Duration,
     status: crate::mail_status::Tracker,
+    clock: crate::clock::Clock,
 ) {
     loop {
-        match deliver_due_tracked(&db, &transport, Some(&status)).await {
+        match deliver_due(&db, &transport, &clock, Some(&status)).await {
             Ok(0) => {}
             Ok(n) => {
                 tracing::info!(messages = n, "sent mail");
@@ -135,9 +136,26 @@ pub async fn deliver(
     }
 }
 
+/// The outbox's queues, each delivered the same way: one e-mail at a time in a transaction of its
+/// own, so that several cores can share them, with a failure tried again after a growing delay.
+#[derive(Debug, Clone, Copy)]
+enum Queue {
+    /// E-mail with links to sign in to the portal (`portal::send_link`). It is no message of any
+    /// ticket, and leaves the queue once sent, with its link's token in clear. It goes by the
+    /// core's clock, which sets when its link ends.
+    SignInLinks,
+    /// The tickets' outgoing messages, kept once sent. They go by the database's clock, which
+    /// stamps when they were written.
+    Messages,
+}
+
+/// An e-mail waiting in a queue.
 #[derive(sqlx::FromRow)]
 struct Queued {
-    id: Uuid,
+    /// The ticket's message, in [`Queue::Messages`].
+    message_id: Option<Uuid>,
+    /// The hash of the link's token, in [`Queue::SignInLinks`].
+    link_token_hash: Option<Vec<u8>>,
     rfc_message_id: Option<String>,
     in_reply_to: Option<String>,
     references: Vec<String>,
@@ -149,36 +167,167 @@ struct Queued {
     send_attempts: i32,
 }
 
-/// Sends every due message, one transaction each, so that several cores can share the outbox.
-/// Returns how many were sent.
-#[cfg(test)]
-pub async fn deliver_due(db: &PgPool, transport: &Transport) -> anyhow::Result<usize> {
-    deliver_due_tracked(db, transport, None).await
+impl Queue {
+    /// The first e-mail due now, locked for this transaction and skipped by the others. An e-mail
+    /// with a sign-in link is due only while its link has not ended; once it has, it goes with its
+    /// link (`portal::forget_ended_links`).
+    async fn next(
+        self,
+        tx: &mut sqlx::PgConnection,
+        clock: &crate::clock::Clock,
+    ) -> sqlx::Result<Option<Queued>> {
+        match self {
+            Queue::SignInLinks => {
+                sqlx::query_as(
+                    r#"SELECT NULL::uuid AS message_id, m.link_token_hash,
+                              NULL::text AS rfc_message_id, NULL::text AS in_reply_to,
+                              '{}'::text[] AS "references", m.from_address, m.from_name,
+                              m.to_address, m.subject, m.body_text, m.send_attempts
+                       FROM portal_sign_in_mail m
+                       JOIN portal_sign_in_links l ON l.token_hash = m.link_token_hash
+                       WHERE l.ends_at > $2 AND m.send_attempts < $1
+                         AND coalesce(m.next_attempt_at, m.created_at) <= $2
+                       ORDER BY m.created_at
+                       LIMIT 1
+                       FOR UPDATE OF m SKIP LOCKED"#,
+                )
+                .bind(MAX_ATTEMPTS)
+                .bind(clock.now())
+                .fetch_optional(tx)
+                .await
+            }
+            Queue::Messages => {
+                sqlx::query_as(
+                    r#"SELECT id AS message_id, NULL::bytea AS link_token_hash, rfc_message_id,
+                              in_reply_to, "references", from_address, from_name, to_address,
+                              subject, body_text, send_attempts
+                       FROM messages
+                       WHERE direction = 'outbound' AND sent_at IS NULL AND send_attempts < $1
+                         AND coalesce(next_attempt_at, created_at) <= now()
+                       ORDER BY created_at
+                       LIMIT 1
+                       FOR UPDATE SKIP LOCKED"#,
+                )
+                .bind(MAX_ATTEMPTS)
+                .fetch_optional(tx)
+                .await
+            }
+        }
+    }
+
+    /// Records that `queued` was sent.
+    async fn sent(self, tx: &mut sqlx::PgConnection, queued: &Queued) -> sqlx::Result<()> {
+        match self {
+            Queue::SignInLinks => {
+                sqlx::query("DELETE FROM portal_sign_in_mail WHERE link_token_hash = $1")
+                    .bind(&queued.link_token_hash)
+                    .execute(tx)
+                    .await?
+            }
+            Queue::Messages => {
+                sqlx::query(
+                    "UPDATE messages SET sent_at = now(), last_error = NULL,
+                            send_attempts = send_attempts + 1
+                     WHERE id = $1",
+                )
+                .bind(queued.message_id)
+                .execute(tx)
+                .await?
+            }
+        };
+        Ok(())
+    }
+
+    /// Records that `queued` could not be sent, for the `attempts`th time, with `error`, to be
+    /// tried again after `delay`. Logs it: a message by its ID, an e-mail with a sign-in link by
+    /// the start of its token's hash, which names the link without giving the token.
+    async fn failed(
+        self,
+        tx: &mut sqlx::PgConnection,
+        clock: &crate::clock::Clock,
+        queued: &Queued,
+        attempts: i32,
+        error: &str,
+    ) -> sqlx::Result<()> {
+        let delay = retry_delay(attempts);
+        match self {
+            Queue::SignInLinks => {
+                let link: String = queued
+                    .link_token_hash
+                    .iter()
+                    .flatten()
+                    .take(6)
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                tracing::warn!(link = %link, attempts, error = %error, "could not send a sign-in link");
+                sqlx::query(
+                    "UPDATE portal_sign_in_mail SET send_attempts = $2, last_error = $3,
+                            next_attempt_at = $4
+                     WHERE link_token_hash = $1",
+                )
+                .bind(&queued.link_token_hash)
+                .bind(attempts)
+                .bind(error)
+                .bind(clock.now() + delay)
+                .execute(tx)
+                .await?
+            }
+            Queue::Messages => {
+                let message = queued.message_id.unwrap_or_default();
+                tracing::warn!(message = %message, attempts, error = %error, "could not send a message");
+                sqlx::query(
+                    "UPDATE messages SET send_attempts = $2, last_error = $3,
+                            next_attempt_at = now() + make_interval(secs => $4)
+                     WHERE id = $1",
+                )
+                .bind(queued.message_id)
+                .bind(attempts)
+                .bind(error)
+                .bind(delay.as_secs_f64())
+                .execute(tx)
+                .await?
+            }
+        };
+        Ok(())
+    }
 }
 
-/// Like [`deliver_due`], recording each message that could not be sent in `status`.
-async fn deliver_due_tracked(
+/// Sends everything due in the outbox: e-mail with sign-in links first, as their links end
+/// within minutes by `clock`, then the tickets' messages. Returns how many were sent; each that
+/// could not be is recorded in `status`.
+pub async fn deliver_due<T>(
     db: &PgPool,
-    transport: &Transport,
+    transport: &T,
+    clock: &crate::clock::Clock,
     status: Option<&crate::mail_status::Tracker>,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<usize>
+where
+    T: AsyncTransport + Sync,
+    T::Error: std::error::Error + Send + Sync + 'static,
+{
+    let mut sent = 0;
+    for queue in [Queue::SignInLinks, Queue::Messages] {
+        sent += deliver_queue(db, transport, queue, clock, status).await?;
+    }
+    Ok(sent)
+}
+
+/// Sends every e-mail due in `queue`, one transaction each.
+async fn deliver_queue<T>(
+    db: &PgPool,
+    transport: &T,
+    queue: Queue,
+    clock: &crate::clock::Clock,
+    status: Option<&crate::mail_status::Tracker>,
+) -> anyhow::Result<usize>
+where
+    T: AsyncTransport + Sync,
+    T::Error: std::error::Error + Send + Sync + 'static,
+{
     let mut sent = 0;
     loop {
         let mut tx = db.begin().await?;
-        let queued: Option<Queued> = sqlx::query_as(
-            r#"SELECT id, rfc_message_id, in_reply_to, "references", from_address, from_name,
-                      to_address, subject, body_text, send_attempts
-               FROM messages
-               WHERE direction = 'outbound' AND sent_at IS NULL AND send_attempts < $1
-                 AND coalesce(next_attempt_at, created_at) <= now()
-               ORDER BY created_at
-               LIMIT 1
-               FOR UPDATE SKIP LOCKED"#,
-        )
-        .bind(MAX_ATTEMPTS)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(queued) = queued else {
+        let Some(queued) = queue.next(&mut tx, clock).await? else {
             return Ok(sent);
         };
         let outcome = match build(&queued) {
@@ -191,33 +340,17 @@ async fn deliver_due_tracked(
         };
         match outcome {
             Ok(()) => {
-                sqlx::query(
-                    "UPDATE messages SET sent_at = now(), last_error = NULL,
-                            send_attempts = send_attempts + 1
-                     WHERE id = $1",
-                )
-                .bind(queued.id)
-                .execute(&mut *tx)
-                .await?;
+                queue.sent(&mut tx, &queued).await?;
                 sent += 1;
             }
             Err(error) => {
-                let attempts = queued.send_attempts + 1;
-                tracing::warn!(message = %queued.id, attempts, error = format!("{error:#}"), "could not send a message");
                 if let Some(status) = status {
                     status.failed(&error);
                 }
-                sqlx::query(
-                    "UPDATE messages SET send_attempts = $2, last_error = $3,
-                            next_attempt_at = now() + make_interval(secs => $4)
-                     WHERE id = $1",
-                )
-                .bind(queued.id)
-                .bind(attempts)
-                .bind(format!("{error:#}"))
-                .bind(retry_delay(attempts).as_secs_f64())
-                .execute(&mut *tx)
-                .await?;
+                let attempts = queued.send_attempts + 1;
+                queue
+                    .failed(&mut tx, clock, &queued, attempts, &format!("{error:#}"))
+                    .await?;
             }
         }
         tx.commit().await?;
@@ -284,10 +417,63 @@ mod tests {
         assert_eq!(retry_delay(8), Duration::from_secs(3600));
     }
 
+    /// The tickets' messages are queued, sent and retried by the database's time, whatever the
+    /// core's clock says: a reply is due as soon as it is written, and is sent after it was.
+    #[sqlx::test]
+    async fn replies_go_by_the_database_s_time(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let r = testing::requester(&db, c, "ada@brightfield.test").await;
+        let a = testing::agent(&db, "marco@northgate.test").await;
+        let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
+        let reply = |text: &'static str| {
+            let db = db.clone();
+            async move {
+                tickets::reply(
+                    &db,
+                    &testing::sender(),
+                    n,
+                    a,
+                    text,
+                    None,
+                    TicketState::Waiting,
+                )
+                .await
+                .unwrap();
+            }
+        };
+        // A core whose clock is months behind the database's.
+        let behind = crate::clock::Clock::test();
+
+        reply("Restart it.").await;
+        let broken = lettre::transport::stub::AsyncStubTransport::new_error();
+        assert_eq!(deliver_due(&db, &broken, &behind, None).await.unwrap(), 0);
+        let (retry_later,): (bool,) = sqlx::query_as(
+            "SELECT next_attempt_at > now() + interval '20 seconds' FROM messages
+             WHERE direction = 'outbound'",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert!(retry_later, "the retry waits by the database's time");
+
+        reply("Again.").await;
+        let working = lettre::transport::stub::AsyncStubTransport::new_ok();
+        assert_eq!(deliver_due(&db, &working, &behind, None).await.unwrap(), 1);
+        let (in_order,): (bool,) = sqlx::query_as(
+            "SELECT sent_at >= created_at FROM messages
+             WHERE direction = 'outbound' AND sent_at IS NOT NULL",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert!(in_order, "sent after it was written");
+    }
+
     #[test]
     fn a_reply_carries_its_threading_headers() {
         let queued = Queued {
-            id: Uuid::new_v4(),
+            message_id: Some(Uuid::new_v4()),
+            link_token_hash: None,
             rfc_message_id: Some("out-1@helpdesk.test".into()),
             in_reply_to: Some("first@brightfield.test".into()),
             references: vec![
@@ -335,9 +521,14 @@ mod tests {
         .await
         .unwrap();
 
+        let clock = crate::clock::Clock::system();
         let working = transport("smtp://127.0.0.1:55025", None).unwrap();
-        assert_eq!(deliver_due(&db, &working).await.unwrap(), 1);
-        assert_eq!(deliver_due(&db, &working).await.unwrap(), 0, "nothing left");
+        assert_eq!(deliver_due(&db, &working, &clock, None).await.unwrap(), 1);
+        assert_eq!(
+            deliver_due(&db, &working, &clock, None).await.unwrap(),
+            0,
+            "nothing left"
+        );
 
         tickets::reply(
             &db,
@@ -354,7 +545,7 @@ mod tests {
         let broken = transport("smtp://127.0.0.1:9", None).unwrap();
         let status = tracker("smtp://127.0.0.1:9").unwrap();
         assert_eq!(
-            deliver_due_tracked(&db, &broken, Some(&status))
+            deliver_due(&db, &broken, &clock, Some(&status))
                 .await
                 .unwrap(),
             0

@@ -408,8 +408,14 @@ pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
             }
         }
         RoleCommand::Permissions => {
+            let width = Permission::ALL
+                .iter()
+                .map(|p| p.as_str().len())
+                .max()
+                .unwrap_or(0)
+                + 2;
             for p in Permission::ALL {
-                println!("{:<18}{}", p.as_str(), p.doing());
+                println!("{:<width$}{}", p.as_str(), p.doing());
             }
         }
         RoleCommand::Add { name, permissions } => {
@@ -830,7 +836,6 @@ mod tests {
                 Default::default()
             },
             label: None,
-            session_hours: 12,
             authorized_group: None,
             group_claim: "groups".to_owned(),
         };
@@ -868,7 +873,7 @@ mod tests {
             crate::auth::OpenedWith::Password,
             crate::auth::OpenedWith::OpenIdConnect,
         ] {
-            crate::auth::open_session(&db, agent, opened_with, time::Duration::hours(1))
+            crate::auth::open_session(&db, agent, opened_with, None, crate::auth::tests::now())
                 .await
                 .unwrap();
         }

@@ -116,13 +116,13 @@ pub async fn open(db: &PgPool, addon: Uuid, new: &NewTicket) -> Result<Opened> {
     match customer {
         None => return Err(Error::NotFound("customer")),
         Some((name, true)) => {
-            return rule(format!("{name} is offboarded and gets no new tickets"));
+            return rule(format!(
+                "the customer {name} is offboarded and gets no new tickets"
+            ));
         }
         Some((_, false)) => {}
     }
-    for &asset in &new.asset_ids {
-        crate::catalog::ensure_asset_fits(&mut tx, asset, new.customer_id).await?;
-    }
+    crate::catalog::ensure_assets_fit(&mut tx, &new.asset_ids, new.customer_id).await?;
     for &service in &new.service_ids {
         crate::catalog::ensure_service_fits(&mut tx, service, new.customer_id).await?;
     }
@@ -141,15 +141,7 @@ pub async fn open(db: &PgPool, addon: Uuid, new: &NewTicket) -> Result<Opened> {
     .bind(reference)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO ticket_assets (ticket_id, customer_id, asset_id)
-         SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING",
-    )
-    .bind(id)
-    .bind(new.customer_id)
-    .bind(&new.asset_ids)
-    .execute(&mut *tx)
-    .await?;
+    crate::catalog::link_on_opening(&mut tx, id, new.customer_id, &new.asset_ids).await?;
     sqlx::query(
         "INSERT INTO ticket_services (ticket_id, customer_id, service_id)
          SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING",
@@ -239,7 +231,7 @@ mod tests {
     use super::*;
 
     use crate::testing;
-    use crate::tickets::{TimelineEntry, detail};
+    use crate::tickets::{TimelineEntry, detail_without_remote_sessions};
 
     async fn addon(db: &PgPool, name: &str) -> Uuid {
         crate::addons::register(
@@ -305,7 +297,7 @@ mod tests {
         .unwrap()
         .number;
 
-        let ticket = detail(&db, number).await.unwrap();
+        let ticket = detail_without_remote_sessions(&db, number).await.unwrap();
         assert_eq!(ticket.title, "SRV-01: disk almost full");
         assert_eq!(ticket.customer.id, brightfield);
         assert!(ticket.requester.is_none());
@@ -337,7 +329,7 @@ mod tests {
             .await
             .unwrap()
             .number;
-        let ticket = detail(&db, plain).await.unwrap();
+        let ticket = detail_without_remote_sessions(&db, plain).await.unwrap();
         assert_eq!(ticket.priority, Priority::Normal, "the default");
         assert!(ticket.timeline.is_empty(), "no description, no note");
     }
@@ -383,7 +375,7 @@ mod tests {
         let refusals = [
             (
                 ticket_for(gone, "Disk full"),
-                "Old Mill is offboarded and gets no new tickets",
+                "the customer Old Mill is offboarded and gets no new tickets",
             ),
             (ticket_for(brightfield, "   "), "a ticket needs a title"),
             (
@@ -405,7 +397,7 @@ mod tests {
                     service_ids: vec![mail, backup],
                     ..ticket_for(brightfield, "Disk full")
                 },
-                "Brightfield does not use the service Backup",
+                "the customer Brightfield does not use the service Backup",
             ),
             (
                 NewTicket {
@@ -487,7 +479,7 @@ mod tests {
             .await
             .unwrap();
 
-        let notes: Vec<(String, bool, String)> = detail(&db, n)
+        let notes: Vec<(String, bool, String)> = detail_without_remote_sessions(&db, n)
             .await
             .unwrap()
             .timeline
@@ -541,7 +533,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let ticket = detail(&db, n).await.unwrap();
+        let ticket = detail_without_remote_sessions(&db, n).await.unwrap();
         let to: Vec<Option<String>> = ticket
             .timeline
             .into_iter()
@@ -567,7 +559,7 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        let ticket = detail(&db, n).await.unwrap();
+        let ticket = detail_without_remote_sessions(&db, n).await.unwrap();
         assert_eq!(ticket.timeline.len(), 2, "her message joined the ticket");
         assert!(ticket.requester.is_none());
         assert_eq!(ticket.state, TicketState::Open, "her message reopened it");
@@ -697,12 +689,16 @@ mod tests {
         let marco = testing::agent(&db, "marco@northgate.test").await;
         let watchtower = addon(&db, "watchtower").await;
         let pinger = addon(&db, "pinger").await;
+        let phone_call = crate::tickets::NewTicket {
+            customer_id: brightfield,
+            title: "Phone call".to_owned(),
+            requester_email: None,
+            note: None,
+            asset_ids: vec![],
+        };
         let by_hand = crate::tickets::open(
             &db,
-            brightfield,
-            "Phone call",
-            None,
-            None,
+            &phone_call,
             marco,
             &crate::customer_access::CustomerAccess::All,
         )
@@ -757,7 +753,12 @@ mod tests {
         let pinger = addon(&db, "pinger").await;
         let worked_on = |n: i64| {
             let db = db.clone();
-            async move { detail(&db, n).await.unwrap().worked_on_by_agent }
+            async move {
+                detail_without_remote_sessions(&db, n)
+                    .await
+                    .unwrap()
+                    .worked_on_by_agent
+            }
         };
         let opened = |title: &'static str| {
             let db = db.clone();
@@ -796,7 +797,11 @@ mod tests {
         .unwrap();
         resolve(&db, watchtower, untouched).await.unwrap();
         assert_eq!(
-            detail(&db, untouched).await.unwrap().timeline.len(),
+            detail_without_remote_sessions(&db, untouched)
+                .await
+                .unwrap()
+                .timeline
+                .len(),
             4,
             "two notes of add-ons and Lena's message"
         );
@@ -1220,7 +1225,9 @@ mod tests {
                 created: false
             }
         );
-        let ticket = detail(&db, first.number).await.unwrap();
+        let ticket = detail_without_remote_sessions(&db, first.number)
+            .await
+            .unwrap();
         assert_eq!(ticket.title, "SRV-01: disk full");
         assert_eq!(ticket.customer.id, brightfield);
         assert_eq!(ticket.priority, Priority::Normal);

@@ -12,11 +12,15 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::{AppState, router};
+use crate::asset_kinds::AssetKindIcon;
 use crate::customer_access::CustomerAccess;
 use crate::testing;
 
 mod addon_catalog;
 mod addon_state;
+mod asset_kind_icons;
+mod asset_list;
+mod asset_states;
 mod assets_within_access;
 mod assignees_within_access;
 mod customer_access;
@@ -29,13 +33,61 @@ mod live_details;
 mod moves_within_access;
 mod name_lists;
 mod parents_within_access;
+mod portal_sessions;
+mod portal_sign_in;
 mod proposals_within_access;
 mod references_within_access;
+mod remote_access;
 mod requesters_within_access;
 mod services_within_access;
+pub mod session_limits;
 mod ticket_actions_within_access;
 mod ticket_references;
+mod tickets_of_an_asset;
+mod tickets_opened_on_an_asset;
 mod tickets_within_access;
+mod topics;
+
+/// What the core logs on this thread while the guard [`Logs::capture`] returns is kept.
+#[derive(Clone, Default)]
+struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Logs {
+    fn capture(&self) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
+        // With a single dispatcher, tracing asks only the default of the thread that logs from a
+        // place first whether that place is heard; another test's thread has none, and would mark
+        // a place this test logs from as never heard. A second one, silent and kept as long as
+        // the capture, makes tracing ask every dispatcher.
+        let silent = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        let logs = self.clone();
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(move || logs.clone())
+                .with_ansi(false)
+                .finish(),
+        );
+        (silent, guard)
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+impl std::io::Write for Logs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// A client calling with the token of a new add-on called `name` that has `scopes`.
 async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client {
@@ -100,7 +152,7 @@ impl Client {
             .await
             .unwrap();
         }
-        let token = crate::auth::sign_in(db, email, "pw")
+        let token = crate::auth::sign_in(db, email, "pw", crate::auth::tests::now())
             .await
             .unwrap()
             .unwrap();
@@ -122,6 +174,33 @@ impl Client {
         }
     }
 
+    /// A browser that sends `cookie` (`name=value`) to the core of `state`.
+    pub fn with_cookie(state: AppState, cookie: &str) -> Client {
+        Client {
+            state,
+            cookie: cookie.to_owned(),
+            bearer: None,
+            agent: Uuid::nil(),
+        }
+    }
+
+    /// The requester with the address `address`, signed in to the portal with it.
+    pub async fn requester(db: &PgPool, address: &str) -> Client {
+        let requester: Uuid =
+            sqlx::query_scalar("SELECT requester_id FROM requester_addresses WHERE address = $1")
+                .bind(address)
+                .fetch_one(db)
+                .await
+                .unwrap();
+        let token = crate::portal::open_session(db, requester, address, crate::auth::tests::now())
+            .await
+            .unwrap();
+        Client::with_cookie(
+            AppState::for_tests(db),
+            &format!("{}={token}", crate::portal::SESSION_COOKIE),
+        )
+    }
+
     /// The same agent, signed in to the core of `state`.
     pub fn in_state(self, state: AppState) -> Client {
         Client { state, ..self }
@@ -138,11 +217,47 @@ impl Client {
     }
 
     pub async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let (status, _, json) = self.call_with_headers(method, uri, body).await;
+        (status, json)
+    }
+
+    /// As [`Client::call`], with the headers of the answer.
+    pub async fn call_with_headers(
+        &self,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, axum::http::HeaderMap, Value) {
+        self.send(method, uri, body, None).await
+    }
+
+    /// As [`Client::call`] without a body, with the request header `name: value`.
+    pub async fn call_with_extra_header(
+        &self,
+        method: &str,
+        uri: &str,
+        name: &str,
+        value: &str,
+    ) -> (StatusCode, Value) {
+        let (status, _, json) = self.send(method, uri, None, Some((name, value))).await;
+        (status, json)
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+        extra_header: Option<(&str, &str)>,
+    ) -> (StatusCode, axum::http::HeaderMap, Value) {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
             .header(header::COOKIE, &self.cookie)
             .extension(connection_from("192.0.2.1"));
+        if let Some((name, value)) = extra_header {
+            request = request.header(name, value);
+        }
         if let Some(token) = &self.bearer {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
@@ -158,13 +273,14 @@ impl Client {
             .await
             .unwrap();
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let json = if bytes.is_empty() {
             Value::Null
         } else {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null)
         };
-        (status, json)
+        (status, headers, json)
     }
 
     pub async fn get(&self, uri: &str) -> Value {
@@ -297,7 +413,8 @@ async fn an_agent_without_a_local_password_cannot_sign_in_with_one_through_the_a
         &db,
         vera,
         crate::auth::OpenedWith::OpenIdConnect,
-        time::Duration::HOUR,
+        None,
+        crate::auth::tests::now(),
     )
     .await
     .unwrap();
@@ -386,7 +503,6 @@ async fn with_local_sign_in_off_a_password_is_refused_the_same_way_for_every_acc
         client_id: Some("helpdesk".to_owned()),
         client_secret: crate::secret::OidcClientSecret::given("invented-secret"),
         label: Some("Northgate".to_owned()),
-        session_hours: 12,
         authorized_group: None,
         group_claim: "groups".to_owned(),
     };
@@ -459,7 +575,6 @@ async fn local_sign_in_off_and_an_unreachable_provider_are_recovered_with_the_co
         client_id: Some("helpdesk".to_owned()),
         client_secret: crate::secret::OidcClientSecret::given("invented-secret"),
         label: Some("Northgate".to_owned()),
-        session_hours: 12,
         authorized_group: None,
         group_claim: "groups".to_owned(),
     };
@@ -698,7 +813,7 @@ async fn assets_and_services_are_linked_through_the_api(db: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         refused["error"],
-        "Brightfield does not use the service Hosted mail."
+        "The customer Brightfield does not use the service Hosted mail."
     );
     for (method, uri) in [
         (
@@ -744,7 +859,7 @@ async fn an_asset_s_details_are_set_through_the_api(db: PgPool) {
         ..Default::default()
     };
     crate::requesters::update(&db, ada, &at_lab).await.unwrap();
-    let laptop = crate::asset_kinds::create(&db, "Laptop", true)
+    let laptop = crate::asset_kinds::create(&db, "Laptop", true, AssetKindIcon::Generic)
         .await
         .unwrap();
 
@@ -821,7 +936,7 @@ async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: P
         ..Default::default()
     };
     crate::requesters::update(&db, ada, &at_lab).await.unwrap();
-    let laptop = crate::asset_kinds::create(&db, "Laptop", true)
+    let laptop = crate::asset_kinds::create(&db, "Laptop", true, AssetKindIcon::Generic)
         .await
         .unwrap();
     let fields = crate::catalog::AssetFields {
@@ -895,7 +1010,9 @@ async fn asset_kinds_are_managed_through_the_api(db: PgPool) {
     assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
     assert_eq!(
         api.get("/api/asset-kinds").await,
-        serde_json::json!([{"id": laptop, "name": "Notebook", "moves_with_holder": true}])
+        serde_json::json!([{
+            "id": laptop, "name": "Notebook", "moves_with_holder": true, "icon": "generic"
+        }])
     );
 
     let (status, json) = api
@@ -1294,8 +1411,12 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     let spec = serde_json::to_value(super::openapi()).unwrap();
     let mut checked = 0;
     for (path, operations) in spec["paths"].as_object().unwrap() {
-        // Signing in and out and one's own password are for everyone; add-ons use tokens.
-        if path.starts_with("/api/session") || path.starts_with("/api/addon/") {
+        // Signing in and out and one's own password are for everyone; add-ons use tokens; the
+        // portal is requesters', and its own tests show that an agent's session opens none of it.
+        if path.starts_with("/api/session")
+            || path.starts_with("/api/addon/")
+            || path.starts_with("/api/portal/")
+        {
             continue;
         }
         for (method, operation) in operations.as_object().unwrap() {
@@ -1347,6 +1468,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     // Reading stays open to every agent.
     api.get("/api/tickets").await;
     api.get("/api/asset-kinds").await;
+    api.get("/api/topics").await;
     api.get(&format!("/api/tickets/{number}")).await;
     api.get("/api/inbox").await;
     let me = api.get("/api/session").await;
@@ -1434,10 +1556,15 @@ async fn administrators_manage_agents_through_the_api(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{added}");
     let password = added["password"].as_str().unwrap().to_owned();
     assert!(
-        crate::auth::sign_in(&db, "nina@northgate.test", &password)
-            .await
-            .unwrap()
-            .is_some()
+        crate::auth::sign_in(
+            &db,
+            "nina@northgate.test",
+            &password,
+            crate::auth::tests::now()
+        )
+        .await
+        .unwrap()
+        .is_some()
     );
     let id = added["id"].as_str().unwrap();
     let (status, _) = admin
@@ -2318,6 +2445,50 @@ async fn key_requesters_are_marked_and_written_to_through_the_api(db: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT, "nobody to reply to: {json}");
 }
 
+/// A key requester who stops being one while a reply to them is being queued is a change the agent
+/// reloads for, and the refusal names their address as written.
+#[sqlx::test]
+async fn a_reply_to_one_who_just_stopped_being_a_key_requester_names_their_address(db: PgPool) {
+    let api = Client::new(&db).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
+    crate::key_requesters::mark(&db, ada, None).await.unwrap();
+    let n = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
+    // Ada stops being a key requester after the core has read the key requesters, just before
+    // the message to her is written.
+    sqlx::raw_sql(
+        "CREATE FUNCTION unmark_before_writing() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             DELETE FROM key_requesters WHERE contact_address = NEW.to_address;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER unmark_before_writing BEFORE INSERT ON messages
+             FOR EACH ROW EXECUTE FUNCTION unmark_before_writing();",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let (status, json) = api
+        .call(
+            "POST",
+            &format!("/api/tickets/{n}/replies"),
+            Some(serde_json::json!({ "body": "We are on it." })),
+        )
+        .await;
+    assert_eq!(
+        (status, &json["error"]),
+        (
+            StatusCode::CONFLICT,
+            &Value::from(
+                "The address ada@brightfield.test no longer belongs to the ticket's requester or \
+                 a key requester of its customer; reload and try again."
+            )
+        )
+    );
+}
+
 /// Add-ons read a ticket without its customer's key requesters and their contact addresses: no
 /// add-on needs them.
 #[sqlx::test]
@@ -2666,8 +2837,9 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
                 addon_writes.push(format!("{} {path}", method.to_uppercase()));
                 continue;
             }
-            // Signing in and out are open to anyone and need no session.
-            if path == "/api/session" {
+            // Signing in and out are open to anyone and need no session; the portal is
+            // requesters', with a session cookie of its own, and an add-on's token is none.
+            if path == "/api/session" || path.starts_with("/api/portal/") {
                 continue;
             }
             let uri = path
@@ -2701,6 +2873,7 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
             "POST /api/addon/assets/{id}/retire",
             "POST /api/addon/assets/{id}/unlink",
             "POST /api/addon/proposals",
+            "POST /api/addon/remote-sessions/end",
             "POST /api/addon/tickets",
             "POST /api/addon/tickets/{number}/notes",
             "POST /api/addon/tickets/{number}/resolve",
@@ -2999,7 +3172,6 @@ async fn the_sign_in_page_offers_the_identity_provider_only_when_configured(db: 
         client_id: Some("helpdesk".to_owned()),
         client_secret: crate::secret::OidcClientSecret::given("invented-secret"),
         label: Some("Northgate".to_owned()),
-        session_hours: 12,
         authorized_group: None,
         group_claim: "groups".to_owned(),
     };
@@ -3055,10 +3227,15 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     .await
     .unwrap()
     .id;
-    let with_password = crate::auth::sign_in(&db, "lena.marsh@example.com", "lena's password")
-        .await
-        .unwrap()
-        .unwrap();
+    let with_password = crate::auth::sign_in(
+        &db,
+        "lena.marsh@example.com",
+        "lena's password",
+        crate::auth::tests::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let at_provider = crate::identities::Identity {
         issuer: ISSUER.to_owned(),
         subject: "sub-lena".to_owned(),
@@ -3066,8 +3243,9 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
         email_verified: true,
         name: Some("Lena Marsh".to_owned()),
         authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
+        id_token: None,
     };
-    let through = crate::identities::sign_in(&db, &at_provider, time::Duration::hours(12))
+    let through = crate::identities::sign_in(&db, &at_provider, crate::auth::tests::now())
         .await
         .unwrap()
         .unwrap()
@@ -3088,7 +3266,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     assert!(listed["last_signed_in_at"].is_string(), "{listed}");
     let works = |token: String| {
         let db = db.clone();
-        async move { crate::auth::agent_for(&db, &token).await.unwrap().is_some() }
+        async move { crate::auth::tests::works(&db, &token).await }
     };
 
     let (status, json) = admin
@@ -3104,7 +3282,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     assert_eq!(lena_listed().await["has_linked_identity"], false);
 
     // Linked again at her next sign-in, by her verified address.
-    let through = crate::identities::sign_in(&db, &at_provider, time::Duration::hours(12))
+    let through = crate::identities::sign_in(&db, &at_provider, crate::auth::tests::now())
         .await
         .unwrap()
         .unwrap()

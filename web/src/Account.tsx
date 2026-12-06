@@ -3,6 +3,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { changeOwnPassword, Refused } from './api/client'
 import { useI18n } from './i18n/context'
+import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { useSession } from './session'
 import { useAction } from './useAction'
@@ -15,15 +16,17 @@ export function Account({ onSignedOut }: { onSignedOut: () => void }) {
   const { agent } = useSession()
   return (
     <div className="page narrow">
-      <h1>{t('account.title')}</h1>
-      <dl className="facts">
-        <div><dt>{t('account.name')}</dt><dd>{agent.name}</dd></div>
-        <div><dt>{t('account.email')}</dt><dd>{agent.email}</dd></div>
-        <div>
-          <dt>{t('account.role')}</dt>
-          <dd>{agent.administrator ? t('role.administrator') : agent.role_name}</dd>
-        </div>
-      </dl>
+      <PageHead title={t('account.title')} />
+      <div className="panel">
+        <dl className="label-values">
+          <div><dt>{t('account.name')}</dt><dd>{agent.name}</dd></div>
+          <div><dt>{t('account.email')}</dt><dd>{agent.email}</dd></div>
+          <div>
+            <dt>{t('account.role')}</dt>
+            <dd>{agent.administrator ? t('role.administrator') : agent.role_name}</dd>
+          </div>
+        </dl>
+      </div>
       {agent.has_local_password
         ? <ChangePassword onSignedOut={onSignedOut} />
         : <p className="hint">{t('account.noLocalPassword')}</p>}

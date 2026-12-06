@@ -172,7 +172,8 @@ pub async fn send(
                         .contains("an announcement goes to a key requester") =>
             {
                 return rule(format!(
-                    "{} is no longer a key requester of a customer the failure affects; reload and try again",
+                    "the address {} no longer belongs to a key requester of a customer the failure \
+                     affects; reload and try again",
                     key.contact_address
                 ));
             }
@@ -309,7 +310,7 @@ mod tests {
 
     /// The announcements listed on the ticket, oldest first.
     async fn listed(db: &PgPool, number: i64) -> Vec<Announcement> {
-        tickets::detail(db, number)
+        tickets::detail_without_remote_sessions(db, number)
             .await
             .unwrap()
             .timeline
@@ -591,7 +592,9 @@ mod tests {
         send(&db, &sender, outage, agent, "Mail is down.")
             .await
             .unwrap();
-        let ticket = tickets::detail(&db, outage).await.unwrap();
+        let ticket = tickets::detail_without_remote_sessions(&db, outage)
+            .await
+            .unwrap();
         assert_eq!(ticket.requester.unwrap().last_picked, None);
         let Err(Error::Rule(_)) = tickets::reply(
             &db,
@@ -672,7 +675,9 @@ mod tests {
         let mut tx = db.begin().await.unwrap();
         let routed = crate::mail::route(&mut tx, &answer).await.unwrap();
         tx.commit().await.unwrap();
-        let ticket = tickets::detail(&db, outage).await.unwrap();
+        let ticket = tickets::detail_without_remote_sessions(&db, outage)
+            .await
+            .unwrap();
         assert_eq!(
             routed,
             crate::mail::Routed::Reply {

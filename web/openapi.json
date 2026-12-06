@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Help desk core API",
-    "description": "API of the help desk core.",
+    "description": "API of the help desk core.\n\nAn agent's requests carry the session cookie `hd_session`. A request that also carries the header `hd-refresh`, with any value, is one the UI makes on its own, such as a periodic refresh: it needs a live session, on every route, but is no activity of the agent's and does not keep the session open (ADR 0013).\n\nA requester's requests to the portal's API, under `/api/portal`, carry the session cookie `hd_portal_session` instead, which the browser sends there only; each cookie opens its own API and not the other. The header `hd-refresh` means the same there.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.9.0"
+    "version": "0.10.0"
   },
   "paths": {
     "/api/addon/assets": {
@@ -600,6 +600,55 @@
         }
       }
     },
+    "/api/addon/remote-sessions/end": {
+      "post": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Says that a remote session the add-on opened has ended, such as when its system reports that\nthe agent closed it: the record ends it now. Saying so again, or after the link's end, which\nended it already, changes nothing (204 again). An identifier the add-on gave no session, as\nthat of a link the core refused, is not found. Optional: a session the add-on never says ended\nhas ended at the link's end. Scope `remote_sessions:write`.",
+        "operationId": "end",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndedRemoteSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/addon/tickets": {
       "get": {
         "tags": [
@@ -835,7 +884,7 @@
         "tags": [
           "add-ons"
         ],
-        "summary": "A ticket with its messages and links, without internal notes, announcements and its customer's\nkey requesters; `worked_on_by_agent` says whether an agent has worked on it all the same, and\n`reference` is given to the add-on that opened it with a ticket reference. Scope\n`tickets:read`.",
+        "summary": "A ticket with its messages and links, without internal notes, announcements, remote sessions\nand its customer's key requesters; `worked_on_by_agent` says whether an agent has worked on it\nall the same, and `reference` is given to the add-on that opened it with a ticket reference.\nScope `tickets:read`.",
         "operationId": "ticket",
         "parameters": [
           {
@@ -1995,6 +2044,100 @@
         }
       }
     },
+    "/api/admin/remote-sessions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The record of remote sessions",
+        "description": "Every remote session and refused attempt to open one, the most recent first, at most 500: narrow by agent, customer, asset and period to see older ones. A session the add-on did not say ended has ended at its link's end once that is past. Nobody changes or deletes them. Needs access to all customers, whatever the role allows.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "Those of this agent.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "customer",
+            "in": "query",
+            "description": "Those on assets of this customer.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "asset",
+            "in": "query",
+            "description": "Those on this asset.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Those started at or after this time (RFC 3339).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Those started before this time (RFC 3339).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RemoteSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/roles": {
       "get": {
         "tags": [
@@ -2346,7 +2489,7 @@
         "tags": [
           "catalog"
         ],
-        "summary": "Adds an asset kind; no two kinds have names that differ only in case.",
+        "summary": "Adds an asset kind; no two kinds have names that differ only in case. Its icon is generic\nunless one is chosen.",
         "operationId": "create_asset_kind",
         "requestBody": {
           "content": {
@@ -2364,6 +2507,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2394,7 +2546,7 @@
         "tags": [
           "catalog"
         ],
-        "summary": "Renames an asset kind or changes whether its assets move with their holder.",
+        "summary": "Renames an asset kind, changes whether its assets move with their holder, or gives it another\nicon; a kind changed without an icon keeps its own.",
         "operationId": "update_asset_kind",
         "parameters": [
           {
@@ -2420,6 +2572,15 @@
         },
         "responses": {
           "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -2570,7 +2731,191 @@
         }
       }
     },
+    "/api/assets": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "The assets of every customer within the agent's customer access, by name; the whole list the\nfilters pick, each with its asset state and what each of its add-ons says of it now, from the\nadd-ons' bulk reads (ADR 0015). Those are kept 30 seconds in memory; an add-on not read within\nthem is waited for at most 5 seconds.",
+        "operationId": "list_assets",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text found, ignoring case, in the name, the serial number or the holder's name, or a\nhardware UUID, whole or from 8 of its digits on, with or without its hyphens and braces.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "customer",
+            "in": "query",
+            "description": "A customer's id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "site",
+            "in": "query",
+            "description": "A site's id: the assets at that site, which for a kind that moves with its holder is the\nholder's site while it has one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "An asset kind's id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "addon",
+            "in": "query",
+            "description": "An add-on's name: the assets it is the source of or is linked to.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "description": "A ticket's number: the assets it links, which the ticket shows above its conversation.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "include_retired",
+            "in": "query",
+            "description": "`true` to list retired assets too, which are left out otherwise.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetWithState"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/problem-count": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "The number of active assets within the agent's customer access whose asset state is a\nproblem, from the same bulk reads as the list of assets.",
+        "operationId": "asset_problem_count",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemCount"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assets/{id}": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "One asset, retired or not, with what the list of assets says of it, its asset state included,\nfrom the same bulk reads. An asset of a customer outside the agent's customer access is not\nfound, as one that does not exist.",
+        "operationId": "get_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetWithState"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "catalog"
@@ -2602,6 +2947,203 @@
         "responses": {
           "204": {},
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}/live-details": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "The live details of one asset, for its page: from its source, then each add-on linked to it, by\nname, asked when this is read, as for a customer's assets. A retired asset, and one of an\noffboarded customer, is asked about of no add-on and has none: the list is empty. An asset of a\ncustomer outside the agent's customer access is not found, as one that does not exist, and no\nadd-on is asked about it.",
+        "operationId": "asset_live_details",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetLiveDetails"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}/remote-sessions": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "The asset's remote sessions and refused attempts, the most recent first, 20 at a time, for\nevery agent with access to the asset's customer, whatever the role allows: retired assets'\ntoo. A session the add-on did not say ended has ended at its link's end once that is past. The\nticket it was opened from shows only when that ticket's customer is within the agent's customer\naccess. An asset of a customer outside it is not found, as one that does not exist.",
+        "operationId": "of_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page read last, to read the 20 before it; left out for the most recent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetRemoteSessions"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Opens a view of an asset through the add-on that offers it: the core checks that the agent's\nrole controls assets remotely and that the asset's customer is within the agent's customer\naccess (not found otherwise), that the asset is active and the add-on switched on and offering\nthe view on a device it can reach now; it records the remote session, then asks the add-on for\na link. Every refusal of an asset that exists is recorded with its reason, the add-on's too.\nThe answer is not to be cached nor shown: the browser goes to the link in a window of its own.",
+        "operationId": "open",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteAccessLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4074,6 +4616,199 @@
         }
       }
     },
+    "/api/portal/language": {
+      "put": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Keeps the language the requester chose for the portal, which it then speaks to them wherever\nthey sign in, and writes their sign-in links in.",
+        "operationId": "choose_language",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanguageChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/session": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "The requester signed in to the portal.",
+        "operationId": "current_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Follows a sign-in link: signs the requester in and sets the portal's session cookie, ending the\nsession the browser had, if any. A link\nworks once, and not after it ends; one that does not work any more is refused (401), the same\nfor every reason.",
+        "operationId": "follow_sign_in_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowedLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Signs the requester out of the portal.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/portal/session/time-left": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "How long the requester's session has left, for the portal to warn before either limit. Asked\nwith the header `hd-refresh` it is no activity; asked without, it is, and keeps the requester\nsigned in.",
+        "operationId": "time_left",
+        "parameters": [
+          {
+            "name": "hd-refresh",
+            "in": "header",
+            "description": "Any value: a request the portal makes on its own, which is no activity",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeLeft"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/sign-in-link": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Sends a link to sign in to the portal to the address, when it is one of a requester's, valid\nonce for 15 minutes. The answer is the same whether or not the address leads to anyone. Refused\n(503) when the deployment does not say the help desk's public address or its own address, which\nlinks need.",
+        "operationId": "ask_sign_in_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Sent, if the address leads to a requester"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The help desk cannot send sign-in links: `code` is `sign_in_links_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/proposals/{id}/accept": {
       "post": {
         "tags": [
@@ -5376,10 +6111,18 @@
         "tags": [
           "session"
         ],
-        "summary": "Signs the agent out.",
+        "summary": "Signs the agent out of the help desk, and says where the browser goes to sign out of the\nidentity provider too.",
         "operationId": "sign_out",
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -5526,6 +6269,49 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/time-left": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "How long the session has left, for the UI to warn before either limit. Asked with the header\n`hd-refresh`, as the UI's periodic refreshes ask, it is no activity; asked without, it is, and\nkeeps the agent signed in.",
+        "operationId": "time_left",
+        "parameters": [
+          {
+            "name": "hd-refresh",
+            "in": "header",
+            "description": "Any value: a request the UI makes on its own, which is no activity",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeLeft"
+                }
+              }
+            }
+          },
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5703,6 +6489,15 @@
             }
           },
           {
+            "name": "asset",
+            "in": "query",
+            "description": "An asset's id, retired ones included: the tickets linking that asset.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Text found in the title, any of the requester's addresses or the customer's name; `#12` or\n`12` also finds ticket 12.",
@@ -5749,7 +6544,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Opens a ticket by hand for a customer within the agent's customer access.",
+        "summary": "Opens a ticket by hand for a customer within the agent's customer access, with the assets it is\nabout linked; an asset outside that access is not found.",
         "operationId": "open_ticket",
         "requestBody": {
           "content": {
@@ -5767,6 +6562,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OpenedTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -6925,9 +7729,213 @@
           }
         }
       }
+    },
+    "/api/topics": {
+      "get": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "The whole list of topics as a tree, each level by English name, retired topics included.",
+        "operationId": "list_topics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Topic"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "Adds a topic at the top of the list or under another, at most three levels deep. Topics under\nthe same parent, or at the top, have different names in each language, ignoring case.",
+        "operationId": "create_topic",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTopic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/topics/{id}/names": {
+      "put": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "Renames a topic, in one language or more: the names given replace its names, one in each\nlanguage of the product.",
+        "operationId": "rename_topic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The topic",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicNames"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {
+    "asset_states": {
+      "get": {
+        "summary": "The states of all the add-on's assets",
+        "description": "Optional. Asked as `GET <url>/assets` of each switched-on add-on that is the source of, or is linked to, an asset in the agents' asset list, problem count or single asset read, for every asset it supplies or is linked to. The core waits 5 seconds at most and keeps the answer, or the lack of one, 30 seconds in memory, never in the database, shared by every agent, with one read of an add-on at a time. An add-on that does not answer in time has no answer for its assets; one that answers another status (404 too, as one that does not offer the read) or something that is not asset states (an unknown state, more than 10000 assets, more than 4 MiB) gives them no state. An asset it leaves out has no answer from it. A summary may also be a single string, taken as English.",
+        "parameters": [
+          {
+            "name": "hd-timestamp",
+            "in": "header",
+            "description": "Seconds since the Unix epoch when the core asked.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hd-signature",
+            "in": "header",
+            "description": "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.GET /assets`, keyed with the add-on's event secret.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The state of each of its assets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetStatesAnswer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "live_details": {
       "get": {
         "summary": "The live details of an asset",
@@ -6968,6 +7976,73 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LiveDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "remote_access": {
+      "post": {
+        "summary": "A link to one view of an asset",
+        "description": "Asked as `POST <url>/assets/{reference}/remote-access` of the add-on an agent opens remote access through, which offers the view in its live details, once the core has checked the agent's permission and customer access and recorded the remote session. The core waits 10 seconds at most; any answer but these two, or none in time, is the add-on's failure, recorded so. The link goes to the agent's browser only: the core neither keeps nor logs it.",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "description": "The add-on's reference for the asset, percent-encoded as one path segment.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hd-timestamp",
+            "in": "header",
+            "description": "Seconds since the Unix epoch when the core asked.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hd-signature",
+            "in": "header",
+            "description": "`sha256=` and the hex HMAC-SHA-256 of `<hd-timestamp>.POST /assets/<reference>/remote-access`, a line feed and the raw body, the reference not percent-encoded, keyed with the add-on's event secret.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteAccessLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The link, its end and the add-on's identifier for the session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteAccessLinkAnswer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The add-on gives no link, for the reason it names.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteAccessRefused"
                 }
               }
             }
@@ -7162,6 +8237,46 @@
           }
         }
       },
+      "AddonAssetState": {
+        "type": "object",
+        "description": "What one add-on says of an asset now in its bulk read.",
+        "required": [
+          "addon",
+          "state"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string",
+            "description": "The add-on, the asset's source or linked to it."
+          },
+          "remote_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteAccess",
+                "description": "The remote access the add-on offers on the asset, as in its live details; left out when it\noffers none, and with `no_answer`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/AssetState",
+            "description": "`ok`, `warning` or `problem` as the add-on says, or `no_answer`."
+          },
+          "summary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BTreeMap",
+                "description": "Why, in each language the add-on wrote it in; agents read theirs, else English. Left out\nwhen the add-on gives none, and with `no_answer`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AddonCustomer": {
         "type": "object",
         "required": [
@@ -7294,6 +8409,14 @@
             "type": "string"
           }
         }
+      },
+      "AddonRefusal": {
+        "type": "string",
+        "enum": [
+          "offline",
+          "no_rights",
+          "not_offered"
+        ]
       },
       "AddonRow": {
         "type": "object",
@@ -7722,11 +8845,18 @@
           "customer_name",
           "kind_id",
           "kind",
+          "kind_icon",
           "moves_with_holder",
           "name",
-          "linked_addons"
+          "linked_addons",
+          "active_tickets"
         ],
         "properties": {
+          "active_tickets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of the tickets linking it are not closed. They are all of its customer's, so that\nwhoever reads the asset may read them."
+          },
           "at_site": {
             "oneOf": [
               {
@@ -7771,6 +8901,10 @@
           "kind": {
             "type": "string",
             "description": "The name of its asset kind: laptop, printer, application, licence…"
+          },
+          "kind_icon": {
+            "$ref": "#/components/schemas/AssetKindIcon",
+            "description": "The icon of its asset kind, which the UI draws beside its name."
           },
           "kind_id": {
             "type": "string",
@@ -7876,9 +9010,13 @@
         "required": [
           "id",
           "name",
-          "moves_with_holder"
+          "moves_with_holder",
+          "icon"
         ],
         "properties": {
+          "icon": {
+            "$ref": "#/components/schemas/AssetKindIcon"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -7899,6 +9037,17 @@
           "moves_with_holder"
         ],
         "properties": {
+          "icon": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssetKindIcon",
+                "description": "The icon the UI draws for its assets: generic when a kind is added without one; a kind\nchanged without one keeps its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "moves_with_holder": {
             "type": "boolean",
             "description": "Whether its assets move with their holder; otherwise they stay at their site."
@@ -7907,6 +9056,23 @@
             "type": "string"
           }
         }
+      },
+      "AssetKindIcon": {
+        "type": "string",
+        "description": "The icon the UI draws for the assets of a kind, from a fixed set: generic until those who\nmanage the catalog choose another. Add-ons never set it.",
+        "enum": [
+          "workstation",
+          "laptop",
+          "server",
+          "firewall",
+          "switch",
+          "nas",
+          "printer",
+          "phone",
+          "application",
+          "licence",
+          "generic"
+        ]
       },
       "AssetLinkProposal": {
         "type": "object",
@@ -8013,6 +9179,208 @@
             ]
           }
         }
+      },
+      "AssetRemoteSession": {
+        "type": "object",
+        "description": "A remote session or a refused attempt, as the asset's page lists it: not the add-on's\nidentifier for it, which matches it to the add-on's own log in Administration. It holds no\nlink.",
+        "required": [
+          "id",
+          "agent_name",
+          "view",
+          "started_at"
+        ],
+        "properties": {
+          "addon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The add-on asked; null when the add-on named does not reach the asset."
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended; null while it lasts."
+          },
+          "ended_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "link_ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Refusal",
+                "description": "Why it was refused; null for a remote session that opened, or is being opened."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ticket_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The ticket it was opened from, when that ticket's customer is within the agent's customer\naccess: null as well for one outside it, such as a ticket moved since to another customer."
+          },
+          "view": {
+            "$ref": "#/components/schemas/View"
+          }
+        }
+      },
+      "AssetRemoteSessions": {
+        "type": "object",
+        "description": "A page of an asset's remote sessions and refused attempts, the most recent first.",
+        "required": [
+          "remote_sessions"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to read the next 20 with, as `before`; null when there are no older ones."
+          },
+          "remote_sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetRemoteSession"
+            },
+            "description": "At most 20."
+          }
+        }
+      },
+      "AssetState": {
+        "type": "string",
+        "description": "The state of an asset: the worst its add-ons give it, or one add-on's entry for it. Declared\nfrom the best to the worst, so that the worst of several is their greatest.",
+        "enum": [
+          "ok",
+          "no_answer",
+          "warning",
+          "problem"
+        ]
+      },
+      "AssetStateAnswer": {
+        "type": "object",
+        "description": "The state of one asset in an add-on's bulk read.",
+        "required": [
+          "reference",
+          "state"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "The add-on's reference for the asset, as it supplied it or was linked by it."
+          },
+          "remote_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteAccess",
+                "description": "The views of remote access the add-on offers on the asset, as in its live details.\nOptional."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DetailState",
+            "description": "How the asset is doing in the add-on's system, as in its live details."
+          },
+          "summary": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Why, in a line, in each language of the agents' UI (at most 200 characters each), or a\nsingle string taken as English. Optional.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AssetStatesAnswer": {
+        "type": "object",
+        "description": "The bulk read of asset states an add-on answers (sdk/README.md).",
+        "required": [
+          "assets"
+        ],
+        "properties": {
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetStateAnswer"
+            },
+            "description": "Every asset the add-on supplies or is linked to, each once; at most 10,000."
+          }
+        }
+      },
+      "AssetWithState": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Asset"
+          },
+          {
+            "type": "object",
+            "required": [
+              "state_by_addon"
+            ],
+            "properties": {
+              "state": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AssetState",
+                    "description": "The worst of the entries, `problem` before `warning`, `no_answer` and `ok`; `null` without\nentries, as for an asset that no add-on supplies or is linked to."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state_by_addon": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AddonAssetState"
+                },
+                "description": "The entry of each add-on that answered the bulk read or did not answer it in time: its\nsource first, then the add-ons linked to it, by name. An add-on that does not offer the\nread, answers it with anything but asset states or is switched off gives none; nor does\nany for a retired asset or one of an offboarded customer, which are not asked about."
+              }
+            }
+          }
+        ],
+        "description": "An asset of the asset list, with what its add-ons say of it now."
       },
       "AssigneeChange": {
         "type": "object",
@@ -8738,6 +10106,26 @@
           "note"
         ]
       },
+      "EndedBy": {
+        "type": "string",
+        "description": "How a remote session ended.",
+        "enum": [
+          "addon",
+          "link_end"
+        ]
+      },
+      "EndedRemoteSession": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The add-on's identifier for the session, as it answered the core's request for the link."
+          }
+        }
+      },
       "ExternalReference": {
         "type": "object",
         "description": "A name another system uses for a customer, such as a group in a monitoring tool.",
@@ -8806,6 +10194,23 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "FollowedLink": {
+        "type": "object",
+        "description": "The token of a sign-in link, as the portal's page found it in the link.",
+        "required": [
+          "token",
+          "language"
+        ],
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "description": "The language the portal speaks in the requester's browser, which becomes theirs at their\nfirst sign-in."
+          },
+          "token": {
+            "type": "string"
           }
         }
       },
@@ -9116,6 +10521,26 @@
           }
         }
       },
+      "Language": {
+        "type": "string",
+        "description": "The languages the portal speaks to requesters.",
+        "enum": [
+          "en",
+          "it"
+        ]
+      },
+      "LanguageChoice": {
+        "type": "object",
+        "description": "The language a requester chooses for the portal.",
+        "required": [
+          "language"
+        ],
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          }
+        }
+      },
       "LinkedAddon": {
         "type": "object",
         "description": "An add-on linked to an asset, which is not its source, with the reference it knows it by.",
@@ -9221,6 +10646,17 @@
             "items": {
               "$ref": "#/components/schemas/DetailLink"
             }
+          },
+          "remote_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteAccess",
+                "description": "The remote access the add-on offers on the asset; left out when it offers none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/DetailState"
@@ -9712,11 +11148,20 @@
       },
       "NewTicket": {
         "type": "object",
+        "description": "A ticket an agent opens by hand.",
         "required": [
           "customer_id",
           "title"
         ],
         "properties": {
+          "asset_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Active assets of the customer the ticket is about, linked as it is opened, such as the asset\nwhose page it is opened from: at most 100, each linked once. Opening tickets is enough to\nlink them here."
+          },
           "customer_id": {
             "type": "string",
             "format": "uuid"
@@ -9737,6 +11182,26 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "NewTopic": {
+        "type": "object",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Its name in each language of the product, `{\"en\": \"...\", \"it\": \"...\"}`, each required."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The topic to add it under; none to add it at the top of the list."
           }
         }
       },
@@ -9915,11 +11380,43 @@
           "inbox.triage",
           "customers.manage",
           "catalog.manage",
+          "topics.manage",
           "agents.manage",
           "roles.manage",
           "addons.manage",
-          "mail.view"
+          "mail.view",
+          "assets.remote_control"
         ]
+      },
+      "PortalSession": {
+        "type": "object",
+        "description": "The requester signed in to the portal.",
+        "required": [
+          "address",
+          "customer",
+          "language"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address they signed in with."
+          },
+          "customer": {
+            "type": "string",
+            "description": "Their customer's name."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "description": "The language the portal speaks to them."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name, when the help desk knows it."
+          }
+        }
       },
       "Priority": {
         "type": "string",
@@ -9969,8 +11466,23 @@
         "type": "string",
         "description": "A refusal the UI recognises, whatever the wording of `error`.",
         "enum": [
-          "local_sign_in_off"
+          "local_sign_in_off",
+          "sign_in_links_unavailable"
         ]
+      },
+      "ProblemCount": {
+        "type": "object",
+        "description": "The number of assets with a problem.",
+        "required": [
+          "problems"
+        ],
+        "properties": {
+          "problems": {
+            "type": "integer",
+            "description": "The active assets within the agent's customer access whose asset state is `problem`.",
+            "minimum": 0
+          }
+        }
       },
       "ProposalCreated": {
         "type": "object",
@@ -10092,6 +11604,24 @@
           }
         }
       },
+      "Refusal": {
+        "type": "string",
+        "description": "Why an attempt to open remote access was refused.",
+        "enum": [
+          "no_permission",
+          "no_customer_access",
+          "asset_retired",
+          "customer_offboarded",
+          "addon_switched_off",
+          "addon_unavailable",
+          "not_offered",
+          "not_on_ticket",
+          "device_offline",
+          "addon_no_rights",
+          "addon_error",
+          "unanswered"
+        ]
+      },
       "RelatedTicket": {
         "type": "object",
         "required": [
@@ -10113,6 +11643,292 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "RemoteAccess": {
+        "type": "object",
+        "description": "The views of the asset an add-on opens through remote access, and whether it can now.",
+        "required": [
+          "views",
+          "online"
+        ],
+        "properties": {
+          "online": {
+            "type": "boolean",
+            "description": "Whether the device can be reached now: when not, agents see the views but cannot open them."
+          },
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/View"
+            },
+            "description": "In the product's order, each once; never empty."
+          }
+        }
+      },
+      "RemoteAccessLink": {
+        "type": "object",
+        "description": "A link to open in a window of its own, at once: it is shown nowhere and kept nowhere.",
+        "required": [
+          "url",
+          "ends_at"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the link ends, and with it the remote session."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "RemoteAccessLinkAnswer": {
+        "type": "object",
+        "description": "A link to one view of an asset, as the add-on answers it (200).",
+        "required": [
+          "url",
+          "ends_at",
+          "id"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the link ends, and with it the session (RFC 3339): later than now, and at most 485\nminutes from now."
+          },
+          "id": {
+            "type": "string",
+            "description": "The add-on's identifier for the session, at most 255 characters, given to no other\nsession: the add-on names it when it says that the session ended."
+          },
+          "url": {
+            "type": "string",
+            "description": "An `http` or `https` URL of at most 2000 characters, as written and once percent-encoded,\nthat opens the view without signing in."
+          }
+        }
+      },
+      "RemoteAccessLinkRequest": {
+        "type": "object",
+        "description": "The core's request for a link to one view of an asset, as the add-on receives it.",
+        "required": [
+          "view",
+          "agent_name"
+        ],
+        "properties": {
+          "agent_name": {
+            "type": "string",
+            "description": "The agent the link is for, to label the session with in the add-on's system."
+          },
+          "view": {
+            "$ref": "#/components/schemas/View"
+          }
+        }
+      },
+      "RemoteAccessRefused": {
+        "type": "object",
+        "description": "Why the add-on gives no link (409).",
+        "required": [
+          "refused"
+        ],
+        "properties": {
+          "refused": {
+            "$ref": "#/components/schemas/AddonRefusal"
+          }
+        }
+      },
+      "RemoteAccessRequest": {
+        "type": "object",
+        "required": [
+          "addon",
+          "view"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string",
+            "description": "The add-on to open it through, which offers the view in its live details: the asset's\nsource or an add-on linked to it."
+          },
+          "ticket_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The ticket it is opened from, which links the asset: the remote session shows in its\nhistory."
+          },
+          "view": {
+            "$ref": "#/components/schemas/View"
+          }
+        }
+      },
+      "RemoteSession": {
+        "type": "object",
+        "description": "A remote session or a refused attempt, as Administration lists it. It holds no link.",
+        "required": [
+          "id",
+          "agent_id",
+          "agent_name",
+          "asset_id",
+          "asset_name",
+          "customer_id",
+          "customer_name",
+          "view",
+          "started_at"
+        ],
+        "properties": {
+          "addon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The add-on asked; null when the add-on named does not reach the asset."
+          },
+          "addon_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The add-on's identifier for the session, as its system's log names it (with MeshCentral,\nthe share); null unless it opened, or was refused as the add-on's failure after the add-on\nmade a link the core did not hand over."
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "asset_name": {
+            "type": "string"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The asset's customer when it was opened."
+          },
+          "customer_name": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended; null while it lasts."
+          },
+          "ended_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "link_ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Refusal",
+                "description": "Why it was refused; null for a remote session that opened, or is being opened."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ticket_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The ticket it was opened from."
+          },
+          "view": {
+            "$ref": "#/components/schemas/View"
+          }
+        }
+      },
+      "RemoteSessionEntry": {
+        "type": "object",
+        "description": "A remote session opened from a ticket, as the ticket's history shows it. It holds no link.",
+        "required": [
+          "id",
+          "agent_name",
+          "asset_id",
+          "asset_name",
+          "view",
+          "addon",
+          "started_at",
+          "link_ends_at"
+        ],
+        "properties": {
+          "addon": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "asset_name": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended; null while it lasts."
+          },
+          "ended_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "link_ends_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "view": {
+            "$ref": "#/components/schemas/View"
           }
         }
       },
@@ -10586,6 +12402,24 @@
           }
         ]
       },
+      "SignInLinkRequest": {
+        "type": "object",
+        "description": "An address to send a sign-in link to.",
+        "required": [
+          "address",
+          "language"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "One of the requester's addresses."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "description": "The language of the page that asks, which the e-mail is written in until the requester has\nchosen one for the portal."
+          }
+        }
+      },
       "SignInOptions": {
         "type": "object",
         "description": "How agents can sign in, for the sign-in page.",
@@ -10622,6 +12456,19 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "SignedOut": {
+        "type": "object",
+        "description": "What is left to do once the help desk's session has ended.",
+        "properties": {
+          "identity_provider_sign_out": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to send the browser for the identity provider to end its session too, which then\nsends it back to the sign-in page: for a live session opened through a provider that\noffers it. Null otherwise, and when the provider cannot be reached."
           }
         }
       },
@@ -11031,7 +12878,7 @@
             "items": {
               "$ref": "#/components/schemas/TimelineEntry"
             },
-            "description": "Messages and notes, oldest first."
+            "description": "Messages, notes, announcements and remote sessions opened from the ticket, oldest first."
           },
           "title": {
             "type": "string"
@@ -11182,6 +13029,26 @@
           }
         }
       },
+      "TimeLeft": {
+        "type": "object",
+        "description": "How long the session has left before it ends, in whole seconds.",
+        "required": [
+          "inactivity_seconds",
+          "maximum_seconds"
+        ],
+        "properties": {
+          "inactivity_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until the session ends unless the agent does something, whichever tab they do it in."
+          },
+          "maximum_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until the session reaches its maximum from the sign-in, which nothing extends."
+          }
+        }
+      },
       "TimelineEntry": {
         "oneOf": [
           {
@@ -11252,8 +13119,96 @@
               }
             ],
             "description": "An announcement sent from a parent ticket to the key requesters of the customers the\nfailure affects, with its recipients of the customers within the agent's customer access,\nand for a limited agent only when it reached one of them. On a child, also its parent's\nannouncements that the child's customer's key requesters received, with those recipients\nonly."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RemoteSessionEntry",
+                "description": "A remote session an agent opened from the ticket, on one of its assets."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "remote_session"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "A remote session an agent opened from the ticket, on one of its assets."
           }
         ]
+      },
+      "Topic": {
+        "type": "object",
+        "description": "A topic as the list shows it, with the topics under it.",
+        "required": [
+          "id",
+          "names",
+          "path",
+          "seen_by_requesters",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "description": "The topics under it, by English name."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "names": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Its name in each language of the product, `{\"en\": \"...\", \"it\": \"...\"}`: in English where it\nhas none in a language the product speaks since it was named."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None at the top of the list."
+          },
+          "path": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Its place in the list, from the top, in each language of the product as `names` gives it:\n`{\"en\": \"Account › Unlock\", \"it\": \"Account › Sblocco\"}`."
+          },
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was retired; a retired topic stays on the tickets that have it."
+          },
+          "seen_by_requesters": {
+            "type": "boolean",
+            "description": "Whether requesters may choose it in the portal."
+          }
+        }
+      },
+      "TopicNames": {
+        "type": "object",
+        "description": "A topic's names to give it: one in each language of the product.",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "`{\"en\": \"...\", \"it\": \"...\"}`, each required."
+          }
+        }
       },
       "Triage": {
         "oneOf": [
@@ -11336,6 +13291,15 @@
             "description": "The name it is nested in; none at the top."
           }
         }
+      },
+      "View": {
+        "type": "string",
+        "description": "What of a device remote access opens.",
+        "enum": [
+          "desktop",
+          "terminal",
+          "files"
+        ]
       }
     }
   }

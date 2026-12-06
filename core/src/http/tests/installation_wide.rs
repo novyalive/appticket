@@ -1,8 +1,9 @@
 //! What belongs to the whole installation needs access to all customers, whatever the role allows
-//! (ADR 0012): add-ons and their conflicts, the state of the mail and of signing in, imports, asset
-//! kinds, creating, changing and retiring services, creating, offboarding and bringing back
-//! customers, and sending announcements from a parent ticket and resolving its children. Managing
-//! agents and roles, which need it too, are walked in `customer_access`.
+//! (ADR 0012): add-ons and their conflicts, the state of the mail and of signing in, the record of
+//! remote sessions, imports, asset kinds, topics, creating, changing and retiring services,
+//! creating, offboarding and bringing back customers, and sending announcements from a parent
+//! ticket and resolving its children. Managing agents and roles, which need it too, are walked in
+//! `customer_access`.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -22,10 +23,12 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         ("GET", "/api/admin/mail" | "/api/admin/identity-provider") => {
             Some("view the state of the mail and of signing in")
         }
+        ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
         ("POST", "/api/imports" | "/api/imports/preview") => Some("import"),
         ("POST" | "PUT", path) if path.starts_with("/api/asset-kinds") => {
             Some("manage asset kinds")
         }
+        ("POST" | "PUT", path) if path.starts_with("/api/topics") => Some("manage topics"),
         // Exact paths: linking a service to a customer or an asset is not installation-wide.
         ("POST", "/api/services") => Some("add services"),
         ("PUT", "/api/services/{id}") => Some("change services"),
@@ -49,10 +52,11 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 4] {
+async fn installation(admin: &Client) -> [Value; 5] {
     [
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
+        admin.get("/api/topics").await,
         admin.get("/api/services").await,
         admin.get("/api/customers/all").await,
     ]
@@ -64,7 +68,7 @@ async fn installation(admin: &Client) -> [Value; 4] {
 /// The operations walked are those `refusal` names, pinned by the list at the end. Only a new
 /// endpoint under `/api/admin/` fails here by itself, when `refusal` does not name it and it is not
 /// of agents, roles or permissions; a new installation-wide operation elsewhere, such as of asset
-/// kinds, services, imports or customers, is to be added to `refusal` and to the list.
+/// kinds, topics, services, imports or customers, is to be added to `refusal` and to the list.
 #[sqlx::test]
 async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPool) {
     let admin = Client::new(&db).await;
@@ -88,6 +92,15 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
         .await
         .unwrap();
     let laptop = testing::asset_kind(&db, "Laptop").await;
+    let (status, created) = admin
+        .call(
+            "POST",
+            "/api/topics",
+            Some(json!({"names": {"en": "Mail", "it": "Posta"}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let mail_topic = created["id"].as_str().unwrap().to_owned();
     let brightfield_ticket = testing::ticket(&db, brightfield, None, "<a@brightfield.test>").await;
     let lena = agent_with(
         &db,
@@ -124,13 +137,14 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
                 .replace(
                     "{id}",
                     &if path.starts_with("/api/asset-kinds") {
-                        laptop
+                        laptop.to_string()
+                    } else if path.starts_with("/api/topics") {
+                        mail_topic.clone()
                     } else if path.starts_with("/api/services") {
-                        mail
+                        mail.to_string()
                     } else {
-                        brightfield
-                    }
-                    .to_string(),
+                        brightfield.to_string()
+                    },
                 );
             let body = match (method.as_str(), path.as_str()) {
                 ("POST", "/api/customers/all") => {
@@ -172,6 +186,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/addons",
             "GET /api/admin/identity-provider",
             "GET /api/admin/mail",
+            "GET /api/admin/remote-sessions",
             "POST /api/asset-kinds",
             "POST /api/customers/all",
             "POST /api/customers/{id}/bring-back",
@@ -182,10 +197,12 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "POST /api/services/{id}/retire",
             "POST /api/tickets/{number}/announcements",
             "POST /api/tickets/{number}/resolve-children",
+            "POST /api/topics",
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
             "PUT /api/asset-kinds/{id}",
             "PUT /api/services/{id}",
+            "PUT /api/topics/{id}/names",
         ]
     );
     assert_eq!(installation(&admin).await, before);
@@ -230,6 +247,7 @@ async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_func
     }
     ines.get("/api/admin/mail").await;
     ines.get("/api/admin/identity-provider").await;
+    ines.get("/api/admin/remote-sessions").await;
 
     let import = json!({"files": [{"kind": "customers", "content": "name\nHarbor Lane\n"}]});
     for uri in ["/api/imports/preview", "/api/imports"] {
@@ -250,6 +268,23 @@ async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_func
             "PUT",
             &format!("/api/asset-kinds/{}", created["id"].as_str().unwrap()),
             Some(json!({"name": "Notebook", "moves_with_holder": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+
+    let (status, created) = ines
+        .call(
+            "POST",
+            "/api/topics",
+            Some(json!({"names": {"en": "Mail", "it": "Posta"}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, json) = ines
+        .call(
+            "PUT",
+            &format!("/api/topics/{}/names", created["id"].as_str().unwrap()),
+            Some(json!({"names": {"en": "E-mail", "it": "Posta elettronica"}})),
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{json}");

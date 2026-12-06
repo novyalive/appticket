@@ -18,6 +18,7 @@ import {
 import { HeldAssets } from './Assets'
 import { useI18n } from './i18n/context'
 import { requesterLabel } from './people'
+import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { customerHref, customersHref } from './route'
 import { useSession } from './session'
@@ -57,7 +58,7 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
   if (!r) {
     return (
       <div className="page">
-        <a className="back" href={customersHref}>{t('customer.back')}</a>
+        <PageHead back={{ href: customersHref, label: t('customer.back') }} />
         <Problem error={requester.error} />
       </div>
     )
@@ -66,14 +67,13 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
   const readOnly = r.customer.offboarded || !can('customers.manage')
   return (
     <div className="page">
-      <a className="back" href={customerHref(r.customer.id)}>{t('requester.back', { customer: r.customer.name })}</a>
-      <div className="title-row">
-        <h1>{requesterLabel(t, r.name, r.addresses[0])}</h1>
-        {r.departed_at && (
-          <span className="marker departed">{t('requester.departedOn', { date: formatTime(r.departed_at) })}</span>
-        )}
-        {r.customer.offboarded && <span className="marker offboarded">{t('marker.offboarded')}</span>}
-      </div>
+      <PageHead back={{ href: customerHref(r.customer.id), label: t('requester.back', { customer: r.customer.name }) }}
+        title={requesterLabel(t, r.name, r.addresses[0])} line={(r.departed_at || r.customer.offboarded) ? <>
+          {r.departed_at && (
+            <span className="marker departed">{t('requester.departedOn', { date: formatTime(r.departed_at) })}</span>
+          )}
+          {r.customer.offboarded && <span className="marker offboarded">{t('marker.offboarded')}</span>}
+        </> : null} />
       {r.departed_at && <p className="notice">{t('requester.departedNotice')}</p>}
       <Problem error={requester.error} />
       <Details requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
@@ -162,7 +162,7 @@ function Details({ requester: r, readOnly, onChanged, onSignedOut }: PartProps) 
       <h2 id={`${id}-title`}>{t('requester.details')}</h2>
       {draft === null ? (
         <>
-          <dl className="facts requester-facts">
+          <dl className="label-values requester-facts">
             <div><dt>{t('requester.name')}</dt><dd>{r.name ?? <span className="muted">—</span>}</dd></div>
             <div>
               <dt>{t('requester.phones')}</dt>
@@ -174,7 +174,7 @@ function Details({ requester: r, readOnly, onChanged, onSignedOut }: PartProps) 
             </div>
             <div><dt>{t('requester.jobTitle')}</dt><dd>{r.job_title ?? <span className="muted">—</span>}</dd></div>
             <div><dt>{t('requester.site')}</dt><dd>{r.site?.name ?? <span className="muted">—</span>}</dd></div>
-            <div className="wide">
+            <div>
               <dt>{t('requester.notes')}</dt>
               <dd className="notes">{r.notes || <span className="muted">—</span>}</dd>
             </div>

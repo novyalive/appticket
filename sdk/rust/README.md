@@ -19,8 +19,9 @@ Apache-2.0, like the rest of `sdk/`.
   `ticket_by_reference`, `opened_tickets`, `add_note` and `resolve_ticket` for the tickets the
   add-on opens, `supply_asset`,
   `update_asset`, `retire_asset` for the assets the add-on is the source of, `unlink_asset`
-  for those it is linked to, `replace_names` for the names of its system, and
-  `replace_conflicts` for the conflicts it reports). Errors carry the
+  for those it is linked to, `replace_names` for the names of its system,
+  `replace_conflicts` for the conflicts it reports, and `end_remote_session` to say that a remote
+  session ended). Errors carry the
   core's sentence. Answers keep only the fields an add-on needs and ignore the rest.
   A `Ticket` says whether an agent has worked on it (`worked_on_by_agent`, true from a core that
   does not say), without giving its notes, so that an add-on resolves only what its rules allow.
@@ -105,11 +106,45 @@ Apache-2.0, like the rest of `sdk/`.
 - `live_details`: `LiveDetails`, what the add-on answers when the core asks for the live details
   of an asset it is the source of or is linked to: a `DetailState` (`Ok`, `Warning`, `Problem`), `Field`s and
   `Link`s, each with a `Label` per language (`in_english` makes one with only English).
+- `remote_access`: what an add-on that offers remote access
+  ([Remote access](../README.md#remote-access-core-to-add-on)) answers. An `Offering` is the
+  asset's `LiveDetails` with the `RemoteAccess` offered on it, if any: the `View`s (`Desktop`,
+  `Terminal`, `Files`) and whether the device is `online`; without it, the JSON is that of the
+  live details alone. The core's `LinkRequest` names the `view` and the `agent_name` to label the
+  session with; the add-on answers a `LinkAnswer`: a `Link`, a `RemoteLink` with its `url`, its
+  `ends_at` and the add-on's `id` for the session, or `Refused` with a `Refusal` (`Offline`,
+  `NoRights`, `NotOffered`). A `RemoteLink`'s `Debug` leaves its URL out, since whoever holds it
+  reaches the device. `Client::end_remote_session` says, by that `id`, that the session ended
+  (scope `remote_sessions:write`).
+- `asset_states`: what an add-on that offers the bulk read of its asset states
+  ([Asset states](../README.md#asset-states-core-to-add-on)) answers: an `Entry` for every asset
+  it supplies or is linked to, with its `reference`, its `DetailState`, a `summary`, a `Label` per
+  language as those of live details, and the `RemoteAccess` it offers on it, if any. The core
+  takes the answer only as a whole, within `MAX_ASSETS` entries, each asset once, and
+  `MAX_ANSWER_BYTES`, each summary's text trimmed and at most `MAX_SUMMARY` characters, with
+  language tags of 2 to 8 lowercase letters. To keep a summary's text within 200 characters,
+  pass it through `conflicts::shown(text, MAX_SUMMARY)`, which cuts it with an ellipsis and turns
+  its control characters into spaces.
 - `server` (feature `axum`): `events_router` turns a handler into a `POST /events` endpoint that
   only passes verified envelopes on, and `live_details_router` turns one into a
   `GET /assets/{reference}` endpoint that only passes on reads the core signed for that
   reference, answering 200 with the handler's `LiveDetails`, 404 when it gives none and 503 when
   it fails. `signature::signed_read` is what the core signs for a read, for testing an add-on.
+  An add-on that offers remote access uses `remote_access_router` in its place, with a handler of
+  reads that gives an `Offering` and one of requests for a link: it also serves
+  `POST /assets/{reference}/remote-access`, passing on only the requests the core signed for
+  that reference and body (`signature::signed_link_request`), and answers 200 with the link, 409
+  with the refusal, also for a view the SDK does not know, and 503 when the handler fails, whose
+  error it logs and which must therefore not quote the link. Its documentation has an example.
+  An add-on that offers the bulk read merges `asset_states_router` too, with a handler that
+  gives the entries: it serves `GET /assets`, passing on only the reads the core signed
+  (`signature::SIGNED_BULK_READ`), and answers 200 with `{"assets": [...]}`, 503 when the handler
+  fails, and 500, logging why, when the entries break the contract, rather than send what the
+  core would refuse. Until the add-on knows its assets' states, as before its first read of its
+  system, the handler gives no entries (`Ok(vec![])`): the core shows its assets as no answer,
+  which is honest and ranks above ok; an error, for real faults only, leaves them with no state
+  from the add-on at all. An add-on without the router answers 404 and keeps working as before.
+  Its documentation has an example.
 
 ```rust
 use hd_addon_sdk::{Client, Content, Target, Verifier, server::{events_router, live_details_router}};

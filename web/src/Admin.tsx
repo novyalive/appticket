@@ -1,11 +1,13 @@
-// Administration: the help desk's agents, its roles, its asset kinds, its add-ons and the state of
-// its mail. Each tab needs a permission of its own, and every one access to all customers too; only
-// the tabs the agent may see are shown.
+// Administration: the help desk's agents, its roles, its asset kinds, its topics, its add-ons, the
+// state of its mail and the record of remote sessions. Each tab but the record needs a permission
+// of its own, and every one access to all customers too; only the tabs the agent may see are shown.
 import { Fragment, useId, useState, type FormEvent } from 'react'
 import { AdminAddons } from './AdminAddons'
 import { AdminKinds } from './AdminKinds'
 import { AdminMail } from './AdminMail'
+import { AdminRemoteSessions } from './AdminRemoteSessions'
 import { AdminRoles } from './AdminRoles'
+import { AdminTopics } from './AdminTopics'
 import {
   addAgent,
   deactivateAgent,
@@ -26,11 +28,24 @@ import {
   type DefaultCustomerAccess,
   type Role,
 } from './api/client'
+import type { Key } from './i18n/catalog'
 import { useI18n } from './i18n/context'
+import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { adminHref, type AdminTab } from './route'
 import { allowedAdminTabs, covers, roleLabel, useSession, type Session } from './session'
 import { useAction, useLoad, type Action } from './useAction'
+
+/** The name of each tab, by its id. */
+const tabLabel = {
+  agents: 'admin.agents',
+  roles: 'admin.roles',
+  kinds: 'admin.kinds',
+  topics: 'admin.topics',
+  addons: 'admin.addons',
+  mail: 'admin.mail',
+  'remote-sessions': 'admin.remoteSessions',
+} as const satisfies Record<AdminTab, Key>
 
 export function Admin({ tab, onSignedOut }: { tab: AdminTab | null; onSignedOut: () => void }) {
   const { t } = useI18n()
@@ -39,13 +54,13 @@ export function Admin({ tab, onSignedOut }: { tab: AdminTab | null; onSignedOut:
   // `#/admin` shows the first tab the agent may see.
   const shown = tab ?? allowed[0] ?? null
   return (
-    <div className="page">
-      <h1>{t('admin.title')}</h1>
+    <div className="page admin">
+      <PageHead title={t('admin.title')} />
       {allowed.length > 0 && (
         <nav className="tabs" aria-label={t('admin.title')}>
           {allowed.map((tab) => (
             <a key={tab} href={adminHref(tab)} aria-current={tab === shown ? 'page' : undefined}>
-              {t(`admin.${tab}`)}
+              {t(tabLabel[tab])}
             </a>
           ))}
         </nav>
@@ -58,10 +73,14 @@ export function Admin({ tab, onSignedOut }: { tab: AdminTab | null; onSignedOut:
         <AdminRoles onSignedOut={onSignedOut} />
       ) : shown === 'kinds' ? (
         <AdminKinds onSignedOut={onSignedOut} />
+      ) : shown === 'topics' ? (
+        <AdminTopics onSignedOut={onSignedOut} />
       ) : shown === 'addons' ? (
         <AdminAddons onSignedOut={onSignedOut} />
-      ) : (
+      ) : shown === 'mail' ? (
         <AdminMail onSignedOut={onSignedOut} />
+      ) : (
+        <AdminRemoteSessions onSignedOut={onSignedOut} />
       )}
     </div>
   )
@@ -533,7 +552,7 @@ function SecretNotice({ secret, onDismiss }: { secret: Secret; onDismiss: () => 
   }
 
   return (
-    <section className="secret" role="status">
+    <section className="warning secret" role="status">
       <p>
         {secret.kind === 'added'
           ? t('agents.addedPassword', { name: secret.name, email: secret.email })
@@ -541,7 +560,7 @@ function SecretNotice({ secret, onDismiss }: { secret: Secret; onDismiss: () => 
       </p>
       <div className="secret-row">
         <code>{secret.password}</code>
-        <button type="button" onClick={copy}>{copied ? t('agents.copied') : t('agents.copy')}</button>
+        <button type="button" className="primary" onClick={copy}>{copied ? t('agents.copied') : t('agents.copy')}</button>
       </div>
       <p className="secret-warning">{t('agents.shownOnce')}</p>
       <div>

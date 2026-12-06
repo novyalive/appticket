@@ -24,6 +24,59 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use uuid::Uuid;
 
+/// Seconds since 1970, as the core's signatures carry them.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// The add-on's address of the asset of `reference`, under its `url`, with the reference
+/// percent-encoded as one path segment, as the core makes it.
+pub fn asset_path(url: &str, reference: &str) -> String {
+    format!(
+        "{url}/assets/{}",
+        url::form_urlencoded::byte_serialize(reference.as_bytes()).collect::<String>()
+    )
+}
+
+/// The core's read of the live details of `reference` from the add-on at `url`, signed with
+/// `event_secret` as the core signs it, ready to send.
+pub fn signed_read_request(
+    url: &str,
+    event_secret: &str,
+    reference: &str,
+) -> reqwest::RequestBuilder {
+    use hd_addon_sdk::events::{HEADER_SIGNATURE, HEADER_TIMESTAMP};
+    use hd_addon_sdk::signature::{sign, signed_read};
+    let now = unix_now();
+    hd_addon_sdk::http_client(Duration::from_secs(10))
+        .unwrap()
+        .get(asset_path(url, reference))
+        .header(HEADER_TIMESTAMP, now.to_string())
+        .header(
+            HEADER_SIGNATURE,
+            sign(event_secret, now, signed_read(reference).as_bytes()),
+        )
+}
+
+/// The core's bulk read of the asset states of the add-on at `url`, `GET <url>/assets`, signed with
+/// `event_secret` as the core signs it, ready to send.
+pub fn signed_bulk_read_request(url: &str, event_secret: &str) -> reqwest::RequestBuilder {
+    use hd_addon_sdk::events::{HEADER_SIGNATURE, HEADER_TIMESTAMP};
+    use hd_addon_sdk::signature::{SIGNED_BULK_READ, sign};
+    let now = unix_now();
+    hd_addon_sdk::http_client(Duration::from_secs(10))
+        .unwrap()
+        .get(format!("{url}/assets"))
+        .header(HEADER_TIMESTAMP, now.to_string())
+        .header(
+            HEADER_SIGNATURE,
+            sign(event_secret, now, SIGNED_BULK_READ.as_bytes()),
+        )
+}
+
 /// The address of the MeshCentral the tests use.
 pub fn meshcentral_url() -> String {
     std::env::var("HD_TEST_MESHCENTRAL_URL").unwrap_or_else(|_| "https://127.0.0.1:55443".into())
@@ -654,8 +707,8 @@ impl TestMeshCentral {
         }
     }
 
-    /// The add-on's account as MeshCentral's commands name it, `user//<account>`.
-    fn user_id(&self) -> String {
+    /// The add-on's account as MeshCentral's commands and records name it, `user//<account>`.
+    pub fn user_id(&self) -> String {
         format!("user//{}", self.account)
     }
 
@@ -824,6 +877,19 @@ impl TestMeshCentral {
         )
         .await;
         self.groups.retain(|g| g != group);
+    }
+
+    /// The device shares of the device `node`, as its administrator lists them, links included.
+    pub async fn device_shares(&mut self, node: &str) -> Vec<Value> {
+        let listed = command(
+            &mut self.admin,
+            json!({"action": "deviceShares", "nodeid": node}),
+        )
+        .await;
+        listed["deviceShares"]
+            .as_array()
+            .unwrap_or_else(|| panic!("the shares of {node}: {listed}"))
+            .clone()
     }
 
     /// Removes the test's groups, their devices with them, and its account.

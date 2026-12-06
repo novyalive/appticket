@@ -2,19 +2,20 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use super::{ApiError, AppState, Problem};
-use crate::asset_kinds::{self, AssetKind};
+use super::{ApiError, AppState, Problem, optional_id};
+use crate::asset_kinds::{self, AssetKind, AssetKindIcon};
 use crate::asset_link_proposals::{self, AssetLinkProposal};
+use crate::asset_states::{self, AssetWithState, ProblemCount};
 use crate::auth::SignedIn;
-use crate::catalog::{self, Asset, AssetFields, Service, ServiceDetail};
+use crate::catalog::{self, Asset, AssetFields, AssetFilter, Service, ServiceDetail};
 use crate::live_details::{self, AssetLiveDetails};
 use crate::roles::Permission;
 
@@ -22,14 +23,17 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_asset_kinds, create_asset_kind))
         .routes(routes!(update_asset_kind))
+        .routes(routes!(list_assets))
+        .routes(routes!(asset_problem_count))
         .routes(routes!(customer_assets, create_asset))
         .routes(routes!(customer_asset_live_details))
+        .routes(routes!(asset_live_details))
         .routes(routes!(ticket_asset_live_details))
         .routes(routes!(customer_asset_link_proposals))
         .routes(routes!(accept_asset_link_proposal))
         .routes(routes!(discard_asset_link_proposal))
         .routes(routes!(customer_services))
-        .routes(routes!(update_asset))
+        .routes(routes!(get_asset, update_asset))
         .routes(routes!(retire_asset))
         .routes(routes!(list_services, create_service))
         .routes(routes!(get_service, update_service))
@@ -60,12 +64,37 @@ pub struct AssetKindFields {
     name: String,
     /// Whether its assets move with their holder; otherwise they stay at their site.
     moves_with_holder: bool,
+    /// The icon the UI draws for its assets: generic when a kind is added without one; a kind
+    /// changed without one keeps its own.
+    // A string parsed by the handler rather than the enum, so that an unknown icon is refused
+    // with a Problem body naming the icons there are, not with axum's plain-text rejection, and
+    // only once the permission is checked; the specification still names the icons.
+    #[serde(default)]
+    #[schema(value_type = Option<AssetKindIcon>)]
+    icon: Option<String>,
 }
 
-/// Adds an asset kind; no two kinds have names that differ only in case.
+impl AssetKindFields {
+    /// The icon chosen, if any; anything but one of the icons' ids, exactly, is refused.
+    fn icon(&self) -> Result<Option<AssetKindIcon>, ApiError> {
+        let Some(icon) = self.icon.as_deref() else {
+            return Ok(None);
+        };
+        AssetKindIcon::parse(icon).map(Some).ok_or_else(|| {
+            let icons: Vec<&str> = AssetKindIcon::ALL.iter().map(|i| i.id()).collect();
+            ApiError::BadRequest(format!(
+                "there is no icon called {icon:?}: an asset kind's icon is one of {}",
+                icons.join(", ")
+            ))
+        })
+    }
+}
+
+/// Adds an asset kind; no two kinds have names that differ only in case. Its icon is generic
+/// unless one is chosen.
 #[utoipa::path(post, path = "/api/asset-kinds", tag = "catalog", request_body = AssetKindFields,
-    responses((status = CREATED, body = Created), (status = CONFLICT, body = Problem),
-        (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = CREATED, body = Created), (status = BAD_REQUEST, body = Problem),
+        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn create_asset_kind(
     State(state): State<AppState>,
     agent: SignedIn,
@@ -73,15 +102,18 @@ async fn create_asset_kind(
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
     agent.customer_access.require_all("manage asset kinds")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    let id = asset_kinds::create(&state.db, &fields.name, fields.moves_with_holder).await?;
+    let icon = fields.icon()?.unwrap_or(AssetKindIcon::Generic);
+    let id = asset_kinds::create(&state.db, &fields.name, fields.moves_with_holder, icon).await?;
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
-/// Renames an asset kind or changes whether its assets move with their holder.
+/// Renames an asset kind, changes whether its assets move with their holder, or gives it another
+/// icon; a kind changed without an icon keeps its own.
 #[utoipa::path(put, path = "/api/asset-kinds/{id}", tag = "catalog",
     params(("id" = Uuid, Path, description = "The asset kind")), request_body = AssetKindFields,
-    responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
-        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = NO_CONTENT), (status = BAD_REQUEST, body = Problem),
+        (status = NOT_FOUND, body = Problem), (status = CONFLICT, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
 async fn update_asset_kind(
     State(state): State<AppState>,
     agent: SignedIn,
@@ -90,8 +122,137 @@ async fn update_asset_kind(
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage asset kinds")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    asset_kinds::update(&state.db, id, &fields.name, fields.moves_with_holder).await?;
+    let icon = fields.icon()?;
+    asset_kinds::update(&state.db, id, &fields.name, fields.moves_with_holder, icon).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Which assets to list. Every filter is optional; together they all apply.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AssetListFilter {
+    /// Text found, ignoring case, in the name, the serial number or the holder's name, or a
+    /// hardware UUID, whole or from 8 of its digits on, with or without its hyphens and braces.
+    q: Option<String>,
+    /// A customer's id.
+    customer: Option<String>,
+    /// A site's id: the assets at that site, which for a kind that moves with its holder is the
+    /// holder's site while it has one.
+    site: Option<String>,
+    /// An asset kind's id.
+    kind: Option<String>,
+    /// An add-on's name: the assets it is the source of or is linked to.
+    addon: Option<String>,
+    /// A ticket's number: the assets it links, which the ticket shows above its conversation.
+    // A string parsed by the handler, as include_retired below, so that a bad number is refused
+    // with a Problem body.
+    #[param(value_type = Option<i64>)]
+    ticket: Option<String>,
+    /// `true` to list retired assets too, which are left out otherwise.
+    // A string parsed by the handler rather than a bool, so that a bad value is refused with a
+    // Problem body as the other filters are, not with axum's plain-text rejection; the
+    // specification still calls it a boolean.
+    #[param(value_type = Option<bool>)]
+    include_retired: Option<String>,
+}
+
+/// The assets of every customer within the agent's customer access, by name; the whole list the
+/// filters pick, each with its asset state and what each of its add-ons says of it now, from the
+/// add-ons' bulk reads (ADR 0015). Those are kept 30 seconds in memory; an add-on not read within
+/// them is waited for at most 5 seconds.
+#[utoipa::path(get, path = "/api/assets", tag = "catalog", params(AssetListFilter),
+    responses((status = OK, body = Vec<AssetWithState>), (status = BAD_REQUEST, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn list_assets(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Query(filter): Query<AssetListFilter>,
+) -> Result<Json<Vec<AssetWithState>>, ApiError> {
+    let include_retired = match filter.include_retired.as_deref().map(str::trim) {
+        None | Some("" | "false") => false,
+        Some("true") => true,
+        Some(_) => {
+            return Err(ApiError::BadRequest(
+                "the filter include_retired must be true or false".into(),
+            ));
+        }
+    };
+    let ticket = match filter.ticket.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(number) => Some(
+            number
+                .parse()
+                .map_err(|_| ApiError::BadRequest("ticket must be a ticket's number".into()))?,
+        ),
+    };
+    let filter = AssetFilter {
+        customer: optional_id(filter.customer.as_deref(), "customer")?,
+        site: optional_id(filter.site.as_deref(), "site")?,
+        kind: optional_id(filter.kind.as_deref(), "kind")?,
+        addon: filter
+            .addon
+            .map(|addon| addon.trim().to_owned())
+            .filter(|addon| !addon.is_empty()),
+        ticket,
+        search: filter.q,
+        include_retired,
+    };
+    let assets = catalog::assets_within(&state.db, &agent.customer_access, &filter).await?;
+    Ok(Json(
+        asset_states::with_states(
+            &state.db,
+            &state.addon_client,
+            &state.clock,
+            &state.asset_states,
+            assets,
+        )
+        .await?,
+    ))
+}
+
+/// The number of active assets within the agent's customer access whose asset state is a
+/// problem, from the same bulk reads as the list of assets.
+#[utoipa::path(get, path = "/api/assets/problem-count", tag = "catalog",
+    responses((status = OK, body = ProblemCount), (status = UNAUTHORIZED, body = Problem)))]
+async fn asset_problem_count(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<ProblemCount>, ApiError> {
+    let problems = asset_states::problems_within(
+        &state.db,
+        &state.addon_client,
+        &state.clock,
+        &state.asset_states,
+        &agent.customer_access,
+    )
+    .await?;
+    Ok(Json(ProblemCount { problems }))
+}
+
+/// One asset, retired or not, with what the list of assets says of it, its asset state included,
+/// from the same bulk reads. An asset of a customer outside the agent's customer access is not
+/// found, as one that does not exist.
+#[utoipa::path(get, path = "/api/assets/{id}", tag = "catalog",
+    params(("id" = Uuid, Path, description = "The asset")),
+    responses((status = OK, body = AssetWithState), (status = NOT_FOUND, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn get_asset(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AssetWithState>, ApiError> {
+    // Before anything is read: the add-ons are not asked about another customer's assets.
+    catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
+    let asset = catalog::asset(&state.db, id).await?;
+    let mut with_state = asset_states::with_states(
+        &state.db,
+        &state.addon_client,
+        &state.clock,
+        &state.asset_states,
+        vec![asset],
+    )
+    .await?;
+    Ok(Json(with_state.pop().ok_or(ApiError::NotFound("asset"))?))
 }
 
 /// The customer's assets, active ones first.
@@ -142,6 +303,27 @@ async fn customer_asset_live_details(
     agent.customer_access.require_customer(id, "customer")?;
     Ok(Json(
         live_details::of_customer(&state.db, &state.addon_client, id).await?,
+    ))
+}
+
+/// The live details of one asset, for its page: from its source, then each add-on linked to it, by
+/// name, asked when this is read, as for a customer's assets. A retired asset, and one of an
+/// offboarded customer, is asked about of no add-on and has none: the list is empty. An asset of a
+/// customer outside the agent's customer access is not found, as one that does not exist, and no
+/// add-on is asked about it.
+#[utoipa::path(get, path = "/api/assets/{id}/live-details", tag = "catalog",
+    params(("id" = Uuid, Path, description = "The asset")),
+    responses((status = OK, body = Vec<AssetLiveDetails>), (status = NOT_FOUND, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn asset_live_details(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<AssetLiveDetails>>, ApiError> {
+    // Before anything is read: the add-ons are not asked about another customer's assets.
+    catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
+    Ok(Json(
+        live_details::of_asset(&state.db, &state.addon_client, id).await?,
     ))
 }
 

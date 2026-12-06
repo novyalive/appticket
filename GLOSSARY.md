@@ -66,13 +66,19 @@ Said of a requester who no longer works for their customer; their history stays,
 ticket is opened for them and their messages wait in the inbox. A departed requester can come back.
 _Avoid_: Deleted, offboarded, deactivated, inactive
 
+**Portal**:
+Where requesters sign in to open tickets of their own and follow them; a key requester also
+follows every ticket of their customer.
+_Avoid_: Self-service, frontend, customer area, panel
+
 **Agent**:
 A member of the help desk's staff who handles tickets.
 _Avoid_: Operator, technician, user
 
 **Identity provider**:
-A system outside the product that confirms who an agent is when they sign in, such as the
-organization's sign-in service or its directory; it never decides what the agent may do.
+A system outside the product that confirms who an agent, or a requester in the portal, is when
+they sign in, such as the organization's sign-in service or its directory; it never decides what
+they may do.
 _Avoid_: SSO, IdP, directory, authentication server
 
 **Deactivated**:
@@ -126,14 +132,20 @@ _Avoid_: External ID, problem ID, correlation key
 How soon a ticket needs attention: low, normal, high or urgent.
 _Avoid_: Severity, urgency, importance
 
+**Topic**:
+What a ticket is about, from a list the help desk defines in up to three levels, such as
+Account › Unlock or Software › Installation, named in each language of the product; a ticket has
+at most one, and requesters see only the topics marked for them.
+_Avoid_: Category, type, item, classification, request type, help topic
+
 **Assignee**:
 The one agent responsible for a ticket at a given time.
 _Avoid_: Owner, handler
 
 **Message**:
-An e-mail the help desk receives or sends; once attached to a ticket, it is part of that ticket's
-conversation with its requester.
-_Avoid_: Mail, e-mail
+What a requester or an agent writes in a ticket's conversation, received or sent as an e-mail or
+written in the portal; an e-mail no ticket has claimed yet waits in the inbox.
+_Avoid_: Mail, e-mail, post
 
 **Reply**:
 A message an agent writes to the requester of a ticket, or to the key requesters of its customer
@@ -173,10 +185,25 @@ most one, supplied by its source.
 _Avoid_: Machine ID, device ID, product UUID
 
 **Live details**:
-What an add-on says of an asset now, asked when agents look at it and never stored: a state (ok,
-warning or problem), a few labelled values and links into the add-on's system; unavailable when
-the add-on does not answer in time.
+What an add-on says of an asset now, asked when agents look at it and never stored in the
+database: a state (ok, warning or problem), a few labelled values and links into the add-on's
+system; unavailable when the add-on does not answer in time.
 _Avoid_: Status, telemetry, live data
+
+**Asset state**:
+The worst state an asset's add-ons give it now, problem before warning, no answer and ok; an asset
+that no add-on supplies or is linked to has none.
+_Avoid_: Health, status
+
+**Remote access**:
+An add-on's capability to open for an agent one view of an asset, such as its desktop, terminal or
+files, through a link that ends after a while; who may use it is the help desk's to say.
+_Avoid_: Remote control (the permission's name only), connection, share
+
+**Remote session**:
+One opening of remote access, recorded by the help desk with the agent, the asset, the view, its
+start and its end; refused attempts are recorded too.
+_Avoid_: Connection, remote control session, share
 
 **Link proposal**:
 A proposal, recorded by the core, that an asset an add-on would create is one its customer already

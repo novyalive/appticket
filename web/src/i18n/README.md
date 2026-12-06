@@ -1,7 +1,8 @@
 # UI messages
 
-Every word the agents' UI shows lives in `locales/<language>.json`. English (`en.json`) is the
-source. Every other file is a translation of it, with the same keys.
+Every word the agents' UI and the requesters' portal show lives in `locales/<language>.json`, the
+portal's under `portal.`. English (`en.json`) is the source. Every other file is a translation of
+it, with the same keys.
 
 `npm run i18n` (also run by `npm run dev` and `npm run build`) checks every translation against
 English. It fails with the file and key when a rule below is broken. It also writes
@@ -26,6 +27,11 @@ does not write it and fails if it is out of date.
 - Keys are grouped by screen (`ticket.`, `inbox.`, `customers.`, …). Keep the domain words of
   `GLOSSARY.md` and their established translations: in Italian, Ticket, Richiedente, Operatore,
   Cliente, Assegnatario, Nota interna, Posta in arrivo, and so on.
+- In Italian, a full sentence that speaks to the agent uses "tu": "Il tuo ruolo permette…",
+  "Nulla cambia finché non importi", not "Il proprio ruolo…" nor the impersonal "finché non si
+  importa". Short labels, button texts, placeholders and confirmation questions may keep the
+  infinitive ("Dismettere {name}?", "Scegliere un asset"). "Suo/sua" stays where it means the
+  "its" or "his/her" of a thing or of another person: the rule is only about the agent's own.
 - The core's error texts (`{error}` in its responses) are shown as the core sends them and are not
   in these files.
 

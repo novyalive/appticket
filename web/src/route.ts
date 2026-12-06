@@ -16,10 +16,42 @@ export interface TicketFilters {
   customer: string
   /** '' for every site, else a site's id: the tickets at that site. */
   site: string
+  /** '' for every asset, else an asset's id: the tickets linking that asset. */
+  asset: string
   q: string
 }
 
-export const defaultFilters: TicketFilters = { states: notClosed, assignee: '', customer: '', site: '', q: '' }
+export const defaultFilters: TicketFilters = {
+  states: notClosed, assignee: '', customer: '', site: '', asset: '', q: '',
+}
+
+/**
+ * The groups of the asset list, worst first: the asset states, the last one also holding the assets
+ * without one, as those no add-on supplies or is linked to.
+ */
+export const assetGroups = ['problem', 'warning', 'no_answer', 'fine'] as const
+export type AssetGroup = (typeof assetGroups)[number]
+
+/** What the asset list is narrowed to, as the agent picked it; '' does not narrow. */
+export interface AssetFilters {
+  /** One group alone, as picked by its number on top of the list. */
+  group: AssetGroup | ''
+  q: string
+  /** A customer's id. */
+  customer: string
+  /** A site's id, one of the customer's. */
+  site: string
+  /** An asset kind's id. */
+  kind: string
+  /** An add-on's name: its source or linked to it. */
+  addon: string
+  /** Retired assets are left out unless asked for. */
+  retired: boolean
+}
+
+export const defaultAssetFilters: AssetFilters = {
+  group: '', q: '', customer: '', site: '', kind: '', addon: '', retired: false,
+}
 
 export type Route =
   | { view: 'tickets'; filters: TicketFilters }
@@ -29,13 +61,15 @@ export type Route =
   | { view: 'import' }
   | { view: 'customer'; id: string }
   | { view: 'requester'; id: string }
+  | { view: 'assets'; filters: AssetFilters }
+  | { view: 'asset'; id: string }
   | { view: 'services' }
   | { view: 'service'; id: string }
   /** `tab` null: the first tab the agent may see. */
   | { view: 'admin'; tab: AdminTab | null }
   | { view: 'account' }
 
-export const adminTabs = ['agents', 'roles', 'kinds', 'addons', 'mail'] as const
+export const adminTabs = ['agents', 'roles', 'kinds', 'topics', 'addons', 'mail', 'remote-sessions'] as const
 export type AdminTab = (typeof adminTabs)[number]
 
 export const ticketHref = (number: number) => `#/tickets/${number}`
@@ -44,6 +78,8 @@ export const customersHref = '#/customers'
 export const importHref = '#/customers/import'
 export const customerHref = (id: string) => `#/customers/${encodeURIComponent(id)}`
 export const requesterHref = (id: string) => `#/requesters/${encodeURIComponent(id)}`
+export const assetHref = (id: string) => `#/assets/${encodeURIComponent(id)}`
+const assetListHref = '#/assets'
 export const servicesHref = '#/services'
 export const serviceHref = (id: string) => `#/services/${encodeURIComponent(id)}`
 export const adminHref = (tab?: AdminTab) => (tab ? `#/admin/${tab}` : '#/admin')
@@ -61,6 +97,7 @@ export function ticketsHref(filters: TicketFilters = defaultFilters): string {
   if (filters.assignee) parts.push(`assignee=${encodeURIComponent(filters.assignee)}`)
   if (filters.customer) parts.push(`customer=${encodeURIComponent(filters.customer)}`)
   if (filters.site) parts.push(`site=${encodeURIComponent(filters.site)}`)
+  if (filters.asset) parts.push(`asset=${encodeURIComponent(filters.asset)}`)
   if (filters.q) parts.push(`q=${encodeURIComponent(filters.q)}`)
   return parts.length ? `#/tickets?${parts.join('&')}` : '#/tickets'
 }
@@ -72,7 +109,37 @@ export function ticketQuery(filters: TicketFilters): TicketQuery {
     assignee: filters.assignee || undefined,
     customer: filters.customer || undefined,
     site: filters.site || undefined,
+    asset: filters.asset || undefined,
     q: filters.q || undefined,
+  }
+}
+
+/** The asset list's address, `#/assets` without filters. */
+export function assetsHref(filters: AssetFilters = defaultAssetFilters): string {
+  const params = new URLSearchParams()
+  if (filters.group) params.set('group', filters.group)
+  if (filters.customer) params.set('customer', filters.customer)
+  if (filters.site) params.set('site', filters.site)
+  if (filters.kind) params.set('kind', filters.kind)
+  if (filters.addon) params.set('addon', filters.addon)
+  if (filters.retired) params.set('retired', 'true')
+  if (filters.q) params.set('q', filters.q)
+  const query = params.toString()
+  return query ? `${assetListHref}?${query}` : assetListHref
+}
+
+function parseAssetFilters(search: string): AssetFilters {
+  const params = new URLSearchParams(search)
+  const group = params.get('group')?.trim()
+  return {
+    // An unknown group shows them all rather than none.
+    group: assetGroups.find((g) => g === group) ?? '',
+    q: params.get('q')?.trim() ?? '',
+    customer: params.get('customer')?.trim() ?? '',
+    site: params.get('site')?.trim() ?? '',
+    kind: params.get('kind')?.trim() ?? '',
+    addon: params.get('addon')?.trim() ?? '',
+    retired: params.get('retired')?.trim() === 'true',
   }
 }
 
@@ -88,18 +155,22 @@ function parseFilters(search: string): TicketFilters {
     assignee: params.get('assignee')?.trim() ?? '',
     customer: params.get('customer')?.trim() ?? '',
     site: params.get('site')?.trim() ?? '',
+    asset: params.get('asset')?.trim() ?? '',
     q: params.get('q')?.trim() ?? '',
   }
 }
 
 export function parseRoute(hash: string): Route {
   if (hash === inboxHref) return { view: 'inbox' }
+  if (hash === assetListHref) return { view: 'assets', filters: defaultAssetFilters }
+  const assets = /^#\/assets\?(.*)$/.exec(hash)
+  if (assets) return { view: 'assets', filters: parseAssetFilters(assets[1]) }
   if (hash === customersHref) return { view: 'customers' }
   if (hash === importHref) return { view: 'import' }
   if (hash === servicesHref) return { view: 'services' }
   if (hash === accountHref) return { view: 'account' }
   if (hash === adminHref()) return { view: 'admin', tab: null }
-  const admin = /^#\/admin\/([a-z]+)$/.exec(hash)
+  const admin = /^#\/admin\/([a-z-]+)$/.exec(hash)
   if (admin) {
     const tab = adminTabs.find((t) => t === admin[1])
     return { view: 'admin', tab: tab ?? null }
@@ -110,6 +181,8 @@ export function parseRoute(hash: string): Route {
   if (customer) return { view: 'customer', id: decodeURIComponent(customer[1]) }
   const requester = /^#\/requesters\/([^/?#]+)$/.exec(hash)
   if (requester) return { view: 'requester', id: decodeURIComponent(requester[1]) }
+  const asset = /^#\/assets\/([^/?#]+)$/.exec(hash)
+  if (asset) return { view: 'asset', id: decodeURIComponent(asset[1]) }
   const service = /^#\/services\/([^/?#]+)$/.exec(hash)
   if (service) return { view: 'service', id: decodeURIComponent(service[1]) }
   const tickets = /^#\/tickets\?(.*)$/.exec(hash)

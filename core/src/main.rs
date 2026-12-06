@@ -13,9 +13,11 @@ mod agents;
 mod announcements;
 mod asset_kinds;
 mod asset_link_proposals;
+mod asset_states;
 mod auth;
 mod catalog;
 mod cli;
+mod clock;
 mod conflicts;
 mod customer_access;
 mod customers;
@@ -39,8 +41,10 @@ mod name_lists;
 mod oidc;
 mod outbound;
 mod parents;
+mod portal;
 mod postgres_version;
 mod proposals;
+mod remote_access;
 mod requesters;
 mod roles;
 mod secret;
@@ -51,6 +55,7 @@ mod supplied_assets;
 #[cfg(test)]
 mod testing;
 mod tickets;
+mod topics;
 mod triage;
 
 #[derive(Parser)]
@@ -111,6 +116,13 @@ enum Command {
         #[arg(long, env = "HD_TRUSTED_PROXIES", default_value = "", hide_default_value = true,
             value_parser = http::parse_proxies)]
         trusted_proxies: http::TrustedProxies,
+        /// Minutes without the agent's activity after which their session ends (5 to 480, and
+        /// not more than HD_SESSION_MAX_HOURS). The UI's own refreshes are no activity.
+        #[arg(long, env = "HD_SESSION_IDLE_MINUTES", default_value_t = 60)]
+        session_idle_minutes: u32,
+        /// Hours after the sign-in at which a session ends, whatever the agent does (1 to 24).
+        #[arg(long, env = "HD_SESSION_MAX_HOURS", default_value_t = 10)]
+        session_max_hours: u32,
         /// The address agents open the help desk at, such as https://helpdesk.example.com:
         /// https:// unless on this machine. The identity provider sends agents back to it after
         /// they sign in; needed with an identity provider.
@@ -119,8 +131,8 @@ enum Command {
         #[command(flatten)]
         identity_provider: Box<oidc::Settings>,
     },
-    /// Apply pending database migrations and exit; a new database gets the asset kinds a help
-    /// desk starts with.
+    /// Apply pending database migrations and exit; a new database gets the asset kinds and the
+    /// topics a help desk starts with.
     Migrate,
     /// Manage customers.
     #[command(subcommand)]
@@ -158,6 +170,8 @@ async fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
 
+    // Before parsing, which would refuse the flag in its own words, not naming what replaced it.
+    refuse_removed_settings(std::env::args_os())?;
     let cli = Cli::parse();
     // The commands that need no database, so that they work before anything else is set up.
     let command = match cli.command {
@@ -205,9 +219,12 @@ async fn main() -> anyhow::Result<()> {
             sign_in_failures,
             sign_in_window_seconds,
             trusted_proxies,
+            session_idle_minutes,
+            session_max_hours,
             public_url,
             identity_provider,
         } => {
+            let session_limits = auth::SessionLimits::new(session_idle_minutes, session_max_hours)?;
             // A provider configured in part stops the core; one that is down at startup does not,
             // since it is asked only when an agent signs in through it.
             let (identity_provider, identity_provider_activity) = match oidc::Config::from_settings(
@@ -238,6 +255,9 @@ async fn main() -> anyhow::Result<()> {
             if sender.is_none() {
                 tracing::warn!("HD_MAIL_FROM is not set: agents cannot reply");
             }
+            let smtp_url = smtp_url.read()?;
+            let portal_links =
+                portal_links(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
             let mut mail = mail_status::MailStatus::default();
             match imap_url.read()? {
                 Some(url) => {
@@ -258,7 +278,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => tracing::warn!("HD_IMAP_URL is not set: no mail will be read"),
             }
-            match smtp_url.read()? {
+            match smtp_url {
                 Some(url) => {
                     let transport = outbound::transport(&url, mail_ca_file.as_ref())?;
                     let tracker = outbound::tracker(&url)?;
@@ -268,6 +288,7 @@ async fn main() -> anyhow::Result<()> {
                         transport,
                         Duration::from_secs(5),
                         tracker,
+                        clock::Clock::system(),
                     ));
                 }
                 None => tracing::warn!("HD_SMTP_URL is not set: replies stay in the outbox"),
@@ -276,6 +297,11 @@ async fn main() -> anyhow::Result<()> {
                 db.clone(),
                 addons::http_client()?,
                 Duration::from_secs(5),
+            ));
+            tokio::spawn(auth::forget_ended_every(
+                db.clone(),
+                session_limits.clone(),
+                Duration::from_secs(60),
             ));
             if trusted_proxies.is_empty() {
                 tracing::info!("HD_TRUSTED_PROXIES is not set: X-Forwarded-For is ignored");
@@ -288,14 +314,74 @@ async fn main() -> anyhow::Result<()> {
                     sign_in_failures,
                     Duration::from_secs(sign_in_window_seconds),
                 ),
+                session_limits,
                 trusted_proxies,
                 identity_provider,
                 identity_provider_activity,
                 addon_client: live_details::http_client()?,
+                clock: clock::Clock::system(),
+                asset_states: asset_states::Cache::default(),
+                portal_links,
             };
             http::serve(state, listen, web_dir).await
         }
     }
+}
+
+/// Where requesters' sign-in links to the portal lead and who sends them: under `public_url`
+/// (HD_PUBLIC_URL), from `sender` (HD_MAIL_FROM), through the mail server when `smtp` says one is
+/// set (HD_SMTP_URL). Without any of them, or with a public address that is not https:// away from
+/// this machine, over which a link would travel in clear, the portal sends no links, as the log
+/// says; the rest of the help desk works as before.
+fn portal_links(
+    public_url: Option<&str>,
+    sender: Option<&outbound::Sender>,
+    smtp: bool,
+) -> Option<portal::LinkSender> {
+    let why_not = match (
+        public_url.map(str::trim).filter(|url| !url.is_empty()),
+        sender,
+    ) {
+        (None, _) => "HD_PUBLIC_URL is not set".to_owned(),
+        (_, None) => "HD_MAIL_FROM is not set".to_owned(),
+        _ if !smtp => "HD_SMTP_URL is not set".to_owned(),
+        (Some(url), Some(sender)) => match oidc::secure_unless_local(url, "HD_PUBLIC_URL") {
+            Ok(()) => return Some(portal::LinkSender::new(url, sender.clone())),
+            Err(error) => format!("{error:#}"),
+        },
+    };
+    tracing::warn!("{why_not}: requesters cannot get links to sign in to the portal");
+    None
+}
+
+/// Refuses a setting that is gone, rather than giving the deployment another session length than
+/// it asked for: sessions last the same however the agent signs in (ADR 0013). It was the
+/// variable HD_OIDC_SESSION_HOURS or the flag --oidc-session-hours of `args`; the variable set to
+/// nothing, as a Compose file passes along a variable .env does not set, is no setting.
+fn refuse_removed_settings(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> anyhow::Result<()> {
+    const FLAG: &str = "--oidc-session-hours";
+    let flag = args.into_iter().any(|arg| {
+        arg.to_str()
+            .is_some_and(|arg| arg == FLAG || arg.starts_with(&format!("{FLAG}=")))
+    });
+    let variable =
+        std::env::var("HD_OIDC_SESSION_HOURS").is_ok_and(|value| !value.trim().is_empty());
+    let removed = if flag {
+        FLAG
+    } else if variable {
+        "HD_OIDC_SESSION_HOURS"
+    } else {
+        return Ok(());
+    };
+    anyhow::bail!(
+        "{removed} is no longer read, as sessions now last the same however the agent signs in: \
+         remove it, and set HD_SESSION_MAX_HOURS or --session-max-hours (1 to 24 hours from the \
+         sign-in, 10 by default) and HD_SESSION_IDLE_MINUTES or --session-idle-minutes (5 to 480 \
+         minutes without activity, 60 by default) if the defaults do not suit; in the chart, \
+         core.session.maxHours and core.session.idleMinutes"
+    )
 }
 
 #[cfg(test)]
@@ -305,6 +391,23 @@ mod tests {
     use super::{Cli, Command};
     use crate::cli::{AddonCommand, AgentCommand, CustomerCommand, RoleCommand};
     use crate::database::Database;
+
+    /// Sign-in links need the help desk's public address, its own address and a mail server to
+    /// send them through; they travel in clear only on this machine.
+    #[test]
+    fn the_portal_sends_links_only_with_both_addresses_a_mail_server_and_https() {
+        let sender = crate::testing::sender();
+        let links = |url| super::portal_links(url, Some(&sender), true).is_some();
+        assert!(links(Some("https://helpdesk.example.com")));
+        assert!(links(Some("http://localhost:5173")));
+        assert!(!links(Some("http://helpdesk.example.com")));
+        assert!(!links(Some("not a url")));
+        assert!(!links(Some("  ")));
+        assert!(!links(None));
+        let public = Some("https://helpdesk.example.com");
+        assert!(super::portal_links(public, None, true).is_none());
+        assert!(super::portal_links(public, Some(&sender), false).is_none());
+    }
 
     /// The command line `args` give, with the environment of the tests (such as CI's
     /// HD_DATABASE_URL) left out.
