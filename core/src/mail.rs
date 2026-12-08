@@ -10,6 +10,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::customer_access::CustomerAccess;
+use crate::requesters::Recognised;
 
 /// A received e-mail, reduced to what routing and display need.
 #[derive(Debug, Clone)]
@@ -89,13 +90,15 @@ pub async fn route(
         return Ok(Routed::Inbox);
     }
 
-    // 2. A reply to a message already on a ticket joins that ticket, unless the ticket is closed.
+    // 2. A reply to a message already on a ticket joins that ticket, unless the ticket is closed:
+    //    then the ticket it opens follows the closed one.
     let thread: Vec<&str> = incoming
         .in_reply_to
         .iter()
         .chain(&incoming.references)
         .map(String::as_str)
         .collect();
+    let mut follows = None;
     if !thread.is_empty() {
         let found: Option<(Uuid, String)> = sqlx::query_as(
             "SELECT t.id, t.state FROM messages m JOIN tickets t ON t.id = m.ticket_id
@@ -105,19 +108,21 @@ pub async fn route(
         .bind(&thread)
         .fetch_optional(&mut **tx)
         .await?;
-        if let Some((ticket_id, state)) = found
-            && state != "closed"
-        {
-            let message = insert_message(tx, incoming, Some(ticket_id)).await?;
-            // A reply reopens a waiting or resolved ticket, and always counts as an update.
-            crate::tickets::reopen(
-                tx,
-                ticket_id,
-                crate::tickets::StateChanger::Message(message),
-            )
-            .await
-            .map_err(crate::error::Error::into_anyhow)?;
-            return Ok(Routed::Reply { ticket_id });
+        match found {
+            Some((ticket_id, state)) if state != "closed" => {
+                let message = insert_message(tx, incoming, Some(ticket_id)).await?;
+                // A reply reopens a waiting or resolved ticket, and always counts as an update.
+                crate::tickets::reopen(
+                    tx,
+                    ticket_id,
+                    crate::tickets::StateChanger::Message(message),
+                )
+                .await
+                .map_err(crate::error::Error::into_anyhow)?;
+                return Ok(Routed::Reply { ticket_id });
+            }
+            Some((closed, _)) => follows = Some(closed),
+            None => {}
         }
     }
 
@@ -129,7 +134,8 @@ pub async fn route(
         return Ok(Routed::Inbox);
     };
 
-    // 4. A new message from a known requester opens a ticket.
+    // 4. A new message from a known requester opens a ticket, one answering a closed ticket too:
+    //    the sender's, which may be another customer's than the closed ticket's.
     let ticket_id = Uuid::new_v4();
     let title = if incoming.subject.is_empty() {
         "(no subject)"
@@ -137,12 +143,14 @@ pub async fn route(
         incoming.subject.as_str()
     };
     sqlx::query(
-        "INSERT INTO tickets (id, customer_id, requester_id, title) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO tickets (id, customer_id, requester_id, title, follows_id)
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(ticket_id)
     .bind(customer_id)
     .bind(requester_id)
     .bind(title)
+    .bind(follows)
     .execute(&mut **tx)
     .await?;
     insert_message(tx, incoming, Some(ticket_id)).await?;
@@ -187,36 +195,12 @@ async fn identify_sender(
     address: &str,
     name: Option<&str>,
 ) -> anyhow::Result<Option<(Uuid, Uuid)>> {
-    // Any of a requester's addresses identifies them.
-    let known: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT r.id, r.customer_id, r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL
-         FROM requester_addresses a
-         JOIN requesters r ON r.id = a.requester_id
-         JOIN customers c ON c.id = r.customer_id
-         WHERE a.address = $1",
-    )
-    .bind(address)
-    .fetch_optional(&mut **tx)
-    .await?;
-    match known {
-        Some((requester, customer, false)) => return Ok(Some((requester, customer))),
-        // A departed requester, or one of an offboarded customer: not identified.
-        Some((_, _, true)) => return Ok(None),
-        None => {}
-    }
-
-    let Some((_, domain)) = address.rsplit_once('@') else {
-        return Ok(None);
-    };
-    let customer: Option<Uuid> = sqlx::query_scalar(
-        "SELECT d.customer_id FROM customer_domains d JOIN customers c ON c.id = d.customer_id
-         WHERE d.domain = $1 AND c.offboarded_at IS NULL",
-    )
-    .bind(domain)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some(customer_id) = customer else {
-        return Ok(None);
+    let customer_id = match crate::requesters::recognise(tx, address).await? {
+        Recognised::Requester { id, customer } => return Ok(Some((id, customer))),
+        Recognised::Domain { customer } => customer,
+        // A departed requester, one of an offboarded customer, or an address of no registered
+        // domain: not identified.
+        Recognised::Excluded | Recognised::Unknown => return Ok(None),
     };
     let requester_id =
         crate::requesters::create(tx, customer_id, address, name, &CustomerAccess::All)
@@ -257,21 +241,44 @@ async fn insert_message(
         ),
         None => None,
     };
+    emit_received(
+        tx,
+        id,
+        ticket_number,
+        &incoming.from_address,
+        incoming.from_name.as_deref(),
+        &incoming.subject,
+        &incoming.body_text,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(id)
+}
+
+/// Records that the message `id` was received, on the ticket numbered `ticket_number` or in the
+/// inbox, for the add-ons registered for `message.received`: by e-mail, or written in the portal.
+pub(crate) async fn emit_received(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    ticket_number: Option<i64>,
+    from_address: &str,
+    from_name: Option<&str>,
+    subject: &str,
+    body_text: &str,
+) -> crate::error::Result<()> {
     crate::addons::emit(
         tx,
         crate::addons::MESSAGE_RECEIVED,
         serde_json::json!({
             "message_id": id,
             "ticket_number": ticket_number,
-            "from_address": incoming.from_address,
-            "from_name": incoming.from_name,
-            "subject": incoming.subject,
-            "body_text": incoming.body_text,
+            "from_address": from_address,
+            "from_name": from_name,
+            "subject": subject,
+            "body_text": body_text,
         }),
     )
     .await
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(id)
 }
 
 /// Routes one fetched message. A message that cannot be parsed or routed is parked in the inbox

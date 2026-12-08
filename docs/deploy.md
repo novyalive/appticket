@@ -87,7 +87,15 @@ the host has with Compose, or Caddy of the Compose install
 
 A failed sign-in counts under the address of the connection it comes on, which behind a proxy is
 the proxy's: with no proxy trusted, a handful of failures by anyone (nine with the defaults)
-refuse every agent for a while ([Failed sign-ins](kubernetes.md#failed-sign-ins)).
+refuse every agent for a while ([Failed sign-ins](kubernetes.md#failed-sign-ins)). Every request
+for a link to the requesters' [portal](#the-requesters-portal) counts the same way, under the
+address of its connection, though apart from agents' failed sign-ins: with no proxy trusted,
+every requester counts under the proxy's address, so ordinary use of the portal (nine requests
+for links within 15 minutes from all requesters together, with the defaults) holds back every
+requester's link for a while, without a word on the portal's page. Agents' sign-ins are not
+affected by it. The chart trusts no proxy unless `core.signIn.trustedProxies` is set, so a chart
+install whose requesters use the portal must set it
+([Failed sign-ins](kubernetes.md#failed-sign-ins)); Compose trusts its own network by default.
 `HD_TRUSTED_PROXIES` lists the proxies whose `X-Forwarded-For` the core believes, as addresses or
 networks separated by commas (`192.0.2.10, 198.51.100.0/24`); empty, it believes none.
 
@@ -126,9 +134,9 @@ was already there keeps its list as it is: add there the kinds its add-ons name.
 It starts with a list of [topics](../GLOSSARY.md#work) too, named in English and Italian:
 Account (Unlock, Password reset, New account), Software (Installation, Problem), Hardware
 (Failure), Network (Connection), Mail and Printing, which agents who manage topics
-(`topics.manage`) add to and rename under Administration, Topics. A help desk whose database was
-already there gets no topics from the upgrade, and only the Administrator manages them until a role
-is given the permission.
+(`topics.manage`) add to, rename, move, hide from requesters, retire and bring back under
+Administration, Topics. A help desk whose database was already there gets no topics from the
+upgrade, and only the Administrator manages them until a role is given the permission.
 
 ### Agents and roles
 
@@ -248,12 +256,27 @@ session (see below). No setting keeps a session longer, and there is no "remembe
 Requesters have a portal at `/portal/` of the same address, such as
 `https://helpdesk.example.com/portal/`
 ([ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-link-or-one-identity-provider.md)).
-It needs nothing more from the proxy, which passes every path on. A requester types one of their
-addresses and gets a link by e-mail that signs them in, once and within 15 minutes; the page
-answers the same whatever the address. The link leads to `HD_PUBLIC_URL`, never to the address a
-request came to, and the e-mail is sent from `HD_MAIL_FROM`, named after `HD_MAIL_FROM_NAME`
-("Your link to sign in to the Help desk portal"), through the server of `HD_SMTP_URL` with the
-replies' retries. Without `HD_PUBLIC_URL`, `HD_MAIL_FROM` or `HD_SMTP_URL`, or with a public address on
+It needs nothing more from the proxy, which passes every path on, as long as the core
+[trusts it](#trusted-proxies): with the chart, set `core.signIn.trustedProxies` to the addresses
+the ingress controller connects from, or a handful of requests for links hold back every
+requester's link. A requester types one of their addresses and gets a link by e-mail
+that signs them in, once and within 15 minutes; a new link voids the ones sent before. An address
+of nobody whose domain is registered on a customer gets a link too, and becomes a requester of
+that customer when the link is followed, as with a first e-mail. Requests for links are limited
+as [failed sign-ins](kubernetes.md#failed-sign-ins) are, with their settings, for the address
+asked for and from the browser's address, but counted apart from agents' failed sign-ins: requests
+for links to an agent's address do not hold back that agent's password sign-in, nor do wrong
+passwords hold back links. The page answers the same whatever the
+address, and whether a request was refused, before the address is looked up; a slowed one answers
+later. A failure to send a link is logged without the address. A core that stops waits, once the
+requests under way have ended, up to 5 seconds for the links it has answered for to be queued in
+the outbox, which a restart keeps; then it logs how many it leaves not on their way, which their
+requesters ask for again. People of one office behind one public address share its count of
+requests for links, as agents share theirs of failed sign-ins. The link leads to
+`HD_PUBLIC_URL`, never to the address a request came to, and the e-mail is sent from
+`HD_MAIL_FROM`, named after `HD_MAIL_FROM_NAME` ("Your link to sign in to the Help desk portal"),
+through the server of `HD_SMTP_URL` with the replies' retries. Without `HD_PUBLIC_URL`,
+`HD_MAIL_FROM` or `HD_SMTP_URL`, or with a public address on
 `http://` away from this machine, the core logs at startup that requesters cannot get links, and
 the portal says so to whoever asks for one. In the chart, `core.publicUrl` is `https://` and
 `ingress.host` when it is empty and the Ingress is on; with the Ingress off, set it.
@@ -263,7 +286,115 @@ warnings, apart from the agents': its cookie, `hd_portal_session`, goes to the p
 (`/api/portal/`) only, and a person who is both an agent and a requester signs in to each
 separately; signing in again in the same browser ends the session it had. The portal speaks
 English or Italian, from the requester's browser at their first sign-in, then as they choose; the
-e-mail with the link is in the same language.
+e-mail with the link is in the same language. Agents see on a requester's page when they last
+signed in to the portal.
+
+Signed in, a requester sees the tickets they are the requester of, never a parent ticket, and reads
+each one's conversation: the messages the help desk received on it and the replies it sent to one of
+the requester's addresses, once they have left the outbox. Internal notes, drafts, the Assistant's
+proposals and announcements are never shown, nor where a reply went.
+
+#### Requesters signing in through an identity provider
+
+Requesters can also sign in through an OpenID Connect identity provider for requesters, apart from
+the [agents' one](#signing-in-through-an-identity-provider), such as a realm the help desk keeps for
+its customers' people. The portal's sign-in page then shows a "Sign in with …" button beside the
+e-mail link. The provider says who the person is, and the help desk recognises them by the rule a
+link's address follows. The first time, only an address the provider says is verified counts: a
+requester's address signs that requester in, and an address of nobody whose domain is registered on
+a customer makes a requester of that customer, named as the provider names them. From then on the
+provider's stable identifier (`sub`) finds the requester, even after the address changed there or is
+someone else's, verified or not. The address they sign in with, which replies to the tickets they
+open in the portal go to, is always one of theirs: the provider's when it is verified and theirs,
+else the one they were first linked by while it is theirs, else the first of their addresses. The
+provider never says which customer someone belongs to and never changes a requester's name or
+addresses; the accounts there are the help desk's to make, and the help desk neither creates nor
+syncs them. A requester linked to one account of the provider is not linked to another by their
+address. Merging requesters passes the account of the one merged away to the one that remains,
+unless that one has their own. With an authorized group, only the provider's users in it sign in,
+checked at every sign-in, the first and the later ones; being in it makes nobody a requester the
+rules above would not make. A departed requester, one of an offboarded customer, someone not in
+the authorized group, an address the provider has not verified at the first sign-in and anyone
+else are refused, all with the same message on the portal's page; the core's log line "sign-in to
+the portal through the identity provider refused" names the rule (`reason`, such as
+`not_in_authorized_group`) and the provider's identifier, never the address.
+
+Signing out of the portal also ends the session at the provider, when it offers an end-session
+endpoint, as the [agents'](#signing-in-through-an-identity-provider) does: the portal sends the
+requester there with the sign-in's ID token, and the provider sends them back to the portal's
+sign-in page. A session opened with an e-mail link, or one that ended on its own, ends only the
+portal's.
+
+1. At the provider, register a confidential client for the portal (authorization code flow; the
+   core uses PKCE with S256) with the redirect URI
+   `<public URL>/api/portal/identity-provider/callback`, such as
+   `https://helpdesk.example.com/api/portal/identity-provider/callback`, and the post-logout
+   redirect URI `<public URL>/portal/`, such as `https://helpdesk.example.com/portal/`, where the
+   provider sends the requester back after signing out.
+2. Put its secret in a Secret:
+
+   ```sh
+   kubectl -n helpdesk create secret generic hd-portal-oidc --from-literal=client-secret='…'
+   ```
+
+3. Set the values, and upgrade:
+
+   ```yaml
+   core:
+     publicUrl: https://helpdesk.example.com   # empty: https:// and ingress.host
+     portalOidc:
+       issuer: https://login.example.com/realms/customers
+       clientId: helpdesk-portal
+       existingSecret: hd-portal-oidc
+       label: Northgate Accounts               # the button reads "Sign in with Northgate Accounts"
+       authorizedGroup: portal-requesters      # empty: everyone the provider signs in
+       groupClaim: groups
+   ```
+
+Outside the chart the same settings are environment variables: `HD_PORTAL_OIDC_ISSUER`,
+`HD_PORTAL_OIDC_CLIENT_ID`, `HD_PORTAL_OIDC_CLIENT_SECRET` or `HD_PORTAL_OIDC_CLIENT_SECRET_FILE`,
+`HD_PUBLIC_URL`, `HD_PORTAL_OIDC_LABEL` (default `OpenID Connect`),
+`HD_PORTAL_OIDC_AUTHORIZED_GROUP` (none by default) and `HD_PORTAL_OIDC_GROUP_CLAIM` (default
+`groups`). They follow the agents' rules: `https://` addresses, `http://` only on the core's own
+machine; nothing changes without an issuer, client id and secret, and with only some of them, or
+with an authorized group alone, the core does not start, saying which are missing; the provider
+is read when a requester signs in, not at startup. The authorized group is looked for in the ID
+token as the [agents'](#the-authorized-group) is: in a claim at the token's top level, a list of
+strings or a single string, the value compared exactly; the core's log line "the ID token does
+not put the person in the authorized group" says what the claim held. Sign-ins under way are limited
+per network address as for agents, counted apart from theirs. The e-mail link stays on the page,
+unless [switched off](#switching-the-e-mail-link-off), and still needs `HD_PUBLIC_URL`,
+`HD_MAIL_FROM` and `HD_SMTP_URL`: without them it says that the help desk cannot send links.
+
+Administration's Mail tab shows, under "Signing in to the portal", whether the e-mail link is on
+and which identity provider for requesters is configured.
+
+#### Switching the e-mail link off
+
+Once requesters sign in through the identity provider for requesters, the e-mail link can be
+switched off for the whole installation, so that the provider decides who comes in. Whether it is
+on is kept in the database, not in the deployment, and changed with `hd`, as
+[local sign-in](#switching-local-sign-in-off) is. Switching it off is refused while no identity
+provider for requesters is configured: `hd` reads the provider's settings from its environment, so
+run it in the core's container, where the chart sets them.
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in email-link off   # requesters sign in through the provider only
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in email-link       # says whether it is on or off
+kubectl -n helpdesk exec deploy/hd-core -- hd sign-in email-link on    # links work again
+```
+
+Switching it off voids the links sent and not yet followed and ends every portal session opened
+with one, at once; sessions opened through the provider go on. From then on the portal's sign-in
+page shows only the "Sign in with …" button, and the API refuses to send links (403, before
+counting the request). The command line can always switch it back on, such as when the provider
+cannot be reached.
+
+Should the identity provider for requesters later be removed from the deployment while the e-mail
+link is off, requesters sign in with links all the same, so that they always have a way in, and
+the core logs a warning at every start; the setting stays off, and applies again once a provider
+is configured. When the core starts with the e-mail link off and a provider configured, it ends
+any session opened with a link that is still there.
 
 ### Signing in through an identity provider
 

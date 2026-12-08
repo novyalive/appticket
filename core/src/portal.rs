@@ -3,14 +3,19 @@
 //! ADR 0017). A requester's session follows the agents' limits (ADR 0013).
 
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{Acquire, PgPool, Postgres, Transaction};
 use time::{Duration, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{Activity, Remaining, SessionLimits, SessionStore, live_session, token_hash};
-use crate::error::Result;
+use crate::auth::{
+    Activity, IdToken, OpenedWith, Remaining, SessionLimits, SessionOwner, SessionStore,
+    end_session, live_session, open_session_of, token_hash,
+};
+use crate::error::{Error, Result};
+use crate::identities::AuthorizedGroup;
 use crate::outbound::Sender;
+use crate::requesters::{self, Recognised};
 
 /// Name of the cookie that carries a requester's session token: apart from the agents' one, so
 /// that a person who is both signs in to each separately.
@@ -22,6 +27,10 @@ pub const API_PATH: &str = "/api/portal";
 
 /// How long a sign-in link works after it was asked for.
 pub const LINK_LIFETIME: Duration = Duration::minutes(15);
+
+/// The class of the advisory locks that requests for links take their turn under: one that no other
+/// `pg_advisory_xact_lock` of the core takes, so that they wait for nothing else.
+const LINKS_LOCK_CLASS: i32 = 5;
 
 /// The languages the portal speaks to requesters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
@@ -67,32 +76,58 @@ impl std::fmt::Debug for LinkToken {
     }
 }
 
-/// Sends a link to sign in to the portal to `address`, already clean, when it is an address of a
-/// requester who has not departed, of a customer not offboarded; any other address gets nothing.
-/// The link works once, for [`LINK_LIFETIME`] from `now`. The e-mail is written in the requester's
-/// portal language, or before their first sign-in in `language`, the page's, and queued for the
-/// loop that delivers the outbox.
+/// Sends a link to sign in to the portal to `address`, already clean, when the address is
+/// recognised as an incoming message's sender is: an address of a requester who has not departed,
+/// of a customer not offboarded, or an address of nobody whose domain is registered on a customer
+/// not offboarded, which becomes a requester of that customer only when the link is followed. Any
+/// other address gets nothing. The link works once, for [`LINK_LIFETIME`] from `now`, and voids
+/// the links sent before to the address or to any of the requester's. The e-mail is written in the
+/// requester's portal language, or before their first sign-in in `language`, the page's, and
+/// queued for the loop that delivers the outbox. Nothing is sent while the e-mail link is off with
+/// an identity provider for requesters configured (`provider_configured`), even if it went off
+/// since the request was let through.
 pub async fn send_link(
     db: &PgPool,
     links: &LinkSender,
     address: &str,
     language: Language,
+    provider_configured: bool,
     now: OffsetDateTime,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
-    let requester: Option<(Uuid, Option<String>, Option<Language>)> = sqlx::query_as(
-        "SELECT r.id, r.name, r.portal_language
-         FROM requester_addresses a
-         JOIN requesters r ON r.id = a.requester_id
-         JOIN customers c ON c.id = r.customer_id
-         WHERE a.address = $1 AND r.departed_at IS NULL AND c.offboarded_at IS NULL",
+    if !crate::email_link::usable_for_a_link(&mut tx, provider_configured).await? {
+        return Ok(());
+    }
+    // Requests for the same address take their turn, so that the last one voids the others'
+    // links, also for an address of nobody, which has no requester.
+    take_turn(&mut tx, address).await?;
+    let (requester, name, portal_language) = match requesters::recognise(&mut tx, address).await? {
+        Recognised::Requester { id, .. } => {
+            // And so do requests for any of the requester's addresses. Their row is not locked:
+            // following a link locks the requester's customer and the requester, then the link,
+            // and locking them here after the links could deadlock with it.
+            take_turn(&mut tx, &id.to_string()).await?;
+            let (name, portal_language): (Option<String>, Option<Language>) =
+                sqlx::query_as("SELECT name, portal_language FROM requesters WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            (Some(id), name, portal_language)
+        }
+        Recognised::Domain { .. } => (None, None, None),
+        Recognised::Excluded | Recognised::Unknown => return Ok(()),
+    };
+    // The links sent before to the address and to any of the requester's, their e-mail with them
+    // if still queued; a link sent to one of their addresses before it was theirs too.
+    sqlx::query(
+        "DELETE FROM portal_sign_in_links
+         WHERE address = $1 OR requester_id = $2
+            OR address IN (SELECT address FROM requester_addresses WHERE requester_id = $2)",
     )
     .bind(address)
-    .fetch_optional(&mut *tx)
+    .bind(requester)
+    .execute(&mut *tx)
     .await?;
-    let Some((requester, name, portal_language)) = requester else {
-        return Ok(());
-    };
     let token = LinkToken(crate::agents::generate_password());
     let hash = token_hash(&token.0);
     sqlx::query(
@@ -127,6 +162,17 @@ pub async fn send_link(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Waits for the other requests for links that took their turn under `key`, an address or a
+/// requester's id, until `tx` ends.
+async fn take_turn(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(LINKS_LOCK_CLASS)
+        .bind(key)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -181,7 +227,9 @@ fn link_mail(
 /// leads to, with the address it was sent to, and returns the session's token. The link is used
 /// up whatever the outcome. None for a token of no link, of one already followed or ended, or of
 /// one whose requester has since departed or lost that address, or whose customer was offboarded.
-/// A requester without a portal language yet gets `language`, their browser's.
+/// A link sent to an address of nobody leads to whoever the address is now: a requester made then
+/// for a domain still registered on a customer not offboarded, or one the address has become
+/// meanwhile. A requester without a portal language yet gets `language`, their browser's.
 pub async fn follow_link(
     db: &PgPool,
     token: &str,
@@ -189,65 +237,401 @@ pub async fn follow_link(
     now: OffsetDateTime,
 ) -> Result<Option<String>> {
     let mut tx = db.begin().await?;
-    let link: Option<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
-        "DELETE FROM portal_sign_in_links WHERE token_hash = $1
-         RETURNING requester_id, address, ends_at",
+    let hash = token_hash(token);
+    // Read without a lock: the link is used up last, after the requester's customer and the
+    // requester are locked, in the order of every change to them, a merge included, which removes
+    // the requester's links with them.
+    let link: Option<(Option<Uuid>, String, OffsetDateTime)> = sqlx::query_as(
+        "SELECT requester_id, address, ends_at FROM portal_sign_in_links WHERE token_hash = $1",
     )
-    .bind(token_hash(token))
+    .bind(&hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((requester, address)) = link
-        .filter(|(_, _, ends_at)| *ends_at > now)
-        .map(|(requester, address, _)| (requester, address))
-    else {
+    let Some((sent_to, address, ends_at)) = link else {
         tx.commit().await?;
         return Ok(None);
     };
-    // Locks the requester, so that one departing at the same time is seen.
-    let may_enter = sqlx::query(
-        "UPDATE requesters r SET portal_language = coalesce(r.portal_language, $3)
-         FROM customers c
-         WHERE r.id = $1 AND c.id = r.customer_id
-           AND r.departed_at IS NULL AND c.offboarded_at IS NULL
-           AND EXISTS (SELECT 1 FROM requester_addresses a
-                       WHERE a.address = $2 AND a.requester_id = r.id)",
+    let session = if ends_at > now {
+        enter(&mut tx, sent_to, &address, language, now).await?
+    } else {
+        None
+    };
+    // A link used meanwhile, followed in another browser, voided by a new one or removed by a
+    // merge, opens nothing, and this attempt leaves nothing behind.
+    let used = sqlx::query("DELETE FROM portal_sign_in_links WHERE token_hash = $1")
+        .bind(&hash)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 1;
+    if !used {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// Opens a session at `now` for whoever follows a link sent to `address`, `sent_to` when it was a
+/// requester's, if they may enter; see [`follow_link`].
+async fn enter(
+    tx: &mut Transaction<'_, Postgres>,
+    sent_to: Option<Uuid>,
+    address: &str,
+    language: Language,
+    now: OffsetDateTime,
+) -> Result<Option<String>> {
+    let Ok(requester) = admit(tx, sent_to, address, None, language, now).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        open_session(&mut **tx, requester, address, now).await?,
+    ))
+}
+
+/// The requester who signs in at `now` with `address`, `sent_to` when it must be theirs
+/// ([`who_signs_in`]; a requester made now is called `name`), let in ([`let_in`]) while the
+/// address is still theirs; or why not.
+async fn admit(
+    tx: &mut Transaction<'_, Postgres>,
+    sent_to: Option<Uuid>,
+    address: &str,
+    name: Option<&str>,
+    language: Language,
+    now: OffsetDateTime,
+) -> Result<std::result::Result<Uuid, ProviderRefusal>> {
+    let requester = match who_signs_in(tx, sent_to, address, name).await? {
+        Ok(requester) => requester,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    Ok(let_in(tx, requester, Some(address), language, now)
+        .await?
+        .map(|()| requester))
+}
+
+/// Lets `requester` in at `now`, with `address` when it must still be theirs, unless they have
+/// departed or their customer is offboarded; marks them as signed in, with `language` unless they
+/// have one. The session is the caller's to open.
+async fn let_in(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+    address: Option<&str>,
+    language: Language,
+    now: OffsetDateTime,
+) -> Result<std::result::Result<(), ProviderRefusal>> {
+    // Locks the requester's customer, then the requester, in the order of every change to them, so
+    // that a change made at the same time either is seen here, and the sign-in refused, or waits
+    // for the session and ends it: the customer offboarded, or the requester departing, moving to
+    // another customer or merged away.
+    let customer: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT c.id, r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL
+         FROM requesters r JOIN customers c ON c.id = r.customer_id
+         WHERE r.id = $1
+         FOR SHARE OF c",
     )
     .bind(requester)
-    .bind(&address)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let customer = match customer {
+        Some((customer, false)) => customer,
+        Some((_, true)) => return Ok(Err(ProviderRefusal::DepartedOrOffboarded)),
+        // Merged into another requester meanwhile.
+        None => return Ok(Err(ProviderRefusal::ChangedMeanwhile)),
+    };
+    // The lock above is on the customer, not the requester: a requester moved to another customer
+    // or departed while this waited is still read as they were, so the update checks it again.
+    let may_enter = sqlx::query(
+        "UPDATE requesters r SET portal_language = coalesce(r.portal_language, $3),
+                                 portal_signed_in_at = $4
+         WHERE r.id = $1 AND r.customer_id = $5 AND r.departed_at IS NULL
+           AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM requester_addresses a
+                                             WHERE a.address = $2 AND a.requester_id = r.id))",
+    )
+    .bind(requester)
+    .bind(address)
     .bind(language)
-    .execute(&mut *tx)
+    .bind(now)
+    .bind(customer)
+    .execute(&mut **tx)
     .await?
     .rows_affected()
         == 1;
-    if !may_enter {
-        tx.commit().await?;
-        return Ok(None);
-    }
-    let session = open_session(&mut *tx, requester, &address, now).await?;
-    tx.commit().await?;
-    Ok(Some(session))
+    Ok(if may_enter {
+        Ok(())
+    } else {
+        Err(ProviderRefusal::ChangedMeanwhile)
+    })
 }
 
-/// Opens a session at `now` for the requester, signed in with `address`. Returns its token.
+/// The requester who signs in with `address`, `sent_to` when a link was sent to a requester: that
+/// requester while the address is still theirs. An address of nobody leads to whoever the address
+/// is now: a requester it has become meanwhile, or one made now of the customer its domain is
+/// registered on, called `name`. Anyone else is refused: nobody is made for an address of a
+/// departed requester, nor is a departed requester brought back.
+async fn who_signs_in(
+    tx: &mut Transaction<'_, Postgres>,
+    sent_to: Option<Uuid>,
+    address: &str,
+    name: Option<&str>,
+) -> Result<std::result::Result<Uuid, ProviderRefusal>> {
+    match (requesters::recognise(tx, address).await?, sent_to) {
+        (Recognised::Requester { id, .. }, None) => Ok(Ok(id)),
+        (Recognised::Requester { id, .. }, Some(sent_to)) if id == sent_to => Ok(Ok(id)),
+        (Recognised::Domain { customer }, None) => {
+            // Locked, so that the customer is not offboarded until the requester is made.
+            let active: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM customers WHERE id = $1 AND offboarded_at IS NULL FOR SHARE",
+            )
+            .bind(customer)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if active.is_none() {
+                return Ok(Err(ProviderRefusal::ChangedMeanwhile));
+            }
+            let mut attempt = tx.begin().await?;
+            match requesters::create_with_new_addresses(
+                &mut attempt,
+                customer,
+                name,
+                &[address.to_owned()],
+            )
+            .await
+            {
+                Ok(id) => {
+                    attempt.commit().await?;
+                    Ok(Ok(id))
+                }
+                // The only rule it can break, with the customer locked and the address clean, is
+                // that an address belongs to one requester: a first e-mail or an agent made it a
+                // requester's at the same time. The address leads to them, as long as they may
+                // enter.
+                Err(Error::Rule(_)) => {
+                    attempt.rollback().await?;
+                    match requesters::recognise(tx, address).await? {
+                        Recognised::Requester { id, .. } => Ok(Ok(id)),
+                        _ => Ok(Err(ProviderRefusal::ChangedMeanwhile)),
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        (Recognised::Excluded, _) => Ok(Err(ProviderRefusal::DepartedOrOffboarded)),
+        (Recognised::Unknown, _) => Ok(Err(ProviderRefusal::UnknownAddress)),
+        // A link sent to a requester, whose address it no longer is.
+        (Recognised::Requester { .. } | Recognised::Domain { .. }, Some(_)) => {
+            Ok(Err(ProviderRefusal::ChangedMeanwhile))
+        }
+    }
+}
+
+/// Why a sign-in through the identity provider for requesters was refused. It goes to the log
+/// only: the browser is told the same whatever the reason, so that the sign-in tells nobody who
+/// is registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderRefusal {
+    /// An authorized group is configured, and the provider does not put the person in it.
+    NotInAuthorizedGroup,
+    /// At the first sign-in, the provider sent no e-mail address, or one that is not an address.
+    NoAddress,
+    /// At the first sign-in, the provider did not say the address is verified.
+    AddressNotVerified,
+    /// The address is nobody's, and its domain is registered on no customer that is not
+    /// offboarded.
+    UnknownAddress,
+    /// The requester the address or the identity leads to has departed, or their customer is
+    /// offboarded.
+    DepartedOrOffboarded,
+    /// The address's requester is linked to another identity of the provider.
+    LinkedToAnotherIdentity,
+    /// The requester or their customer changed at the same moment, such as moved, merged or
+    /// offboarded: a sign-in again goes by what they are now.
+    ChangedMeanwhile,
+}
+
+impl ProviderRefusal {
+    /// The reason as the log names it.
+    pub fn code(self) -> &'static str {
+        match self {
+            ProviderRefusal::NotInAuthorizedGroup => "not_in_authorized_group",
+            ProviderRefusal::NoAddress => "no_address",
+            ProviderRefusal::AddressNotVerified => "address_not_verified",
+            ProviderRefusal::UnknownAddress => "unknown_address",
+            ProviderRefusal::DepartedOrOffboarded => "departed_or_offboarded",
+            ProviderRefusal::LinkedToAnotherIdentity => "linked_to_another_identity",
+            ProviderRefusal::ChangedMeanwhile => "changed_meanwhile",
+        }
+    }
+}
+
+/// The constraint that gives a requester at most one identity per provider.
+const ONE_IDENTITY_PER_PROVIDER: &str = "requester_identities_requester_id_issuer_key";
+
+/// Signs in at `now` the requester the identity provider for requesters says signed in, by the
+/// rules of the portal (docs/domain-rules.md, "Portal"). The first time, the identity is linked
+/// by its address, which the provider must have verified, as a link sent there would lead: to its
+/// requester, or to a requester made then, with the provider's name, of the customer its domain is
+/// registered on. From then on it signs in as the requester it is linked to, whatever address the
+/// provider gives ([`sign_in_again`]). Nothing of the requester changes but the link, and
+/// `language` becomes theirs unless they have one. With an authorized group configured, every
+/// sign-in needs the provider to put the person in it; being in it makes nobody the rules would
+/// not make. Returns the session's token.
+pub async fn sign_in_through_provider(
+    db: &PgPool,
+    identity: &crate::identities::Identity,
+    language: Language,
+    now: OffsetDateTime,
+) -> Result<std::result::Result<String, ProviderRefusal>> {
+    if identity.authorized_group == AuthorizedGroup::NotMember {
+        return Ok(Err(ProviderRefusal::NotInAuthorizedGroup));
+    }
+    let address = identity
+        .email
+        .as_deref()
+        .and_then(|address| requesters::clean_address(address).ok());
+    let verified = address.as_deref().filter(|_| identity.email_verified);
+    let mut tx = db.begin().await?;
+    let signed_in = match (linked_requester(&mut tx, identity).await?, verified) {
+        (Some((requester, linked_by)), _) => {
+            sign_in_again(&mut tx, requester, verified, &linked_by, language, now)
+                .await?
+                .map(|address| (requester, address))
+        }
+        (None, Some(verified)) => link(&mut tx, identity, verified, language, now)
+            .await?
+            .map(|requester| (requester, verified.to_owned())),
+        (None, None) if address.is_none() => Err(ProviderRefusal::NoAddress),
+        (None, None) => Err(ProviderRefusal::AddressNotVerified),
+    };
+    let (requester, address) = match signed_in {
+        Ok(signed_in) => signed_in,
+        Err(refusal) => {
+            tx.rollback().await?;
+            return Ok(Err(refusal));
+        }
+    };
+    let owner = SessionOwner::Requester {
+        id: requester,
+        address: &address,
+    };
+    let token = open_session_of(
+        &mut *tx,
+        owner,
+        OpenedWith::OpenIdConnect,
+        identity.id_token.as_ref(),
+        now,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Ok(token))
+}
+
+/// The requester the identity is linked to, and the address it was linked by; none before its
+/// first sign-in. Read without a lock: the requester's customer and the requester are locked
+/// next, in the order of every change to them, a merge included, which passes the requester's
+/// identity to the one that remains or removes it.
+async fn linked_requester(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &crate::identities::Identity,
+) -> Result<Option<(Uuid, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT requester_id, linked_by FROM requester_identities
+         WHERE issuer = $1 AND subject = $2",
+    )
+    .bind(&identity.issuer)
+    .bind(&identity.subject)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// Links the identity, at its first sign-in at `now`, by its verified `address`, to the requester
+/// [`admit`] lets in with it; or why not.
+async fn link(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &crate::identities::Identity,
+    address: &str,
+    language: Language,
+    now: OffsetDateTime,
+) -> Result<std::result::Result<Uuid, ProviderRefusal>> {
+    let name = crate::identities::provider_name(identity);
+    let requester = match admit(tx, None, address, name, language, now).await? {
+        Ok(requester) => requester,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut attempt = tx.begin().await?;
+    let linking = sqlx::query(
+        "INSERT INTO requester_identities (issuer, subject, requester_id, linked_by)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (issuer, subject) DO NOTHING",
+    )
+    .bind(&identity.issuer)
+    .bind(&identity.subject)
+    .bind(requester)
+    .bind(address)
+    .execute(&mut *attempt)
+    .await;
+    match linking {
+        Ok(_) => attempt.commit().await?,
+        Err(sqlx::Error::Database(error))
+            if error.constraint() == Some(ONE_IDENTITY_PER_PROVIDER) =>
+        {
+            attempt.rollback().await?;
+            return Ok(Err(ProviderRefusal::LinkedToAnotherIdentity));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    // A first sign-in of the same identity at the same moment may have linked it first.
+    let linked = linked_requester(tx, identity).await?;
+    Ok(match linked {
+        Some((linked_to, _)) if linked_to == requester => Ok(requester),
+        _ => Err(ProviderRefusal::ChangedMeanwhile),
+    })
+}
+
+/// Lets in again at `now` the `requester` an identity is linked to, by the address `linked_by`,
+/// whatever address the provider gives now, so that changing it there locks nobody out; or why
+/// not. Returns the address they sign in with, which replies to the tickets they open in the
+/// portal go to, always one of theirs: `verified`, the provider's address it verified, when it is
+/// theirs, else `linked_by` while it is theirs, else the first of theirs registered.
+async fn sign_in_again(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+    verified: Option<&str>,
+    linked_by: &str,
+    language: Language,
+    now: OffsetDateTime,
+) -> Result<std::result::Result<String, ProviderRefusal>> {
+    if let Err(refusal) = let_in(tx, requester, None, language, now).await? {
+        return Ok(Err(refusal));
+    }
+    // Read with the requester locked, so that their addresses stay as read until the session is
+    // open.
+    let address: Option<String> = sqlx::query_scalar(
+        "SELECT address FROM requester_addresses WHERE requester_id = $1
+         ORDER BY address IS NOT DISTINCT FROM $2 DESC, address = $3 DESC, created_at, address
+         LIMIT 1",
+    )
+    .bind(requester)
+    .bind(verified)
+    .bind(linked_by)
+    .fetch_optional(&mut **tx)
+    .await?;
+    // A requester who has not departed has at least one.
+    Ok(address.ok_or(ProviderRefusal::ChangedMeanwhile))
+}
+
+/// Opens a session at `now` for the requester, signed in with `address` by an e-mail link.
+/// Returns its token.
 pub(crate) async fn open_session(
     db: impl sqlx::PgExecutor<'_>,
     requester: Uuid,
     address: &str,
     now: OffsetDateTime,
 ) -> Result<String> {
-    let token = crate::agents::generate_password();
-    sqlx::query(
-        "INSERT INTO requester_sessions
-             (token_hash, requester_id, address, created_at, last_active_at)
-         VALUES ($1, $2, $3, $4, $4)",
-    )
-    .bind(token_hash(&token))
-    .bind(requester)
-    .bind(address)
-    .bind(now)
-    .execute(db)
-    .await?;
-    Ok(token)
+    let owner = SessionOwner::Requester {
+        id: requester,
+        address,
+    };
+    Ok(open_session_of(db, owner, OpenedWith::EmailLink, None, now).await?)
 }
 
 /// A requester signed in to the portal, as of the request.
@@ -257,6 +641,8 @@ pub struct SignedInRequester {
     pub name: Option<String>,
     /// The address they signed in with.
     pub address: String,
+    /// Their customer, as of the request.
+    pub customer_id: Uuid,
     /// Their customer's name.
     pub customer: String,
     /// The portal's language they chose, or their browser's at their first sign-in.
@@ -277,8 +663,10 @@ pub async fn requester_for(
     else {
         return Ok(None);
     };
-    let row: Option<(Option<String>, String, String, Option<Language>)> = sqlx::query_as(
-        "SELECT r.name, s.address, c.name, r.portal_language
+    // Name, address signed in with, customer's id and name, portal language.
+    type Row = (Option<String>, String, Uuid, String, Option<Language>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT r.name, s.address, c.id, c.name, r.portal_language
          FROM requester_sessions s
          JOIN requesters r ON r.id = s.requester_id
          JOIN customers c ON c.id = r.customer_id
@@ -287,25 +675,50 @@ pub async fn requester_for(
     .bind(token_hash(token))
     .fetch_optional(db)
     .await?;
-    Ok(
-        row.map(|(name, address, customer, language)| SignedInRequester {
+    Ok(row.map(
+        |(name, address, customer_id, customer, language)| SignedInRequester {
             id: session.owner,
             name,
             address,
+            customer_id,
             customer,
             language,
             time_left: session.time_left,
-        }),
-    )
+        },
+    ))
 }
 
 /// Ends the session, if there is one with that token: on signing out, or when the browser signs in
-/// again.
-pub async fn sign_out(db: &PgPool, token: &str) -> Result<()> {
-    sqlx::query("DELETE FROM requester_sessions WHERE token_hash = $1")
-        .bind(token_hash(token))
+/// again. Returns the ID token it kept when it was opened through the identity provider and still
+/// live, for signing out there too: a session that had ended on its own ends only the portal's.
+pub async fn sign_out(db: &PgPool, token: &str, limits: &SessionLimits) -> Result<Option<IdToken>> {
+    Ok(end_session(db, SessionStore::Requesters, token, limits).await?)
+}
+
+/// Ends every portal session of the requester, in the transaction that departs them or moves them
+/// to another customer (docs/domain-rules.md, "Portal"). A merge needs none: it removes the
+/// requester merged away, and their sessions with them.
+pub(crate) async fn end_sessions(db: impl sqlx::PgExecutor<'_>, requester: Uuid) -> Result<()> {
+    sqlx::query("DELETE FROM requester_sessions WHERE requester_id = $1")
+        .bind(requester)
         .execute(db)
         .await?;
+    Ok(())
+}
+
+/// Ends the portal sessions of every requester of the customer, in the transaction that offboards
+/// it.
+pub(crate) async fn end_customer_sessions(
+    db: impl sqlx::PgExecutor<'_>,
+    customer: Uuid,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM requester_sessions
+         WHERE requester_id IN (SELECT id FROM requesters WHERE customer_id = $1)",
+    )
+    .bind(customer)
+    .execute(db)
+    .await?;
     Ok(())
 }
 

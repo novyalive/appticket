@@ -79,6 +79,19 @@
             "groupClaim": { "type": "string" }
           }
         },
+        "portalOidc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "issuer": { "type": "string" },
+            "clientId": { "$ref": "#/definitions/name" },
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string" },
+            "label": { "type": "string" },
+            "authorizedGroup": { "$ref": "#/definitions/name" },
+            "groupClaim": { "type": "string" }
+          }
+        },
         "log": { "type": "string" },
         "extraEnv": { "$ref": "#/definitions/objects" },
         "resources": { "$ref": "#/definitions/map" },

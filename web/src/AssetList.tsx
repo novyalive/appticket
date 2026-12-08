@@ -2,25 +2,32 @@
 // asset state, worst first, so that what needs the agent is on top (ADR 0015). The core gives the
 // whole list the filters pick, with each asset's state and what each of its add-ons says of it in
 // their reads of all their assets at once; the list groups, counts and pages it here. A customer's
-// page shows the same list, of its assets alone.
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+// page shows the same list, of its assets alone, naming the open problems of those with a problem
+// or a warning.
 import {
+  useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject,
+} from 'react'
+import {
+  getAssetLiveDetails,
   getCustomer,
   listAllCustomers,
   listAssetKinds,
   listAssets,
   type AssetKind,
+  type AssetLiveDetails,
   type AssetQuery,
   type AssetWithState,
   type CustomerDetail,
   type CustomerSummary,
   type OwnRefresh,
+  Unauthorized,
 } from './api/client'
 import { addonName, inLanguage } from './addon'
 import { WhereItIs } from './Assets'
 import { AssetStateWord } from './AssetStateWord'
 import { useI18n } from './i18n/context'
 import { KindIcon } from './KindIcon'
+import { LiveProblems } from './LiveDetails'
 import { RemoteAccessProblem } from './RemoteAccess'
 import { PageHead } from './PageHead'
 import { requesterLabel } from './people'
@@ -53,6 +60,14 @@ const page = 50
 
 /** How long typing pauses before the search is sent. */
 const searchDelay = 300
+
+/**
+ * On a customer's page, the most assets with a problem or a warning whose live details are asked,
+ * to name their open problems, and how many of those reads are under way at once: each add-on is
+ * asked at most 8 reads at a time for one request of the agents (ADR 0015).
+ */
+const namedAtMost = 20
+const readsAtOnce = 4
 
 /** The group an asset is in: its asset state, with the assets without one among the fine. */
 const groupOf = (a: AssetWithState): AssetGroup =>
@@ -158,9 +173,15 @@ function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = nu
   // a customer's page, also whenever the page reads the customer again (the whole customer, not only
   // its id), as a site retired or a requester departed changes where its assets are and who holds them.
   const { q, customer, site, kind, addon, retired } = filters
+  // Whether the latest read of the list was the UI's own, on its timer: the reads of live details
+  // its answer sets off are the UI's own too, not the agent's activity (ADR 0013).
+  const ownLatest = useRef<OwnRefresh>(false)
   const load = useCallback(
-    (ownRefresh: OwnRefresh) => listAssets(
-      queryOf({ group: '', q, customer: pageCustomer ? pageCustomer.id : customer, site, kind, addon, retired }), ownRefresh),
+    (ownRefresh: OwnRefresh) => {
+      ownLatest.current = ownRefresh
+      return listAssets(
+        queryOf({ group: '', q, customer: pageCustomer ? pageCustomer.id : customer, site, kind, addon, retired }), ownRefresh)
+    },
     [q, pageCustomer, customer, site, kind, addon, retired])
   const query = assetsHref({ ...filters, group: '' })
   const assets = useLoad(load, onSignedOut)
@@ -173,6 +194,9 @@ function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = nu
   if (assets.data && assets.data !== last) setLast(assets.data)
   const loading = assets.data === null && assets.error === null
   const listed = assets.data ?? (assets.error === null ? last : null)
+  // On a customer's page, of the assets listed: while the list for other filters loads, the last
+  // one's names stay with it, without asking again.
+  const liveOf = useProblemNames(pageCustomer !== null ? listed : null, ownLatest, onSignedOut)
   // The customers, for the filter and to tell which are offboarded, whose assets' add-ons the core
   // does not ask: whether each is offboarded, by id, null until they are known. On a customer's page,
   // only that customer, as the page read it, which follows its offboarding or bringing back there;
@@ -224,11 +248,74 @@ function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = nu
       )}
       {groups && listed && listed.length > 0 && !pickedEmpty && (
         <AssetTable groups={groups} only={filters.group} shown={paging.shown} busy={loading} offboarded={offboarded}
-          namesCustomer={!pageCustomer} remote={can('assets.remote_control') ? opener : null}
+          namesCustomer={!pageCustomer} liveOf={liveOf} remote={can('assets.remote_control') ? opener : null}
           onMore={() => setPaging({ query, shown: paging.shown + page })} />
       )}
     </div>
   )
+}
+
+/**
+ * The live details of the listed assets with a problem or a warning, by asset id, to name their
+ * open problems: the first 20, those with a problem first, each asked of its add-ons whenever
+ * another `list` comes, so again after each of the list's own refreshes, four at a time, a round
+ * starting once the reads of the one before have ended. Asking
+ * every asset listed is what the read of all their states at once spares the add-ons (ADR 0015). An
+ * asset keeps what was read of it until it is read again, so that a row that moves to another group
+ * keeps its names; a read that fails forgets it, as its problems may have closed since. `own` says
+ * whether the list's latest read was the UI's own, which the reads it sets off then are too. Empty
+ * without a list, as in the Assets section.
+ */
+function useProblemNames(
+  list: AssetWithState[] | null,
+  own: RefObject<OwnRefresh>,
+  onSignedOut: () => void,
+): ReadonlyMap<string, AssetLiveDetails[]> {
+  const asked = useMemo(() => {
+    if (!list) return []
+    const { problem, warning } = grouped(list)
+    return [...problem, ...warning].slice(0, namedAtMost).map((a) => a.id)
+  }, [list])
+  const [live, setLive] = useState<ReadonlyMap<string, AssetLiveDetails[]>>(() => new Map())
+  // The round under way, which the next one waits for, so that never more than four reads are.
+  const previous = useRef<Promise<unknown>>(Promise.resolve())
+  useEffect(() => {
+    const ownRefresh = own.current
+    // A later list starts a round of its own: this one starts no more reads, and its answers in
+    // flight are left out.
+    let stopped = false
+    let next = 0
+    async function readNext() {
+      while (!stopped && next < asked.length) {
+        const id = asked[next++]
+        try {
+          const details = await getAssetLiveDetails(id, ownRefresh)
+          if (!stopped) setLive((was) => new Map(was).set(id, details))
+        } catch (e) {
+          if (stopped) return
+          if (e instanceof Unauthorized) {
+            stopped = true
+            onSignedOut()
+          } else {
+            setLive((was) => new Map([...was].filter(([known]) => known !== id)))
+          }
+        }
+      }
+    }
+    previous.current = previous.current.then(() => {
+      if (stopped) return
+      // What was read of an asset no longer asked about is forgotten, so that one asked about
+      // again later shows nothing read long before.
+      setLive((was) => new Map([...was].filter(([id]) => asked.includes(id))))
+      return Promise.all(Array.from({ length: Math.min(readsAtOnce, asked.length) }, () => readNext()))
+    })
+    return () => {
+      stopped = true
+    }
+  }, [asked, own, onSignedOut])
+  // Until its round forgets it, what was read of an asset no longer asked about, as one that is
+  // fine now, is not shown either.
+  return useMemo(() => new Map([...live].filter(([id]) => asked.includes(id))), [live, asked])
 }
 
 /** Each group's words, as its number on top and its heading in the table say them. */
@@ -278,7 +365,7 @@ function Tally({ groups, picked, onPick }: {
  * The assets as rows, in their groups worst first, each group under its heading with its count; a
  * group without assets is left out. The last group shows 50 rows, then 50 more at each click.
  */
-function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, remote, onMore }: {
+function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, liveOf, remote, onMore }: {
   groups: Record<AssetGroup, AssetWithState[]>
   only: AssetGroup | ''
   shown: number
@@ -288,6 +375,8 @@ function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, remo
   offboarded: ReadonlyMap<string, boolean> | null
   /** Each row names its customer beside its site: not on the customer's own page. */
   namesCustomer: boolean
+  /** The live details read of assets with a problem or a warning, by id, whose rows name their problems. */
+  liveOf: ReadonlyMap<string, AssetLiveDetails[]>
   /** Opens remote access, for agents whose role controls assets remotely; null for the others. */
   remote: RemoteAccessOpener | null
   onMore: () => void
@@ -321,7 +410,7 @@ function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, remo
               </tr>
               {rows.map((a) => (
                 <AssetRow key={a.id} asset={a} offboarded={offboarded?.get(a.customer_id) ?? null}
-                  namesCustomer={namesCustomer} remote={remote} />
+                  namesCustomer={namesCustomer} live={liveOf.get(a.id) ?? null} remote={remote} />
               ))}
               {left > 0 && (
                 <tr className="more-row">
@@ -345,12 +434,14 @@ function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, remo
  * One asset: its name and kind, its state, what each add-on says, where it is, who holds it and
  * how many of its tickets are not closed.
  */
-function AssetRow({ asset: a, offboarded, namesCustomer, remote }: {
+function AssetRow({ asset: a, offboarded, namesCustomer, live, remote }: {
   asset: AssetWithState
   /** Its customer is offboarded; null while that is not known. */
   offboarded: boolean | null
   /** It names its customer beside its site. */
   namesCustomer: boolean
+  /** Its live details, by add-on, when they were read to name its open problems; null otherwise. */
+  live: AssetLiveDetails[] | null
   remote: RemoteAccessOpener | null
 }) {
   const { t, formatNumber } = useI18n()
@@ -369,7 +460,7 @@ function AssetRow({ asset: a, offboarded, namesCustomer, remote }: {
         </div>
       </td>
       <td><AssetStateWord asset={a} /></td>
-      <td><AddonLines asset={a} addons={addons} offboarded={offboarded} /></td>
+      <td><AddonLines asset={a} addons={addons} offboarded={offboarded} live={live} /></td>
       <td>
         {namesCustomer ? (
           <>
@@ -404,12 +495,15 @@ function AssetRow({ asset: a, offboarded, namesCustomer, remote }: {
  * read of all its assets does. The add-ons of a retired asset, and of an offboarded customer's, are
  * not asked; an asset no add-on supplies or is linked to says where it comes from. An entry from
  * any add-on means they were asked; without one, while the customers are not known (`offboarded`
- * null), the line says only that no add-on gives a state, which is true either way.
+ * null), the line says only that no add-on gives a state, which is true either way. Under an
+ * add-on's line, the names of the open problems its live details give, when they were read.
  */
-function AddonLines({ asset: a, addons, offboarded }: {
+function AddonLines({ asset: a, addons, offboarded, live }: {
   asset: AssetWithState
   addons: string[]
   offboarded: boolean | null
+  /** The asset's live details, by add-on; null when they are not read. */
+  live: AssetLiveDetails[] | null
 }) {
   const { t, locale } = useI18n()
   if (addons.length === 0) return <span className="muted">{t('asset.enteredHere')}</span>
@@ -422,6 +516,7 @@ function AddonLines({ asset: a, addons, offboarded }: {
       {addons.map((addon) => {
         const entry = a.state_by_addon.find((e) => e.addon === addon)
         const summary = entry?.summary ? inLanguage(entry.summary, locale) : null
+        const details = live?.find((d) => d.addon === addon)?.details
         return (
           <li key={addon}>
             <strong>{addonName(addon)}</strong>{' '}
@@ -435,6 +530,7 @@ function AddonLines({ asset: a, addons, offboarded }: {
                 {summary ?? t(`assetState.${entry.state}`)}
               </span>
             )}
+            {details && <LiveProblems details={details} brief />}
           </li>
         )
       })}

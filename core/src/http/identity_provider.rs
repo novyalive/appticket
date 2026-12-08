@@ -1,6 +1,9 @@
-//! Signing in through the OpenID Connect identity provider: the browser is sent there, and comes
-//! back to the callback, which opens the product's session or says on the sign-in page why not.
+//! Signing in through the agents' OpenID Connect identity provider: the browser is sent there,
+//! and comes back to the callback, which opens the product's session or says on the sign-in page
+//! why not. The steps that do not depend on whom the provider signs in take the provider, so that
+//! each of the core's providers goes through them.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::{
@@ -8,17 +11,14 @@ use axum::{
     response::Redirect,
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use sqlx::PgPool;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::client_address::ClientAddress;
 use super::{ApiError, AppState};
-use crate::identities::{self, Refusal};
+use crate::identities::{self, Identity, Refusal};
 use crate::mail_status::Tracker;
-use crate::oidc::{Begin, BrowserError, CallbackQuery, Config, Provider};
-
-/// The cookie that keeps a sign-in's state in the browser that set out, until it comes back.
-const STATE_COOKIE: &str = "hd_sign_in_state";
-const BEGIN_PATH: &str = "/api/session/identity-provider";
+use crate::oidc::{AGENTS, Begin, BrowserError, CallbackQuery, Config, Provider, Side};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -39,8 +39,8 @@ pub fn connect(config: Config) -> anyhow::Result<(Arc<Provider>, Tracker)> {
 /// Records a failure of signing in through the identity provider: one in reaching it or in what
 /// it answered, not in what a browser brought back, which anyone can make up, nor in the help
 /// desk's own database.
-fn record_failure(state: &AppState, error: &anyhow::Error) {
-    if let Some(activity) = &state.identity_provider_activity
+fn record_failure(activity: Option<&Tracker>, error: &anyhow::Error) {
+    if let Some(activity) = activity
         && !error.is::<BrowserError>()
         && !error.is::<sqlx::Error>()
     {
@@ -48,9 +48,101 @@ fn record_failure(state: &AppState, error: &anyhow::Error) {
     }
 }
 
-/// The sign-in page after a sign-in that did not open a session, saying why.
-fn sign_in_error(reason: &str) -> Redirect {
-    Redirect::to(&format!("/?sign_in_error={reason}"))
+/// The side's sign-in page after a sign-in that did not open a session, saying why.
+pub(super) fn sign_in_error(side: Side, reason: &str) -> Redirect {
+    Redirect::to(&format!("{}?sign_in_error={reason}", side.sign_in_page))
+}
+
+/// Sets a sign-in out at `provider` from `address`: the browser goes there, keeping the sign-in's
+/// state in the side's cookie; or back to the side's sign-in page with `failed` when the provider
+/// cannot be reached.
+pub(super) async fn set_out(
+    db: &PgPool,
+    provider: &Provider,
+    activity: Option<&Tracker>,
+    address: IpAddr,
+    jar: CookieJar,
+) -> Result<(CookieJar, Redirect), ApiError> {
+    let side = provider.side();
+    match provider.begin(db, address).await {
+        Ok(Begin::TooMany { retry_after }) => {
+            tracing::warn!(side = side.name, %address, "too many sign-ins through the identity provider under way");
+            Err(ApiError::TooManySignInsUnderWay { retry_after })
+        }
+        Ok(Begin::Redirect(redirect)) => {
+            let cookie = Cookie::build((side.state_cookie, redirect.state))
+                .path(side.begin_path)
+                .http_only(true)
+                .secure(true)
+                // Lax: sent along when the provider sends the browser back.
+                .same_site(SameSite::Lax)
+                .max_age(time::Duration::minutes(10));
+            Ok((jar.add(cookie), Redirect::to(redirect.url.as_str())))
+        }
+        Err(error) => {
+            tracing::warn!(
+                side = side.name,
+                error = format!("{error:#}"),
+                "the identity provider cannot be reached"
+            );
+            record_failure(activity, &error);
+            Ok((jar, sign_in_error(side, "failed")))
+        }
+    }
+}
+
+/// Checks the browser's return from `provider`, removing the sign-in's state cookie: who signed
+/// in, or the side's sign-in page with `failed`.
+pub(super) async fn come_back(
+    db: &PgPool,
+    provider: &Provider,
+    activity: Option<&Tracker>,
+    jar: CookieJar,
+    query: &CallbackQuery,
+) -> (CookieJar, Result<Identity, Redirect>) {
+    let side = provider.side();
+    let state_cookie = jar.get(side.state_cookie).map(|c| c.value().to_owned());
+    let jar = jar.remove(Cookie::build(side.state_cookie).path(side.begin_path));
+    match provider.finish(db, state_cookie.as_deref(), query).await {
+        Ok(identity) => {
+            // The provider said who signed in: it works, whatever the product makes of that.
+            if let Some(activity) = activity {
+                activity.succeeded();
+            }
+            (jar, Ok(identity))
+        }
+        Err(error) => {
+            tracing::warn!(
+                side = side.name,
+                error = format!("{error:#}"),
+                "signing in through the identity provider failed"
+            );
+            record_failure(activity, &error);
+            (jar, Err(sign_in_error(side, "failed")))
+        }
+    }
+}
+
+/// Where to send the browser for `provider` to end the session it opened, if it offers it. A
+/// provider that cannot be reached leaves the person signed out of the help desk only, and shows
+/// as failing.
+pub(super) async fn end_provider_session(
+    provider: &Provider,
+    activity: Option<&Tracker>,
+    id_token: &crate::auth::IdToken,
+) -> Option<String> {
+    match provider.sign_out(id_token).await {
+        Ok(url) => url.map(String::from),
+        Err(error) => {
+            tracing::warn!(
+                side = provider.side().name,
+                error = format!("{error:#}"),
+                "the identity provider cannot be reached to end its session"
+            );
+            record_failure(activity, &error);
+            None
+        }
+    }
 }
 
 /// Sends the browser to the identity provider to sign in; it comes back to the callback.
@@ -70,30 +162,8 @@ async fn begin(
         .identity_provider
         .as_ref()
         .ok_or(ApiError::NotFound("identity provider"))?;
-    match provider.begin(&state.db, address).await {
-        Ok(Begin::TooMany { retry_after }) => {
-            tracing::warn!(%address, "too many sign-ins through the identity provider under way");
-            Err(ApiError::TooManySignInsUnderWay { retry_after })
-        }
-        Ok(Begin::Redirect(redirect)) => {
-            let cookie = Cookie::build((STATE_COOKIE, redirect.state))
-                .path(BEGIN_PATH)
-                .http_only(true)
-                .secure(true)
-                // Lax: sent along when the provider sends the browser back.
-                .same_site(SameSite::Lax)
-                .max_age(time::Duration::minutes(10));
-            Ok((jar.add(cookie), Redirect::to(redirect.url.as_str())))
-        }
-        Err(error) => {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "the identity provider cannot be reached"
-            );
-            record_failure(&state, &error);
-            Ok((jar, sign_in_error("failed")))
-        }
-    }
+    let activity = state.identity_provider_activity.as_ref();
+    set_out(&state.db, provider, activity, address, jar).await
 }
 
 /// Where the identity provider sends the browser back: opens the product's session and goes to
@@ -116,58 +186,31 @@ async fn callback(
         .identity_provider
         .as_ref()
         .ok_or(ApiError::NotFound("identity provider"))?;
-    let state_cookie = jar.get(STATE_COOKIE).map(|c| c.value().to_owned());
-    let jar = jar.remove(Cookie::build(STATE_COOKIE).path(BEGIN_PATH));
-    let identity = match provider
-        .finish(&state.db, state_cookie.as_deref(), &query)
-        .await
-    {
-        Ok(identity) => {
-            // The provider said who signed in: it works, whatever the product makes of that.
-            if let Some(activity) = &state.identity_provider_activity {
-                activity.succeeded();
-            }
-            identity
-        }
-        Err(error) => {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "signing in through the identity provider failed"
-            );
-            record_failure(&state, &error);
-            return Ok((jar, sign_in_error("failed")));
-        }
+    let activity = state.identity_provider_activity.as_ref();
+    let (jar, identity) = match come_back(&state.db, provider, activity, jar, &query).await {
+        (jar, Ok(identity)) => (jar, identity),
+        (jar, Err(failed)) => return Ok((jar, failed)),
     };
     let now = state.session_limits.now();
     match identities::sign_in(&state.db, &identity, now).await? {
         Ok(signed_in) => {
-            tracing::info!(agent = %signed_in.agent, "signed in through the identity provider");
+            tracing::info!(side = AGENTS.name, agent = %signed_in.agent, "signed in through the identity provider");
             let cookie = super::session_cookie(crate::auth::SESSION_COOKIE, "/", signed_in.token);
             Ok((jar.add(cookie), Redirect::to("/")))
         }
         Err(refusal) => {
-            tracing::info!(subject = %identity.subject, reason = refusal.code(), "sign-in through the identity provider refused");
-            Ok((jar, sign_in_error(refusal.code())))
+            tracing::info!(side = AGENTS.name, subject = %identity.subject, reason = refusal.code(), "sign-in through the identity provider refused");
+            Ok((jar, sign_in_error(provider.side(), refusal.code())))
         }
     }
 }
 
-/// Where to send the browser for the identity provider to end the session it opened, if the
-/// provider offers it. A provider that cannot be reached leaves the agent signed out of the help
-/// desk only, and shows as failing.
+/// Where to send the browser for the agents' identity provider to end the session it opened, if
+/// the provider offers it.
 pub(super) async fn sign_out(state: &AppState, id_token: &crate::auth::IdToken) -> Option<String> {
     let provider = state.identity_provider.as_ref()?;
-    match provider.sign_out(id_token).await {
-        Ok(url) => url.map(String::from),
-        Err(error) => {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "the identity provider cannot be reached to end its session"
-            );
-            record_failure(state, &error);
-            None
-        }
-    }
+    let activity = state.identity_provider_activity.as_ref();
+    end_provider_session(provider, activity, id_token).await
 }
 
 impl Refusal {
@@ -185,7 +228,7 @@ impl Refusal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     //! Mostly against the development Keycloak (`dev/keycloak`, started by compose.yaml and in
     //! CI).
 
@@ -346,7 +389,7 @@ mod tests {
     }
 
     /// A browser at Keycloak, which keeps its own cookies and follows no redirect.
-    fn browser() -> reqwest::Client {
+    pub(in crate::http) fn browser() -> reqwest::Client {
         let tls = tokio_rustls::rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
             tokio_rustls::rustls::crypto::ring::default_provider(),
         ))
@@ -364,7 +407,11 @@ mod tests {
 
     /// Opens the provider's page in `browser`, signs in there when it asks, and returns where
     /// the provider sends the browser back to; Keycloak warmed up first.
-    async fn at_keycloak(browser: &reqwest::Client, url: &str, user: &str) -> String {
+    pub(in crate::http) async fn at_keycloak(
+        browser: &reqwest::Client,
+        url: &str,
+        user: &str,
+    ) -> String {
         warm_up_keycloak().await;
         log_in_at_keycloak(browser, url, user).await
     }
@@ -422,7 +469,11 @@ mod tests {
 
     /// Opens the provider's page in `browser`, signs in there when it asks, and returns where
     /// the provider sends the browser back to.
-    async fn log_in_at_keycloak(browser: &reqwest::Client, url: &str, user: &str) -> String {
+    pub(in crate::http) async fn log_in_at_keycloak(
+        browser: &reqwest::Client,
+        url: &str,
+        user: &str,
+    ) -> String {
         let page = browser.get(url).send().await.unwrap();
         if page.status().is_redirection() {
             // Still signed in at the provider: straight back.
@@ -949,7 +1000,7 @@ mod tests {
 
     /// A provider on this machine whose configuration names `end_session` as its end-session
     /// endpoint, or none: its issuer.
-    async fn provider_offering(end_session: Option<&str>) -> String {
+    pub(in crate::http) async fn provider_offering(end_session: Option<&str>) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let issuer = format!("http://{}", listener.local_addr().unwrap());
         let mut configuration = serde_json::json!({
@@ -1099,8 +1150,8 @@ mod tests {
     async fn pending(db: &PgPool, address: &str, count: i64, minutes: i32) {
         sqlx::query(
             "INSERT INTO identity_provider_sign_ins
-                 (state_hash, nonce, pkce_verifier, address, expires_at)
-             SELECT sha256(gen_random_uuid()::text::bytea), 'n', 'v', $1,
+                 (state_hash, nonce, pkce_verifier, side, address, expires_at)
+             SELECT sha256(gen_random_uuid()::text::bytea), 'n', 'v', 'agents', $1,
                     now() + make_interval(mins => $3)
              FROM generate_series(1, $2)",
         )
@@ -1234,6 +1285,119 @@ mod tests {
             "{failing}"
         );
         assert!(failing["last_error_at"].is_string(), "{failing}");
+    }
+
+    /// The cookies a step set, each as its whole line, and where it sends the browser.
+    fn answered(
+        jar: axum_extra::extract::cookie::CookieJar,
+        redirect: axum::response::Redirect,
+    ) -> (Vec<String>, String) {
+        use axum::response::IntoResponse;
+        let response = (jar, redirect).into_response();
+        let cookies = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap().to_owned())
+            .collect();
+        let location = response.headers()[header::LOCATION].to_str().unwrap();
+        (cookies, location.to_owned())
+    }
+
+    /// Each step goes by the side of the provider it is given, here one beside the agents': a
+    /// provider that cannot be reached sends the browser back to that side's sign-in page, shown
+    /// as failing in that provider's record; and a return removes that side's state cookie, under
+    /// that side's path.
+    #[sqlx::test]
+    async fn the_steps_follow_the_side_of_the_provider_they_are_given(db: PgPool) {
+        use axum_extra::extract::cookie::CookieJar;
+
+        // A port nothing listens on any more.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let issuer = format!("http://127.0.0.1:{closed}/realms/customers");
+        let other = crate::oidc::other_side::config(&issuer);
+        let (provider, activity) = super::connect(other).unwrap();
+        let address = "203.0.113.9".parse().unwrap();
+
+        let (jar, failed) =
+            super::set_out(&db, &provider, Some(&activity), address, CookieJar::new())
+                .await
+                .unwrap();
+        let (cookies, location) = answered(jar, failed);
+        assert_eq!(location, "/other/?sign_in_error=failed");
+        assert!(cookies.is_empty(), "{cookies:?}");
+        let recorded = activity.snapshot();
+        assert!(recorded.last_error.is_some(), "{recorded:?}");
+        assert_eq!(recorded.server, issuer);
+
+        // As the browser brings it back.
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::COOKIE, "hd_other_sign_in_state=s".parse().unwrap());
+        let kept = CookieJar::from_headers(&headers);
+        let query = crate::oidc::CallbackQuery {
+            code: Some("c".to_owned()),
+            state: Some("another".to_owned()),
+            error: None,
+        };
+        let (jar, back) = super::come_back(&db, &provider, Some(&activity), kept, &query).await;
+        let Err(failed) = back else {
+            panic!("a state the browser did not set out with signed someone in");
+        };
+        let (cookies, location) = answered(jar, failed);
+        assert_eq!(location, "/other/?sign_in_error=failed");
+        assert!(
+            cookies
+                .iter()
+                .any(|c| c.starts_with("hd_other_sign_in_state=;")
+                    && c.contains("Path=/api/other/identity-provider")),
+            "{cookies:?}"
+        );
+        assert!(!cookies.iter().any(|c| c.starts_with("hd_sign_in_state")));
+    }
+
+    /// Setting a sign-in out at a provider of another side keeps its state in that side's
+    /// cookie, under that side's path, and has the provider send the browser back to that side's
+    /// callback.
+    #[sqlx::test]
+    #[ignore = "needs the development Keycloak (podman compose up -d keycloak)"]
+    async fn a_sign_in_set_out_at_another_side_s_provider_keeps_to_that_side(db: PgPool) {
+        let other = crate::oidc::other_side::config(ISSUER);
+        let (provider, activity) = super::connect(other).unwrap();
+        let address = "203.0.113.9".parse().unwrap();
+        let (jar, redirect) = super::set_out(
+            &db,
+            &provider,
+            Some(&activity),
+            address,
+            axum_extra::extract::cookie::CookieJar::new(),
+        )
+        .await
+        .unwrap();
+        let (cookies, location) = answered(jar, redirect);
+        let url = url::Url::parse(&location).unwrap();
+        assert!(url.as_str().starts_with(ISSUER), "{url}");
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            query["redirect_uri"],
+            "http://127.0.0.1:8080/api/other/identity-provider/callback"
+        );
+        let [cookie] = cookies.as_slice() else {
+            panic!("one cookie: {cookies:?}");
+        };
+        assert!(
+            cookie.starts_with(&format!("hd_other_sign_in_state={};", query["state"])),
+            "{cookie}"
+        );
+        assert!(
+            cookie
+                .split("; ")
+                .any(|part| part == "Path=/api/other/identity-provider"),
+            "{cookie}"
+        );
     }
 
     /// A client secret Keycloak does not accept fails at the code's exchange, which is shown

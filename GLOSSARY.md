@@ -121,6 +121,11 @@ A ticket of the help desk's own organization that tracks one failure affecting s
 and each customer's ticket attached to it.
 _Avoid_: Major incident, problem, master ticket
 
+**Follows**:
+What a ticket opened by a message on a closed ticket does to that closed ticket, which stays as it
+was: agents see which ticket the new one follows.
+_Avoid_: Reopens, continues, related ticket
+
 **Ticket reference**:
 The add-on's own name for a ticket it opens, such as the id of the alert's problem in the
 monitoring system; it names that ticket for good, so opening again with it opens no second ticket,
@@ -186,8 +191,12 @@ _Avoid_: Machine ID, device ID, product UUID
 
 **Live details**:
 What an add-on says of an asset now, asked when agents look at it and never stored in the
-database: a state (ok, warning or problem), a few labelled values and links into the add-on's
-system; unavailable when the add-on does not answer in time.
+database: a state (ok, warning or problem), its open problems, measures such as CPU, memory and
+disks, times such as when it started, labelled values and links into the add-on's system;
+unavailable when the add-on does not answer in time. Where two add-ons give the same standard
+measure of an asset, agents see the preferred add-on's: the first that gives it in the order
+of add-ons for live details, one order the help desk sets for the whole installation, unless its
+value was read more than 15 minutes ago and a later add-on's within the last 15 minutes.
 _Avoid_: Status, telemetry, live data
 
 **Asset state**:

@@ -53,6 +53,51 @@ pub async fn set_priority(db: &PgPool, number: i64, priority: Priority) -> Resul
     Ok(())
 }
 
+/// Gives the ticket the topic `topic`, at any level of the list, or none. A retired topic is
+/// refused, while the one the ticket already has, retired or not, is written again; either way it
+/// is the agent's work on the ticket, as changing its priority is.
+pub async fn set_topic(db: &PgPool, number: i64, topic: Option<Uuid>) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let (ticket_id, state) = lock(&mut tx, number).await?;
+    not_closed(state)?;
+    let updated = sqlx::query("UPDATE tickets SET topic_id = $2, updated_at = now() WHERE id = $1")
+        .bind(ticket_id)
+        .bind(topic)
+        .execute(&mut *tx)
+        .await;
+    if let Err(e) = updated {
+        return topic_refused(db, tx, e, topic).await;
+    }
+    worked_on(&mut tx, ticket_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Puts into words the database's refusal `e` of the topic `topic` written on a ticket in `tx`,
+/// which ends, the same whether the ticket is opened with it or given it afterwards: a topic that
+/// does not exist is not found, and a retired one is refused by its path. Any other error stays as
+/// it is.
+async fn topic_refused<T>(
+    db: &PgPool,
+    tx: Transaction<'_, Postgres>,
+    e: sqlx::Error,
+    topic: Option<Uuid>,
+) -> Result<T> {
+    match e {
+        sqlx::Error::Database(e) if e.constraint() == Some("tickets_topic_id_fkey") => {
+            Err(Error::NotFound("topic"))
+        }
+        sqlx::Error::Database(e) if e.constraint() == Some("tickets_topic_not_retired") => {
+            tx.rollback().await?;
+            rule(format!(
+                "the topic {} is retired and is given to no more tickets: choose another one",
+                crate::topics::path_of(db, topic).await?
+            ))
+        }
+        e => Err(e.into()),
+    }
+}
+
 /// Records that a ticket was opened, for the add-ons registered for `ticket.opened`.
 pub async fn emit_opened(tx: &mut Transaction<'_, Postgres>, number: i64) -> Result<()> {
     crate::addons::emit(
@@ -575,6 +620,11 @@ pub struct NewTicket {
     /// link them here.
     #[serde(default)]
     pub asset_ids: Vec<Uuid>,
+    /// What the ticket is about, as setting its topic afterwards takes it: a topic of the list, at
+    /// any level and not retired, those requesters do not see included. Omit it, or give null, for
+    /// none. Opening tickets is enough to give it here.
+    #[serde(default)]
+    pub topic_id: Option<Uuid>,
 }
 
 /// Opens a ticket by hand, for example after a phone call (docs/domain-rules.md, "Incoming
@@ -582,9 +632,10 @@ pub struct NewTicket {
 /// the customer; a departed requester, and an address that is a requester of another customer, are
 /// refused, unless that requester departed from a customer within `access`: then the address
 /// passes to the new requester. A refusal names the customer the address belongs to as `access`
-/// lets the agent see it. The optional note records what was said. The ticket and the assets it
-/// links are written together or not at all: an asset of another customer, or a retired one,
-/// refuses the whole ticket, with a sentence naming it. Returns the ticket's number.
+/// lets the agent see it. The optional note records what was said. The ticket, its topic and the
+/// assets it links are written together or not at all: an asset of another customer, or a retired
+/// one, refuses the whole ticket, with a sentence naming it, and so does a retired topic; a topic
+/// that does not exist is not found. Returns the ticket's number.
 pub async fn open(
     db: &PgPool,
     new: &NewTicket,
@@ -625,16 +676,11 @@ pub async fn open(
     // After the requester, as locks are taken customers first, then requesters, then assets.
     crate::catalog::ensure_assets_fit(&mut tx, &new.asset_ids, customer).await?;
     let id = Uuid::new_v4();
-    let number: i64 = sqlx::query_scalar(
-        "INSERT INTO tickets (id, customer_id, requester_id, title) VALUES ($1, $2, $3, $4)
-         RETURNING number",
-    )
-    .bind(id)
-    .bind(customer)
-    .bind(requester)
-    .bind(title)
-    .fetch_one(&mut *tx)
-    .await?;
+    let opened = insert_opened(&mut tx, id, customer, requester, title, new.topic_id, None).await;
+    let number = match opened {
+        Ok(number) => number,
+        Err(e) => return topic_refused(db, tx, e, new.topic_id).await,
+    };
     crate::catalog::link_on_opening(&mut tx, id, customer, &new.asset_ids).await?;
     emit_opened(&mut tx, number).await?;
     if let Some(note) = new.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -642,6 +688,36 @@ pub async fn open(
     }
     tx.commit().await?;
     Ok(number)
+}
+
+/// Writes the ticket `id` being opened by hand or in the portal, of `customer` and `requester`,
+/// titled `title`, with the topic `topic`, once its customer, requester and assets are locked;
+/// returns its number. It follows the closed ticket `follows` when a message written on that one
+/// opens it. The database refuses the topic as it does when the topic is set afterwards, with the
+/// error given back for the caller to put into words; it locks the topic last, after the assets,
+/// keeping the order of locks.
+pub(crate) async fn insert_opened(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    customer: Uuid,
+    requester: Option<Uuid>,
+    title: &str,
+    topic: Option<Uuid>,
+    follows: Option<Uuid>,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO tickets (id, customer_id, requester_id, title, topic_id, follows_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING number",
+    )
+    .bind(id)
+    .bind(customer)
+    .bind(requester)
+    .bind(title)
+    .bind(topic)
+    .bind(follows)
+    .fetch_one(&mut **tx)
+    .await
 }
 
 /// What happens to the ticket's requester when the ticket moves to another customer.
@@ -875,6 +951,8 @@ pub struct TicketDetail {
     pub title: String,
     pub state: TicketState,
     pub priority: Priority,
+    /// What the ticket is about, from the list of topics; none until an agent gives it one.
+    pub topic: Option<crate::topics::TicketTopic>,
     pub customer: TicketCustomer,
     pub requester: Option<Requester>,
     /// The key requesters of the ticket's customer. Without a requester, a reply on the ticket goes
@@ -888,9 +966,9 @@ pub struct TicketDetail {
     pub opened_by_addon: Option<String>,
     /// Whether an agent has worked on the ticket: once they have been its assignee, written a
     /// reply, a note or an announcement on it, or changed it by hand (its state, even to the one it
-    /// had, as when attaching an inbox message to it; its priority, links or customer; a child
-    /// attached to or detached from it, or it to or from a parent). It stays so, also once the
-    /// agent is unassigned. Notes of add-ons and messages received do not count.
+    /// had, as when attaching an inbox message to it; its priority, topic, links or customer; a
+    /// child attached to or detached from it, or it to or from a parent). It stays so, also once
+    /// the agent is unassigned. Notes of add-ons and messages received do not count.
     pub worked_on_by_agent: bool,
     /// Assets of the ticket's customer the ticket is about.
     pub assets: Vec<crate::catalog::LinkedAsset>,
@@ -906,6 +984,9 @@ pub struct TicketDetail {
     /// children is within the agent's customer access. A limited agent neither sees nor writes
     /// internal notes on a parent.
     pub is_parent: bool,
+    /// The closed ticket a message, by e-mail or written in the portal, was on when it opened this
+    /// one; empty for a ticket opened any other way.
+    pub follows: Option<FollowedTicket>,
     /// Open proposals of add-ons such as the Assistant.
     pub proposals: Vec<crate::proposals::ProposalView>,
     #[serde(with = "time::serde::rfc3339")]
@@ -914,6 +995,15 @@ pub struct TicketDetail {
     pub updated_at: OffsetDateTime,
     /// Messages, notes, announcements and remote sessions opened from the ticket, oldest first.
     pub timeline: Vec<TimelineEntry>,
+}
+
+/// The closed ticket a ticket follows. An agent without access to its customer, such as when it
+/// was moved since, sees its number only, and cannot open it.
+#[derive(Serialize, ToSchema)]
+pub struct FollowedTicket {
+    pub number: i64,
+    /// Empty when the closed ticket's customer is outside the agent's customer access.
+    pub title: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -939,8 +1029,9 @@ pub struct Requester {
     pub email: String,
     /// All the requester's addresses, the first registered first.
     pub addresses: Vec<String>,
-    /// The address the requester last wrote from on this ticket, where a reply goes. Empty when
-    /// they have not written on it: a reply then goes to the address the agent picks.
+    /// The address the requester last wrote from by e-mail on this ticket or, until then, opened it
+    /// with in the portal, where a reply goes. Empty when they have done neither: a reply then
+    /// goes to the address the agent picks.
     pub reply_to: Option<String>,
     /// On a ticket the requester has not written on, the address an agent picked for the last
     /// reply there: the next reply goes there too unless the agent picks another.
@@ -999,6 +1090,8 @@ pub struct MessageEntry {
     pub last_error: Option<String>,
     /// The outbox stopped trying: the message will not be sent.
     pub gave_up: bool,
+    /// The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail.
+    pub written_in_portal: bool,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -1045,6 +1138,7 @@ async fn detail_of(
         title: String,
         state: TicketState,
         priority: Priority,
+        topic_id: Option<Uuid>,
         customer_id: Uuid,
         customer_name: String,
         customer_is_help_desk: bool,
@@ -1057,26 +1151,35 @@ async fn detail_of(
         assignee_name: Option<String>,
         opened_by_addon: Option<String>,
         worked_on_by_agent: bool,
+        follows_number: Option<i64>,
+        follows_title: Option<String>,
         created_at: OffsetDateTime,
         updated_at: OffsetDateTime,
     }
+    // The ticket followed is judged by the customer it has now, which may since have moved out of
+    // the agent's access, or never been within it.
     let row: Row = sqlx::query_as(
-        "SELECT t.id, t.title, t.state, t.priority, c.id AS customer_id, c.name AS customer_name,
-                c.is_help_desk AS customer_is_help_desk,
+        "SELECT t.id, t.title, t.state, t.priority, t.topic_id, c.id AS customer_id,
+                c.name AS customer_name, c.is_help_desk AS customer_is_help_desk,
                 r.id AS requester_id, ticket_requester_address(t.id) AS requester_address,
                 r.name AS requester_name,
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
                 r.departed_at IS NOT NULL AS requester_departed,
                 a.id AS assignee_id, a.name AS assignee_name, ad.name AS opened_by_addon,
-                t.worked_on_by_agent, t.created_at, t.updated_at
+                t.worked_on_by_agent, f.number AS follows_number,
+                CASE WHEN $2::uuid[] IS NULL OR f.customer_id = ANY($2) THEN f.title END
+                    AS follows_title,
+                t.created_at, t.updated_at
          FROM tickets t
          JOIN customers c ON c.id = t.customer_id
          LEFT JOIN requesters r ON r.id = t.requester_id
          LEFT JOIN agents a ON a.id = t.assignee_id
          LEFT JOIN addons ad ON ad.id = t.opened_by_addon_id
+         LEFT JOIN tickets f ON f.id = t.follows_id
          WHERE t.number = $1",
     )
     .bind(number)
+    .bind(access.narrowing())
     .fetch_optional(db)
     .await?
     .ok_or(Error::NotFound("ticket"))?;
@@ -1089,7 +1192,7 @@ async fn detail_of(
     let messages: Vec<MessageEntry> = sqlx::query_as(
         "SELECT m.id, m.direction, m.from_address, m.from_name, m.to_address,
                 a.name AS author_name, m.subject, m.body_text, m.created_at, m.sent_at, m.last_error,
-                message_gave_up(m, $2) AS gave_up
+                message_gave_up(m, $2) AS gave_up, m.written_in_portal
          FROM messages m LEFT JOIN agents a ON a.id = m.author_id
          WHERE m.ticket_id = $1 AND m.announcement_id IS NULL
            AND ($3::uuid[] IS NULL OR m.direction = 'outbound' OR NOT $4
@@ -1149,6 +1252,10 @@ async fn detail_of(
     let proposals = crate::proposals::open_on_ticket(db, row.id, access).await?;
     let recipient = crate::requesters::recipient(&mut *db.acquire().await?, row.id).await?;
     let key_requesters = crate::key_requesters::of_customer(db, row.customer_id).await?;
+    let topic = match row.topic_id {
+        Some(id) => crate::topics::by_id(db).await?.remove(&id),
+        None => None,
+    };
 
     Ok(TicketDetail {
         id: row.id,
@@ -1156,6 +1263,7 @@ async fn detail_of(
         title: row.title,
         state: row.state,
         priority: row.priority,
+        topic,
         customer: TicketCustomer {
             id: row.customer_id,
             name: row.customer_name,
@@ -1188,6 +1296,10 @@ async fn detail_of(
         parent,
         children,
         is_parent,
+        follows: row.follows_number.map(|number| FollowedTicket {
+            number,
+            title: row.follows_title,
+        }),
         proposals,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -1600,6 +1712,7 @@ mod tests {
             requester_email: requester_email.map(str::to_owned),
             note: note.map(str::to_owned),
             asset_ids: vec![],
+            topic_id: None,
         }
     }
 
@@ -2322,5 +2435,91 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(assignee, None);
+    }
+
+    /// The database keeps the rules of a ticket's topic also when the code is bypassed: a retired
+    /// topic is given to no ticket, opened or changed, while one that has it keeps it, also when it
+    /// is written again or the ticket changes otherwise; and a closed ticket's topic changes no
+    /// more.
+    #[sqlx::test]
+    async fn the_database_keeps_the_rules_of_a_tickets_topic(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let topic = |en: &'static str, it: &'static str| {
+            let db = db.clone();
+            async move {
+                let names = [("en", en), ("it", it)]
+                    .into_iter()
+                    .map(|(l, n)| (l.to_owned(), n.to_owned()))
+                    .collect();
+                crate::topics::create(&db, None, &names).await.unwrap()
+            }
+        };
+        let mail = topic("Mail", "Posta").await;
+        let fax = topic("Fax", "Fax").await;
+        let holding = testing::ticket(&db, c, None, "h1@brightfield.test").await;
+        let other = testing::ticket(&db, c, None, "o1@brightfield.test").await;
+        let set = |number: i64, topic: Option<Uuid>| {
+            let db = db.clone();
+            async move {
+                sqlx::query("UPDATE tickets SET topic_id = $2 WHERE number = $1")
+                    .bind(number)
+                    .bind(topic)
+                    .execute(&db)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        let refused = |result: std::result::Result<(), sqlx::Error>| {
+            result
+                .expect_err("refused")
+                .as_database_error()
+                .and_then(|e| e.constraint().map(str::to_owned))
+        };
+        set(holding, Some(fax)).await.unwrap();
+        sqlx::query("UPDATE topics SET retired_at = now() WHERE id = $1")
+            .bind(fax)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            refused(set(other, Some(fax)).await).as_deref(),
+            Some("tickets_topic_not_retired"),
+            "a retired topic as a new value"
+        );
+        let opened = sqlx::query(
+            "INSERT INTO tickets (id, customer_id, title, topic_id) VALUES ($1, $2, 'Fax down', $3)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(c)
+        .bind(fax)
+        .execute(&db)
+        .await
+        .map(|_| ());
+        assert_eq!(
+            refused(opened).as_deref(),
+            Some("tickets_topic_not_retired"),
+            "a ticket opened with a retired topic"
+        );
+        set(holding, Some(fax)).await.expect("its own topic again");
+        sqlx::query("UPDATE tickets SET priority = 'high' WHERE number = $1")
+            .bind(holding)
+            .execute(&db)
+            .await
+            .expect("another change of a ticket with a retired topic");
+
+        testing::set_state(&db, holding, TicketState::Closed)
+            .await
+            .unwrap();
+        for topic in [Some(mail), None] {
+            assert_eq!(
+                refused(set(holding, topic).await).as_deref(),
+                Some("tickets_topic_not_closed"),
+                "{topic:?} on a closed ticket"
+            );
+        }
+        set(holding, Some(fax))
+            .await
+            .expect("a closed ticket's own topic again");
     }
 }

@@ -33,8 +33,13 @@ mod live_details;
 mod moves_within_access;
 mod name_lists;
 mod parents_within_access;
+mod portal_identity_provider;
+mod portal_messages;
+mod portal_open_ticket;
 mod portal_sessions;
+mod portal_sessions_end;
 mod portal_sign_in;
+mod portal_tickets;
 mod proposals_within_access;
 mod references_within_access;
 mod remote_access;
@@ -43,6 +48,8 @@ mod services_within_access;
 pub mod session_limits;
 mod ticket_actions_within_access;
 mod ticket_references;
+mod ticket_topics;
+mod tickets_following_closed_ones;
 mod tickets_of_an_asset;
 mod tickets_opened_on_an_asset;
 mod tickets_within_access;
@@ -311,30 +318,43 @@ async fn sign_in_from(
     email: &str,
     password: &str,
 ) -> SignInAnswer {
-    let mut request = Request::builder()
-        .method("POST")
-        .uri("/api/session")
-        .header(header::CONTENT_TYPE, "application/json")
-        .extension(connection_from(from));
-    for line in forwarded {
-        request = request.header("x-forwarded-for", *line);
-    }
-    let body = serde_json::json!({"email": email, "password": password}).to_string();
-    let response = router(state.clone())
-        .oneshot(request.body(Body::from(body)).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let retry_after = response
-        .headers()
+    let body = serde_json::json!({"email": email, "password": password});
+    let (status, headers, bytes) = post_from(state, from, forwarded, "/api/session", body).await;
+    let retry_after = headers
         .get(header::RETRY_AFTER)
         .map(|v| v.to_str().unwrap().to_owned());
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
     SignInAnswer {
         status,
         body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         retry_after,
     }
+}
+
+/// Posts `body` to `uri` on a connection from `from` that carries the `X-Forwarded-For` lines
+/// `forwarded`: the status, headers and body of the answer, as they came.
+async fn post_from(
+    state: &AppState,
+    from: &str,
+    forwarded: &[&str],
+    uri: &str,
+    body: Value,
+) -> (StatusCode, axum::http::HeaderMap, axum::body::Bytes) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .extension(connection_from(from));
+    for line in forwarded {
+        request = request.header("x-forwarded-for", *line);
+    }
+    let response = router(state.clone())
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, bytes)
 }
 
 /// The answer to an attempt refused for too many failures: the same for every account, known
@@ -1459,6 +1479,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
         "/api/admin/agents",
         "/api/admin/roles",
         "/api/admin/addons",
+        "/api/admin/addons/live-details-order",
         "/api/admin/mail",
         "/api/admin/identity-provider",
     ] {
@@ -3339,7 +3360,11 @@ async fn the_state_of_the_identity_provider_is_shown_with_the_state_of_the_mail(
     let without = admin.get("/api/admin/identity-provider").await;
     assert_eq!(
         without,
-        serde_json::json!({"openid_connect": null, "local_sign_in": true})
+        serde_json::json!({
+            "openid_connect": null,
+            "local_sign_in": true,
+            "portal": {"email_link": true, "identity_provider": null},
+        })
     );
 
     let admin = admin.in_state(with_identity_provider(
@@ -3360,10 +3385,38 @@ async fn the_state_of_the_identity_provider_is_shown_with_the_state_of_the_mail(
                 },
             },
             "local_sign_in": true,
+            "portal": {"email_link": true, "identity_provider": null},
         })
     );
 
     let mail = role_with(&db, "Mail", &[crate::roles::Permission::ViewMail]).await;
     let watcher = Client::with_role(&db, "wim@northgate.test", mail).await;
     watcher.get("/api/admin/identity-provider").await;
+}
+
+#[tokio::test]
+async fn a_core_that_stops_waits_for_the_work_it_answered_for() {
+    let tracker = tokio_util::task::TaskTracker::new();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    tracker.spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+
+    let finished = super::finish_after_answers(&tracker, std::time::Duration::from_secs(5)).await;
+
+    assert!(finished);
+    assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn a_core_that_stops_waits_for_the_work_it_answered_for_only_so_long() {
+    let tracker = tokio_util::task::TaskTracker::new();
+    tracker.spawn(std::future::pending::<()>());
+
+    let finished =
+        super::finish_after_answers(&tracker, std::time::Duration::from_millis(50)).await;
+
+    assert!(!finished);
 }

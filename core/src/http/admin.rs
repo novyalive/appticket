@@ -43,6 +43,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_addons))
         .routes(routes!(set_addon_enabled))
         .routes(routes!(set_addon_url))
+        .routes(routes!(live_details_order, set_live_details_order))
         .routes(routes!(mail_state))
         .routes(routes!(identity_provider_state))
 }
@@ -480,6 +481,49 @@ async fn set_addon_url(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The order of add-ons for live details: when two add-ons of an asset give the same standard
+/// measure, agents read the value of the one that comes first, and the next one's only when the
+/// first does not answer or does not give that measure, or when the first's was read more than 15
+/// minutes ago and the next one's within the last 15 minutes.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LiveDetailsOrder {
+    /// Every add-on's name, each once, the first to speak first.
+    addons: Vec<String>,
+}
+
+/// The order of add-ons for live details: by default the order of registration, an add-on
+/// registered later going last.
+#[utoipa::path(get, path = "/api/admin/addons/live-details-order", tag = "admin",
+    responses((status = OK, body = LiveDetailsOrder), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn live_details_order(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<LiveDetailsOrder>, ApiError> {
+    agent.customer_access.require_all("manage add-ons")?;
+    agent.grant.require(Permission::ManageAddons)?;
+    Ok(Json(LiveDetailsOrder {
+        addons: crate::addons::live_details_order(&state.db).await?,
+    }))
+}
+
+/// Sets the order of add-ons for live details, naming every add-on once; an order that names one
+/// that does not exist, names one twice or leaves one out is refused.
+#[utoipa::path(put, path = "/api/admin/addons/live-details-order", tag = "admin",
+    request_body = LiveDetailsOrder,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn set_live_details_order(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Json(order): Json<LiveDetailsOrder>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage add-ons")?;
+    agent.grant.require(Permission::ManageAddons)?;
+    crate::addons::set_live_details_order(&state.db, &order.addons).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// A reply the outbox has not managed to send yet.
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct FailingReply {
@@ -561,6 +605,25 @@ pub struct IdentityProviderState {
     openid_connect: Option<ProviderState>,
     /// Whether agents can sign in with a local password.
     local_sign_in: bool,
+    /// How requesters sign in to the portal.
+    portal: PortalSignInState,
+}
+
+/// How requesters sign in to the portal.
+#[derive(Serialize, ToSchema)]
+pub struct PortalSignInState {
+    /// Whether they can with a link sent by e-mail: unless switched off with an identity provider
+    /// for requesters configured.
+    email_link: bool,
+    /// The identity provider for requesters; null when none is configured.
+    identity_provider: Option<PortalProviderState>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PortalProviderState {
+    /// What the portal's sign-in button names.
+    label: String,
+    issuer: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -574,8 +637,8 @@ pub struct ProviderState {
 }
 
 /// Whether an identity provider is configured and what signing in through it last did since the
-/// core started, with whether local sign-in is on. Shown with the state of the mail; the settings
-/// live in the server's configuration.
+/// core started, with whether local sign-in is on; and how requesters sign in to the portal. Shown
+/// with the state of the mail; the settings live in the server's configuration.
 #[utoipa::path(get, path = "/api/admin/identity-provider", tag = "admin",
     responses((status = OK, body = IdentityProviderState), (status = FORBIDDEN, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -601,8 +664,17 @@ async fn identity_provider_state(
                     ..Activity::default()
                 }),
         });
+    let portal_provider = state.portal_identity_provider.as_deref();
+    let portal = PortalSignInState {
+        email_link: super::portal::email_link_on(&state).await?,
+        identity_provider: portal_provider.map(|provider| PortalProviderState {
+            label: provider.label().to_owned(),
+            issuer: provider.issuer().to_owned(),
+        }),
+    };
     Ok(Json(IdentityProviderState {
         openid_connect,
         local_sign_in: crate::local_sign_in::is_on(&state.db).await?,
+        portal,
     }))
 }

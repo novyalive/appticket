@@ -5,13 +5,15 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::error::DatabaseError;
+use sqlx::postgres::PgQueryResult;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::error::{Error, Result, rule};
+use crate::error::{Error, Result, crossed_another_change, rule};
 use crate::proposals::UI_LANGUAGES;
 use crate::sentences::PerLanguage;
 
@@ -33,14 +35,121 @@ pub struct Topic {
     /// Its place in the list, from the top, in each language of the product as `names` gives it:
     /// `{"en": "Account › Unlock", "it": "Account › Sblocco"}`.
     pub path: PerLanguage,
-    /// Whether requesters may choose it in the portal.
+    /// Its own mark: whether requesters may choose it in the portal, unless a topic above it is
+    /// hidden from them. Agents change it; `requesters_see` says what requesters get.
     pub seen_by_requesters: bool,
-    /// When it was retired; a retired topic stays on the tickets that have it.
+    /// Whether requesters see it in the portal: it is seen by requesters and so is every topic
+    /// above it, as a topic hidden from requesters hides the topics under it whatever their own
+    /// mark. It says nothing of retirement: requesters choose among topics that also have no
+    /// `retired_at`.
+    pub requesters_see: bool,
+    /// When it was retired; a retired topic stays on the tickets that have it, and the topics
+    /// under it are retired too.
     #[serde(with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
     /// The topics under it, by English name.
     #[schema(no_recursion)]
     pub children: Vec<Topic>,
+}
+
+/// A ticket's topic, as the ticket and the ticket list give it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TicketTopic {
+    pub id: Uuid,
+    /// Its place in the list, from the top, in each language of the product, in English where it
+    /// has no name in a language: `{"en": "Account › Unlock", "it": "Account › Sblocco"}`.
+    pub path: PerLanguage,
+    /// When it was retired: a ticket keeps a retired topic, but it is given to no other.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub retired_at: Option<OffsetDateTime>,
+}
+
+/// Every topic of the list, retired ones included, by id, as tickets give it.
+pub async fn by_id(db: &PgPool) -> Result<HashMap<Uuid, TicketTopic>> {
+    fn walk(topics: Vec<Topic>, into: &mut HashMap<Uuid, TicketTopic>) {
+        for topic in topics {
+            walk(topic.children, into);
+            into.insert(
+                topic.id,
+                TicketTopic {
+                    id: topic.id,
+                    path: topic.path,
+                    retired_at: topic.retired_at,
+                },
+            );
+        }
+    }
+    let mut topics = HashMap::new();
+    walk(list(db).await?, &mut topics);
+    Ok(topics)
+}
+
+/// A topic a requester may choose in the portal, with the topics under it they may choose too.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OfferedTopic {
+    pub id: Uuid,
+    /// Its name in each language of the product, `{"en": "...", "it": "..."}`: in English where it
+    /// has none in a language the product speaks since it was named.
+    pub names: PerLanguage,
+    /// The topics under it requesters may choose, by English name.
+    #[schema(no_recursion)]
+    pub children: Vec<OfferedTopic>,
+}
+
+/// The topics requesters may choose in the portal, as a tree, each level by English name: those
+/// requesters see that are not retired. A topic hidden from requesters, or retired, takes the
+/// topics under it away with it.
+pub async fn offered_to_requesters(db: &PgPool) -> Result<Vec<OfferedTopic>> {
+    fn offered(topics: Vec<Topic>) -> Vec<OfferedTopic> {
+        topics
+            .into_iter()
+            .filter(|topic| topic.requesters_see && topic.retired_at.is_none())
+            .map(|topic| OfferedTopic {
+                id: topic.id,
+                names: topic.names,
+                children: offered(topic.children),
+            })
+            .collect()
+    }
+    Ok(offered(list(db).await?))
+}
+
+/// Whether requesters may choose the topic `id` in the portal, as `offered_to_requesters` offers
+/// it: it and every topic above it seen by requesters and not retired. Each is shared-locked until
+/// the transaction ends, one at a time from the top of the list down, the order in which retiring
+/// takes the topics under it, so that hiding, retiring or moving any of them meanwhile waits for
+/// the transaction or is seen here; a topic moved since its place was read is not offered.
+pub(crate) async fn lock_if_offered_to_requesters(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<bool> {
+    let from_the_top: Vec<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE up (id, parent_id, depth) AS (
+             SELECT id, parent_id, 0 FROM topics WHERE id = $1
+             UNION ALL
+             SELECT t.id, t.parent_id, u.depth + 1
+             FROM topics t JOIN up u ON t.id = u.parent_id WHERE u.depth < 3
+         )
+         SELECT id FROM up ORDER BY depth DESC",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut above = None;
+    for topic in from_the_top {
+        let locked: Option<(Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT parent_id, seen_by_requesters AND retired_at IS NULL FROM topics
+             WHERE id = $1 FOR SHARE",
+        )
+        .bind(topic)
+        .fetch_optional(&mut *conn)
+        .await?;
+        match locked {
+            Some((parent, true)) if parent == above => above = Some(topic),
+            _ => return Ok(false),
+        }
+    }
+    Ok(above == Some(id))
 }
 
 /// A topic's names to give it: one in each language of the product.
@@ -71,14 +180,22 @@ pub async fn list(db: &PgPool) -> Result<Vec<Topic>> {
     for row in rows {
         under.entry(row.parent_id).or_default().push(row);
     }
-    Ok(tree(&mut under, None, &PerLanguage::new(), UI_LANGUAGES))
+    Ok(tree(
+        &mut under,
+        None,
+        &PerLanguage::new(),
+        true,
+        UI_LANGUAGES,
+    ))
 }
 
-/// The topics under `parent`, whose path is `above`, with theirs, named in `languages`.
+/// The topics under `parent`, whose path is `above`, with theirs, named in `languages`; requesters
+/// see none of them unless `seen_above`, when they see the parent or there is none.
 fn tree(
     under: &mut HashMap<Option<Uuid>, Vec<Row>>,
     parent: Option<Uuid>,
     above: &PerLanguage,
+    seen_above: bool,
     languages: &[&str],
 ) -> Vec<Topic> {
     let rows = under.remove(&parent).unwrap_or_default();
@@ -95,13 +212,15 @@ fn tree(
                     (language.clone(), path)
                 })
                 .collect();
+            let requesters_see = seen_above && row.seen_by_requesters;
             Topic {
                 id: row.id,
                 parent_id: row.parent_id,
-                children: tree(under, Some(row.id), &path, languages),
+                children: tree(under, Some(row.id), &path, requesters_see, languages),
                 names,
                 path,
                 seen_by_requesters: row.seen_by_requesters,
+                requesters_see,
                 retired_at: row.retired_at,
             }
         })
@@ -130,11 +249,12 @@ pub async fn create(db: &PgPool, parent: Option<Uuid>, names: &PerLanguage) -> R
         .bind(Json(&names))
         .execute(db)
         .await;
-    match inserted {
-        Err(sqlx::Error::Database(e)) if e.constraint() == Some("topics_parent_id_fkey") => {
+    match refuse_if_crossed(inserted)? {
+        Ok(_) => Ok(id),
+        Err(e) if e.constraint() == Some("topics_parent_id_fkey") => {
             Err(Error::NotFound("parent topic"))
         }
-        written => refused(db, written, parent, &names).await.map(|_| id),
+        Err(e) => refused(db, e, parent, &names).await,
     }
 }
 
@@ -154,10 +274,184 @@ pub async fn rename(db: &PgPool, id: Uuid, names: &PerLanguage) -> Result<()> {
         .bind(Json(&names))
         .execute(db)
         .await;
-    if refused(db, updated, parent, &names).await?.rows_affected() == 0 {
-        return Err(Error::NotFound("topic"));
+    match refuse_if_crossed(updated)? {
+        Ok(done) if done.rows_affected() == 0 => Err(Error::NotFound("topic")),
+        Ok(_) => Ok(()),
+        Err(e) => refused(db, e, parent, &names).await,
     }
-    Ok(())
+}
+
+/// A write of the list as the database answered it: done, or refused for the caller to put into
+/// words.
+type Written = std::result::Result<PgQueryResult, Box<dyn DatabaseError>>;
+
+/// A write's result, as `Written`, but for a write that crossed another change of the list, which
+/// is refused, to be tried again, and an error that is not the database's, which is internal:
+/// retiring a topic locks the topics under it while adding or moving one locks the topics above,
+/// so two agents changing the same branch at once may cross (`crossed_another_change`).
+fn refuse_if_crossed(written: sqlx::Result<PgQueryResult>) -> Result<Written> {
+    match written {
+        Ok(done) => Ok(Ok(done)),
+        Err(sqlx::Error::Database(e)) if crossed_another_change(e.as_ref()) => {
+            tracing::warn!(error = %e, "a change of the topics crossed another, to be tried again");
+            rule("the topics changed meanwhile: reload them and try again")
+        }
+        Err(sqlx::Error::Database(e)) => Ok(Err(e)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The refusal of a change that found nothing to change on the topic `id`: `why` when the topic
+/// exists, and not found when it does not.
+async fn unchanged<T>(db: &PgPool, id: Uuid, why: &str) -> Result<T> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM topics WHERE id = $1)")
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    if exists {
+        rule(why)
+    } else {
+        Err(Error::NotFound("topic"))
+    }
+}
+
+/// Puts a topic under `parent`, or at the top of the list, with the topics under it, which keeps
+/// its tickets. A retired topic moves too and stays retired, so that one retired with the topic
+/// above it can be brought back elsewhere.
+pub async fn move_to(db: &PgPool, id: Uuid, parent: Option<Uuid>) -> Result<()> {
+    let moved = sqlx::query("UPDATE topics SET parent_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(parent)
+        .execute(db)
+        .await;
+    let e = match refuse_if_crossed(moved)? {
+        Ok(done) if done.rows_affected() == 0 => return Err(Error::NotFound("topic")),
+        Ok(_) => return Ok(()),
+        Err(e) => e,
+    };
+    // The database counts the levels before it looks for the parent, so that a parent that does
+    // not exist may be refused as too deep: it is looked for first.
+    let above = ancestors(db, parent).await?;
+    if parent.is_some() && above.is_empty() {
+        return Err(Error::NotFound("parent topic"));
+    }
+    match e.constraint() {
+        // Under itself, which the table refuses, or under a topic under it, which always makes
+        // more than three levels; a retired topic under it is refused as retired before the
+        // levels are counted, but a place outside it is what the agent needs all the same.
+        Some("topics_check" | "topics_three_levels" | "topics_not_under_retired")
+            if above.iter().any(|(up, _)| *up == id) =>
+        {
+            rule(
+                "a topic goes neither under itself nor under a topic under it: choose a place \
+                 outside it",
+            )
+        }
+        Some("topics_three_levels") if above.len() >= 3 => rule(format!(
+            "topics go at most three levels deep, and {} is on the third: move the topic beside it \
+             or higher up",
+            path(&above)
+        )),
+        Some("topics_three_levels") => rule(format!(
+            "topics go at most three levels deep, and the topics under {} would go deeper under \
+             {}: move it higher up",
+            path(&ancestors(db, Some(id)).await?),
+            path(&above)
+        )),
+        _ => {
+            let names: Json<PerLanguage> =
+                sqlx::query_scalar("SELECT names FROM topics WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(db)
+                    .await?;
+            refused(db, e, parent, &names.0).await
+        }
+    }
+}
+
+/// The topic `id` and the topics above it, from it up to the top of the list, each with its
+/// English name; none when there is no such topic or `id` is none. Walking up stops past three
+/// levels, so that it ends even on a list the database would refuse.
+async fn ancestors(db: &PgPool, id: Option<Uuid>) -> Result<Vec<(Uuid, String)>> {
+    Ok(sqlx::query_as(
+        "WITH RECURSIVE up (id, parent_id, name, depth) AS (
+             SELECT id, parent_id, names ->> 'en', 0 FROM topics WHERE id = $1
+             UNION ALL
+             SELECT t.id, t.parent_id, t.names ->> 'en', u.depth + 1
+             FROM topics t JOIN up u ON t.id = u.parent_id WHERE u.depth < 3
+         )
+         SELECT id, name FROM up ORDER BY depth",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// The English path of the topic whose `ancestors` these are, such as Account › Unlock.
+fn path(ancestors: &[(Uuid, String)]) -> String {
+    ancestors
+        .iter()
+        .rev()
+        .map(|(_, name)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(PATH_SEPARATOR)
+}
+
+/// Marks a topic as seen by requesters or not; one hidden from them hides the topics under it,
+/// whatever their own mark, which comes back into force when it is seen again.
+pub async fn set_seen_by_requesters(db: &PgPool, id: Uuid, seen: bool) -> Result<()> {
+    let updated = sqlx::query("UPDATE topics SET seen_by_requesters = $2 WHERE id = $1")
+        .bind(id)
+        .bind(seen)
+        .execute(db)
+        .await;
+    match refuse_if_crossed(updated)? {
+        Ok(done) if done.rows_affected() == 0 => Err(Error::NotFound("topic")),
+        Ok(_) => Ok(()),
+        Err(e) => Err(sqlx::Error::Database(e).into()),
+    }
+}
+
+/// Retires a topic and the topics under it, which the database retires with it: they stay on the
+/// tickets that have them and are given to no other. Nothing is deleted.
+pub async fn retire(db: &PgPool, id: Uuid) -> Result<()> {
+    let retired =
+        sqlx::query("UPDATE topics SET retired_at = now() WHERE id = $1 AND retired_at IS NULL")
+            .bind(id)
+            .execute(db)
+            .await;
+    match refuse_if_crossed(retired)? {
+        Ok(done) if done.rows_affected() == 0 => {
+            unchanged(db, id, "the topic is already retired").await
+        }
+        Ok(_) => Ok(()),
+        Err(e) => Err(sqlx::Error::Database(e).into()),
+    }
+}
+
+/// Brings a retired topic back, where it was, under a topic that is not retired or at the top; the
+/// topics under it stay retired, each to be brought back on its own.
+pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
+    let brought_back =
+        sqlx::query("UPDATE topics SET retired_at = NULL WHERE id = $1 AND retired_at IS NOT NULL")
+            .bind(id)
+            .execute(db)
+            .await;
+    match refuse_if_crossed(brought_back)? {
+        Ok(done) if done.rows_affected() == 0 => {
+            unchanged(db, id, "the topic is not retired").await
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.constraint() == Some("topics_not_under_retired") => {
+            let chain = ancestors(db, Some(id)).await?;
+            rule(format!(
+                "the topic above it, {}, is retired: bring that one back first, or move the topic \
+                 under one that is not retired",
+                path(chain.get(1..).unwrap_or_default())
+            ))
+        }
+        Err(e) => Err(sqlx::Error::Database(e).into()),
+    }
 }
 
 /// The names trimmed, one in every language of the product and in no other.
@@ -213,18 +507,14 @@ fn language_name(language: &str) -> &str {
     }
 }
 
-/// The outcome of a write of `names` under `parent`, with the database's refusals turned into
-/// rules: the database decides, so that two agents naming topics at once cannot both succeed.
-async fn refused(
+/// The database's refusal `e` of a write of `names` under `parent`, turned into a rule: the
+/// database decides, so that two agents naming topics at once cannot both succeed.
+async fn refused<T>(
     db: &PgPool,
-    written: sqlx::Result<sqlx::postgres::PgQueryResult>,
+    e: Box<dyn DatabaseError>,
     parent: Option<Uuid>,
     names: &PerLanguage,
-) -> Result<sqlx::postgres::PgQueryResult> {
-    let e = match written {
-        Err(sqlx::Error::Database(e)) => e,
-        written => return Ok(written?),
-    };
+) -> Result<T> {
     // The core cleans the names before they are written; should the database still find one that
     // is not a name, the agent reads what a name is rather than an internal error.
     if e.constraint() == Some("topics_names_check") {
@@ -245,6 +535,12 @@ async fn refused(
             path_of(db, parent).await?
         ));
     }
+    if e.constraint() == Some("topics_not_under_retired") {
+        return rule(format!(
+            "the topic {} is retired: a topic goes only under one that is not retired",
+            path_of(db, parent).await?
+        ));
+    }
     let Some(language) = e
         .constraint()
         .and_then(|c| c.strip_prefix("topics_name_"))
@@ -254,8 +550,8 @@ async fn refused(
     };
     let name = &names[language];
     // The other topic may have been renamed since; then its name is not known any more.
-    let other: Option<String> = sqlx::query_scalar(
-        "SELECT names ->> $3 FROM topics
+    let other: Option<(String, bool)> = sqlx::query_as(
+        "SELECT names ->> $3, retired_at IS NOT NULL FROM topics
          WHERE parent_id IS NOT DISTINCT FROM $1 AND lower(names ->> $3) = lower($2)",
     )
     .bind(parent)
@@ -267,28 +563,25 @@ async fn refused(
         None => "at the top of the list".to_owned(),
         Some(_) => format!("under {}", path_of(db, parent).await?),
     };
-    rule(format!(
-        "another topic {place} is already called {} in {}",
-        other.as_deref().unwrap_or(name),
-        language_name(language)
-    ))
+    let language = language_name(language);
+    match other {
+        // A retired topic keeps its name, which the list shows apart from the others.
+        Some((other, true)) => rule(format!(
+            "a retired topic {place} is already called {other} in {language}: bring it back, or \
+             rename it"
+        )),
+        other => rule(format!(
+            "another topic {place} is already called {} in {language}",
+            other
+                .as_ref()
+                .map_or(name.as_str(), |(other, _)| other.as_str()),
+        )),
+    }
 }
 
 /// The English path of the topic `id`, such as Account › Unlock.
-async fn path_of(db: &PgPool, id: Option<Uuid>) -> Result<String> {
-    Ok(sqlx::query_scalar(
-        "WITH RECURSIVE up (id, parent_id, name, depth) AS (
-             SELECT id, parent_id, names ->> 'en', 0 FROM topics WHERE id = $1
-             UNION ALL
-             SELECT t.id, t.parent_id, t.names ->> 'en', u.depth + 1
-             FROM topics t JOIN up u ON t.id = u.parent_id WHERE u.depth < 3
-         )
-         SELECT coalesce(string_agg(name, $2 ORDER BY depth DESC), '') FROM up",
-    )
-    .bind(id)
-    .bind(PATH_SEPARATOR)
-    .fetch_one(db)
-    .await?)
+pub(crate) async fn path_of(db: &PgPool, id: Option<Uuid>) -> Result<String> {
+    Ok(path(&ancestors(db, id).await?))
 }
 
 #[cfg(test)]
@@ -336,7 +629,13 @@ mod tests {
             ),
         ]);
 
-        let list = tree(&mut under, None, &PerLanguage::new(), &["de", "en", "it"]);
+        let list = tree(
+            &mut under,
+            None,
+            &PerLanguage::new(),
+            true,
+            &["de", "en", "it"],
+        );
 
         let unlock = &list[0].children[0];
         assert_eq!(
@@ -461,5 +760,132 @@ mod tests {
         insert(Some(other), named("Installation", "Installazione"))
             .await
             .expect("the name of a topic under another parent");
+    }
+
+    /// The database keeps a retired topic's children retired, whatever writes it: retiring a topic
+    /// retires the topics under it, at every level, at the same time; and no topic that is not
+    /// retired goes under a retired one, whether added, put under it or brought back there.
+    #[sqlx::test]
+    async fn the_database_keeps_retired_topics_children_retired(db: PgPool) {
+        let insert = |parent: Option<Uuid>, en: &str| {
+            let db = db.clone();
+            let names = json!({"en": en, "it": en});
+            async move {
+                let id = Uuid::new_v4();
+                sqlx::query("INSERT INTO topics (id, parent_id, names) VALUES ($1, $2, $3)")
+                    .bind(id)
+                    .bind(parent)
+                    .bind(names)
+                    .execute(&db)
+                    .await
+                    .map(|_| id)
+            }
+        };
+        // Runs `sql` on the topic `$1`.
+        let on = |sql: &'static str, id: Uuid| {
+            let db = db.clone();
+            async move { sqlx::query(sql).bind(id).execute(&db).await.map(|_| ()) }
+        };
+        let retire = "UPDATE topics SET retired_at = now() WHERE id = $1";
+        let bring_back = "UPDATE topics SET retired_at = NULL WHERE id = $1";
+        let put_under = |id: Uuid, parent: Uuid| {
+            let db = db.clone();
+            async move {
+                sqlx::query("UPDATE topics SET parent_id = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(parent)
+                    .execute(&db)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        let retired_at = |id: Uuid| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+                    "SELECT retired_at FROM topics WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+            }
+        };
+
+        let software = insert(None, "Software").await.unwrap();
+        let installation = insert(Some(software), "Installation").await.unwrap();
+        let office = insert(Some(installation), "Office suite").await.unwrap();
+        let problem = insert(Some(software), "Problem").await.unwrap();
+        let mail = insert(None, "Mail").await.unwrap();
+
+        on(retire, software).await.unwrap();
+        let when = retired_at(software).await.expect("the topic retired");
+        for id in [installation, office, problem] {
+            assert_eq!(retired_at(id).await, Some(when), "a topic under it");
+        }
+        assert_eq!(retired_at(mail).await, None, "a topic beside it");
+
+        assert!(
+            insert(Some(software), "Licence").await.is_err(),
+            "a topic added under a retired one"
+        );
+        assert!(
+            put_under(mail, installation).await.is_err(),
+            "a topic put under a retired one"
+        );
+        assert!(
+            on(bring_back, installation).await.is_err(),
+            "a topic brought back under a retired one"
+        );
+        on(bring_back, software)
+            .await
+            .expect("a topic brought back at the top");
+        assert_eq!(
+            retired_at(installation).await,
+            Some(when),
+            "a topic under one brought back stays retired"
+        );
+    }
+
+    /// A write stopped because it crossed another change of the list is refused with a sentence
+    /// asking to try again, rather than as an internal error: two writes that each hold a topic
+    /// the other one waits for, which the database ends as a deadlock.
+    #[sqlx::test]
+    async fn a_write_that_crossed_another_is_refused_to_be_tried_again(db: PgPool) {
+        let mut ids = Vec::new();
+        for name in ["Mail", "Printing"] {
+            ids.push(
+                create(&db, None, &names(&[("en", name), ("it", name)]))
+                    .await
+                    .unwrap(),
+            );
+        }
+        let (mut first, mut second) = (db.begin().await.unwrap(), db.begin().await.unwrap());
+        let touch = "UPDATE topics SET seen_by_requesters = false WHERE id = $1";
+        for (tx, id) in [(&mut first, ids[0]), (&mut second, ids[1])] {
+            sqlx::query(touch)
+                .bind(id)
+                .execute(&mut **tx)
+                .await
+                .unwrap();
+        }
+
+        let cross = |mut tx: sqlx::Transaction<'static, sqlx::Postgres>, id: Uuid| async move {
+            let written = sqlx::query(touch).bind(id).execute(&mut *tx).await;
+            // The write stopped keeps its locks until its transaction ends: end it, so that the
+            // other one goes on.
+            tx.rollback().await.unwrap();
+            written
+        };
+        let (one, other) = tokio::join!(cross(first, ids[1]), cross(second, ids[0]));
+        let stopped = if one.is_err() { one } else { other };
+        let refused = match refuse_if_crossed(stopped) {
+            Err(Error::Rule(why)) => why,
+            other => panic!("not refused as crossed: {other:?}"),
+        };
+        assert_eq!(
+            refused,
+            "the topics changed meanwhile: reload them and try again"
+        );
     }
 }

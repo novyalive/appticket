@@ -1,9 +1,12 @@
 # Requesters sign in to the portal with an e-mail link or one identity provider
 
 Requesters get a portal, where they open tickets of their own with a topic (ADR 0016), follow
-them and reply; a key requester follows every ticket of their customer. Parent tickets, which
-carry the messages of several customers, are never shown there, only each customer's child. Until
-now requesters had no access to the product and only exchanged messages.
+them and reply; a key requester follows every ticket of their customer and reads its whole
+conversation with their customer's people and the help desk, the replies sent to their colleagues
+included, since they speak for their customer; what another customer's people wrote on a ticket
+moved without them is not shown to any requester. Parent tickets, which carry the messages of
+several customers, are never shown there, only each customer's child. Until now requesters had no
+access to the product and only exchanged messages.
 
 A requester signs in in one of two ways, both open to every requester. A link sent by e-mail to
 one of their addresses, valid for 15 minutes and once, needs nothing new from anyone, since
@@ -25,7 +28,8 @@ offboarded customer, cannot sign in.
 A requester's session follows the agents' rules (ADR 0013), apart from them: a person who is both
 agent and requester signs in to each separately. It ends at once when the requester departs, is
 moved, is merged into another, or their customer is offboarded. Requests for e-mail links are
-slowed and refused like failed sign-ins, and a new link voids the one before.
+slowed and refused like failed sign-ins, with the same settings but counted apart from them, and a
+new link voids the one before.
 
 ## Considered options
 
@@ -42,3 +46,8 @@ slowed and refused like failed sign-ins, and a new link voids the one before.
 - **The agents' identity provider for requesters too.** It holds the help desk's staff; mixing
   customers' people into it would make the authorized group the only wall between them and the
   agents' side.
+- **Requests for links counted with agents' failed sign-ins**, as the first portal did. Requesters
+  then hold agents back: behind a reverse proxy the core does not trust, every request counts
+  under the proxy's address, and a few requests for links from all requesters together refuse
+  every agent's password sign-in; wrong passwords typed for an address also held back links to it.
+  Counted apart, with the same settings, each limit still bounds what it guards.

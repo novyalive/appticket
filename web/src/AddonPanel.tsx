@@ -3,14 +3,18 @@ import { useId } from 'react'
 import type { AssetLiveDetails, AssetWithState } from './api/client'
 import { addonName, inLanguage } from './addon'
 import { useI18n } from './i18n/context'
+import { LiveProblems, LiveValues } from './LiveDetails'
 import { RemoteAccess } from './RemoteAccess'
 import { useSession } from './session'
+import { useNow } from './useNow'
 
 /**
  * What one add-on says of the asset now, as its live details: its state, every value and link it
  * gives, and the views of remote access it offers to the agents whose role allows it.
  */
-export function AddonPanel({ asset: a, addon, details, ticketNumber, level = 2, onAttempted, onSignedOut }: {
+export function AddonPanel({
+  asset: a, addon, details, ticketNumber, level = 2, typed = false, answeredAt, onAttempted, onSignedOut,
+}: {
   asset: AssetWithState
   addon: string
   /** Undefined while it is asked; null when it did not answer in time, or could not. */
@@ -19,6 +23,14 @@ export function AddonPanel({ asset: a, addon, details, ticketNumber, level = 2, 
   ticketNumber?: number
   /** Its title's heading level: 3 under the asset's own heading on a ticket. */
   level?: 2 | 3
+  /**
+   * Draws its problems in full, its measures and times before its text fields, and the fields'
+   * states and when they were read: on the asset's page. Elsewhere the names of its first problems
+   * show, then the text fields and links.
+   */
+  typed?: boolean
+  /** When the answer that brought `details` reached the page: its times are counted from then. */
+  answeredAt?: number
   /** A view was asked of the add-on, whether it opened or was refused: both are recorded. */
   onAttempted: () => void
   onSignedOut: () => void
@@ -26,6 +38,7 @@ export function AddonPanel({ asset: a, addon, details, ticketNumber, level = 2, 
   const { t, locale } = useI18n()
   const { can } = useSession()
   const id = useId()
+  const now = useNow(typed, answeredAt)
   const name = addonName(addon)
   const Heading = level === 3 ? 'h3' : 'h2'
   return (
@@ -42,16 +55,8 @@ export function AddonPanel({ asset: a, addon, details, ticketNumber, level = 2, 
         )}
       </div>
       {details === null && <p className="hint">{t('asset.unavailableHint')}</p>}
-      {details && details.fields.length > 0 && (
-        <dl className="label-values">
-          {details.fields.map((f, i) => (
-            <div key={i}>
-              <dt>{inLanguage(f.label, locale)}</dt>
-              <dd>{f.value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {details && (typed ? <LiveProblems details={details} now={now} /> : <LiveProblems details={details} brief />)}
+      {details && <LiveValues details={details} typed={typed} now={now} />}
       {details && details.links.length > 0 && (
         <ul className="items">
           {details.links.map((l, i) => (

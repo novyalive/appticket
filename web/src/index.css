@@ -142,6 +142,8 @@ button.danger { color: var(--danger); }
   color: var(--accent);
 }
 .sign-in a.provider:hover { background: var(--accent); color: var(--on-accent); }
+/* Filled when it is the only way in, as the portal's while the e-mail link is off. */
+.sign-in a.provider.only { background: var(--accent); color: var(--on-accent); }
 .sign-in button[type='submit'] { padding: 0.55rem 0.8rem; }
 .sign-in .preferences {
   display: flex;
@@ -328,9 +330,9 @@ span.state.closed::before { border-color: var(--closed); border-radius: 1px; bac
 .tickets tbody tr:hover { background: var(--bg); }
 .tickets td a { color: inherit; text-decoration: none; }
 .tickets td a:hover, .tickets td a:focus-visible { text-decoration: underline; }
-/* The title keeps a readable width, and the customer, sites and assignee wrap, so that the table
-   fits a narrower window; one that needs more scrolls instead (.table-scroll). The requester goes
-   under the title, muted and smaller, a long address breaking after its @ and, where a part is
+/* The title keeps a readable width, and the topic, customer, sites and assignee wrap, so that the
+   table fits a narrower window; one that needs more scrolls instead (.table-scroll). The requester
+   goes under the title, muted and smaller, a long address breaking after its @ and, where a part is
    still wider than the cell, anywhere in it. */
 .tickets td.title { min-width: 14rem; }
 .tickets td.wraps { white-space: normal; }
@@ -405,6 +407,8 @@ span.state.closed::before { border-color: var(--closed); border-radius: 1px; bac
 .label-values dt { color: var(--muted); font-size: 0.8667rem; }
 .label-values dd { margin: 0; overflow-wrap: break-word; }
 .ticket-facts select { width: 100%; max-width: 22rem; }
+/* A topic's levels, one field each, under one another. */
+.topic-picker { display: flex; flex-direction: column; gap: 0.35rem; }
 /* The state's shape beside its field; the field ends where the priority and assignee fields do. */
 .field-with-state { display: flex; align-items: center; gap: 0.5rem; }
 .field-with-state select { flex: 1 1 auto; width: auto; min-width: 0; max-width: calc(22rem - 8px - 0.5rem); }
@@ -576,9 +580,13 @@ button.pill[aria-disabled='true'] { cursor: default; }
 button.new-ticket { background: var(--accent); border-color: var(--accent); color: var(--on-accent); white-space: nowrap; }
 .new-ticket-form { max-width: var(--page-measure); margin-bottom: 0.8rem; }
 .stacked { display: grid; gap: 0.5rem; }
-.stacked > label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
+/* A new ticket's topic is a field of its own too: its label above the fields that choose it level
+   by level. */
+.stacked > label, .stacked > .topic-field { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.8667rem; }
 .stacked > label > input, .stacked > label > textarea { margin-top: 0; color: var(--text); }
 .stacked > label > input[type='email'] { max-width: 28rem; }
+/* The fields choosing a new ticket's topic, as wide as the requester's. */
+.stacked > .topic-field select { max-width: 28rem; color: var(--text); }
 
 /* A requester's and a customer's details, labels and values as in the ticket's (.label-values):
    notes and addresses keep their lines. A requester's phone numbers are edited one per row. */
@@ -740,6 +748,43 @@ tr.offboarded td, tr.retired td, tr.refused td { color: var(--muted); }
 }
 /* An add-on's panel: its name, Source or Linked, and its state, in a line. */
 .addon-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; }
+/* Its typed live details on the asset's page. The state of a problem, a measure or a field is the
+   asset state's shape alone, its word kept for screen readers. */
+.asset-state.state-shape { vertical-align: 0.05em; }
+.label-values dd > .state-shape { margin-inline-end: 0.45em; }
+/* Open problems, a line each: shape, name, the add-on's severity and since when. */
+.live-problems ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+/* The shape keeps a column of its own, so that it stays beside the name however narrow the line,
+   in a table's cell too; the rest wraps under the name. */
+.live-problems li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0.6rem; }
+.live-problems .problem-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.6rem; min-width: 0; }
+.live-problems .problem-name { font-weight: 600; overflow-wrap: anywhere; }
+.live-problems p { margin: 0.35rem 0 0; font-size: 0.8667rem; }
+/* A measure: its bar, filled in its state's colour (muted when the add-on gives none), then its
+   value, in its state's colour beside its shape when it has one, as a field with a state. The bar
+   only draws what the value says, so its empty part needs no border. The bars are as wide as
+   each other, so that they compare; the line's baseline is its value's, which its label lines
+   up with. */
+.measure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; }
+.measure-bar { flex: 0 1 12rem; align-self: center; block-size: 0.6rem; border-radius: 999px; background: var(--line); overflow: hidden; }
+.measure-bar > span { display: block; block-size: 100%; background: var(--muted); }
+.measure:is(.state-ok, .state-warning, .state-problem) .measure-bar > span { background: var(--state-colour); }
+/* The shape and the value wrap together, so that the shape never ends the bar's line alone. */
+.measure-reading { display: inline-flex; align-items: baseline; gap: 0.6rem; white-space: nowrap; }
+.measure-value { white-space: nowrap; }
+.measure:is(.state-ok, .state-warning, .state-problem) .measure-value { color: var(--state-colour); font-weight: 600; }
+/* A text field with a state: its label and value in the state's colour, the value beside its shape. */
+.label-values .field-state:is(.state-ok, .state-warning, .state-problem) { color: var(--state-colour); }
+.label-values dd.field-state { font-weight: 600; }
+/* When a value was read, once it is older than 15 minutes: above the values when most of them share
+   the age, beside a value whose age differs. */
+.updated { font-size: 0.8667rem; font-weight: 400; white-space: nowrap; }
+.values-updated { margin: 0; font-size: 0.8667rem; }
+.label-values dd > .updated { margin-inline-start: 0.3rem; }
+@media (forced-colors: active) {
+  .measure-bar { border: 1px solid CanvasText; }
+  .measure-bar > span, .measure:is(.state-ok, .state-warning, .state-problem) .measure-bar > span { forced-color-adjust: none; background: CanvasText; }
+}
 /* An asset's remote sessions, a row each between lines: who, which view and from which ticket, the
    start on the right; how it went below, a refusal in the danger colour beside its word. In a
    narrow window the start goes under the rest. An asset's tickets are rows alike (below). */
@@ -787,6 +832,12 @@ tr.offboarded td, tr.retired td, tr.refused td { color: var(--muted); }
 .ticket-asset-who h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .ticket-asset-sub { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 0.8667rem; }
 .ticket-asset-toggle { padding: 0.2rem 0.6rem; font-size: 0.8667rem; }
+/* Under a compact row's line, the names of the open problems its add-ons list, as close together as
+   on a customer's page. */
+.ticket-asset-problems { flex-basis: 100%; display: grid; gap: 0.25rem; min-width: 0; font-size: 0.9rem; }
+.ticket-asset-problems .live-problems { margin-block: 0.1rem 0; }
+.ticket-asset-problems .live-problems ul { gap: 0.15rem; }
+.ticket-asset-problems .live-problems p { margin-block-start: 0.15rem; }
 /* The views' buttons wrap under the name in a narrow column, to the box's left: a view's menu opens
    from its button's left edge, rather than from its right as at the top of the asset's page, so
    that it stays in the window. */
@@ -867,6 +918,10 @@ tr.offboarded td, tr.retired td, tr.refused td { color: var(--muted); }
 .asset-state.addon-says { display: inline; color: var(--text); font-weight: 400; white-space: normal; }
 .asset-state.addon-says::before { display: inline-block; margin: 0 0.4em 0 0.15em; vertical-align: 0.05em; background: var(--state-colour); }
 .addon-lines .asset-state.state-no_answer { font-weight: 400; white-space: normal; }
+/* The names of an add-on's open problems under its line, as close together as the lines. */
+.addon-lines .live-problems { margin-block: 0.2rem 0.1rem; }
+.addon-lines .live-problems ul { gap: 0.15rem; }
+.addon-lines .live-problems p { margin-block-start: 0.15rem; }
 @media (forced-colors: active) {
   .addon-lines .asset-state.addon-says::before { background: CanvasText; }
 }
@@ -1081,8 +1136,10 @@ span.priority:is(.high, .urgent) { padding: 0.05em 0.6em; border: 1px solid tran
 .topic-tree { list-style: none; margin: 0; padding: 0; }
 .topic-tree .topic-tree { margin-left: 0.6rem; padding-left: 1rem; border-left: 1px solid var(--line); }
 .topic-tree li { padding: 0.15rem 0; }
-.topic-row { display: flex; align-items: baseline; gap: 0.8rem; min-height: 1.9rem; }
+.topic-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.8rem; min-height: 1.9rem; }
+.topic-actions { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.8rem; }
 .topic-tree .inline-form { padding: 0.3rem 0; }
+.topic-tree .hint { padding-bottom: 0.35rem; }
 .panel h3 { margin: 0.3rem 0 0; font-size: 0.9rem; color: var(--muted); font-weight: 600; }
 .small { font-size: 0.85rem; }
 .panel > p { margin: 0; }
@@ -1170,6 +1227,26 @@ tr.addon-state td { padding-top: 0; white-space: normal; }
 .addon-state-list ul { margin: 0.2rem 0 0.4rem; padding-left: 1.2rem; max-height: 16rem; overflow-y: auto; }
 .uncovered-names { list-style: none; overflow-wrap: anywhere; }
 .conflicts li { overflow-wrap: anywhere; }
+/* The order of add-ons for live details: numbered, each with its two moves beside its name, drawn
+   as buttons in the text's colour with a target of 32 px. While a move is saved every arrow
+   fades; the first move up and the last move down, which can never be made, also lose their
+   frame. Only the arrow fades, not the button, so that its focus ring stays whole when a move
+   brings it to an end of the list. */
+.addon-order { margin: 0; padding-left: 1.6rem; display: grid; gap: 0.3rem; }
+.addon-order-name { display: inline-block; min-width: 14rem; font-weight: 600; }
+.addon-order-name .muted { font-weight: 400; }
+.addon-order button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  margin-right: 0.3rem;
+  padding: 0.35rem;
+  vertical-align: middle;
+}
+.addon-order button[aria-disabled='true'] { cursor: default; }
+.addon-order button.end { border-color: transparent; background: transparent; }
+.addon-order button[aria-disabled='true'] svg { opacity: 0.4; }
 
 /* Mail: reading and sending side by side, the outbox below. Each fact's label sits above its value,
    which leaves a long server name or error the panel's whole width. */

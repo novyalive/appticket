@@ -76,6 +76,67 @@ pub async fn owner_of(tx: &mut Transaction<'_, Postgres>, address: &str) -> Resu
         .await?)
 }
 
+/// The longest e-mail address there can be (RFC 5321's limit on a path, less its brackets).
+const MAX_ADDRESS_LENGTH: usize = 254;
+
+/// Who a clean address is, by the rule an incoming message's sender is identified by, which the
+/// portal recognises the person signing in by too (docs/domain-rules.md, "Incoming messages" and
+/// "Portal").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recognised {
+    /// A requester who has not departed, of a customer not offboarded.
+    Requester { id: Uuid, customer: Uuid },
+    /// A departed requester, or one of an offboarded customer: never anyone else, so that the
+    /// address makes no new requester either.
+    Excluded,
+    /// Nobody's yet, of a domain registered on a customer not offboarded: a requester of that
+    /// customer is made for it.
+    Domain { customer: Uuid },
+    /// Nobody's, of no domain registered on a customer not offboarded.
+    Unknown,
+}
+
+/// Who `address`, already clean, is now. Nothing is locked. An address longer than e-mail allows
+/// is nobody's, without asking the database, whose index could not hold it.
+pub(crate) async fn recognise(
+    conn: &mut sqlx::PgConnection,
+    address: &str,
+) -> sqlx::Result<Recognised> {
+    if address.len() > MAX_ADDRESS_LENGTH {
+        return Ok(Recognised::Unknown);
+    }
+    let owner: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT r.id, r.customer_id, r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL
+         FROM requester_addresses a
+         JOIN requesters r ON r.id = a.requester_id
+         JOIN customers c ON c.id = r.customer_id
+         WHERE a.address = $1",
+    )
+    .bind(address)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match owner {
+        Some((id, customer, false)) => return Ok(Recognised::Requester { id, customer }),
+        Some((_, _, true)) => return Ok(Recognised::Excluded),
+        None => {}
+    }
+    let Some((_, domain)) = address.rsplit_once('@') else {
+        return Ok(Recognised::Unknown);
+    };
+    let customer: Option<Uuid> = sqlx::query_scalar(
+        "SELECT d.customer_id FROM customer_domains d JOIN customers c ON c.id = d.customer_id
+         WHERE d.domain = $1 AND c.offboarded_at IS NULL",
+    )
+    .bind(domain)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(
+        customer.map_or(Recognised::Unknown, |customer| Recognised::Domain {
+            customer,
+        }),
+    )
+}
+
 /// Who the addresses belong to, those that belong to someone, in their order. Nothing is locked,
 /// so that a reader that ends up changing nothing waits for no one.
 pub(crate) async fn owners<'e>(
@@ -200,14 +261,16 @@ pub async fn create(
     Ok(id)
 }
 
-/// Adds a requester of `customer`, which the caller has locked, with `addresses`: clean, belonging
-/// to nobody yet, and registered in their order. An import takes no address from anyone.
+/// Adds a requester of `customer`, which the caller has locked, called `name`, with `addresses`:
+/// clean, belonging to nobody yet, and registered in their order. An import takes no address from
+/// anyone.
 pub(crate) async fn create_with_new_addresses(
     tx: &mut Transaction<'_, Postgres>,
     customer: Uuid,
+    name: Option<&str>,
     addresses: &[String],
 ) -> Result<Uuid> {
-    let id = insert(tx, customer, None).await?;
+    let id = insert(tx, customer, name).await?;
     for address in addresses {
         give_address(tx, id, address, Source::Free).await?;
     }
@@ -396,6 +459,9 @@ pub struct RequesterDetail {
     /// gets no tickets and their messages wait in the inbox.
     #[serde(with = "time::serde::rfc3339::option")]
     pub departed_at: Option<OffsetDateTime>,
+    /// When the requester last signed in to the portal; empty while they never have.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub portal_signed_in_at: Option<OffsetDateTime>,
     /// The assets they hold, by kind.
     pub held_assets: Vec<crate::catalog::Asset>,
 }
@@ -414,11 +480,12 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<RequesterDetail> {
         site_id: Option<Uuid>,
         site_name: Option<String>,
         departed_at: Option<OffsetDateTime>,
+        portal_signed_in_at: Option<OffsetDateTime>,
     }
     let row: Row = sqlx::query_as(
         "SELECT r.customer_id, c.name AS customer_name, c.offboarded_at IS NOT NULL AS offboarded,
                 r.name, r.phone_numbers, r.job_title, r.notes,
-                r.site_id, s.name AS site_name, r.departed_at
+                r.site_id, s.name AS site_name, r.departed_at, r.portal_signed_in_at
          FROM requesters r
          JOIN customers c ON c.id = r.customer_id
          LEFT JOIN sites s ON s.id = r.site_id
@@ -445,17 +512,19 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<RequesterDetail> {
             .zip(row.site_name)
             .map(|(id, name)| SiteRef { id, name }),
         departed_at: row.departed_at,
+        portal_signed_in_at: row.portal_signed_in_at,
         held_assets: crate::catalog::held_by(db, id).await?,
     })
 }
 
 /// Marks a requester departed: they left their customer. Their history stays, they stop being a
-/// key requester, and the assets they hold lose their holder.
+/// key requester, the assets they hold lose their holder, and their portal sessions end.
 pub async fn depart(db: &PgPool, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     lock_with_customer(&mut tx, id).await?;
     crate::key_requesters::unmark_in(&mut tx, id).await?;
     crate::catalog::pass_held(&mut tx, id, None).await?;
+    crate::portal::end_sessions(&mut *tx, id).await?;
     let left = sqlx::query(
         "UPDATE requesters SET departed_at = now() WHERE id = $1 AND departed_at IS NULL",
     )
@@ -496,12 +565,12 @@ pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
 }
 
 /// Merges `merged` into `kept`: two requesters of the same customer who are one person. The
-/// addresses, tickets and held assets of `merged` pass to `kept`, which remains, and `merged` is
-/// removed; the details `kept` lacks are taken from `merged`, so that nothing about the person is
-/// lost, and `kept` is a key requester when either was, written to where `merged` was if not
-/// already. A merge cannot be undone. Requesters of different customers are never merged, nor
-/// those of an offboarded customer. `merged` may have departed; `kept` may not, since tickets are
-/// not given to a departed requester.
+/// addresses, tickets, held assets and identities at the identity provider for requesters of
+/// `merged` pass to `kept`, which remains, and `merged` is removed; the details `kept` lacks are
+/// taken from `merged`, so that nothing about the person is lost, and `kept` is a key requester
+/// when either was, written to where `merged` was if not already. A merge cannot be undone.
+/// Requesters of different customers are never merged, nor those of an offboarded customer.
+/// `merged` may have departed; `kept` may not, since tickets are not given to a departed requester.
 pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
     if kept == merged {
         return rule("a requester cannot be merged with themselves");
@@ -556,7 +625,8 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
                  || ARRAY(SELECT p FROM unnest(m.phone_numbers) WITH ORDINALITY AS u(p, i)
                           WHERE p <> ALL (k.phone_numbers) ORDER BY i),
              notes = CASE WHEN m.notes = '' THEN k.notes WHEN k.notes = '' THEN m.notes
-                          ELSE k.notes || E'\\n\\n' || m.notes END
+                          ELSE k.notes || E'\\n\\n' || m.notes END,
+             portal_signed_in_at = greatest(k.portal_signed_in_at, m.portal_signed_in_at)
          FROM requesters m
          WHERE k.id = $1 AND m.id = $2",
     )
@@ -591,6 +661,19 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
         .await?;
     }
     crate::catalog::pass_held(&mut tx, merged, Some(kept)).await?;
+    // The identities of `merged` at the identity provider for requesters pass to `kept`, so that
+    // the person still signs in whatever address the provider gives; one at a provider where
+    // `kept` has their own goes with `merged`.
+    sqlx::query(
+        "UPDATE requester_identities m SET requester_id = $1
+         WHERE m.requester_id = $2
+           AND NOT EXISTS (SELECT 1 FROM requester_identities k
+                           WHERE k.requester_id = $1 AND k.issuer = m.issuer)",
+    )
+    .bind(kept)
+    .bind(merged)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE tickets SET requester_id = $1, updated_at = now() WHERE requester_id = $2")
         .bind(kept)
         .bind(merged)
@@ -685,10 +768,11 @@ pub(crate) async fn lock_for_move(
 
 /// Moves a requester identified with the wrong customer to `customer`, with all of their tickets,
 /// closed ones included; links that do not fit the new customer are removed. Their site is one of
-/// the old customer's, so they leave it, they stop being a key requester, and the assets they hold
-/// stay with the old customer without a holder. Their tickets that are not closed lose an assignee
-/// who has no access to the new customer. Called with [`lock_for_move`] held. A parent ticket
-/// stays with the help desk's own organization, so a requester of one does not move.
+/// the old customer's, so they leave it, they stop being a key requester, the assets they hold
+/// stay with the old customer without a holder, and their portal sessions end. Their tickets that
+/// are not closed lose an assignee who has no access to the new customer. Called with
+/// [`lock_for_move`] held. A parent ticket stays with the help desk's own organization, so a
+/// requester of one does not move.
 pub(crate) async fn move_requester(
     tx: &mut Transaction<'_, Postgres>,
     requester: Uuid,
@@ -709,6 +793,7 @@ pub(crate) async fn move_requester(
     let unlinked = crate::catalog::unlink_for_move(tx, &tickets, customer).await?;
     crate::key_requesters::unmark_in(tx, requester).await?;
     crate::catalog::pass_held(tx, requester, None).await?;
+    crate::portal::end_sessions(&mut **tx, requester).await?;
     // The foreign key cascades the new customer to every ticket of the requester.
     sqlx::query("UPDATE requesters SET customer_id = $2, site_id = NULL WHERE id = $1")
         .bind(requester)
@@ -870,7 +955,8 @@ pub(crate) async fn lock_with_customer(
 /// Where a reply on a ticket can go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recipient {
-    /// The address the requester last wrote from on the ticket, while it is still theirs.
+    /// The address the requester last wrote from by e-mail on the ticket or, until then, opened it
+    /// with in the portal, while it is still theirs.
     pub wrote_from: Option<String>,
     /// The address an agent picked for the last reply on the ticket, while it is still theirs.
     pub last_picked: Option<String>,
@@ -889,7 +975,7 @@ impl Recipient {
         if let Some(address) = &self.wrote_from {
             return match to {
                 Some(to) if &to != address => rule(format!(
-                    "the requester last wrote from {address} on this ticket, so the reply goes there"
+                    "the replies on this ticket go to {address}, where the requester last wrote from by e-mail or opened it in the portal"
                 )),
                 _ => Ok(address.clone()),
             };

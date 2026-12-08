@@ -1,21 +1,27 @@
 // The add-ons the help desk has registered: switching them on and off, changing the URL the core
-// reaches them at, and how delivering events to them goes. Registering one, and issuing it a new
-// token, stay on the server's command line, where its secrets are made.
+// reaches them at, how delivering events to them goes, and their order for live details.
+// Registering one, and issuing it a new token, stay on the server's command line, where its
+// secrets are made.
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { addonName, inLanguage } from './addon'
 import {
-  listAddons, setAddonEnabled, setAddonUrl, type AddonState, type ConflictList, type NameListState,
+  listAddons, liveDetailsOrder, setAddonEnabled, setAddonUrl, setLiveDetailsOrder, type AddonState,
+  type ConflictList, type NameListState,
 } from './api/client'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
-import { useAction, useLoad } from './useAction'
+import { useAction, useLoad, type Action, type Loaded } from './useAction'
 
 const loadAddons = () => listAddons()
+const loadOrder = () => liveDetailsOrder()
 
 export function AdminAddons({ onSignedOut }: { onSignedOut: () => void }) {
   const { t, rich } = useI18n()
   const addons = useLoad(loadAddons, onSignedOut)
+  const order = useLoad(loadOrder, onSignedOut)
   const action = useAction(onSignedOut)
+  // Its own, so that a refusal of the order shows beside the order.
+  const ordering = useAction(onSignedOut)
   // The add-on whose URL is being changed, with what is typed for it.
   const [editing, setEditing] = useState<{ name: string; url: string } | null>(null)
   const id = useId()
@@ -40,7 +46,8 @@ export function AdminAddons({ onSignedOut }: { onSignedOut: () => void }) {
       <section className="panel" aria-labelledby={`${id}-title`}>
         <div className="title-row">
           <h2 id={`${id}-title`}>{t('addons.title')}</h2>
-          <button type="button" className="link" disabled={action.busy} onClick={() => void addons.reload()}>
+          <button type="button" className="link" disabled={action.busy || ordering.busy}
+            onClick={() => void Promise.all([addons.reload(), order.reload()])}>
             {t('admin.refresh')}
           </button>
         </div>
@@ -70,7 +77,89 @@ export function AdminAddons({ onSignedOut }: { onSignedOut: () => void }) {
         <Problem error={action.error} />
       </section>
       <p className="hint">{rich('addons.register', { code: (inner) => <code>{inner}</code> })}</p>
+      <LiveDetailsOrder order={order} action={ordering}
+        switchedOff={new Set(addons.data?.filter((a) => !a.enabled).map((a) => a.name))} />
     </>
+  )
+}
+
+/**
+ * The order in which add-ons speak for a standard measure of live details, each add-on moved one
+ * place up or down at a time; shown once there are two add-ons to order, or when it cannot be
+ * read. A switched-off add-on keeps its place and says so. The buttons stay focusable at the ends
+ * of the list and while a move is saved, so that the keyboard stays on the add-on just moved.
+ */
+function LiveDetailsOrder({ order, action, switchedOff }: {
+  order: Loaded<string[]>
+  action: Action
+  /** The add-ons switched off, by name. */
+  switchedOff: ReadonlySet<string>
+}) {
+  const { t } = useI18n()
+  const id = useId()
+  const names = order.data
+  if (!order.error && (!names || names.length < 2)) return null
+
+  function move(from: number, to: number) {
+    if (!names || action.busy || to < 0 || to >= names.length) return
+    const moved = [...names]
+    ;[moved[from], moved[to]] = [moved[to], moved[from]]
+    // Busy until the order is read again, after a refusal too: a move made before would swap from
+    // the list as it was and undo this one.
+    void action.run(async () => {
+      try {
+        await setLiveDetailsOrder(moved)
+      } finally {
+        await order.reload()
+      }
+    })
+  }
+
+  return (
+    <section className="panel" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{t('addons.order.title')}</h2>
+      <Problem error={order.error} />
+      {names && names.length >= 2 && (
+        <>
+          <p className="hint">{t('addons.order.hint')}</p>
+          <ol className="addon-order">
+            {names.map((name, i) => {
+              const up = t('addons.order.up', { name: addonName(name) })
+              const down = t('addons.order.down', { name: addonName(name) })
+              return (
+                <li key={name}>
+                  <span className="addon-order-name">
+                    {addonName(name)}
+                    {switchedOff.has(name) && <span className="muted"> ({t('addons.order.off')})</span>}
+                  </span>
+                  <button type="button" className={i === 0 ? 'end' : undefined}
+                    aria-disabled={action.busy || i === 0} aria-label={up} title={up}
+                    onClick={() => move(i, i - 1)}>
+                    <Arrow pointing="up" />
+                  </button>
+                  <button type="button" className={i === names.length - 1 ? 'end' : undefined}
+                    aria-disabled={action.busy || i === names.length - 1} aria-label={down} title={down}
+                    onClick={() => move(i, i + 1)}>
+                    <Arrow pointing="down" />
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+        </>
+      )}
+      <Problem error={action.error} />
+    </section>
+  )
+}
+
+/** An arrow up or down in the text's colour, for the buttons that move an add-on. */
+function Arrow({ pointing }: { pointing: 'up' | 'down' }) {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={pointing === 'up' ? 'M8 13V3M3.5 7.5 8 3l4.5 4.5' : 'M8 3v10M3.5 8.5 8 13l4.5-4.5'} />
+    </svg>
   )
 }
 

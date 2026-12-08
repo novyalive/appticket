@@ -1,20 +1,26 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   getAsset,
   getCustomer,
   listAgents,
   listAllCustomers,
+  listTopics,
   Refused,
   type AgentEntry,
   type CustomerDetail,
   type CustomerSummary,
   type TicketState,
   type TicketSummary,
+  type Topic,
 } from './api/client'
 import { DepartedMarker } from './DepartedMarker'
 import { useI18n } from './i18n/context'
+import { inLocale } from './i18n/locale'
 import { NewTicket } from './NewTicket'
 import { PageHead } from './PageHead'
+import { Pill, Pills } from './Pills'
+import { TopicPath } from './TopicPicker'
+import { flatten, sortedByName } from './topicTree'
 import { breakAfterAt } from './people'
 import {
   allStates,
@@ -92,8 +98,9 @@ function CountLine({ tickets }: { tickets: TicketSummary[] }) {
 /**
  * Tickets as rows, each a link to its ticket; resolved and closed ones dimmed (index.css). The
  * requester goes under the title, so that a narrow window leaves the title its width; a ticket
- * without one, for example planned work or one an add-on opened, has no line there. Customer, sites
- * and assignee wrap too, so that the table fits a narrower window before it scrolls.
+ * without one, for example planned work or one an add-on opened, has no line there. The topic, by
+ * its path in the agent's language and marked when retired, customer, sites and assignee wrap too,
+ * so that the table fits a narrower window before it scrolls.
  */
 export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
   const { t, formatTime } = useI18n()
@@ -101,7 +108,8 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
     <table className="tickets">
       <thead>
         <tr>
-          <th>{t('tickets.number')}</th><th>{t('tickets.title')}</th><th>{t('tickets.customer')}</th>
+          <th>{t('tickets.number')}</th><th>{t('tickets.title')}</th><th>{t('tickets.topic')}</th>
+          <th>{t('tickets.customer')}</th>
           <th>{t('tickets.sites')}</th><th>{t('tickets.assignee')}</th><th>{t('tickets.state')}</th>
           <th>{t('tickets.priority')}</th>
           <th>{t('tickets.updated')}</th>
@@ -123,6 +131,7 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
                 </span>
               )}
             </td>
+            <td className="wraps">{ticket.topic ? <TopicPath topic={ticket.topic} /> : '—'}</td>
             <td className="wraps">{ticket.customer_name}</td>
             <td className="wraps">{ticket.sites.length > 0 ? ticket.sites.map((s) => s.name).join(', ') : '—'}</td>
             <td className="wraps">{ticket.assignee_name ?? '—'}</td>
@@ -161,9 +170,10 @@ function setFilters(change: Partial<TicketFilters>) {
 }
 
 const loadCustomers = () => listAllCustomers()
+const loadTopics = () => listTopics()
 
 function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onSignedOut: () => void }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   // Agents are named only for an agent's id in the address; the pills need none.
   const byAgent = !assigneePills.some(([value]) => value === filters.assignee)
   const loadAgents = useCallback(() => (byAgent ? listAgents() : Promise.resolve([])), [byAgent])
@@ -180,6 +190,7 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
     () => (filters.asset ? getAsset(filters.asset).then((a) => a.name) : Promise.resolve(null)),
     [filters.asset])
   const assetName = useLoad<string | null>(loadAsset, onSignedOut)
+  const topics = useLoad<Topic[]>(loadTopics, onSignedOut)
   const choice = stateChoice(filters.states)
   const isDefault = ticketsHref(filters) === ticketsHref(defaultFilters)
 
@@ -208,6 +219,12 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
   const retiredSites = sites.data?.filter((s) => s.retired_at) ?? []
   const knownSite = !filters.site || sites.data?.some((s) => s.id === filters.site)
   const agentName = agents.data?.find((a) => a.id === filters.assignee)?.name
+  // Retired topics stay on their tickets, so they can be picked too, apart from the others; picking
+  // one gives its tickets and those of the topics under it.
+  const allTopics = topics.data ? flatten(sortedByName(topics.data, locale)).map(({ topic }) => topic) : []
+  const activeTopics = allTopics.filter((x) => !x.retired_at)
+  const retiredTopics = allTopics.filter((x) => x.retired_at)
+  const knownTopic = !filters.topic || allTopics.some((x) => x.id === filters.topic)
 
   return (
     <form className="filters" role="search" aria-label={t('filters.label')}
@@ -270,6 +287,19 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
           </select>
         </label>
       )}
+      <label>
+        {t('filters.topic')}
+        <select value={filters.topic} onChange={(e) => setFilters({ topic: e.target.value })}>
+          <option value="">{t('filters.allTopics')}</option>
+          {activeTopics.map((x) => <option key={x.id} value={x.id}>{inLocale(x.path, locale)}</option>)}
+          {retiredTopics.length > 0 && (
+            <optgroup label={t('filters.retiredTopics')}>
+              {retiredTopics.map((x) => <option key={x.id} value={x.id}>{inLocale(x.path, locale)}</option>)}
+            </optgroup>
+          )}
+          {!knownTopic && topics.data && <option value={filters.topic}>{filters.topic}</option>}
+        </select>
+      </label>
       <label className="search">
         {t('filters.search')}
         <input type="search" value={text} placeholder={t('filters.searchPlaceholder')}
@@ -282,30 +312,5 @@ function TicketFilterBar({ filters, onSignedOut }: { filters: TicketFilters; onS
         }}>{t('filters.reset')}</button>
       )}
     </form>
-  )
-}
-
-/** A filter's choices as a row of pills, named by the filter's label. */
-function Pills({ label, children }: { label: string; children: ReactNode }) {
-  const id = useId()
-  return (
-    <div className="filter-pills">
-      <span id={id}>{label}</span>
-      <div role="group" aria-labelledby={id}>{children}</div>
-    </div>
-  )
-}
-
-/**
- * One choice of a filter, pressed when it is the one in the address. Without `onPress` it is what
- * an address asks for that no pill offers (one state, an agent, an asset): shown pressed so the
- * list says what narrows it, and inert, since only the other pills change it.
- */
-function Pill({ pressed, onPress, children }: { pressed: boolean; onPress?: () => void; children: ReactNode }) {
-  return (
-    <button type="button" className="pill" aria-pressed={pressed} aria-disabled={onPress ? undefined : true}
-      onClick={onPress}>
-      {children}
-    </button>
   )
 }

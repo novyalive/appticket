@@ -23,6 +23,12 @@ export type CustomerDetail = Schemas['CustomerDetail']
 export type CustomerEntry = Schemas['CustomerEntry']
 export type CustomerSummary = Schemas['CustomerSummary']
 export type DefaultCustomerAccess = Schemas['DefaultCustomerAccess']
+export type DetailField = Schemas['DetailField']
+export type DetailMeasure = Schemas['DetailMeasure']
+export type DetailProblem = Schemas['DetailProblem']
+export type DetailState = Schemas['DetailState']
+export type DetailTime = Schemas['DetailTime']
+export type LiveDetails = Schemas['LiveDetails']
 export type Draft = Schemas['Draft']
 export type DraftMode = Schemas['DraftMode']
 export type FailingReply = Schemas['FailingReply']
@@ -52,6 +58,7 @@ export type ServiceDetail = Schemas['ServiceDetail']
 export type TicketDetail = Schemas['TicketDetail']
 export type TicketState = Schemas['TicketState']
 export type TicketSummary = Schemas['TicketSummary']
+export type TicketTopic = Schemas['TicketTopic']
 export type TimelineEntry = Schemas['TimelineEntry']
 export type TimeLeft = Schemas['TimeLeft']
 export type Topic = Schemas['Topic']
@@ -206,6 +213,8 @@ export type TicketQuery = {
   site?: string
   /** An asset's id, retired ones included: the tickets linking it. */
   asset?: string
+  /** A topic's id, retired ones included: the tickets that have it or a topic under it. */
+  topic?: string
   q?: string
 }
 
@@ -296,6 +305,12 @@ export async function saveDraft(number: number, mode: DraftMode, body: string, k
 export async function setPriority(number: number, priority: Priority): Promise<void> {
   const request: Schemas['PriorityChange'] = { priority }
   await call('PUT', `${ticketPath(number)}/priority`, request)
+}
+
+/** Gives the ticket the topic `topicId`, at any level of the list, or none when null. */
+export async function setTopic(number: number, topicId: string | null): Promise<void> {
+  const request: Schemas['TopicChange'] = { topic_id: topicId }
+  await call('PUT', `${ticketPath(number)}/topic`, request)
 }
 
 /**
@@ -593,6 +608,28 @@ export async function renameTopic(id: string, names: Record<string, string>): Pr
   await call('PUT', `/api/topics/${encodeURIComponent(id)}/names`, request)
 }
 
+/** Puts the topic, with the topics under it, under `parentId`, or at the top of the list when null. */
+export async function moveTopic(id: string, parentId: string | null): Promise<void> {
+  const request: Schemas['TopicParent'] = { parent_id: parentId }
+  await call('PUT', `/api/topics/${encodeURIComponent(id)}/parent`, request)
+}
+
+/** Marks the topic as seen by requesters or not; one hidden from them hides the topics under it. */
+export async function markTopicForRequesters(id: string, seen: boolean): Promise<void> {
+  const request: Schemas['TopicForRequesters'] = { seen_by_requesters: seen }
+  await call('PUT', `/api/topics/${encodeURIComponent(id)}/seen-by-requesters`, request)
+}
+
+/** Retires the topic and the topics under it. */
+export async function retireTopic(id: string): Promise<void> {
+  await call('POST', `/api/topics/${encodeURIComponent(id)}/retire`)
+}
+
+/** Brings the retired topic back where it was; the topics under it stay retired. */
+export async function bringTopicBack(id: string): Promise<void> {
+  await call('POST', `/api/topics/${encodeURIComponent(id)}/bring-back`)
+}
+
 /** The customer's assets, active ones first. */
 export function listCustomerAssets(id: string): Promise<Asset[]> {
   return json('GET', `${customerPath(id)}/assets`)
@@ -659,6 +696,15 @@ export async function retireAsset(id: string): Promise<void> {
  */
 export function getAssetLiveDetails(id: string, ownRefresh: OwnRefresh = false): Promise<AssetLiveDetails[]> {
   return json('GET', `${assetPath(id)}/live-details`, undefined, { ownRefresh })
+}
+
+/**
+ * The live details of every asset the ticket links, in one read: each add-on is asked of all of
+ * them at once, as of a customer's; none for a retired asset or one of an offboarded customer. Not
+ * found outside the agent's customer access, as an unknown ticket.
+ */
+export function getTicketAssetLiveDetails(number: number, ownRefresh: OwnRefresh = false): Promise<AssetLiveDetails[]> {
+  return json('GET', `${ticketPath(number)}/assets/live-details`, undefined, { ownRefresh })
 }
 
 /**
@@ -863,6 +909,18 @@ export async function setAddonUrl(name: string, url: string): Promise<void> {
   await call('PUT', `/api/admin/addons/${encodeURIComponent(name)}/url`, request)
 }
 
+/** Every add-on's name, the one that speaks first for a standard measure of live details first. */
+export async function liveDetailsOrder(): Promise<string[]> {
+  const order: Schemas['LiveDetailsOrder'] = await json('GET', '/api/admin/addons/live-details-order')
+  return order.addons
+}
+
+/** Sets the order of add-ons for live details, naming every add-on once. */
+export async function setLiveDetailsOrder(addons: string[]): Promise<void> {
+  const request: Schemas['LiveDetailsOrder'] = { addons }
+  await call('PUT', '/api/admin/addons/live-details-order', request)
+}
+
 /** What the record of remote sessions is narrowed to; a field left out or empty does not narrow it. */
 export type RemoteSessionQuery = {
   agent?: string
@@ -895,19 +953,26 @@ export function getIdentityProviderState(ownRefresh: OwnRefresh = false): Promis
 
 export type PortalLanguage = Schemas['Language']
 export type PortalSession = Schemas['PortalSession']
+export type PortalTicketList = Schemas['PortalTicketList']
+export type PortalTicketRequester = Schemas['PortalTicketRequester']
+export type PortalTicketDetail = Schemas['PortalTicketDetail']
+export type PortalMessage = Schemas['PortalMessage']
 
 /**
  * Asks for a link to sign in to the portal at `address`, written in `language` until the
  * requester has chosen one: `sent` whether or not the address leads to a requester, as the core
  * answers the same; `unavailable` when the help desk cannot send links.
  */
-export async function askSignInLink(address: string, language: PortalLanguage): Promise<'sent' | 'unavailable'> {
+export async function askSignInLink(
+  address: string, language: PortalLanguage,
+): Promise<'sent' | 'unavailable' | 'off'> {
   const request: Schemas['SignInLinkRequest'] = { address, language }
   try {
     await call('POST', '/api/portal/sign-in-link', request)
     return 'sent'
   } catch (error) {
     if (error instanceof Refused && error.code === 'sign_in_links_unavailable') return 'unavailable'
+    if (error instanceof Refused && error.code === 'sign_in_links_off') return 'off'
     throw error
   }
 }
@@ -926,6 +991,20 @@ export async function followSignInLink(token: string, language: PortalLanguage):
   }
 }
 
+/** How requesters can sign in to the portal: asked before anyone is signed in. */
+export function portalSignInOptions(): Promise<Schemas['PortalSignInOptions']> {
+  return json('GET', '/api/portal/session/options')
+}
+
+/**
+ * Where the browser goes to sign in to the portal through the identity provider for requesters,
+ * from a page whose requester takes `language` at their first sign-in. It comes back to the portal
+ * signed in, or to its sign-in page with `?sign_in_error=` and `refused` or `failed`.
+ */
+export function portalIdentityProviderSignIn(language: PortalLanguage): string {
+  return `/api/portal/identity-provider?${new URLSearchParams({ language })}`
+}
+
 /** The requester signed in to the portal, or null when nobody is. */
 export async function currentRequester(ownRefresh: OwnRefresh = false): Promise<PortalSession | null> {
   try {
@@ -941,13 +1020,62 @@ export function getPortalTimeLeft(ownRefresh: OwnRefresh): Promise<TimeLeft> {
   return json('GET', '/api/portal/session/time-left', undefined, { ownRefresh })
 }
 
-/** Signs the requester out of the portal. */
-export async function portalSignOut(): Promise<void> {
-  await call('DELETE', '/api/portal/session')
+/**
+ * Signs the requester out of the portal. Returns where to send the browser for the identity
+ * provider for requesters to end its session too, or null when there is nothing to end there.
+ */
+export async function portalSignOut(): Promise<string | null> {
+  const signedOut = await json<Schemas['SignedOut']>('DELETE', '/api/portal/session')
+  return signedOut.identity_provider_sign_out ?? null
 }
 
 /** Keeps the language the requester chose, which the portal then speaks wherever they sign in. */
 export async function choosePortalLanguage(language: PortalLanguage): Promise<void> {
   const request: Schemas['LanguageChoice'] = { language }
   await call('PUT', '/api/portal/language', request)
+}
+
+/**
+ * The tickets the requester sees, in `states`, the last changed first, each saying whose it is; for
+ * a key requester, with their customer's name.
+ */
+export function listPortalTickets(states: TicketState[], ownRefresh: OwnRefresh = false): Promise<PortalTicketList> {
+  const query = new URLSearchParams({ state: states.join(',') })
+  return json('GET', `/api/portal/tickets?${query}`, undefined, { ownRefresh })
+}
+
+/** A ticket the requester sees, with its conversation; not found as any other number. */
+export function getPortalTicket(number: number, ownRefresh: OwnRefresh = false): Promise<PortalTicketDetail> {
+  return json('GET', `/api/portal/tickets/${number}`, undefined, { ownRefresh })
+}
+
+/**
+ * Writes the requester's message on ticket `number`; the number of the ticket it is on: this one,
+ * or the new ticket it opened when this one was closed. Not found (404) as a ticket not shown.
+ */
+export async function writePortalMessage(number: number, body: string): Promise<number> {
+  const request: Schemas['NewPortalMessage'] = { body }
+  return (await json<Schemas['WrittenPortalMessage']>('POST', `/api/portal/tickets/${number}/messages`, request)).number
+}
+
+export type OfferedTopic = Schemas['OfferedTopic']
+export type PortalAsset = Schemas['PortalAsset']
+export type NewPortalTicket = Schemas['NewPortalTicket']
+
+/** The topics the requester may choose for a ticket they open, as a tree. */
+export function listOfferedTopics(): Promise<OfferedTopic[]> {
+  return json('GET', '/api/portal/topics')
+}
+
+/** The active assets the requester holds, which a ticket they open may be about. */
+export function listHeldAssets(): Promise<PortalAsset[]> {
+  return json('GET', '/api/portal/assets')
+}
+
+/**
+ * Opens a ticket of the requester's own; its number. A topic or an asset no longer offered is not
+ * found (404).
+ */
+export async function openPortalTicket(request: NewPortalTicket): Promise<number> {
+  return (await json<Schemas['OpenedPortalTicket']>('POST', '/api/portal/tickets', request)).number
 }

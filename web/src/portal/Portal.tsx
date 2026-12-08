@@ -1,6 +1,8 @@
-// The requesters' portal (ADR 0017): signing in with a link sent by e-mail, then the requester's
-// own page. It routes with `#`, as the agents' UI does: a sign-in link opens `#/sign-in/<token>`,
-// which the browser keeps to itself, so that no server or proxy logs the token.
+// The requesters' portal (ADR 0017): signing in with a link sent by e-mail, or through the identity
+// provider for requesters when there is one, then the requester's own page. It routes with `#`, as
+// the agents' UI does: a sign-in link opens `#/sign-in/<token>`, which the browser keeps to itself,
+// so that no server or proxy logs the token; a ticket is `#/tickets/<number>`, and the form of a
+// new one `#/tickets/new`.
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import {
   askSignInLink,
@@ -8,6 +10,8 @@ import {
   currentRequester,
   followSignInLink,
   getPortalTimeLeft,
+  portalIdentityProviderSignIn,
+  portalSignInOptions,
   portalSignOut,
   Refused,
   type PortalSession,
@@ -15,9 +19,13 @@ import {
 import { useI18n } from '../i18n/context'
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher'
 import { browserLocale, type Locale } from '../i18n/locale'
+import { go, useHash } from '../route'
 import { useSessionEnd, type Deadlines, type EndReason } from '../sessionEnd'
 import { SessionWarnings } from '../SessionWarnings'
 import { ThemeSwitcher } from '../ThemeSwitcher'
+import { NewPortalTicket } from './NewPortalTicket'
+import { TicketList, TicketPage, type ListFilter } from './PortalTickets'
+import { newTicketInAddress, portalNewTicketHref, ticketInAddress } from './route'
 
 const linkRoute = '#/sign-in/'
 
@@ -33,10 +41,14 @@ function requestersLanguage(shown: Locale): Locale {
   return languageChosenHere ? shown : browserLocale()
 }
 
+/** The token of the sign-in link in the address after the #, if any. */
+function linkTokenIn(hash: string): string | null {
+  return hash.startsWith(linkRoute) && hash.length > linkRoute.length ? hash.slice(linkRoute.length) : null
+}
+
 /** The token of the sign-in link the portal was opened with, if any. Only reads. */
 function linkTokenInAddress(): string | null {
-  const hash = window.location.hash
-  return hash.startsWith(linkRoute) && hash.length > linkRoute.length ? hash.slice(linkRoute.length) : null
+  return linkTokenIn(window.location.hash)
 }
 
 /** Takes the link out of the address, so that it stays neither in the history nor on the screen. */
@@ -44,6 +56,38 @@ function dropLinkFromAddress() {
   if (window.location.hash.startsWith(linkRoute)) {
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
   }
+}
+
+/**
+ * Why a sign-in through the identity provider did not open a session, as the core says it: the
+ * help desk refused the person, whichever rule refused them, or the sign-in itself did not work.
+ * Each message offers a link by e-mail instead; the second set, for when the e-mail link is off,
+ * does not.
+ */
+const providerErrors = {
+  refused: 'portal.provider.refused',
+  failed: 'portal.provider.failed',
+} as const
+const providerErrorsWithoutLink = {
+  refused: 'portal.provider.refusedWithoutLink',
+  failed: 'portal.provider.failedWithoutLink',
+} as const
+type ProviderError = keyof typeof providerErrors
+
+/** The reason the core sent the browser back to the sign-in page with, if any. Only reads. */
+function providerErrorInAddress(): ProviderError | null {
+  const reason = new URLSearchParams(window.location.search).get('sign_in_error')
+  if (reason === null) return null
+  return reason in providerErrors ? (reason as ProviderError) : 'failed'
+}
+
+/** Takes the reason out of the address, so that a reload or a later sign-in page drops it. */
+function dropProviderErrorFromAddress() {
+  const params = new URLSearchParams(window.location.search)
+  if (!params.has('sign_in_error')) return
+  params.delete('sign_in_error')
+  const query = params.toString()
+  window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash)
 }
 
 export function Portal() {
@@ -55,6 +99,9 @@ export function Portal() {
   const [requester, setRequester] = useState<PortalSession | null | undefined>(
     () => (linkTokenInAddress() === null ? undefined : null))
   const [unreachable, setUnreachable] = useState(false)
+  // Read while the address still has it: React may call this twice, which reads the same.
+  const [providerError] = useState(providerErrorInAddress)
+  useEffect(() => { dropProviderErrorFromAddress() }, [])
   // The core refused the session: it ended on its own, or was ended; the deadlines say which.
   const { ended, signedOut, left, began, noteDeadlines } = useSessionEnd(setRequester)
 
@@ -68,19 +115,20 @@ export function Portal() {
     setRequester(session)
   }, [locale, setLocale, began])
 
-  // A link opened in a tab the portal is already in changes only the part after the #.
-  useEffect(() => {
-    dropLinkFromAddress()
-    const opened = () => {
-      const followed = linkTokenInAddress()
-      if (followed === null) return
-      dropLinkFromAddress()
+  // The address after the #: a sign-in link, a ticket, or the list.
+  const hash = useHash()
+  // A link opened in a tab the portal is already in changes only the part after the #: its page
+  // shows, whoever is signed in. The link the portal was opened with is already in `token`.
+  const [lastHash, setLastHash] = useState(hash)
+  if (hash !== lastHash) {
+    setLastHash(hash)
+    const followed = linkTokenIn(hash)
+    if (followed !== null) {
       setToken(followed)
       setRequester(null)
     }
-    window.addEventListener('hashchange', opened)
-    return () => window.removeEventListener('hashchange', opened)
-  }, [])
+  }
+  useEffect(() => { dropLinkFromAddress() }, [hash])
 
   // Whether someone is signed in, asked once when the portal opens.
   useEffect(() => {
@@ -103,9 +151,13 @@ export function Portal() {
     if (token !== null) {
       return <FollowLink key={token} token={token} onSignedIn={signedIn} onAskAgain={() => setToken(null)} />
     }
-    return <AskLink ended={ended} />
+    return <AskLink ended={ended} providerError={providerError} />
   }
-  return <Home requester={requester} onSignedOut={signedOut} onLeft={left} onDeadlines={noteDeadlines} />
+  return (
+    <Home requester={requester} ticket={ticketInAddress(hash)} newTicket={newTicketInAddress(hash)}
+      onSignedOut={signedOut} onLeft={left}
+      onDeadlines={noteDeadlines} />
+  )
 }
 
 /** The panel of every page before signing in: the portal's name, the page, then the preferences. */
@@ -129,27 +181,67 @@ function SignInPanel({ onSubmit, children }: { onSubmit?: (event: FormEvent) => 
   )
 }
 
-/** Why the session ended, as the page asking for a link says it. */
+/**
+ * Why the session ended, as the page asking for a link says it; the second set, for when the
+ * e-mail link is off, points to the identity provider instead.
+ */
 const endedMessages = {
   inactivity: 'portal.ended.inactivity',
   maximum: 'portal.ended.maximum',
 } as const
+const endedMessagesWithoutLink = {
+  inactivity: 'portal.ended.inactivityWithoutLink',
+  maximum: 'portal.ended.maximumWithoutLink',
+} as const
 
-/** Asks for a sign-in link, then says it is on its way. */
-function AskLink({ ended }: { ended: EndReason | null }) {
+/** The identity provider's way in, the only one, so filled, when the e-mail link is off. */
+function ProviderButton({ label, only }: { label: string; only: boolean }) {
+  const { t, locale } = useI18n()
+  return (
+    <a className={only ? 'button provider only' : 'button provider'}
+      href={portalIdentityProviderSignIn(requestersLanguage(locale))}>
+      {t('signIn.with', { provider: label })}
+    </a>
+  )
+}
+
+/**
+ * Asks for a sign-in link, then says it is on its way; beside it, the identity provider for
+ * requesters, when the help desk has one. With the e-mail link off, only the provider.
+ */
+function AskLink({ ended, providerError }: { ended: EndReason | null; providerError: ProviderError | null }) {
   const { t, locale, errorText } = useI18n()
   const [address, setAddress] = useState('')
   const [sentTo, setSentTo] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Shown until the person tries again.
+  const [shownProviderError, setShownProviderError] = useState(providerError)
+  // The provider's label; null while the core has not said, or has none, or cannot be reached:
+  // the e-mail link is offered all the same.
+  const [provider, setProvider] = useState<string | null>(null)
+  // Whether the e-mail link is on; taken as on until the core says otherwise.
+  const [emailLink, setEmailLink] = useState(true)
+
+  useEffect(() => {
+    let gone = false
+    portalSignInOptions().then((options) => {
+      if (gone) return
+      setProvider(options.identity_provider?.label ?? null)
+      setEmailLink(options.email_link)
+    }, () => {})
+    return () => { gone = true }
+  }, [])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setFailed(null)
+    setShownProviderError(null)
     try {
       const outcome = await askSignInLink(address, requestersLanguage(locale))
       if (outcome === 'sent') setSentTo(address.trim())
+      else if (outcome === 'off') setFailed(t('portal.ask.off'))
       else setFailed(t('portal.ask.unavailable'))
     } catch (error) {
       setFailed(error instanceof Refused ? errorText(error) : t('error.unreachable'))
@@ -167,9 +259,33 @@ function AskLink({ ended }: { ended: EndReason | null }) {
       </SignInPanel>
     )
   }
+  const onlyProvider = !emailLink && provider !== null
+  const errors = onlyProvider ? providerErrorsWithoutLink : providerErrors
+  const ends = onlyProvider ? endedMessagesWithoutLink : endedMessages
+  const notices = (
+    <>
+      {ended && !shownProviderError && <p className="notice" role="status">{t(ends[ended])}</p>}
+      {shownProviderError && <p className="error" role="alert">{t(errors[shownProviderError])}</p>}
+    </>
+  )
+  if (onlyProvider) {
+    return (
+      <SignInPanel>
+        {notices}
+        <p className="intro">{t('portal.provider.intro')}</p>
+        <ProviderButton label={provider} only />
+      </SignInPanel>
+    )
+  }
   return (
     <SignInPanel onSubmit={submit}>
-      {ended && <p className="notice" role="status">{t(endedMessages[ended])}</p>}
+      {notices}
+      {provider !== null && (
+        <>
+          <ProviderButton label={provider} only={false} />
+          <p className="hint">{t('portal.ask.orLink')}</p>
+        </>
+      )}
       <p className="intro">{t('portal.ask.intro')}</p>
       <label>
         {t('portal.ask.address')}
@@ -194,6 +310,9 @@ function FollowLink({ token, onSignedIn, onAskAgain }: {
   const { t, locale } = useI18n()
   const [outcome, setOutcome] = useState<'refused' | 'unreachable' | null>(null)
   const [busy, setBusy] = useState(false)
+  // The identity provider's label when the e-mail link is off, so the only way in, as the core
+  // says it once the link is refused; null otherwise.
+  const [onlyProvider, setOnlyProvider] = useState<string | null>(null)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -202,7 +321,13 @@ function FollowLink({ token, onSignedIn, onAskAgain }: {
     try {
       const session = await followSignInLink(token, requestersLanguage(locale))
       if (session) onSignedIn(session)
-      else setOutcome('refused')
+      else {
+        // Without the options, the refusal offers a new link, as it does with the link on.
+        const options = await portalSignInOptions().catch(() => null)
+        const label = options?.identity_provider?.label ?? null
+        setOnlyProvider(options && !options.email_link ? label : null)
+        setOutcome('refused')
+      }
     } catch {
       setOutcome('unreachable')
     } finally {
@@ -210,6 +335,14 @@ function FollowLink({ token, onSignedIn, onAskAgain }: {
     }
   }
 
+  if (outcome === 'refused' && onlyProvider !== null) {
+    return (
+      <SignInPanel>
+        <p className="error" role="alert">{t('portal.follow.refusedWithoutLink')}</p>
+        <ProviderButton label={onlyProvider} only />
+      </SignInPanel>
+    )
+  }
   if (outcome === 'refused') {
     return (
       <SignInPanel>
@@ -227,9 +360,16 @@ function FollowLink({ token, onSignedIn, onAskAgain }: {
   )
 }
 
-/** The signed-in requester's page: a bar with who they are and the way out, then their tickets. */
-function Home({ requester, onSignedOut, onLeft, onDeadlines }: {
+/**
+ * The signed-in requester's page: a bar with who they are and the way out, then their tickets, the
+ * one the address opens, or the form of a new one.
+ */
+function Home({ requester, ticket, newTicket, onSignedOut, onLeft, onDeadlines }: {
   requester: PortalSession
+  /** The number of the ticket the address opens, as written there; null for the list. */
+  ticket: string | null
+  /** The address opens the form of a new ticket. */
+  newTicket: boolean
   /** The core no longer knows the session. */
   onSignedOut: () => void
   /** The requester signed out. */
@@ -238,11 +378,17 @@ function Home({ requester, onSignedOut, onLeft, onDeadlines }: {
 }) {
   const { t } = useI18n()
   const name = requester.name ?? requester.address
+  // Kept while the requester opens a ticket and comes back to the list.
+  const [filter, setFilter] = useState<ListFilter>('notClosed')
+  // Whether the list is a key requester's, as it last said: kept so that its heading stays.
+  const [ofCustomer, setOfCustomer] = useState<string | null | undefined>(undefined)
 
   async function leave() {
-    // The session may be gone already: the page asking for a link follows all the same.
-    await portalSignOut().catch(() => {})
-    onLeft()
+    // The session may be gone already: the sign-in page follows all the same.
+    const atProvider = await portalSignOut().catch(() => null)
+    // The provider ends its session too, then sends the browser back to the sign-in page.
+    if (atProvider) window.location.assign(atProvider)
+    else onLeft()
   }
 
   return (
@@ -265,11 +411,19 @@ function Home({ requester, onSignedOut, onLeft, onDeadlines }: {
       <main>
         <div className="portal-page">
           <SessionWarnings getTimeLeft={getPortalTimeLeft} onDeadlines={onDeadlines} onSignedOut={onSignedOut} />
-          <h1>{t('portal.greeting', { name })}</h1>
-          <section className="panel" aria-labelledby="portal-tickets">
-            <h2 id="portal-tickets">{t('portal.tickets')}</h2>
-            <p className="empty">{t('portal.tickets.none')}</p>
-          </section>
+          {newTicket ? <NewPortalTicket address={requester.address} onSignedOut={onSignedOut} />
+            : ticket === null ? (
+              <>
+                <div className="portal-head">
+                  <h1>{t('portal.greeting', { name })}</h1>
+                  <button type="button" className="new-ticket" onClick={() => go(portalNewTicketHref)}>
+                    {t('portal.tickets.new')}
+                  </button>
+                </div>
+                <TicketList filter={filter} onFilter={setFilter} ofCustomer={ofCustomer}
+                  onOfCustomer={setOfCustomer} onSignedOut={onSignedOut} />
+              </>
+            ) : <TicketPage numberInAddress={ticket} onSignedOut={onSignedOut} />}
         </div>
       </main>
     </div>

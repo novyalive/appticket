@@ -29,39 +29,72 @@ fn field(en: &str, it: &str, value: &str) -> (String, String, String) {
     (en.into(), it.into(), value.into())
 }
 
+/// The add-on's live details of the customer's only asset as the agents' page reads them, with
+/// their problems, measures and times.
+async fn typed_details(core: &Core, customer: uuid::Uuid) -> Value {
+    let read = core
+        .get(&format!("/api/customers/{customer}/assets/live-details"))
+        .await;
+    let ours: Vec<&Value> = read
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["addon"] == common::ADDON)
+        .collect();
+    assert_eq!(ours.len(), 1, "{read}");
+    ours[0]["details"].clone()
+}
+
 #[tokio::test]
 #[ignore = "needs the Zabbix in containers and the test database"]
-async fn an_asset_of_a_host_shows_its_availability_problems_interface_and_os() {
+async fn an_asset_of_a_host_shows_its_availability_problems_cpu_interface_and_os() {
     let (listener, url) = common::listener().await;
     let core = Core::start_at(&url).await;
     let mut zabbix = TestZabbix::connect().await;
     common::serve(listener, zabbix.details(), &core.event_secret);
     let brightfield = core.customer("Brightfield").await;
     let group = zabbix.group("Brightfield").await;
+    // Its inventory is automatic, with a name typed by hand, copied from another host, and the
+    // OS an item fills.
     let host = zabbix
         .host(
             "srv-01",
             &[&group],
             json!({"interfaces": [{"type": 1, "main": 1, "useip": 1, "ip": "192.0.2.10",
                                    "dns": "srv-01.brightfield.example.com", "port": "10050"}],
-                   "inventory_mode": 0, "inventory": {"os": "Debian GNU/Linux 12"}}),
+                   "inventory_mode": 1, "inventory": {"name": "srv-07"}}),
         )
         .await;
-    // A trapper item, which uses no interface: Zabbix polls nothing of the host.
-    let errors = zabbix
+    let os = zabbix
         .item(
             &host,
-            "Disk errors",
-            json!({"key_": "disk.errors", "type": 2, "value_type": 3}),
+            "Operating system",
+            json!({"key_": "system.sw.os", "type": 2, "value_type": 1, "inventory_link": 5}),
         )
         .await;
+    zabbix.push_latest(&os, "Debian GNU/Linux 12").await;
     zabbix
-        .trigger(
-            "Disk errors on srv-01",
-            &format!("last(/{}/disk.errors)>0", zabbix.host_name("srv-01")),
-            4,
+        .wait_for_inventory(&host, "os", "Debian GNU/Linux 12")
+        .await;
+    // A trapper item under the key of the agent's CPU utilization, which uses no interface:
+    // Zabbix polls nothing of the host.
+    let cpu = zabbix
+        .item(
+            &host,
+            "CPU utilization",
+            json!({"key_": "system.cpu.util", "type": 2, "value_type": 0,
+                   "tags": [{"tag": "component", "value": "cpu"}]}),
         )
         .await;
+    let busy = zabbix
+        .trigger_with(
+            "High CPU utilization on srv-01",
+            &format!("last(/{}/system.cpu.util)>90", zabbix.host_name("srv-01")),
+            4,
+            json!({}),
+        )
+        .await;
+    zabbix.push_latest(&cpu, "12.5").await;
     core.reference(brightfield, &zabbix.name("Brightfield"))
         .await;
     let round = zabbix.addon(&core, servers()).run().await.unwrap();
@@ -81,36 +114,66 @@ async fn an_asset_of_a_host_shows_its_availability_problems_interface_and_os() {
         ),
     ];
     // No item polls the interface, whose availability Zabbix does not know.
+    let fields = vec![
+        field("Availability", "Disponibilità", "Unknown"),
+        field("Main interface", "Interfaccia principale", "192.0.2.10"),
+        field("OS", "OS", "Debian GNU/Linux 12"),
+    ];
     assert_eq!(
         live_details(&core, brightfield).await,
-        [Some((
-            "warning".to_owned(),
-            vec![
-                field("Availability", "Disponibilità", "Unknown"),
-                field("Open problems", "Problemi aperti", "0"),
-                field("Main interface", "Interfaccia principale", "192.0.2.10"),
-                field("OS", "Sistema operativo", "Debian GNU/Linux 12"),
-            ],
-            links.clone(),
-        ))]
+        [Some(("warning".to_owned(), fields.clone(), links.clone()))]
     );
+    let typed = typed_details(&core, brightfield).await;
+    assert_eq!(typed.get("problems"), None, "{typed}");
+    assert_eq!(typed["fields"][2]["measure"], "os", "{typed}");
+    let measure = &typed["measures"][0];
+    assert_eq!(
+        (
+            &measure["measure"],
+            measure["value"].as_f64(),
+            &measure["unit"],
+            &measure["state"]
+        ),
+        (&json!("cpu"), Some(12.5), &json!("percent"), &Value::Null),
+        "{typed}"
+    );
+    assert!(measure["as_of"].is_string(), "{typed}");
 
-    zabbix
-        .push_until_problems(&errors, "3", &host, |problems| problems.len() == 1)
-        .await;
+    // The trigger that uses the item has a High problem: listed, and the CPU is a problem.
+    let event = zabbix.raise(&cpu, &busy, "97").await;
     assert_eq!(
         live_details(&core, brightfield).await,
-        [Some((
-            "problem".to_owned(),
-            vec![
-                field("Availability", "Disponibilità", "Unknown"),
-                field("Open problems", "Problemi aperti", "1"),
-                field("Highest severity", "Gravità massima", "High"),
-                field("Main interface", "Interfaccia principale", "192.0.2.10"),
-                field("OS", "Sistema operativo", "Debian GNU/Linux 12"),
-            ],
-            links,
-        ))]
+        [Some(("problem".to_owned(), fields, links))]
+    );
+    let typed = typed_details(&core, brightfield).await;
+    let problems = typed["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{typed}");
+    assert_eq!(
+        (
+            &problems[0]["name"],
+            &problems[0]["state"],
+            &problems[0]["severity"],
+            &problems[0]["url"]
+        ),
+        (
+            &json!("High CPU utilization on srv-01"),
+            &json!("problem"),
+            &json!({"en": "High", "it": "Alta"}),
+            &json!(format!(
+                "{}/tr_events.php?triggerid={busy}&eventid={event}",
+                zabbix_url()
+            ))
+        ),
+        "{typed}"
+    );
+    assert!(problems[0]["since"].is_string(), "{typed}");
+    assert_eq!(
+        (
+            typed["measures"][0]["value"].as_f64(),
+            &typed["measures"][0]["state"]
+        ),
+        (Some(97.0), &json!("problem")),
+        "{typed}"
     );
 
     // A host Zabbix does not have, and a reference that is not one of the add-on's.
@@ -173,19 +236,19 @@ async fn an_asset_the_add_on_is_linked_to_shows_the_host_s_details() {
         .get(&format!("/api/customers/{old_quay}/assets/live-details"))
         .await;
     assert_eq!(read[0]["asset_id"], json!(by_hand), "{read}");
+    // Its inventory is manual, typed by hand: no field of it shows, though its serial number
+    // linked the host to the asset.
     assert_eq!(
         live_details(&core, old_quay).await,
         [Some((
             "warning".to_owned(),
             vec![
                 field("Availability", "Disponibilità", "Unknown"),
-                field("Open problems", "Problemi aperti", "0"),
                 field(
                     "Main interface",
                     "Interfaccia principale",
                     "nas-01.oldquay.example.com"
                 ),
-                field("OS", "Sistema operativo", "FreeBSD 14"),
             ],
             vec![
                 (
@@ -506,33 +569,30 @@ async fn the_asset_list_shows_each_host_s_state_and_summary_as_its_live_details(
                "summary": {"en": "1 problem, severity Average",
                            "it": "1 problema, gravità Media"}})
     );
-    // Each as its live details say, read of its host alone: the state, the number of problems
-    // and the highest severity.
+    // Each as its live details say, read of its host alone: the state, the problems and, first,
+    // the highest severity.
     let read = core
         .get(&format!("/api/customers/{brightfield}/assets/live-details"))
         .await;
     assert_eq!(read.as_array().unwrap().len(), 2, "{read}");
     for live in read.as_array().unwrap() {
         let asset = live["asset_id"].as_str().unwrap();
-        let field = |label: &str| {
-            live["details"]["fields"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|f| f["label"]["en"] == label)
-                .map(|f| f["value"].as_str().unwrap().to_owned())
-                .unwrap_or_else(|| panic!("no {label} in {live}"))
-        };
         assert_eq!(
             live["details"]["state"], listed[asset]["state"],
             "{live} {listed:?}"
         );
-        let summary = listed[asset]["summary"]["en"].as_str().unwrap();
-        let (open, highest) = (field("Open problems"), field("Highest severity"));
+        let summary = &listed[asset]["summary"];
+        let problems = live["details"]["problems"].as_array().unwrap();
+        let (open, highest) = (problems.len(), &problems[0]["severity"]);
+        let (en, it) = (
+            summary["en"].as_str().unwrap(),
+            summary["it"].as_str().unwrap(),
+        );
         assert!(
-            summary.starts_with(&format!("{open} problem"))
-                && summary.ends_with(&format!(", severity {highest}")),
-            "{summary:?} beside {open} open problems, the highest {highest}"
+            en.starts_with(&format!("{open} problem"))
+                && en.ends_with(&format!(", severity {}", highest["en"].as_str().unwrap()))
+                && it.ends_with(&format!(", gravità {}", highest["it"].as_str().unwrap())),
+            "{summary} beside {open} open problems, the highest {highest}"
         );
     }
     zabbix.clean_up().await;

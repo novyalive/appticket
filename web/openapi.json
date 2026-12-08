@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.10.0"
+    "version": "0.11.0"
   },
   "paths": {
     "/api/addon/assets": {
@@ -1120,6 +1120,91 @@
         }
       }
     },
+    "/api/admin/addons/live-details-order": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The order of add-ons for live details: by default the order of registration, an add-on\nregistered later going last.",
+        "operationId": "live_details_order",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveDetailsOrder"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Sets the order of add-ons for live details, naming every add-on once; an order that names one\nthat does not exist, names one twice or leaves one out is refused.",
+        "operationId": "set_live_details_order",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveDetailsOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/addons/{name}/enabled": {
       "put": {
         "tags": [
@@ -1941,7 +2026,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Whether an identity provider is configured and what signing in through it last did since the\ncore started, with whether local sign-in is on. Shown with the state of the mail; the settings\nlive in the server's configuration.",
+        "summary": "Whether an identity provider is configured and what signing in through it last did since the\ncore started, with whether local sign-in is on; and how requesters sign in to the portal. Shown\nwith the state of the mail; the settings live in the server's configuration.",
         "operationId": "identity_provider_state",
         "responses": {
           "200": {
@@ -4616,6 +4701,134 @@
         }
       }
     },
+    "/api/portal/assets": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "The active assets the requester holds, by kind then name: those a ticket they open may be\nabout.",
+        "operationId": "held_assets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PortalAsset"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/identity-provider": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Sends the browser to the identity provider for requesters to sign in to the portal; it comes\nback to the callback.",
+        "operationId": "begin",
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "description": "The language a requester signing in for the first time takes, as with a link: the one the\npage speaks if the person chose it there, else their browser's. English when not given.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Language"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the identity provider, or back to the portal's sign-in page with `sign_in_error=failed` when it cannot be reached"
+          },
+          "404": {
+            "description": "No identity provider for requesters is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ins to the portal under way from the client's address; `Retry-After` says when one ends",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/identity-provider/callback": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Where the identity provider for requesters sends the browser back: opens the requester's\nportal session, ending the one the browser had, and goes to the portal; or back to the portal's\nsign-in page with `sign_in_error`: `refused` when the help desk does not let the person in,\nwhatever the reason, and `failed` when the sign-in itself did not work. The first sign-in\nlinks the provider's identity by its verified address, to that address's requester or to one\nmade of the customer its domain is registered on; later ones find the requester by the\nidentity.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "The provider's refusal, such as `access_denied`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the portal, signed in, or to its sign-in page with the reason"
+          },
+          "404": {
+            "description": "No identity provider for requesters is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portal/language": {
       "put": {
         "tags": [
@@ -4679,7 +4892,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Follows a sign-in link: signs the requester in and sets the portal's session cookie, ending the\nsession the browser had, if any. A link\nworks once, and not after it ends; one that does not work any more is refused (401), the same\nfor every reason.",
+        "summary": "Follows a sign-in link: signs the requester in and sets the portal's session cookie, ending the\nsession the browser had, if any. A link works once, and not after it ends, nor while the e-mail\nlink is off; one that does not work is refused (401), the same for every reason.",
         "operationId": "follow_sign_in_link",
         "requestBody": {
           "content": {
@@ -4716,10 +4929,38 @@
         "tags": [
           "portal"
         ],
-        "summary": "Signs the requester out of the portal.",
+        "summary": "Signs the requester out of the portal, and says where the browser goes to sign out of the\nidentity provider for requesters too, for a session opened through it.",
         "operationId": "sign_out",
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/session/options": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "How requesters can sign in to the portal; asked before anyone is signed in.",
+        "operationId": "sign_in_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalSignInOptions"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -4771,7 +5012,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Sends a link to sign in to the portal to the address, when it is one of a requester's, valid\nonce for 15 minutes. The answer is the same whether or not the address leads to anyone. Refused\n(503) when the deployment does not say the help desk's public address or its own address, which\nlinks need.",
+        "summary": "Sends a link to sign in to the portal to the address, valid once for 15 minutes, when it is one\nof a requester's or its domain is registered on a customer; it voids the links sent before to\nthe address or to any of the requester's. Every request counts in the limits on failed\nsign-ins, for the address and from the client's network address: past them it is slowed, then\nrefused without a link. The answer is the same whether or not the address leads to anyone, and\nwhether or not the request was refused; it comes once the request is counted, before the\naddress is looked up, so that its time says nothing of the address either. Refused (403) while\nthe e-mail link is off, and (503) when the deployment does not say the help desk's public\naddress or its own address, which links need.",
         "operationId": "ask_sign_in_link",
         "requestBody": {
           "content": {
@@ -4785,7 +5026,7 @@
         },
         "responses": {
           "202": {
-            "description": "Sent, if the address leads to a requester"
+            "description": "Sent, if the address leads to a requester or a registered domain and the request is within the limits"
           },
           "400": {
             "content": {
@@ -4796,8 +5037,273 @@
               }
             }
           },
+          "403": {
+            "description": "Signing in with an e-mail link is off: `code` is `sign_in_links_off`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The help desk cannot send sign-in links: `code` is `sign_in_links_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/tickets": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "The tickets the requester sees: those they are the requester of and, for a key requester, every\nticket of their customer, those without a requester included, the list then naming the customer\nand each ticket saying whose it is; never a parent ticket; the last changed first (at most\n200).",
+        "operationId": "list_tickets",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Comma-separated states, e.g. `open,waiting`; every state when empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalTicketList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Opens a ticket of the requester's own, for their customer, with normal priority, a topic the\nportal offers and, optionally, an active asset they hold; its first message is the one they\nwrote. It skips the inbox, and no e-mail confirms it. Agents' replies go to the address the\nrequester signed in with, until they write on the ticket by e-mail. A topic or an asset the\nportal does not offer is not found, as one that does not exist. A requester who departed, or\nwhose customer was offboarded, is signed out.",
+        "operationId": "open_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPortalTicket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenedPortalTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/tickets/{number}": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "A ticket the requester sees, with its conversation: the messages the help desk received on it,\nbut those from another customer's people, and the replies it sent. Any other ticket is not\nfound, as one that does not exist.",
+        "operationId": "get_ticket",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalTicketDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/tickets/{number}/messages": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Writes the requester's message on a ticket they see, as a message received: it reopens a\nwaiting or resolved ticket, and on a closed one opens a new ticket of the requester's own,\nwith the closed ticket's title, which the answer gives and which follows the closed one for\nagents. It changes no address replies go to.\nAny other ticket is not found, as one that does not exist. A requester who departed, or whose\ncustomer was offboarded, is signed out.",
+        "operationId": "write_message",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPortalMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrittenPortalMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portal/topics": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "The topics the requester may choose for a ticket they open, as a tree, each level by English\nname: those seen by requesters, under topics seen by requesters, and not retired.",
+        "operationId": "offered_topics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OfferedTopic"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6498,6 +7004,15 @@
             }
           },
           {
+            "name": "topic",
+            "in": "query",
+            "description": "A topic's id, retired ones included: the tickets that have that topic or any topic under it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Text found in the title, any of the requester's addresses or the customer's name; `#12` or\n`12` also finds ticket 12.",
@@ -7730,6 +8245,76 @@
         }
       }
     },
+    "/api/tickets/{number}/topic": {
+      "put": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Gives the ticket a topic, changes it or removes it, except on a closed ticket.",
+        "operationId": "set_topic",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The ticket's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/topics": {
       "get": {
         "tags": [
@@ -7787,6 +8372,66 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/topics/{id}/bring-back": {
+      "post": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "Brings a retired topic back where it was, only under a topic that is not retired or at the top;\nthe topics under it stay retired.",
+        "operationId": "bring_topic_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The topic",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -7895,6 +8540,206 @@
           }
         }
       }
+    },
+    "/api/topics/{id}/parent": {
+      "put": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "Puts a topic under another or at the top of the list, with the topics under it, keeping its\ntickets: at most three levels deep counting the topics under it, never under itself or a topic\nunder it, never under a retired topic unless it is retired too, and with names its new siblings\ndo not have. A retired topic moves and stays retired.",
+        "operationId": "move_topic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The topic",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicParent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/topics/{id}/retire": {
+      "post": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "Retires a topic and the topics under it: they stay on the tickets that have them and are given\nto no other. Nothing is deleted.",
+        "operationId": "retire_topic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The topic",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/topics/{id}/seen-by-requesters": {
+      "put": {
+        "tags": [
+          "topics"
+        ],
+        "summary": "Marks a topic as seen by requesters or not. The topics under it keep their own mark, which\ncounts again once it is seen.",
+        "operationId": "mark_topic_for_requesters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The topic",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicForRequesters"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {
@@ -7939,7 +8784,7 @@
     "live_details": {
       "get": {
         "summary": "The live details of an asset",
-        "description": "Asked as `GET <url>/assets/{reference}` of the source of an asset and of each add-on linked to it, each with its own reference for the asset, whenever agents look at the asset; at most 8 reads of one add-on at once. The core waits 2 seconds at most; an add-on that does not answer in time, answers another status (404 too) or something that is not live details has its details shown as unavailable. A label may also be a single string, taken as English.",
+        "description": "Asked as `GET <url>/assets/{reference}` of the source of an asset and of each add-on linked to it, each with its own reference for the asset, whenever agents look at the asset; at most 8 reads of one add-on at once. The core waits 2 seconds at most; an add-on that does not answer in time, answers another status (404 too) or something that is not live details has its details shown as unavailable. A label may also be a single string, taken as English. A key the core does not know is left out. Instants are RFC 3339.",
         "parameters": [
           {
             "name": "reference",
@@ -9066,6 +9911,7 @@
           "server",
           "firewall",
           "switch",
+          "access_point",
           "nas",
           "printer",
           "phone",
@@ -10019,9 +10865,35 @@
           "value"
         ],
         "properties": {
+          "as_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the value was read, if not now."
+          },
           "label": {
             "$ref": "#/components/schemas/BTreeMap",
             "description": "Per language; agents read theirs, else English."
+          },
+          "measure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The standard measure the value is, as a measure's."
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DetailState",
+                "description": "Colours this field alone; the asset's state is the answer's `state`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "value": {
             "type": "string"
@@ -10045,6 +10917,104 @@
           }
         }
       },
+      "DetailMeasure": {
+        "type": "object",
+        "description": "A value with its unit, such as a disk's use, which the core formats for each agent.",
+        "required": [
+          "label",
+          "value",
+          "unit"
+        ],
+        "properties": {
+          "as_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the value was read, if not now."
+          },
+          "label": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Per language; agents read theirs, else English."
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The largest the value can be, which makes the measure a bar; a `percent` is a bar out of\n100 without it."
+          },
+          "measure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The standard measure the value is, which other add-ons of the asset may give too: `cpu`,\n`memory`, `volume:<name>`, `boot` or `os`, a volume's name read as one name for one volume:\na drive letter as the drive in upper case, any other name in lower case without trailing\n`/` and `\\` (`volume:C:`, `volume:/var`)."
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DetailState",
+                "description": "How the add-on's system judges the value; the core sets no thresholds of its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "$ref": "#/components/schemas/MeasureUnit"
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "DetailProblem": {
+        "type": "object",
+        "description": "An open problem of the asset in the add-on's system.",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "In the language of the add-on's system."
+          },
+          "severity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BTreeMap",
+                "description": "In the words of the add-on's system, such as `High`, per language; agents read theirs,\nelse English, as a label."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProblemState"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An `http` or `https` URL of the problem in the add-on's system."
+          }
+        }
+      },
       "DetailState": {
         "type": "string",
         "description": "How the asset is doing, as the add-on sees it.",
@@ -10053,6 +11023,39 @@
           "warning",
           "problem"
         ]
+      },
+      "DetailTime": {
+        "type": "object",
+        "description": "An instant of the asset, such as when it started, which agents see as how long ago.",
+        "required": [
+          "label",
+          "at"
+        ],
+        "properties": {
+          "as_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the instant was read, if not now."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "label": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Per language; agents read theirs, else English."
+          },
+          "measure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The standard measure the instant is, as a measure's."
+          }
+        }
       },
       "Direction": {
         "type": "string",
@@ -10214,6 +11217,26 @@
           }
         }
       },
+      "FollowedTicket": {
+        "type": "object",
+        "description": "The closed ticket a ticket follows. An agent without access to its customer, such as when it\nwas moved since, sees its number only, and cannot open it.",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty when the closed ticket's customer is outside the agent's customer access."
+          }
+        }
+      },
       "GeneratedPassword": {
         "type": "object",
         "description": "A password made by the core, shown once to the agent who asked for it.",
@@ -10278,7 +11301,8 @@
       "IdentityProviderState": {
         "type": "object",
         "required": [
-          "local_sign_in"
+          "local_sign_in",
+          "portal"
         ],
         "properties": {
           "local_sign_in": {
@@ -10295,6 +11319,10 @@
                 "type": "null"
               }
             ]
+          },
+          "portal": {
+            "$ref": "#/components/schemas/PortalSignInState",
+            "description": "How requesters sign in to the portal."
           }
         }
       },
@@ -10521,6 +11549,17 @@
           }
         }
       },
+      "KnownUnit": {
+        "type": "string",
+        "description": "A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools\nshow them.",
+        "enum": [
+          "percent",
+          "bytes",
+          "bits_per_second",
+          "celsius",
+          "rpm"
+        ]
+      },
       "Language": {
         "type": "string",
         "description": "The languages the portal speaks to requesters.",
@@ -10628,7 +11667,7 @@
       },
       "LiveDetails": {
         "type": "object",
-        "description": "What an add-on says of an asset now.",
+        "description": "What an add-on says of an asset now. Problems, measures and times are left out when the\nadd-on gives none, so that an answer without them reads as it did before them (ADR 0018).",
         "required": [
           "state",
           "fields",
@@ -10647,6 +11686,28 @@
               "$ref": "#/components/schemas/DetailLink"
             }
           },
+          "measures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetailMeasure"
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetailProblem"
+            },
+            "description": "The open problems, worst first as the add-on orders them."
+          },
+          "problems_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many problems are open, when more than those listed.",
+            "minimum": 0
+          },
           "remote_access": {
             "oneOf": [
               {
@@ -10660,6 +11721,28 @@
           },
           "state": {
             "$ref": "#/components/schemas/DetailState"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetailTime"
+            }
+          }
+        }
+      },
+      "LiveDetailsOrder": {
+        "type": "object",
+        "description": "The order of add-ons for live details: when two add-ons of an asset give the same standard\nmeasure, agents read the value of the one that comes first, and the next one's only when the\nfirst does not answer or does not give that measure, or when the first's was read more than 15\nminutes ago and the next one's within the last 15 minutes.",
+        "required": [
+          "addons"
+        ],
+        "properties": {
+          "addons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every add-on's name, each once, the first to speak first."
           }
         }
       },
@@ -10712,6 +11795,25 @@
           "name"
         ]
       },
+      "MeasureUnit": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/KnownUnit"
+          },
+          {
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The unit of a measure: one the core formats, or a text shown as the add-on gave it."
+      },
       "MergedRequester": {
         "type": "object",
         "required": [
@@ -10734,7 +11836,8 @@
           "subject",
           "body_text",
           "created_at",
-          "gave_up"
+          "gave_up",
+          "written_in_portal"
         ],
         "properties": {
           "author_name": {
@@ -10794,6 +11897,10 @@
               "string",
               "null"
             ]
+          },
+          "written_in_portal": {
+            "type": "boolean",
+            "description": "The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail."
           }
         }
       },
@@ -11055,6 +12162,49 @@
           }
         }
       },
+      "NewPortalMessage": {
+        "type": "object",
+        "description": "A message a requester writes on a ticket in the portal.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          }
+        }
+      },
+      "NewPortalTicket": {
+        "type": "object",
+        "description": "A ticket a requester opens in the portal: always their own, of their customer.",
+        "required": [
+          "title",
+          "message",
+          "topic_id"
+        ],
+        "properties": {
+          "asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An asset the ticket is about, among those the portal offers: active, and held by the\nrequester. Omit it, or give null, for none."
+          },
+          "message": {
+            "type": "string",
+            "description": "What they need: the ticket's first message."
+          },
+          "title": {
+            "type": "string"
+          },
+          "topic_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "What the ticket is about: a topic the portal offers, at any level."
+          }
+        }
+      },
       "NewProposal": {
         "type": "object",
         "required": [
@@ -11182,6 +12332,14 @@
           },
           "title": {
             "type": "string"
+          },
+          "topic_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What the ticket is about, as setting its topic afterwards takes it: a topic of the list, at\nany level and not retired, those requesters do not see included. Omit it, or give null, for\nnone. Opening tickets is enough to give it here."
           }
         }
       },
@@ -11236,6 +12394,32 @@
           }
         }
       },
+      "OfferedTopic": {
+        "type": "object",
+        "description": "A topic a requester may choose in the portal, with the topics under it they may choose too.",
+        "required": [
+          "id",
+          "names",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfferedTopic"
+            },
+            "description": "The topics under it requesters may choose, by English name."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "names": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Its name in each language of the product, `{\"en\": \"...\", \"it\": \"...\"}`: in English where it\nhas none in a language the product speaks since it was named."
+          }
+        }
+      },
       "OpenTicket": {
         "type": "object",
         "required": [
@@ -11246,6 +12430,19 @@
             "type": "string",
             "format": "uuid",
             "description": "The customer the new ticket belongs to."
+          }
+        }
+      },
+      "OpenedPortalTicket": {
+        "type": "object",
+        "description": "The ticket the requester opened.",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -11388,6 +12585,83 @@
           "assets.remote_control"
         ]
       },
+      "PortalAsset": {
+        "type": "object",
+        "description": "An asset the requester holds, as the portal offers it for a new ticket.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "The name of its asset kind: laptop, printer, application, licence…"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalMessage": {
+        "type": "object",
+        "description": "A message of a ticket's conversation, as the requester reads it.",
+        "required": [
+          "id",
+          "direction",
+          "yours",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote it, as its e-mail named them: for a message received, its sender's name, else\ntheir address; for a reply, the help desk's name, if it has one."
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction",
+            "description": "`inbound` for a message the help desk received, `outbound` for a reply it sent."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "yours": {
+            "type": "boolean",
+            "description": "The requester wrote it, from one of their addresses."
+          }
+        }
+      },
+      "PortalProviderState": {
+        "type": "object",
+        "required": [
+          "label",
+          "issuer"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "What the portal's sign-in button names."
+          }
+        }
+      },
       "PortalSession": {
         "type": "object",
         "description": "The requester signed in to the portal.",
@@ -11417,6 +12691,226 @@
             "description": "Their name, when the help desk knows it."
           }
         }
+      },
+      "PortalSignInOptions": {
+        "type": "object",
+        "description": "How requesters can sign in to the portal, for its sign-in page.",
+        "required": [
+          "email_link"
+        ],
+        "properties": {
+          "email_link": {
+            "type": "boolean",
+            "description": "Whether they can ask for a link sent by e-mail: always, unless the installation switched it\noff and an identity provider for requesters is configured."
+          },
+          "identity_provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IdentityProviderButton",
+                "description": "The identity provider for requesters' button, when one is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PortalSignInState": {
+        "type": "object",
+        "description": "How requesters sign in to the portal.",
+        "required": [
+          "email_link"
+        ],
+        "properties": {
+          "email_link": {
+            "type": "boolean",
+            "description": "Whether they can with a link sent by e-mail: unless switched off with an identity provider\nfor requesters configured."
+          },
+          "identity_provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PortalProviderState",
+                "description": "The identity provider for requesters; null when none is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PortalTicket": {
+        "type": "object",
+        "description": "A ticket as the requester's list shows it.",
+        "required": [
+          "number",
+          "title",
+          "state",
+          "requester",
+          "updated_at"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/PortalTicketRequester",
+            "description": "Whose ticket it is: always the requester's own in a list that is not a key requester's."
+          },
+          "state": {
+            "$ref": "#/components/schemas/TicketState"
+          },
+          "title": {
+            "type": "string"
+          },
+          "topic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BTreeMap",
+                "description": "What the ticket is about: its topic's path from the top of the list, in each language of\nthe product, `{\"en\": \"Account › Unlock\", \"it\": \"Account › Sblocco\"}`; none until an agent\ngives it one. Given also when the topic is hidden from requesters or retired."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the ticket last changed."
+          }
+        }
+      },
+      "PortalTicketDetail": {
+        "type": "object",
+        "description": "A ticket the requester sees, with its conversation.",
+        "required": [
+          "number",
+          "title",
+          "state",
+          "created_at",
+          "updated_at",
+          "conversation"
+        ],
+        "properties": {
+          "conversation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalMessage"
+            },
+            "description": "The messages the help desk received on the ticket and the replies it sent to the requester,\nat one of their addresses, oldest first; to a key requester, the replies sent to anyone of\ntheir customer, each once. Never a message received from an address that belongs to a\nperson of another customer than the ticket's, as on a ticket moved without its people, an\ninternal note, a draft, a proposal, a reply still waiting to leave or sent to someone else,\nnor an announcement."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TicketState"
+          },
+          "title": {
+            "type": "string"
+          },
+          "topic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BTreeMap",
+                "description": "As in the list."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the ticket last changed."
+          }
+        }
+      },
+      "PortalTicketList": {
+        "type": "object",
+        "description": "The tickets a requester sees, as their list shows them.",
+        "required": [
+          "tickets"
+        ],
+        "properties": {
+          "customer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a key requester, their customer's name: the list holds every ticket of it, their\ncolleagues' and those without a requester included. None for any other requester, whose\nlist holds only their own tickets. Read on every request, as whether they are a key\nrequester is."
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalTicket"
+            }
+          }
+        }
+      },
+      "PortalTicketRequester": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The requester's own.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "you"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A colleague's, in a key requester's list: another requester of their customer, departed or\nnot, by name or, without one, by the address they registered first; none when they have\nneither, as a departed requester whose last address passed to someone else.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "colleague"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A ticket without a requester, in a key requester's list.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "none"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Whose a ticket in the requester's list is."
       },
       "Priority": {
         "type": "string",
@@ -11467,7 +12961,8 @@
         "description": "A refusal the UI recognises, whatever the wording of `error`.",
         "enum": [
           "local_sign_in_off",
-          "sign_in_links_unavailable"
+          "sign_in_links_unavailable",
+          "sign_in_links_off"
         ]
       },
       "ProblemCount": {
@@ -11483,6 +12978,14 @@
             "minimum": 0
           }
         }
+      },
+      "ProblemState": {
+        "type": "string",
+        "description": "How bad an open problem is: never ok, since it is open.",
+        "enum": [
+          "warning",
+          "problem"
+        ]
       },
       "ProposalCreated": {
         "type": "object",
@@ -12008,7 +13511,7 @@
               "string",
               "null"
             ],
-            "description": "The address the requester last wrote from on this ticket, where a reply goes. Empty when\nthey have not written on it: a reply then goes to the address the agent picks."
+            "description": "The address the requester last wrote from by e-mail on this ticket or, until then, opened it\nwith in the portal, where a reply goes. Empty when they have done neither: a reply then\ngoes to the address the agent picks."
           },
           "ticket_count": {
             "type": "integer",
@@ -12101,6 +13604,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "portal_signed_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the requester last signed in to the portal; empty while they never have."
           },
           "site": {
             "oneOf": [
@@ -12803,6 +14314,17 @@
           "customer": {
             "$ref": "#/components/schemas/TicketCustomer"
           },
+          "follows": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FollowedTicket",
+                "description": "The closed ticket a message, by e-mail or written in the portal, was on when it opened this\none; empty for a ticket opened any other way."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -12883,13 +14405,24 @@
           "title": {
             "type": "string"
           },
+          "topic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TicketTopic",
+                "description": "What the ticket is about, from the list of topics; none until an agent gives it one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
           },
           "worked_on_by_agent": {
             "type": "boolean",
-            "description": "Whether an agent has worked on the ticket: once they have been its assignee, written a\nreply, a note or an announcement on it, or changed it by hand (its state, even to the one it\nhad, as when attaching an inbox message to it; its priority, links or customer; a child\nattached to or detached from it, or it to or from a parent). It stays so, also once the\nagent is unassigned. Notes of add-ons and messages received do not count."
+            "description": "Whether an agent has worked on the ticket: once they have been its assignee, written a\nreply, a note or an announcement on it, or changed it by hand (its state, even to the one it\nhad, as when attaching an inbox message to it; its priority, topic, links or customer; a\nchild attached to or detached from it, or it to or from a parent). It stays so, also once\nthe agent is unassigned. Notes of add-ons and messages received do not count."
           }
         }
       },
@@ -13023,9 +14556,46 @@
           "title": {
             "type": "string"
           },
+          "topic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TicketTopic",
+                "description": "What the ticket is about, from the list of topics; none until an agent gives it one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "TicketTopic": {
+        "type": "object",
+        "description": "A ticket's topic, as the ticket and the ticket list give it.",
+        "required": [
+          "id",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Its place in the list, from the top, in each language of the product, in English where it\nhas no name in a language: `{\"en\": \"Account › Unlock\", \"it\": \"Account › Sblocco\"}`."
+          },
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was retired: a ticket keeps a retired topic, but it is given to no other."
           }
         }
       },
@@ -13153,6 +14723,7 @@
           "names",
           "path",
           "seen_by_requesters",
+          "requesters_see",
           "children"
         ],
         "properties": {
@@ -13183,17 +14754,46 @@
             "$ref": "#/components/schemas/BTreeMap",
             "description": "Its place in the list, from the top, in each language of the product as `names` gives it:\n`{\"en\": \"Account › Unlock\", \"it\": \"Account › Sblocco\"}`."
           },
+          "requesters_see": {
+            "type": "boolean",
+            "description": "Whether requesters see it in the portal: it is seen by requesters and so is every topic\nabove it, as a topic hidden from requesters hides the topics under it whatever their own\nmark. It says nothing of retirement: requesters choose among topics that also have no\n`retired_at`."
+          },
           "retired_at": {
             "type": [
               "string",
               "null"
             ],
             "format": "date-time",
-            "description": "When it was retired; a retired topic stays on the tickets that have it."
+            "description": "When it was retired; a retired topic stays on the tickets that have it, and the topics\nunder it are retired too."
           },
           "seen_by_requesters": {
             "type": "boolean",
-            "description": "Whether requesters may choose it in the portal."
+            "description": "Its own mark: whether requesters may choose it in the portal, unless a topic above it is\nhidden from them. Agents change it; `requesters_see` says what requesters get."
+          }
+        }
+      },
+      "TopicChange": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A topic of the list, at any level and not retired, those requesters do not see included;\nnull removes the ticket's topic. The topic the ticket already has is accepted even once\nretired."
+          }
+        }
+      },
+      "TopicForRequesters": {
+        "type": "object",
+        "required": [
+          "seen_by_requesters"
+        ],
+        "properties": {
+          "seen_by_requesters": {
+            "type": "boolean",
+            "description": "Whether requesters may choose it in the portal; a topic hidden from them hides the topics\nunder it, whatever their own mark."
           }
         }
       },
@@ -13207,6 +14807,22 @@
           "names": {
             "$ref": "#/components/schemas/BTreeMap",
             "description": "`{\"en\": \"...\", \"it\": \"...\"}`, each required."
+          }
+        }
+      },
+      "TopicParent": {
+        "type": "object",
+        "required": [
+          "parent_id"
+        ],
+        "properties": {
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The topic to put it under; null for the top of the list. Required, so that a body that\nforgets it moves nothing."
           }
         }
       },
@@ -13300,6 +14916,20 @@
           "terminal",
           "files"
         ]
+      },
+      "WrittenPortalMessage": {
+        "type": "object",
+        "description": "The ticket the requester's message is on.",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The ticket's number: the one written on or, when it was closed, the new ticket the message\nopened."
+          }
+        }
       }
     }
   }

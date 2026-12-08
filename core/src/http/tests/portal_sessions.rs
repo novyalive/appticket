@@ -38,7 +38,7 @@ fn later(state: &AppState, minutes: u64) {
 }
 
 /// What the portal answers to a request without a session.
-fn signed_out() -> (StatusCode, Value) {
+pub(super) fn signed_out() -> (StatusCode, Value) {
     (StatusCode::UNAUTHORIZED, json!({"error": "Not signed in."}))
 }
 
@@ -62,6 +62,8 @@ async fn the_session_cookie_goes_to_the_portal_s_api_only_and_ends_with_the_brow
             Some(json!({"address": "ada@brightfield.test", "language": "en"})),
         )
         .await;
+    // The link is sent once the core has answered.
+    portal.state.settle().await;
     let text: String =
         sqlx::query_scalar("SELECT body_text FROM portal_sign_in_mail WHERE to_address = $1")
             .bind("ada@brightfield.test")
@@ -97,11 +99,15 @@ async fn the_session_cookie_goes_to_the_portal_s_api_only_and_ends_with_the_brow
     assert_eq!(got, expected, "no expiry, and nothing else: {set_cookie}");
 }
 
-/// The portal's calls open to anyone: asking for a link, following one and signing out.
-const OPEN_PORTAL_CALLS: [(&str, &str); 3] = [
+/// The portal's calls open to anyone: asking for a link, following one, signing out, the ways to
+/// sign in, and signing in through the identity provider for requesters and coming back from it.
+const OPEN_PORTAL_CALLS: [(&str, &str); 6] = [
     ("POST", "/api/portal/sign-in-link"),
     ("POST", "/api/portal/session"),
     ("DELETE", "/api/portal/session"),
+    ("GET", "/api/portal/session/options"),
+    ("GET", "/api/portal/identity-provider"),
+    ("GET", "/api/portal/identity-provider/callback"),
 ];
 
 /// Every call the API's specification lists: its method, its path as listed, the URI to call, with
@@ -193,7 +199,8 @@ async fn an_agent_s_session_never_opens_the_portal_nor_a_requester_s_the_agents_
         }
     }
     assert!(
-        portal_calls >= 3,
+        // The session, its time left, the language, the tickets and a ticket.
+        portal_calls >= 5,
         "only {portal_calls} portal calls checked"
     );
     assert!(
@@ -308,14 +315,16 @@ async fn the_installation_s_limits_apply(db: PgPool) {
     );
 }
 
-/// Signing out ends the session, and takes the cookie off the path it was sent to.
+/// Signing out ends the session, and takes the cookie off the path it was sent to; a session
+/// opened with a link has nothing to end at an identity provider.
 #[sqlx::test]
 async fn signing_out_ends_the_session(db: PgPool) {
     let (_, ada) = ada(&db).await;
-    let (status, headers, _) = ada
+    let (status, headers, body) = ada
         .call_with_headers("DELETE", "/api/portal/session", None)
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"identity_provider_sign_out": null}));
     let removal = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
     assert!(removal.starts_with("hd_portal_session=;"), "{removal}");
     assert!(removal.contains("Path=/api/portal"), "{removal}");
@@ -325,8 +334,8 @@ async fn signing_out_ends_the_session(db: PgPool) {
     );
     // Signing out again, or without a session, answers the same.
     assert_eq!(
-        ada.call("DELETE", "/api/portal/session", None).await.0,
-        StatusCode::NO_CONTENT
+        ada.call("DELETE", "/api/portal/session", None).await,
+        (StatusCode::OK, json!({"identity_provider_sign_out": null}))
     );
 }
 
@@ -433,6 +442,8 @@ async fn a_requester_signed_in_can_be_merged(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::ACCEPTED);
+    // The link is sent once the core has answered.
+    portal.state.settle().await;
 
     let agent = Client::new(&db).await;
     let (status, body) = agent

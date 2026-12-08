@@ -90,7 +90,10 @@ of order.
 
 ### `message.received`
 
-A message arrived and the core routed it to a ticket or to the inbox.
+A message arrived and the core routed it to a ticket or to the inbox, or a requester wrote it in
+the portal, opening a ticket with it or on a ticket (then on the ticket, without a Message-ID,
+from the address they signed in with, and its subject is the ticket's title; written on a closed
+ticket, it opens a new one, as an e-mail answering it does).
 
 | Field | Meaning |
 |---|---|
@@ -102,8 +105,8 @@ A message arrived and the core routed it to a ticket or to the inbox.
 ### `ticket.opened`
 
 An agent opened a ticket, by hand or from an inbox message, or an add-on opened one with
-`POST /api/addon/tickets`. (A ticket opened by an incoming message is announced by that message's
-`message.received`, with its `ticket_number`.)
+`POST /api/addon/tickets`. (A ticket opened by an incoming message, or by a requester in the
+portal, is announced by its first message's `message.received`, with its `ticket_number`.)
 
 | Field | Meaning |
 |---|---|
@@ -139,9 +142,12 @@ announced by `ticket.opened` or `message.received`.
 
 ## Live details: core to add-on
 
-Whenever agents look at an asset, on its page, beside a customer's assets or on a ticket, the core
-asks the add-on the asset comes from (its source) and each add-on linked to it for the asset's live
-details, each with its own reference for it:
+Whenever agents look at an asset, the core asks the add-on the asset comes from (its source) and
+each add-on linked to it for the asset's live details, each with its own reference for it: on the
+asset's page; on a ticket, for all its assets in one read, those shown in full and the compact rows
+that name their open problems; and on a customer's page, to name the open problems of the first 20
+assets listed with a problem or a warning, under the page's filters, those with a problem first, at
+most 4 assets at a time. Each of these pages asks again every minute while it is open:
 
 ```
 GET <url>/assets/{reference}
@@ -163,7 +169,7 @@ percent-encoded), in place of a body: check them before answering. The add-on an
 | Field | Meaning |
 |---|---|
 | `state` | `ok`, `warning` or `problem`: how the asset is doing in the add-on's system. |
-| `fields` | Up to 20 values (at most 500 characters each), each with its `label`. Optional. |
+| `fields` | Up to 40 values (at most 500 characters each), each with its `label`. Optional. |
 | `links` | Up to 10 `http` or `https` links (at most 2000 characters each) into the add-on's system, each with its `label`. Optional. |
 
 A `label` (at most 100 characters) is written in every language of the agents' UI, as a
@@ -172,15 +178,96 @@ read the label in their language; when it is missing, in English; and only when 
 missing, in the first language the add-on gave. They see the fields, state and links beside the
 asset.
 
+Beside its fields, an add-on may give typed values: the asset's open problems, measures such as
+CPU, memory and disks, and times such as when it started
+([ADR 0018](../docs/adr/0018-live-details-carry-typed-values-and-one-add-on-speaks-for-each-standard-measure.md)).
+Values carry no language: the core formats numbers, units, sizes and times in each agent's
+language. All of them are optional, and a key the core does not know is left out, so an older
+core reads the rest of the answer as before and an add-on that gives none of them is read as
+before; an older core reads at most 20 fields, though, and an answer with more is unavailable
+there. An answer with all of them:
+
+```json
+{ "state": "problem",
+  "problems": [{ "name": "CPU utilization is over 90% for 5 minutes", "state": "problem",
+                 "severity": "High", "since": "2026-12-07T07:12:00Z",
+                 "url": "https://watchtower.example.com/problems/7731" },
+               { "name": "Less than 10% free on C:", "state": "warning",
+                 "severity": { "en": "Warning", "it": "Bassa" } }],
+  "problems_total": 3,
+  "measures": [{ "label": { "en": "CPU" }, "value": 97.5, "unit": "percent", "state": "problem",
+                 "measure": "cpu", "as_of": "2026-12-07T09:58:00Z" },
+               { "label": { "en": "Disk C:", "it": "Disco C:" }, "value": 461708984320,
+                 "unit": "bytes", "max": 511101108224, "state": "warning",
+                 "measure": "volume:C:" },
+               { "label": { "en": "CPU temperature", "it": "Temperatura CPU" }, "value": 71,
+                 "unit": "celsius" },
+               { "label": { "en": "Disk I/O" }, "value": 240, "unit": { "text": "IOPS" } }],
+  "times": [{ "label": { "en": "Started", "it": "Avviato" }, "at": "2026-11-21T06:40:00+01:00",
+              "measure": "boot" }],
+  "fields": [{ "label": { "en": "Operating system", "it": "Sistema operativo" },
+               "value": "Windows Server 2022 Standard", "measure": "os" },
+             { "label": { "en": "Firewall" }, "value": "Off", "state": "warning",
+               "as_of": "2026-12-07T06:00:00Z" }],
+  "links": [{ "label": { "en": "Open in Watchtower" },
+              "url": "https://watchtower.example.com/hosts/1042" }] }
+```
+
+| Field | Meaning |
+|---|---|
+| `problems` | Up to 20 open problems, worst first as the add-on orders them. Optional. |
+| `problems[].name` | What is wrong, in the language of the add-on's system, at most 300 characters. |
+| `problems[].state` | `warning` or `problem`. |
+| `problems[].severity` | The severity in the words of the add-on's system, written as a label is: in every language of the agents' UI, `{ "en": "Warning", "it": "Bassa" }`, or a single string taken as English, at most 50 characters in each language. Agents read it in their language, else in English, as a label; one with no text is no severity. Optional. |
+| `problems[].since` | When the problem started. Optional. |
+| `problems[].url` | An `http` or `https` link to the problem in the add-on's system, as links are. Optional. |
+| `problems_total` | How many problems are open, when there are more than those listed; not fewer than those listed. Optional. |
+| `measures` | Up to 30 measures. Optional. |
+| `measures[].label` | As a field's label. |
+| `measures[].value` | A number. |
+| `measures[].unit` | `percent`, `bytes`, `bits_per_second`, `celsius` or `rpm`; or `{ "text": "IOPS" }`, at most 20 characters shown as given, for any other unit. |
+| `measures[].max` | The largest the value can be, as a disk's size, which makes the measure a bar; above 0. A `percent` is a bar out of 100 without it. Without it, other units show the value as a number. The value may be below 0 or above `max`. Optional. |
+| `measures[].state` | `ok`, `warning` or `problem`: how the add-on's system judges the value, which colours it. The core sets no thresholds of its own. Optional. |
+| `measures[].measure` | The standard measure the value is, below. Optional. |
+| `measures[].as_of` | When the value was read, if not now: agents see when once it is older than 15 minutes. Optional. |
+| `times` | Up to 10 instants, as when the asset started, which agents see as how long ago. Optional. |
+| `times[].label` | As a field's label. |
+| `times[].at` | The instant. |
+| `times[].measure`, `times[].as_of` | As for measures. Optional. |
+| `fields[].state` | `ok`, `warning` or `problem`, which colours that field alone, as a firewall that is off. Optional. |
+| `fields[].measure`, `fields[].as_of` | As for measures. Optional. |
+
+Instants (`since`, `at`, `as_of`) are RFC 3339, with their offset: `2026-12-07T07:12:00Z`. A
+state of a problem, measure or field does not change the asset's state, which is the answer's
+`state` alone. The whole answer stays within 64 KiB, even where each list keeps its own limits:
+an add-on that fills every list to its most, with the longest texts, must leave some out.
+
+A **standard measure** says that a value is one that other add-ons may give of the same asset:
+`cpu`, `memory`, `volume:<name>` (a volume by its name, as `volume:C:` or `volume:/var`), `boot`
+(when the asset started) or `os` (its operating system). When two add-ons of an asset give the
+same one, agents see the value of the add-on that comes first in the order the help desk sets,
+and the next one's only when the first does not answer or does not give it. A value whose `as_of`
+is more than 15 minutes old by the core's clock yields to the first later add-on whose value of
+the same standard measure is current, with an `as_of` within 15 minutes or none; when no later
+one is, the first's shows however old it is. An add-on with one old value of a standard measure
+yields that measure as a whole, so give `as_of` as when the value was read, and leave it out only
+for a value read now.
+Volume names compare ignoring case, the spaces around them and trailing `/` and `\`, with any
+spaces between those, and a drive letter reads as the drive: `C:\`, `C: \`, `c:` and `C:` are the
+volume `C:`, `/var/` and `/Var /` are `/var`, and `/` stays `/`. A volume name has at most 200
+characters. Values that are not one of these, such as a temperature or an antivirus, name no
+standard measure and are always shown.
+
 An add-on answers for every asset it supplies or is linked to. The core
 asks every add-on at once, at most 8 reads of one add-on at a time, the others waiting their
 turn, and all of them end within one deadline 2 seconds after the agents' page asked, whatever
 is still under way, so one slow add-on holds nothing else up. When the add-on does not answer by
 then, answers any other status (404 included), or answers anything that does not keep to the
-above as a whole (an unknown state, too many fields, a link to another scheme, more than 64 KiB),
-agents see its details as unavailable, and the core's log says why. The core does not follow
-redirects, since the signature is for the add-on's own URL. A switched-off add-on is not asked:
-its details are unavailable. Answer from what the add-on already knows rather than asking its
+above as a whole (an unknown state, unit or standard measure, too many fields, problems,
+measures or times, a text too long, an instant that is not RFC 3339, a link to another scheme,
+more than 64 KiB), agents see its details as unavailable, and the core's log says why. The core does
+not follow redirects, since the signature is for the add-on's own URL. A switched-off add-on is not
+asked: its details are unavailable. Answer from what the add-on already knows rather than asking its
 own system on every read.
 
 Retired assets and the assets of offboarded customers are not asked about. Being asked needs no
@@ -236,8 +323,11 @@ What agents see of each of the add-on's assets in the list:
   than 10,000 assets or 4 MiB); the core's log says why.
 
 The asset's state is the worst its add-ons give: problem, then warning, then no answer, then ok.
-The list never falls back to asking for live details one asset at a time; beside a customer's
-assets and on a ticket, live details are asked as before. Answer from what the add-on already
+The list never falls back to asking for live details one asset at a time for the states. On a
+customer's page it asks the live details of the first 20 assets listed with a problem or a warning,
+under the page's filters, those with a problem first, at most 4 assets at a time, only to name
+their open problems, as
+[Live details](#live-details-core-to-add-on) says. Answer from what the add-on already
 knows, as for live details, rather than asking its own system on every read. Being asked needs
 no scope.
 
@@ -355,7 +445,7 @@ sentence saying which scope is missing.
 | `GET /api/addon/customers/{id}/assets` | `directory:read` | A customer's active assets. |
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, and whether an agent has worked on it; internal notes, announcements and remote sessions are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, whether an agent has worked on it, and in `follows` the closed ticket a message on it opened this one from, by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
 | `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
 | `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
@@ -728,7 +818,7 @@ add-on's rule ([ADR 0010](../docs/adr/0010-monitoring-add-ons-open-tickets-by-ex
 by default, only when no agent has). So that it can tell, a ticket read with `tickets:read` says
 `worked_on_by_agent`: `true` once an agent has been its assignee, written a reply (sent or still
 in the outbox), a note or an announcement on it, or changed it by hand: its state (even to the
-one it had, as when attaching an inbox message to it), priority, assets or services or customer,
+one it had, as when attaching an inbox message to it), priority, topic, assets or services or customer,
 or a child attached to or detached from it, or it to or from a parent. It stays `true`, also once
 the agent is unassigned or the ticket resolved again. Notes of add-ons, the opener's description included, and messages received
 do not count, and the notes themselves are still not given. Read the ticket just before resolving

@@ -49,6 +49,13 @@ export interface Messages {
   "portal.ask.address": { plural: false; placeholders: never; tags: never }
   "portal.ask.submit": { plural: false; placeholders: never; tags: never }
   "portal.ask.unavailable": { plural: false; placeholders: never; tags: never }
+  "portal.ask.orLink": { plural: false; placeholders: never; tags: never }
+  "portal.ask.off": { plural: false; placeholders: never; tags: never }
+  "portal.provider.refused": { plural: false; placeholders: never; tags: never }
+  "portal.provider.failed": { plural: false; placeholders: never; tags: never }
+  "portal.provider.refusedWithoutLink": { plural: false; placeholders: never; tags: never }
+  "portal.provider.failedWithoutLink": { plural: false; placeholders: never; tags: never }
+  "portal.provider.intro": { plural: false; placeholders: never; tags: never }
   "portal.sent.heading": { plural: false; placeholders: never; tags: never }
   "portal.sent.text": { plural: false; placeholders: "address"; tags: never }
   "portal.sent.another": { plural: false; placeholders: never; tags: never }
@@ -56,12 +63,60 @@ export interface Messages {
   "portal.follow.submit": { plural: false; placeholders: never; tags: never }
   "portal.follow.refused": { plural: false; placeholders: never; tags: never }
   "portal.follow.askAgain": { plural: false; placeholders: never; tags: never }
+  "portal.follow.refusedWithoutLink": { plural: false; placeholders: never; tags: never }
   "portal.ended.inactivity": { plural: false; placeholders: never; tags: never }
+  "portal.ended.inactivityWithoutLink": { plural: false; placeholders: never; tags: never }
   "portal.ended.maximum": { plural: false; placeholders: never; tags: never }
+  "portal.ended.maximumWithoutLink": { plural: false; placeholders: never; tags: never }
   "portal.signOut": { plural: false; placeholders: never; tags: never }
   "portal.greeting": { plural: false; placeholders: "name"; tags: never }
   "portal.tickets": { plural: false; placeholders: never; tags: never }
   "portal.tickets.none": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.noneHere": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.ofCustomer": { plural: false; placeholders: "customer"; tags: never }
+  "portal.tickets.requester": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.you": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.noRequester": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.unnamed": { plural: false; placeholders: never; tags: never }
+  "portal.filter.label": { plural: false; placeholders: never; tags: never }
+  "portal.filter.notClosed": { plural: false; placeholders: never; tags: never }
+  "portal.filter.closed": { plural: false; placeholders: never; tags: never }
+  "portal.filter.all": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.heading": { plural: false; placeholders: "number"; tags: never }
+  "portal.ticket.back": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.changed": { plural: false; placeholders: "time"; tags: never }
+  "portal.ticket.state": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.topic": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.opened": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.lastChange": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.conversation": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.noMessages": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.notFound": { plural: false; placeholders: "number"; tags: never }
+  "portal.message.message": { plural: false; placeholders: never; tags: never }
+  "portal.message.reply": { plural: false; placeholders: never; tags: never }
+  "portal.message.you": { plural: false; placeholders: never; tags: never }
+  "portal.message.helpDesk": { plural: false; placeholders: never; tags: never }
+  "portal.write.heading": { plural: false; placeholders: never; tags: never }
+  "portal.write.intro": { plural: false; placeholders: never; tags: never }
+  "portal.write.closed": { plural: false; placeholders: never; tags: never }
+  "portal.write.message": { plural: false; placeholders: never; tags: never }
+  "portal.write.submit": { plural: false; placeholders: never; tags: never }
+  "portal.write.empty": { plural: false; placeholders: never; tags: never }
+  "portal.write.gone": { plural: false; placeholders: never; tags: never }
+  "portal.tickets.new": { plural: false; placeholders: never; tags: never }
+  "portal.new.heading": { plural: false; placeholders: never; tags: never }
+  "portal.new.intro": { plural: false; placeholders: "address"; tags: never }
+  "portal.new.title": { plural: false; placeholders: never; tags: never }
+  "portal.new.topic": { plural: false; placeholders: never; tags: never }
+  "portal.new.noTopics": { plural: false; placeholders: never; tags: never }
+  "portal.new.asset": { plural: false; placeholders: never; tags: never }
+  "portal.new.noAsset": { plural: false; placeholders: never; tags: never }
+  "portal.new.assetOption": { plural: false; placeholders: "kind" | "name"; tags: never }
+  "portal.new.message": { plural: false; placeholders: never; tags: never }
+  "portal.new.messagePlaceholder": { plural: false; placeholders: never; tags: never }
+  "portal.new.submit": { plural: false; placeholders: never; tags: never }
+  "portal.new.incomplete": { plural: false; placeholders: never; tags: never }
+  "portal.new.gone": { plural: false; placeholders: never; tags: never }
   "action.save": { plural: false; placeholders: never; tags: never }
   "action.cancel": { plural: false; placeholders: never; tags: never }
   "action.edit": { plural: false; placeholders: never; tags: never }
@@ -126,6 +181,7 @@ export interface Messages {
   "tickets.assignee": { plural: false; placeholders: never; tags: never }
   "tickets.state": { plural: false; placeholders: never; tags: never }
   "tickets.priority": { plural: false; placeholders: never; tags: never }
+  "tickets.topic": { plural: false; placeholders: never; tags: never }
   "tickets.updated": { plural: false; placeholders: never; tags: never }
   "tickets.countLine": { plural: false; placeholders: "notClosed" | "unassigned"; tags: never }
   "tickets.notClosedCount": { plural: true; placeholders: "count"; tags: never }
@@ -133,6 +189,7 @@ export interface Messages {
   "newTicket.customer": { plural: false; placeholders: never; tags: never }
   "newTicket.asset": { plural: false; placeholders: never; tags: never }
   "newTicket.title": { plural: false; placeholders: never; tags: never }
+  "newTicket.topic": { plural: false; placeholders: never; tags: never }
   "newTicket.requester": { plural: false; placeholders: never; tags: never }
   "newTicket.requesterHint": { plural: false; placeholders: never; tags: never }
   "newTicket.holderHint": { plural: false; placeholders: never; tags: never }
@@ -156,6 +213,9 @@ export interface Messages {
   "filters.asset": { plural: false; placeholders: never; tags: never }
   "filters.anyAsset": { plural: false; placeholders: never; tags: never }
   "filters.retiredSites": { plural: false; placeholders: never; tags: never }
+  "filters.topic": { plural: false; placeholders: never; tags: never }
+  "filters.allTopics": { plural: false; placeholders: never; tags: never }
+  "filters.retiredTopics": { plural: false; placeholders: never; tags: never }
   "filters.search": { plural: false; placeholders: never; tags: never }
   "filters.searchPlaceholder": { plural: false; placeholders: never; tags: never }
   "filters.reset": { plural: false; placeholders: never; tags: never }
@@ -167,10 +227,18 @@ export interface Messages {
   "ticket.noRequester": { plural: false; placeholders: never; tags: never }
   "ticket.state": { plural: false; placeholders: never; tags: never }
   "ticket.priority": { plural: false; placeholders: never; tags: never }
+  "ticket.topic": { plural: false; placeholders: never; tags: never }
+  "ticket.noTopic": { plural: false; placeholders: never; tags: never }
+  "ticket.topicChoose": { plural: false; placeholders: never; tags: never }
+  "ticket.topicUnder": { plural: false; placeholders: "name"; tags: never }
+  "ticket.topicNoMore": { plural: false; placeholders: never; tags: never }
+  "ticket.topicRetired": { plural: false; placeholders: "name"; tags: never }
   "ticket.assignee": { plural: false; placeholders: never; tags: never }
   "ticket.unassigned": { plural: false; placeholders: never; tags: never }
   "ticket.opened": { plural: false; placeholders: never; tags: never }
   "ticket.openedByAddon": { plural: false; placeholders: "addon"; tags: never }
+  "ticket.follows": { plural: false; placeholders: never; tags: never }
+  "ticket.followsOutsideAccess": { plural: false; placeholders: never; tags: never }
   "ticket.confirmClose": { plural: false; placeholders: "number"; tags: never }
   "ticket.moved": { plural: false; placeholders: never; tags: never }
   "ticket.movedWithRequester": { plural: true; placeholders: "count"; tags: never }
@@ -181,6 +249,7 @@ export interface Messages {
   "entry.byAddon": { plural: false; placeholders: "addon"; tags: never }
   "entry.outgoing": { plural: false; placeholders: never; tags: never }
   "entry.incoming": { plural: false; placeholders: never; tags: never }
+  "entry.writtenInPortal": { plural: false; placeholders: never; tags: never }
   "entry.to": { plural: false; placeholders: "address"; tags: never }
   "entry.sent": { plural: false; placeholders: "time"; tags: never }
   "entry.notSent": { plural: false; placeholders: never; tags: never }
@@ -450,6 +519,9 @@ export interface Messages {
   "requester.jobTitle": { plural: false; placeholders: never; tags: never }
   "requester.site": { plural: false; placeholders: never; tags: never }
   "requester.noSite": { plural: false; placeholders: never; tags: never }
+  "requester.portal": { plural: false; placeholders: never; tags: never }
+  "requester.portalSignedIn": { plural: false; placeholders: "date"; tags: never }
+  "requester.portalNever": { plural: false; placeholders: never; tags: never }
   "requester.notes": { plural: false; placeholders: never; tags: never }
   "requester.notesHint": { plural: false; placeholders: never; tags: never }
   "requester.edit": { plural: false; placeholders: never; tags: never }
@@ -572,6 +644,12 @@ export interface Messages {
   "liveDetails.ok": { plural: false; placeholders: never; tags: never }
   "liveDetails.warning": { plural: false; placeholders: never; tags: never }
   "liveDetails.problem": { plural: false; placeholders: never; tags: never }
+  "liveDetails.problems": { plural: false; placeholders: never; tags: never }
+  "liveDetails.started": { plural: false; placeholders: "when"; tags: never }
+  "liveDetails.moreProblems": { plural: true; placeholders: "count"; tags: never }
+  "liveDetails.ofMax": { plural: false; placeholders: "max" | "value"; tags: never }
+  "liveDetails.updated": { plural: false; placeholders: "when"; tags: never }
+  "liveDetails.valuesUpdated": { plural: false; placeholders: "when"; tags: never }
   "remoteAccess.label": { plural: false; placeholders: never; tags: never }
   "remoteAccess.desktop": { plural: false; placeholders: never; tags: never }
   "remoteAccess.terminal": { plural: false; placeholders: never; tags: never }
@@ -598,11 +676,30 @@ export interface Messages {
   "topics.under": { plural: false; placeholders: never; tags: never }
   "topics.atTheTop": { plural: false; placeholders: never; tags: never }
   "topics.add": { plural: false; placeholders: never; tags: never }
+  "topics.move": { plural: false; placeholders: never; tags: never }
+  "topics.moveNamed": { plural: false; placeholders: "name"; tags: never }
+  "topics.hide": { plural: false; placeholders: never; tags: never }
+  "topics.hideNamed": { plural: false; placeholders: "name"; tags: never }
+  "topics.show": { plural: false; placeholders: never; tags: never }
+  "topics.showNamed": { plural: false; placeholders: "name"; tags: never }
+  "topics.hidden": { plural: false; placeholders: never; tags: never }
+  "topics.hiddenAbove": { plural: false; placeholders: never; tags: never }
+  "topics.retire": { plural: false; placeholders: never; tags: never }
+  "topics.retireNamed": { plural: false; placeholders: "name"; tags: never }
+  "topics.confirmRetire": { plural: false; placeholders: "name"; tags: never }
+  "topics.confirmRetireBranch": { plural: true; placeholders: "count" | "name" | "topics"; tags: never }
+  "topics.retired": { plural: false; placeholders: never; tags: never }
+  "topics.retiredHint": { plural: false; placeholders: never; tags: never }
+  "topics.retiredOn": { plural: false; placeholders: "date"; tags: never }
+  "topics.bringBack": { plural: false; placeholders: never; tags: never }
+  "topics.bringBackNamed": { plural: false; placeholders: "name"; tags: never }
+  "topics.parentRetired": { plural: false; placeholders: "name"; tags: never }
   "kindIcon.workstation": { plural: false; placeholders: never; tags: never }
   "kindIcon.laptop": { plural: false; placeholders: never; tags: never }
   "kindIcon.server": { plural: false; placeholders: never; tags: never }
   "kindIcon.firewall": { plural: false; placeholders: never; tags: never }
   "kindIcon.switch": { plural: false; placeholders: never; tags: never }
+  "kindIcon.access_point": { plural: false; placeholders: never; tags: never }
   "kindIcon.nas": { plural: false; placeholders: never; tags: never }
   "kindIcon.printer": { plural: false; placeholders: never; tags: never }
   "kindIcon.phone": { plural: false; placeholders: never; tags: never }
@@ -829,6 +926,11 @@ export interface Messages {
   "addons.conflicts": { plural: true; placeholders: "count" | "time"; tags: never }
   "addons.conflictsHint": { plural: false; placeholders: never; tags: never }
   "addons.noConflicts": { plural: false; placeholders: "time"; tags: never }
+  "addons.order.title": { plural: false; placeholders: never; tags: never }
+  "addons.order.hint": { plural: false; placeholders: never; tags: never }
+  "addons.order.off": { plural: false; placeholders: never; tags: never }
+  "addons.order.up": { plural: false; placeholders: "name"; tags: never }
+  "addons.order.down": { plural: false; placeholders: "name"; tags: never }
   "addons.register": { plural: false; placeholders: never; tags: "code" }
   "mail.hint": { plural: false; placeholders: never; tags: never }
   "mail.reading": { plural: false; placeholders: never; tags: never }
@@ -861,6 +963,12 @@ export interface Messages {
   "identityProvider.localSignIn": { plural: false; placeholders: never; tags: never }
   "identityProvider.localSignInOn": { plural: false; placeholders: never; tags: never }
   "identityProvider.localSignInOff": { plural: false; placeholders: never; tags: never }
+  "portalSignIn.title": { plural: false; placeholders: never; tags: never }
+  "portalSignIn.emailLink": { plural: false; placeholders: never; tags: never }
+  "portalSignIn.emailLinkOn": { plural: false; placeholders: never; tags: never }
+  "portalSignIn.emailLinkOff": { plural: false; placeholders: never; tags: never }
+  "portalSignIn.provider": { plural: false; placeholders: never; tags: never }
+  "portalSignIn.providerOff": { plural: false; placeholders: never; tags: never }
   "mailState.working": { plural: false; placeholders: never; tags: never }
   "mailState.failing": { plural: false; placeholders: never; tags: never }
   "mailState.idle": { plural: false; placeholders: never; tags: never }

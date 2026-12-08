@@ -33,9 +33,10 @@ At startup and every few minutes (`sync.interval_minutes`) the add-on:
    customer becomes an asset of that customer:
    - name: the host's visible name;
    - kind, its [asset kind](../../GLOSSARY.md#what-tickets-refer-to): from the first mapping of
-     `assets.kinds` that matches one of the host's tags or of the templates linked to the host
+     `assets.kinds` that matches one of the host's tags, one of the templates linked to the host
      itself (`selectParentTemplates`; a template that one of those templates links does not
-     count), else `assets.default_kind`;
+     count) or the [operating system it reports](#asset-kind-by-operating-system), else
+     `assets.default_kind`;
    - serial number: the inventory's `serialno_a`, when the inventory is on and has one;
    - hardware UUID: the latest value of the first of the host's items of
      `assets.hardware_uuid_items` that has one, by default the WMI query that Zabbix's agent on
@@ -49,7 +50,8 @@ At startup and every few minutes (`sync.interval_minutes`) the add-on:
 
 Every host of those groups counts, disabled ones included, and so do hosts that discovery
 created: they come and go with discovery, and so do their assets. Renamed, given another serial
-number, hardware UUID, tag or template, a host updates its asset at the next round.
+number, hardware UUID, tag, template or operating system, a host updates its asset at the next
+round.
 
 The asset's reference combines the host's id and the customer's (`10084@<customer id>`), since a
 reference names one asset of one customer for good: a host that moves to another customer's
@@ -137,20 +139,129 @@ After upgrading, the hosts supplied before get their hardware UUID at the first 
 item has a value. Only the source of an asset gives it a hardware UUID: the add-on supplies nothing
 for an asset it is linked to.
 
+## Asset kind by operating system
+
+A mapping of `assets.kinds` with `os_contains` matches a host whose operating system contains its
+text, ignoring case. Mappings keep their order, so `os_contains = "Server"` before a mapping by
+the template `Windows by Zabbix agent` makes Windows servers servers and the other Windows hosts
+desktops, with no tag in Zabbix. The operating system a host reports is
+
+1. the latest value of its enabled item `system.sw.os`, which Zabbix's agent answers on Windows,
+   such as `Windows Server 2025 Standard 24H2 build 26100.4061` or
+   `Windows 11 Pro 23H2 build 22631.5335`, and on Linux;
+2. else its inventory's OS, when the host's inventory is automatic and an enabled item fills the
+   OS (the item's *Populates host inventory field*). An OS typed by hand, or with the inventory
+   manual, never counts.
+
+A host with neither matches no mapping by operating system. A host with either that holds no value
+now, none yet or the item's latest value older than Zabbix's *Max history display period* (see
+[Hardware UUID](#hardware-uuid)), as for a computer switched off over a weekend, keeps the kind the
+add-on supplied before, unless a mapping before the one by operating system matches it, rather than
+taking the next mapping's kind meanwhile; a host the add-on supplied nothing for yet takes the next
+mapping's kind until it reports one.
+
+Only when a mapping has `os_contains` does each round read the operating systems, in two calls to
+`item.get` for all the hosts, which [its user's role](#its-user-in-zabbix) must then allow; a round
+where Zabbix does not answer them stops before supplying anything, as for the hardware UUID. Which
+mapping gave a host its kind is not logged: `hd-zabbix check` tells which rule an alert meets, not
+which mapping a host matches.
+
 ## Live details
 
 When agents look at the asset of a host, one it supplied or one it is linked to, the core asks the
 add-on for the asset's live details (`GET /assets/{reference}`, on `addon.listen`), and the add-on
-asks Zabbix then. Their labels are in English and Italian; their values are as Zabbix's English
-frontend words them, since the contract has values in one language only.
+asks Zabbix then. They are the host's open problems, its measures (CPU, memory, file systems) and
+when it started, which the core formats in each agent's language, and text fields. Labels and
+problems' severities are in English and Italian; problems' names and text values are as Zabbix
+words them, since the contract has them in one language only.
+
+**Problems.** The host's open problems, leaving out suppressed ones and symptoms, as Zabbix's
+problem view does by default, the worst first and, of one severity, the latest first: each by its
+name (the event's name, as Zabbix's problem view shows it), with its severity by Zabbix's default
+names in English and Italian, as Zabbix's frontend words them in each (`Not classified`,
+`Information`, `Warning`, `Average`, `High`, `Disaster`; *Non classificato*, *Informazioni*,
+*Bassa*, *Media*, *Alta*, *Disastro*), which agents read in their language, since when, and a link
+to the event in Zabbix (`tr_events.php`). Names a help desk gave its severities in Zabbix are not
+read, and a problem whose severity is none of the six has none. A High or Disaster problem is
+shown as a problem, any other as a warning. Up to 20 are listed, with how many are open when there
+are more; a name longer than 300 characters is cut.
+
+**Measures and times.** Recognised by the keys of the items of Zabbix's official templates, for the
+agent and for SNMP, with no tag to add in Zabbix:
+
+| Shown as | Items | Standard measure |
+|---|---|---|
+| CPU (*CPU*), a percentage | `system.cpu.util`, else the average of the CPUs' `system.cpu.util[snmp,<cpu>]` | `cpu` |
+| Memory (*Memoria*), a percentage, else a bar of the bytes used out of the total | `vm.memory.util` (Linux's template of Zabbix 6.0 names it `vm.memory.utilization`, which an upgrade keeps until the template is imported again), else `vm.memory.util[snmp]`; else, as FreeBSD's template gives no percentage, `vm.memory.size[total]` less `vm.memory.size[available]`, or `vm.memory.size[used]`, out of `vm.memory.size[total]` | `memory` |
+| Volume `<file system>` (*Volume*), one per file system | `vfs.fs.dependent.size[<fs>,pused]` or `vfs.fs.size[<fs>,pused]` (the agent's), and `vfs.fs.pused[<index>]` (SNMP's), named by the item's `filesystem` tag; with the size, from the item with `total` in place of `pused` or `vfs.fs.total[…]` of the same file system, as a bar of the bytes used out of the size, else as a percentage | `volume:<fs>` |
+| Started (*Avviato*), how long ago | `system.boottime` when above 0, else the time of the latest value of `system.uptime` less the uptime, else of `system.hw.uptime[…]`, then `system.net.uptime[…]` (SNMP's) | `boot` |
+
+An item's `component` tag confirms its key: one tagged as another component (`cpu`, `memory`,
+`storage` are those of these measures) is not taken for it, while one without the tag is taken by
+its key. The bar of a volume is filled as Zabbix's percentage used, which its triggers judge, so the
+bytes used it shows are that share of the size. Windows over SNMP names a volume with its label and
+serial number, as `C:\ Label:System  Serial Number 6a3d2f1c`, and Zabbix writes that name into the
+names of its problems too: the labels and serial numbers of volumes never leave the add-on, the
+volume being `C:` and its problem's name reading `FS [C:\]: Space is low`. A drive's root is the
+volume `C:`, while a folder a volume is mounted in, as `C:\mnt\data\`, is a volume of its own. A
+measure is a **problem** when the trigger of an open High or Disaster problem uses one of its items,
+a **warning** when the trigger of another open problem does, and has no state of its own otherwise;
+its time is that of its item's latest value, of the oldest for the average of the CPUs and for a
+volume with its size, which agents see once it is older than 15 minutes. Disabled items, items
+Zabbix does not support, and items without a value or whose value is no number are left out. Up to
+30 measures are sent, CPU, memory, the volumes by name, then those of the
+[table of items](#items-of-other-templates); when they do not all fit, those of open problems are
+kept first, a problem's before a warning's; of the others, the table's that are no standard measure
+are left out first, from the last, then the volumes, from the last by name. Up to 10 times are
+sent, the boot first.
+
+Other templates, such as a NAS's with keys of its own, give none of these, unless the
+[table of items](#items-of-other-templates) says what their items are; FreeBSD's, for one, gives the
+share of each CPU mode but no utilization, so it shows no CPU, and Windows over SNMP the use of
+each memory pool rather than one, so it shows no memory.
+
+The contract's limits count characters, while the whole answer must stay within 64 KiB: texts at
+their longest, written in characters of several bytes, may not fit together. Then the least useful
+are left out until they do: the table's text fields and the inventory's first, from the last, then
+the measures other than CPU and memory, as when they are more than 30, then the problems, from the
+least bad, with how many are open.
+
+**Text fields.**
 
 | Field | Value |
 |---|---|
 | Availability (*Disponibilità*) | `Available`, `Partly available`, `Not available`, `Unknown`, or `Disabled` for a host Zabbix does not monitor; see below. |
-| Open problems (*Problemi aperti*) | How many problems of the host are open, leaving out suppressed ones and symptoms, as Zabbix's problem view does by default. |
-| Highest severity (*Gravità massima*) | The highest severity of those problems, by Zabbix's default names (`Not classified`, `Information`, `Warning`, `Average`, `High`, `Disaster`); none without problems. |
 | Main interface (*Interfaccia principale*) | The IP or DNS name Zabbix connects through, of the default interface of the agent, else SNMP, JMX or IPMI, as Zabbix's host list picks it; none without interfaces. |
-| OS (*Sistema operativo*) | The inventory's OS; none when the inventory is off or has none. |
+| The table's text fields | Each item a [row](#items-of-other-templates) with `as = "text"` matches, in the rows' order, the one giving `os` first, before the inventory's fields. |
+| Inventory fields | Each field of the host's inventory that an enabled item fills (the item's *Populates host inventory field*), when the inventory is automatic, by the name Zabbix's frontend gives the field in English and in Italian and in Zabbix's order, such as OS, Hardware, Software or Vendor (*Fornitore*); see below. The OS is the standard measure `os`, and is left out when a row of the table gives `os`. |
+
+Only what came from the device is shown of the inventory: a field typed by hand, or copied from
+another host, may say anything, so no field that no item fills is shown, nor any field of an
+inventory that is manual or off. Nor are the serial numbers, which go to the catalog
+([What it does](#what-it-does)), the MAC addresses, and the contact person and points of contact,
+which are a person's details rather than the device's, even when an item fills them. A field typed
+by hand before an item first reported keeps the typed value until the item's first value
+overwrites it. A value longer than 500 characters is cut, and the table's and the inventory's
+fields stop where 20 fields are reached: the contract allows 40, but a core older than problems and
+measures reads at most 20.
+
+CPU, memory, volumes, boot and OS are standard measures
+([ADR 0018](../../docs/adr/0018-live-details-carry-typed-values-and-one-add-on-speaks-for-each-standard-measure.md)):
+when another add-on of the asset gives one of them too, such as MeshCentral, agents see the value
+of the add-on that comes first in the order of add-ons for live details (*Administration →
+Add-ons*), and the other's only when the first does not answer or does not give it, or when the
+first's was read more than 15 minutes ago and the other's within the last 15 minutes.
+
+**Upgrading from 0.10.0 or earlier**, the OS field was the inventory's OS whatever filled it, and no
+other field of the inventory was shown: a host whose inventory is manual, or whose OS no item
+fills, no longer shows its OS. To show it, set the host's inventory to *Automatic*
+(*Data collection → Hosts*, the host, *Inventory*) and have an item populate the field. The fields
+*Open problems* (*Problemi aperti*) and *Highest severity* (*Gravità massima*) are gone: the
+problems are listed by name instead, and the asset list's summary still counts them. A core older
+than this add-on leaves the problems and measures out and shows neither: upgrade the core and the
+add-on together, as the chart and Compose do. Problems' severities now come in English and
+Italian, which agents read in their language, and the summary's Italian words are Zabbix's own
+(*gravità Bassa*, no longer *gravità Avviso*).
 
 The state is **problem** when the host is not available or has an open High or Disaster problem,
 **warning** when it has other open problems or its availability is anything but available, and
@@ -169,18 +280,97 @@ the host), on `zabbix.frontend_url`. Agents open them as their own Zabbix user, 
 allow those pages and who must be able to read the host; the configuration page also needs write
 access, which is why the host link is not it.
 
-The core waits 2 seconds: the add-on asks Zabbix its three questions at once (`host.get`,
-`item.get` and `problem.get`) and gives up after 1.5 seconds, answering with an error, so that the
-agents see the details as unavailable in time. Each read is answered on its own, beside the rounds
-of the catalog: one waiting for Zabbix holds up nothing else. A host Zabbix does not have, or that
-the add-on's user cannot read, has no live details.
+The core waits 2 seconds: the add-on asks Zabbix its five questions at once (`host.get`,
+`problem.get`, and `item.get` for the items that count for availability, for those that fill the
+inventory, and for those of the measures and of the table's rows, looked for by the beginnings of
+their keys with their tags and the triggers that use them, and with their names when the table has
+rows) and gives up after 1.5 seconds, answering with an error, so
+that the agents see the details as unavailable in time; so it does when Zabbix refuses any of them.
+Each read is answered on its own, beside the rounds of the catalog: one waiting for Zabbix holds up
+nothing else. A host Zabbix does not have, or that the add-on's user cannot read, has no live
+details. The methods are those [its user in Zabbix](#its-user-in-zabbix) already needs.
 
 The contract advises answering from what an add-on already knows; this add-on asks Zabbix on each
 read instead, so that agents see a host as it is now rather than as it was at the last round, as
 issue #117 asks, with a deadline short enough for the core. Each asset an agent's page shows costs
-three calls to Zabbix, and the core reads 8 assets of an add-on at a time within its 2 seconds: on
+five calls to Zabbix, and the core reads 8 assets of an add-on at a time within its 2 seconds: on
 a page with many assets, or with a slow Zabbix, the last ones may show their details as
 unavailable.
+
+## Items of other templates
+
+Templates other than Zabbix's official ones, such as a NAS's community template, have keys of
+their own, which the add-on does not know. The table `[[live_details.items]]` of the configuration
+says what their items are: each row an item key and how its value is shown, as a measure, a time or
+a text field. For a NAS with the QNAP community template, whose items give the CPU usage, the free
+share of each volume, temperatures, fan speeds, the disks' health and the uptime:
+
+```toml
+[[live_details.items]]
+key = "SystemCPU-UsageEX"
+as = "measure"
+unit = "percent"
+measure = "cpu"
+label = { en = "CPU", it = "CPU" }
+
+[[live_details.items]]
+key = "SysVolumePFreeSizeEX[*]"
+as = "measure"
+unit = "percent"
+complement = true
+label = { en = "Volume $1 used", it = "Volume $1 usato" }
+
+[[live_details.items]]
+key = "HdTemperatureEX[*]"
+as = "measure"
+unit = "celsius"
+label = { en = "Disk $1 temperature", it = "Temperatura disco $1" }
+
+[[live_details.items]]
+key = "HdSmartInfoEX[*]"
+as = "text"
+label = { en = "Disk $1 health", it = "Salute disco $1" }
+
+[[live_details.items]]
+key = "sysUptime"
+as = "time"
+unit = "uptime"
+measure = "boot"
+label = { en = "Started", it = "Avviato" }
+```
+
+The host then shows its CPU usage as its CPU, each volume's free share as the share used, *Volume 1
+used 57 %*, each disk's temperature, each disk's health as text, and when it started.
+[`zabbix.example.toml`](zabbix.example.toml) has these rows and a few more.
+
+| Setting | Meaning |
+|---|---|
+| `key` | The item's key as Zabbix has it, case included, with `*` for any value of a whole parameter: `HdTemperatureEX[*]` matches `HdTemperatureEX[1]` and `HdTemperatureEX[2]`, not `HdTemperatureEX[1,2]`. Required, one row per key. |
+| `as` | `measure`, a number; `time`, when the host started; or `text`, the value as it is. Required. |
+| `unit` | For a measure, required: `percent`, `bytes` (shown in base 1024, as Zabbix does), `bits_per_second`, `celsius`, `rpm`, which the help desk formats in each agent's language, or a text of 20 characters at most shown after the value, such as `IOPS`. For a time, required: `uptime`, the seconds since the host started (an SNMP uptime in hundredths of a second needs Zabbix's preprocessing to make it seconds), or `unixtime`, when it started as a Unix time. A text has none. |
+| `complement` | For a measure in `percent`, or with a `max_key`: shows 100, or the maximum, less the value, so that a free share or free bytes read as used. `false` by default. |
+| `max_key` | For a measure not in `percent`: the item that gives its maximum, such as a volume's size, which makes the measure a bar; each `*` stands for the value the key's `*` at its place matched, so `SysVolumeTotalSizeEX[*]` is the size of the volume of `SysVolumeFreeSizeEX[*]`. |
+| `label` | A text, the same in English and Italian, or `{ en = "…", it = "…" }`, 100 characters at most; `$1` to `$9` stand for the item key's parameters, and with a `*` in the key the label must name it, so that the items are told apart. Without one, the item's name in Zabbix, its user macros resolved. |
+| `measure` | The [standard measure](#live-details) the value is: `cpu` (in `percent`), `memory` or `volume:<name>` (in `percent` or `bytes`) for a measure, `boot` for a time, `os` for a text; with a `*` in the key, only `volume:` naming the parameter, as `volume:$1`. It takes the place of the one Zabbix's own keys give the host, and only another add-on speaks for it instead: one that comes first in the order of add-ons, or a later one whose value is current while this one was read more than 15 minutes ago. |
+
+The rows come before Zabbix's own keys: an item a row matches is shown as the row says and as
+nothing else, and a standard measure a row gives takes the place of the one the keys would give,
+when the row's item has a value; without one, the keys' is shown. The rows are read in their order,
+and the items of a row with `*` by their parameters, numbers by their value: of two rows giving one
+standard measure, the first's value is shown. A measure's or a time's item whose value is no finite
+number, such as `GOOD`, and an item without a value are left out; a text longer than 500 characters
+is cut. A value is as of when Zabbix received it, a bar as of the older of its two items, and is a
+problem or a warning when an open problem's trigger uses its item, or its maximum's, as the
+standard measures are. A row's items are asked of Zabbix with the others, by the beginnings of their
+keys, and so are the items of `max_key`. An item that fills one of the inventory's fields the
+live details leave out, a serial number, a MAC address or a person's details (its *Populates host
+inventory field*), is never shown by a row, as those fields are not. Labels and parameters are
+shown without the labels and serial numbers Windows over SNMP names its volumes with; any other
+text's value is shown as Zabbix has it, so a row should not show an item whose value is a serial
+number or other data that should stay in Zabbix and that fills no such field.
+
+A row that does not fit, such as an unknown setting, a missing unit or a `complement` on a
+temperature, stops the add-on at start with a sentence naming the row by its number and its key.
 
 ## Asset states
 
@@ -192,7 +382,7 @@ entry for each host whose asset the latest round supplied, or linked to an asset
 | What | Says |
 |---|---|
 | State | As in the host's [live details](#live-details), from the same reads and by the same rule. |
-| Summary | *not available* (*non disponibile*) for a host that is not available; else, with problems open, how many and the highest severity, such as *2 problems, severity High* (*2 problemi, gravità Alta*), the severity in Italian as *Non classificata*, *Informazione*, *Avviso*, *Media*, *Alta* or *Disastro*; else *no problems* (*nessun problema*) for an available host, and its availability for one that is not wholly available, which is why its state is a warning: *partly available*, *availability unknown* or *disabled* (*parzialmente disponibile*, *disponibilità sconosciuta*, *disabilitato*). |
+| Summary | *not available* (*non disponibile*) for a host that is not available; else, with problems open, how many and the highest severity, such as *2 problems, severity High* (*2 problemi, gravità Alta*), the severity in Italian as Zabbix's frontend words it, and as the problems give it: *Non classificato*, *Informazioni*, *Bassa*, *Media*, *Alta* or *Disastro*; else *no problems* (*nessun problema*) for an available host, and its availability for one that is not wholly available, which is why its state is a warning: *partly available*, *availability unknown* or *disabled* (*parzialmente disponibile*, *disponibilità sconosciuta*, *disabilitato*). |
 | Remote access | None: the add-on offers no remote access. |
 
 The add-on asks Zabbix for all those hosts at once, never one by one: `host.get`, `item.get` and
@@ -375,15 +565,22 @@ groups*, the tab *Host permissions*) with
   is no external reference itself, looks to the add-on as if its hosts had left Zabbix, since it
   keeps no record of the groups it saw before: their assets are retired, and lose their holders;
 - *Read-write* on the host groups of the problems a rule closes (`close_in_zabbix = true`), since
-  Zabbix closes an event only for a user with read-write rights on its trigger.
+  Zabbix closes an event only for a user with read-write rights on its trigger;
+- *Read* on the template groups (the tab *Template permissions*: the group *Templates*, with
+  *Include subgroups*, or the groups of the templates `assets.kinds` names), when a mapping of
+  `assets.kinds` names a template: Zabbix shows a host's templates only to a user who may read
+  them, and answers as if the host had none otherwise, so the mappings by template match nothing
+  and every host takes the next mapping's kind. A round that finds templates in such mappings but
+  none on any host logs a warning saying so.
 
 The user's role (*Users → User roles*) must allow, under *Access to actions*, *Acknowledge
 problems* and *Add problem comments*, and *Close problems* when a rule closes them; and under
 *Access to API*, the API, with these methods when it lists those allowed: `hostgroup.get`,
 `host.get`, `item.get`, `problem.get`, `event.get`, `event.acknowledge`, `alert.get`,
-`mediatype.get` and `user.get`; `item.get` reads the live details, the asset states and the
-[hardware UUID](#hardware-uuid), and without it the rounds stop unless `assets.hardware_uuid_items`
-is `[]`. The add-on also calls `apiinfo.version` and
+`mediatype.get` and `user.get`; `item.get` reads the live details, the asset states, the
+[hardware UUID](#hardware-uuid) and the [operating system](#asset-kind-by-operating-system), and
+without it the rounds stop unless `assets.hardware_uuid_items` is `[]` and no mapping of
+`assets.kinds` has `os_contains`. The add-on also calls `apiinfo.version` and
 `user.checkAuthentication`, which every user may call and a role does not list. A role of the
 type *User* is enough from Zabbix 7.0.6, which opened `mediatype.get` to it (the acceptance test
 runs the add-on with such a role, and *Read* on its host group alone); on an earlier 7.0,
@@ -461,18 +658,21 @@ Administration, Asset kinds. A host of a kind not on the list is refused.
 | `zabbix.timeout_seconds` | 30 | How long a call to Zabbix may take. |
 | `sync.interval_minutes` | 5 | Minutes between two reads of the hosts. |
 | `assets.default_kind` | required | The asset kind of a host no mapping matches, from the help desk's list. |
-| `assets.kinds` | none | Mappings, in order: each a `template` (its visible name) or a `tag` (with an optional `value`), and the `kind` it gives; names and values compared ignoring case. |
+| `assets.kinds` | none | Mappings, in order: each a `template` (its visible name), a `tag` (with an optional `value`) or `os_contains` (text the [operating system the host reports](#asset-kind-by-operating-system) contains), and the `kind` it gives; names, values and text compared ignoring case. Mappings by template need [*Read* on the template groups](#its-user-in-zabbix). |
 | `assets.hardware_uuid_items` | `wmi.get[root\cimv2,"select UUID from Win32_ComputerSystemProduct"]` | The keys of the items whose latest value is a host's [hardware UUID](#hardware-uuid), tried in order, each as Zabbix has it; `[]` reads none. Written in TOML in single quotes, a literal string, the backslash and the double quotes stay as they are. |
 | `alerts.rules` | the default list | The [rules for alerts](#alert-rules), in order. |
 | `alerts.safety_limit_tickets` | 20 | The most tickets the alerts open in `alerts.safety_limit_minutes`, before the [safety limit](#safety-limit) stops them. |
 | `alerts.safety_limit_minutes` | 5 | The minutes of the safety limit's window. |
+| `live_details.items` | none | The [rows that say what the items of other templates are](#items-of-other-templates), in order. |
 | `zabbix.frontend_url` | `zabbix.url` | The base URL of Zabbix's frontend as agents' browsers reach it, for the links of the live details, when the add-on reaches Zabbix at another one. |
 | `addon.listen` | `127.0.0.1:8091` | Where the add-on answers the core's reads of live details and asset states, receives its events (`/events`) and receives Zabbix's alerts on its [webhook](#alerts) (`/webhook`). |
 | `webhook.secret_file` | none | The file holding the webhook's secret, of 16 characters or more, which Zabbix's media type sends; without a `[webhook]` section, the add-on receives no alerts and says so at startup. |
 | `webhook.media_type` | `Help desk` | The name of the media type that sends Zabbix's events to the webhook, whose alerts the [reconciliation](#reconciliation) reads. |
 
-A file that does not fit, such as an unknown setting, a mapping with both a template and a tag, a
-blank item key or an invalid rule, stops the add-on with a sentence naming it. A kind the help
+A file that does not fit, such as an unknown setting, a mapping with more than one of a template,
+a tag and `os_contains`, a blank item key, an invalid rule or an invalid row of
+`live_details.items`, stops the add-on with a sentence
+naming it. A kind the help
 desk does not have is refused by the core for each host it would be given to, and logged.
 
 The secrets come from the environment, also read from a `.env` file in the working directory or a
@@ -798,12 +998,19 @@ which a Windows agent's item has, pushes the value the same way and waits until 
 it as the item's latest value before the round that reads it.
 
 The tests of live details register the add-on at a port of their own, where they serve its reads,
-and raise problems the same way. One waits for Zabbix to
-mark an interface nobody answers at as not available, which takes a minute or two. The tests of
-asset states read the asset list through the real core, for a host the add-on supplies and one
-linked to an asset the customer had, with a problem of a trigger on both, and compare it with
-their live details; that each bulk read asks Zabbix four times at most, however many hosts there
-are, is tested without Zabbix, as are the summaries.
+and raise problems the same way; one gives its host an automatic inventory and a trapper item that
+populates the OS, pushes its value and waits until the server fills the inventory, and a trapper
+item under the key `system.cpu.util` with a High trigger, whose problem makes the CPU a problem. The
+test of the [asset kind by operating system](#asset-kind-by-operating-system) pushes `system.sw.os`
+the same way. What items fill of the inventory of a Windows server, a Windows PC, a NAS and a host
+typed by hand, and the problems and measures of the Windows PC, a Windows PC and a Linux server read
+over SNMP and a FreeBSD firewall, are tested without Zabbix too, against answers about them in
+`tests/fixtures`, in the shape Zabbix 7.0 answers real hosts with, their names, addresses and values
+invented. One waits for Zabbix to mark an interface nobody answers at as not available, which takes
+a minute or two. The tests of asset states read the asset list through the real core, for a host the
+add-on supplies and one linked to an asset the customer had, with a problem of a trigger on both,
+and compare it with their live details; that each bulk read asks Zabbix four times at most, however
+many hosts there are, is tested without Zabbix, as are the summaries.
 
 The tests of alerts raise problems the same way and serve the add-on's webhook on a port of their
 own, bound on `HD_TEST_ZABBIX_WEBHOOK_LISTEN` (default `0.0.0.0:0`, every address, so that Zabbix's

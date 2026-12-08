@@ -135,6 +135,25 @@ explains how the sign-in finds the agent. With these settings, `cargo run -p hd-
 check` says whether Keycloak answers and accepts the client, `sign-in local off` leaves only the Keycloak button on the sign-in page, and `sign-in local on` brings the
 password back.
 
+The test Keycloak has a second realm, for requesters, which the portal can sign in through
+(redirect registered for the core on 8080 and for Vite on 5173 as well):
+
+```sh
+HD_PORTAL_OIDC_ISSUER=http://127.0.0.1:55080/realms/requesters
+HD_PORTAL_OIDC_CLIENT_ID=hd-portal
+HD_PORTAL_OIDC_CLIENT_SECRET=dev-only-portal-client-secret
+HD_PORTAL_OIDC_LABEL=Keycloak
+```
+
+Its users, each with the password `<user>-dev-password`, are `ada` (`ada@brightfield.test`), `eli`
+(`eli.brook@oakmont.test`), `una` (`una.voss@brightfield.test`, not verified) and `rafe`
+(`rafe.holt@example.com`). Give a customer the requester `ada@brightfield.test`, or register
+`oakmont.test` on one, and they sign in at `/portal/`; Una and Rafe are refused, as anyone the
+help desk does not recognise. Add `HD_PORTAL_OIDC_AUTHORIZED_GROUP=portal-requesters`, and only
+Ada, who is in that group, signs in: Eli is refused. With these settings, `cargo run -p hd-core
+-- sign-in email-link off` leaves only the Keycloak button on the portal's sign-in page, and
+`sign-in email-link on` brings the link back.
+
 The first time the core reads a mailbox it leaves the mail already there alone and reads only what
 arrives afterwards; set `HD_IMAP_IMPORT_EXISTING=true` to turn the existing mail into tickets too.
 
@@ -272,7 +291,8 @@ changes its URL and `addon new-token` issues a new token and event secret, as
 
 Its device groups then appear on a customer's page among the names to pick an external reference
 in `MeshCentral` from, and once a customer has one, the devices of that group appear among the
-customer's assets, each with its live details and links. Link the account to *Seeded MeshAgent
+customer's assets with the state and summary MeshCentral gives each, and on each one's page with
+its live details and links. Link the account to *Seeded MeshAgent
 devices* too to see devices with serial numbers, and with Desktop, Terminal and Files links. The
 test MeshCentral's page refuses a browser that reaches it by another address than its
 certificate's name, *meshcentral.test* ("Invalid origin in HTTP request"): that is why
@@ -347,7 +367,10 @@ core also serves it at `/api/openapi.json`.
 Every route an agent calls takes the header `hd-refresh` (any value), which its description states
 once: the request is one the UI makes on its own, on a timer, and needs a live session without
 counting as the agent's activity (ADR 0013). In the UI, `usePoll` (`web/src/usePoll.ts`) sends it
-for every poll; a request the agent causes goes without it.
+for every poll; a request the agent causes goes without it. A request a poll's answer sets off, as
+the live details a refreshed asset list then asks for, is the UI's own too and sends it: the screen
+keeps whether its latest read was its own in a ref, `ownLatest` (`web/src/AssetPage.tsx`,
+`web/src/AssetList.tsx`), and passes that on.
 
 `npm run api` (in `web/`) regenerates `web/openapi.json` and the TypeScript types in
 `web/src/api/schema.d.ts` from the core; run it after changing the API. It runs openapi-typescript

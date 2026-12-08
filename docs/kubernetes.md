@@ -136,6 +136,7 @@ one Secret it makes itself is the generated password of its own PostgreSQL
 | mail CA | `ca.crt` | mail servers with a private certificate authority: `core.mail.ca.existingSecret` |
 | database CA | `ca.crt` | an external database whose certificate comes from a private authority: `core.database.ca.existingSecret` (see [TLS to the database](#tls-to-the-database)) |
 | identity provider | `client-secret` | signing in through OpenID Connect: `core.oidc.existingSecret` (see [Signing in through an identity provider](deploy.md#signing-in-through-an-identity-provider)) |
+| identity provider for requesters | `client-secret` | requesters signing in to the portal through OpenID Connect: `core.portalOidc.existingSecret` (see [Requesters signing in through an identity provider](deploy.md#requesters-signing-in-through-an-identity-provider)) |
 | Assistant | `token`, `event-secret`, and `api-key` for a hosted model | `assistant.secret.existingSecret`, after registering the add-on |
 | Zabbix add-on | `token`, `event-secret`, `api-token` (its Zabbix user's) and `webhook-secret` | `zabbix.secret.existingSecret`, after registering the add-on |
 | MeshCentral add-on | `token`, `event-secret`, `login-token-user` and `login-token-password` (its MeshCentral account's login token) | `meshcentral.secret.existingSecret`, after registering the add-on |
@@ -241,8 +242,11 @@ The values of the install go in a file, `my-values.yaml`. In this order:
 
 2. Replace the example in `core.signIn.trustedProxies`. It lists the addresses the ingress
    controller's pods connect from, so that failed sign-ins count under the browser's address and
-   not the controller's ([Failed sign-ins](#failed-sign-ins)). Those addresses are in the column
-   IP of the controller's pods, in its namespace (such as `ingress-nginx`):
+   not the controller's ([Failed sign-ins](#failed-sign-ins)). With the requesters' portal in use
+   this is required: left empty, every requester counts under the controller's address, and a
+   handful of requests for portal links hold back every requester's link for a while. Those
+   addresses are in the column IP of the controller's pods, in its namespace (such as
+   `ingress-nginx`):
 
    ```sh
    kubectl get pods -A -o wide
@@ -294,6 +298,7 @@ The most common settings:
 | `core.image.tag` | The version to run (default: the chart's `appVersion`). |
 | `core.mail.from`, `core.mail.fromName` | The help desk's own address and display name, for replies. |
 | `core.publicUrl`, `core.oidc.*` | Signing in through an OpenID Connect identity provider (see [Signing in through an identity provider](deploy.md#signing-in-through-an-identity-provider)). |
+| `core.portalOidc.*` | Requesters signing in to the portal through an OpenID Connect identity provider for requesters (see [Requesters signing in through an identity provider](deploy.md#requesters-signing-in-through-an-identity-provider)). |
 | `core.mail.imap/smtp.existingSecret` | The mail Secrets above. |
 | `ingress.*` | Host, class, annotations and TLS (see [HTTPS](#https)). |
 | `core.signIn.*` | Failed sign-in limits and trusted proxies (see [Failed sign-ins](#failed-sign-ins)). |
@@ -495,8 +500,18 @@ every connection comes from the ingress controller, which passes the browser's a
 `core.signIn.trustedProxies` (`HD_TRUSTED_PROXIES`, addresses or networks separated by commas).
 With the list empty, the header is ignored and every agent is counted under the controller's
 address, so that a handful of failures by anyone (nine with the defaults) refuse everyone for a
-while. List the addresses the ingress controller's pods connect from, usually the cluster's pod
-network:
+while.
+
+**The chart's default list is empty: an install whose requesters use the portal must set it.**
+Every request for a link to the [requesters' portal](deploy.md#the-requesters-portal) is limited
+as a failed sign-in is, with the same settings, though counted apart from agents' failed sign-ins;
+with the empty list all of them count under the controller's address. With the defaults, after
+nine requests for links within 15 minutes from all requesters together, which is ordinary use of
+the portal, the portal holds back every requester's link until the window has passed. Agents'
+sign-ins are not affected by it. Compose is not affected: its install trusts its own network by
+default.
+
+List the addresses the ingress controller's pods connect from, usually the cluster's pod network:
 
 ```yaml
 core:

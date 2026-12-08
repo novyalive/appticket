@@ -435,6 +435,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/addons/live-details-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The order of add-ons for live details: by default the order of registration, an add-on
+         *     registered later going last.
+         */
+        get: operations["live_details_order"];
+        /**
+         * Sets the order of add-ons for live details, naming every add-on once; an order that names one
+         *     that does not exist, names one twice or leaves one out is refused.
+         */
+        put: operations["set_live_details_order"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/addons/{name}/enabled": {
         parameters: {
             query?: never;
@@ -658,8 +682,8 @@ export interface paths {
         };
         /**
          * Whether an identity provider is configured and what signing in through it last did since the
-         *     core started, with whether local sign-in is on. Shown with the state of the mail; the settings
-         *     live in the server's configuration.
+         *     core started, with whether local sign-in is on; and how requesters sign in to the portal. Shown
+         *     with the state of the mail; the settings live in the server's configuration.
          */
         get: operations["identity_provider_state"];
         put?: never;
@@ -1491,6 +1515,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portal/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The active assets the requester holds, by kind then name: those a ticket they open may be
+         *     about.
+         */
+        get: operations["held_assets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/identity-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sends the browser to the identity provider for requesters to sign in to the portal; it comes
+         *     back to the callback.
+         */
+        get: operations["begin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/identity-provider/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the identity provider for requesters sends the browser back: opens the requester's
+         *     portal session, ending the one the browser had, and goes to the portal; or back to the portal's
+         *     sign-in page with `sign_in_error`: `refused` when the help desk does not let the person in,
+         *     whatever the reason, and `failed` when the sign-in itself did not work. The first sign-in
+         *     links the provider's identity by its verified address, to that address's requester or to one
+         *     made of the customer its domain is registered on; later ones find the requester by the
+         *     identity.
+         */
+        get: operations["callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portal/language": {
         parameters: {
             query?: never;
@@ -1523,13 +1612,32 @@ export interface paths {
         put?: never;
         /**
          * Follows a sign-in link: signs the requester in and sets the portal's session cookie, ending the
-         *     session the browser had, if any. A link
-         *     works once, and not after it ends; one that does not work any more is refused (401), the same
-         *     for every reason.
+         *     session the browser had, if any. A link works once, and not after it ends, nor while the e-mail
+         *     link is off; one that does not work is refused (401), the same for every reason.
          */
         post: operations["follow_sign_in_link"];
-        /** Signs the requester out of the portal. */
+        /**
+         * Signs the requester out of the portal, and says where the browser goes to sign out of the
+         *     identity provider for requesters too, for a session opened through it.
+         */
         delete: operations["sign_out"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/session/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How requesters can sign in to the portal; asked before anyone is signed in. */
+        get: operations["sign_in_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1566,12 +1674,112 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sends a link to sign in to the portal to the address, when it is one of a requester's, valid
-         *     once for 15 minutes. The answer is the same whether or not the address leads to anyone. Refused
-         *     (503) when the deployment does not say the help desk's public address or its own address, which
-         *     links need.
+         * Sends a link to sign in to the portal to the address, valid once for 15 minutes, when it is one
+         *     of a requester's or its domain is registered on a customer; it voids the links sent before to
+         *     the address or to any of the requester's. Every request counts in the limits on failed
+         *     sign-ins, for the address and from the client's network address: past them it is slowed, then
+         *     refused without a link. The answer is the same whether or not the address leads to anyone, and
+         *     whether or not the request was refused; it comes once the request is counted, before the
+         *     address is looked up, so that its time says nothing of the address either. Refused (403) while
+         *     the e-mail link is off, and (503) when the deployment does not say the help desk's public
+         *     address or its own address, which links need.
          */
         post: operations["ask_sign_in_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tickets the requester sees: those they are the requester of and, for a key requester, every
+         *     ticket of their customer, those without a requester included, the list then naming the customer
+         *     and each ticket saying whose it is; never a parent ticket; the last changed first (at most
+         *     200).
+         */
+        get: operations["list_tickets"];
+        put?: never;
+        /**
+         * Opens a ticket of the requester's own, for their customer, with normal priority, a topic the
+         *     portal offers and, optionally, an active asset they hold; its first message is the one they
+         *     wrote. It skips the inbox, and no e-mail confirms it. Agents' replies go to the address the
+         *     requester signed in with, until they write on the ticket by e-mail. A topic or an asset the
+         *     portal does not offer is not found, as one that does not exist. A requester who departed, or
+         *     whose customer was offboarded, is signed out.
+         */
+        post: operations["open_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/tickets/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A ticket the requester sees, with its conversation: the messages the help desk received on it,
+         *     but those from another customer's people, and the replies it sent. Any other ticket is not
+         *     found, as one that does not exist.
+         */
+        get: operations["get_ticket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/tickets/{number}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Writes the requester's message on a ticket they see, as a message received: it reopens a
+         *     waiting or resolved ticket, and on a closed one opens a new ticket of the requester's own,
+         *     with the closed ticket's title, which the answer gives and which follows the closed one for
+         *     agents. It changes no address replies go to.
+         *     Any other ticket is not found, as one that does not exist. A requester who departed, or whose
+         *     customer was offboarded, is signed out.
+         */
+        post: operations["write_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The topics the requester may choose for a ticket they open, as a tree, each level by English
+         *     name: those seen by requesters, under topics seen by requesters, and not retired.
+         */
+        get: operations["offered_topics"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2374,6 +2582,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tickets/{number}/topic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Gives the ticket a topic, changes it or removes it, except on a closed ticket. */
+        put: operations["set_topic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/topics": {
         parameters: {
             query?: never;
@@ -2395,6 +2620,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics/{id}/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Brings a retired topic back where it was, only under a topic that is not retired or at the top;
+         *     the topics under it stay retired.
+         */
+        post: operations["bring_topic_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/topics/{id}/names": {
         parameters: {
             query?: never;
@@ -2408,6 +2653,68 @@ export interface paths {
          *     language of the product.
          */
         put: operations["rename_topic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{id}/parent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Puts a topic under another or at the top of the list, with the topics under it, keeping its
+         *     tickets: at most three levels deep counting the topics under it, never under itself or a topic
+         *     under it, never under a retired topic unless it is retired too, and with names its new siblings
+         *     do not have. A retired topic moves and stays retired.
+         */
+        put: operations["move_topic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retires a topic and the topics under it: they stay on the tickets that have them and are given
+         *     to no other. Nothing is deleted.
+         */
+        post: operations["retire_topic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{id}/seen-by-requesters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Marks a topic as seen by requesters or not. The topics under it keep their own mark, which
+         *     counts again once it is seen.
+         */
+        put: operations["mark_topic_for_requesters"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2470,7 +2777,7 @@ export interface webhooks {
         };
         /**
          * The live details of an asset
-         * @description Asked as `GET <url>/assets/{reference}` of the source of an asset and of each add-on linked to it, each with its own reference for the asset, whenever agents look at the asset; at most 8 reads of one add-on at once. The core waits 2 seconds at most; an add-on that does not answer in time, answers another status (404 too) or something that is not live details has its details shown as unavailable. A label may also be a single string, taken as English.
+         * @description Asked as `GET <url>/assets/{reference}` of the source of an asset and of each add-on linked to it, each with its own reference for the asset, whenever agents look at the asset; at most 8 reads of one add-on at once. The core waits 2 seconds at most; an add-on that does not answer in time, answers another status (404 too) or something that is not live details has its details shown as unavailable. A label may also be a single string, taken as English. A key the core does not know is left out. Instants are RFC 3339.
          */
         get: {
             parameters: {
@@ -2986,7 +3293,7 @@ export interface components {
          *     manage the catalog choose another. Add-ons never set it.
          * @enum {string}
          */
-        AssetKindIcon: "workstation" | "laptop" | "server" | "firewall" | "switch" | "nas" | "printer" | "phone" | "application" | "licence" | "generic";
+        AssetKindIcon: "workstation" | "laptop" | "server" | "firewall" | "switch" | "access_point" | "nas" | "printer" | "phone" | "application" | "licence" | "generic";
         /** @description A proposal that the asset an add-on would supply is an asset its customer already has. */
         AssetLinkProposal: {
             /** @description The add-on that would supply the asset. */
@@ -3305,8 +3612,16 @@ export interface components {
             kind: "none";
         };
         DetailField: {
+            /**
+             * Format: date-time
+             * @description When the value was read, if not now.
+             */
+            as_of?: string | null;
             /** @description Per language; agents read theirs, else English. */
             label: components["schemas"]["BTreeMap"];
+            /** @description The standard measure the value is, as a measure's. */
+            measure?: string | null;
+            state?: components["schemas"]["DetailState"] | null;
             value: string;
         };
         DetailLink: {
@@ -3315,11 +3630,63 @@ export interface components {
             /** @description An `http` or `https` URL in the add-on's system. */
             url: string;
         };
+        /** @description A value with its unit, such as a disk's use, which the core formats for each agent. */
+        DetailMeasure: {
+            /**
+             * Format: date-time
+             * @description When the value was read, if not now.
+             */
+            as_of?: string | null;
+            /** @description Per language; agents read theirs, else English. */
+            label: components["schemas"]["BTreeMap"];
+            /**
+             * Format: double
+             * @description The largest the value can be, which makes the measure a bar; a `percent` is a bar out of
+             *     100 without it.
+             */
+            max?: number | null;
+            /**
+             * @description The standard measure the value is, which other add-ons of the asset may give too: `cpu`,
+             *     `memory`, `volume:<name>`, `boot` or `os`, a volume's name read as one name for one volume:
+             *     a drive letter as the drive in upper case, any other name in lower case without trailing
+             *     `/` and `\` (`volume:C:`, `volume:/var`).
+             */
+            measure?: string | null;
+            state?: components["schemas"]["DetailState"] | null;
+            unit: components["schemas"]["MeasureUnit"];
+            /** Format: double */
+            value: number;
+        };
+        /** @description An open problem of the asset in the add-on's system. */
+        DetailProblem: {
+            /** @description In the language of the add-on's system. */
+            name: string;
+            severity?: components["schemas"]["BTreeMap"] | null;
+            /** Format: date-time */
+            since?: string | null;
+            state: components["schemas"]["ProblemState"];
+            /** @description An `http` or `https` URL of the problem in the add-on's system. */
+            url?: string | null;
+        };
         /**
          * @description How the asset is doing, as the add-on sees it.
          * @enum {string}
          */
         DetailState: "ok" | "warning" | "problem";
+        /** @description An instant of the asset, such as when it started, which agents see as how long ago. */
+        DetailTime: {
+            /**
+             * Format: date-time
+             * @description When the instant was read, if not now.
+             */
+            as_of?: string | null;
+            /** Format: date-time */
+            at: string;
+            /** @description Per language; agents read theirs, else English. */
+            label: components["schemas"]["BTreeMap"];
+            /** @description The standard measure the instant is, as a measure's. */
+            measure?: string | null;
+        };
         /**
          * @description Whether the help desk received a message or sent it.
          * @enum {string}
@@ -3382,6 +3749,16 @@ export interface components {
             language: components["schemas"]["Language"];
             token: string;
         };
+        /**
+         * @description The closed ticket a ticket follows. An agent without access to its customer, such as when it
+         *     was moved since, sees its number only, and cannot open it.
+         */
+        FollowedTicket: {
+            /** Format: int64 */
+            number: number;
+            /** @description Empty when the closed ticket's customer is outside the agent's customer access. */
+            title?: string | null;
+        };
         /** @description A password made by the core, shown once to the agent who asked for it. */
         GeneratedPassword: {
             password: string;
@@ -3405,6 +3782,8 @@ export interface components {
             /** @description Whether agents can sign in with a local password. */
             local_sign_in: boolean;
             openid_connect?: components["schemas"]["ProviderState"] | null;
+            /** @description How requesters sign in to the portal. */
+            portal: components["schemas"]["PortalSignInState"];
         };
         ImportFile: {
             /** @description The file's text: CSV with a header of fixed column names, comma or semicolon separated. */
@@ -3493,6 +3872,12 @@ export interface components {
             contact_address?: string | null;
         };
         /**
+         * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
+         *     show them.
+         * @enum {string}
+         */
+        KnownUnit: "percent" | "bytes" | "bits_per_second" | "celsius" | "rpm";
+        /**
          * @description The languages the portal speaks to requesters.
          * @enum {string}
          */
@@ -3527,12 +3912,34 @@ export interface components {
             /** @description The name it is nested in, listed before it; none at the top. */
             parent?: string | null;
         };
-        /** @description What an add-on says of an asset now. */
+        /**
+         * @description What an add-on says of an asset now. Problems, measures and times are left out when the
+         *     add-on gives none, so that an answer without them reads as it did before them (ADR 0018).
+         */
         LiveDetails: {
             fields: components["schemas"]["DetailField"][];
             links: components["schemas"]["DetailLink"][];
+            measures?: components["schemas"]["DetailMeasure"][];
+            /** @description The open problems, worst first as the add-on orders them. */
+            problems?: components["schemas"]["DetailProblem"][];
+            /**
+             * Format: int32
+             * @description How many problems are open, when more than those listed.
+             */
+            problems_total?: number | null;
             remote_access?: components["schemas"]["RemoteAccess"] | null;
             state: components["schemas"]["DetailState"];
+            times?: components["schemas"]["DetailTime"][];
+        };
+        /**
+         * @description The order of add-ons for live details: when two add-ons of an asset give the same standard
+         *     measure, agents read the value of the one that comes first, and the next one's only when the
+         *     first does not answer or does not give that measure, or when the first's was read more than 15
+         *     minutes ago and the next one's within the last 15 minutes.
+         */
+        LiveDetailsOrder: {
+            /** @description Every add-on's name, each once, the first to speak first. */
+            addons: string[];
         };
         MailState: {
             /** @description The address replies come from; null when agents cannot reply. */
@@ -3546,6 +3953,10 @@ export interface components {
          * @enum {string}
          */
         MatchedBy: "hardware_uuid" | "serial_number" | "name";
+        /** @description The unit of a measure: one the core formats, or a text shown as the add-on gave it. */
+        MeasureUnit: components["schemas"]["KnownUnit"] | {
+            text: string;
+        };
         MergedRequester: {
             /**
              * Format: uuid
@@ -3576,6 +3987,8 @@ export interface components {
             sent_at?: string | null;
             subject: string;
             to_address?: string | null;
+            /** @description The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail. */
+            written_in_portal: boolean;
         };
         /** @description What moving a requester to another customer would do, for the agent to see before confirming. */
         MovePreview: {
@@ -3685,6 +4098,27 @@ export interface components {
         NewNote: {
             body: string;
         };
+        /** @description A message a requester writes on a ticket in the portal. */
+        NewPortalMessage: {
+            body: string;
+        };
+        /** @description A ticket a requester opens in the portal: always their own, of their customer. */
+        NewPortalTicket: {
+            /**
+             * Format: uuid
+             * @description An asset the ticket is about, among those the portal offers: active, and held by the
+             *     requester. Omit it, or give null, for none.
+             */
+            asset_id?: string | null;
+            /** @description What they need: the ticket's first message. */
+            message: string;
+            title: string;
+            /**
+             * Format: uuid
+             * @description What the ticket is about: a topic the portal offers, at any level.
+             */
+            topic_id: string;
+        };
         NewProposal: {
             content: components["schemas"]["Content"];
             /**
@@ -3741,6 +4175,13 @@ export interface components {
              */
             requester_email?: string | null;
             title: string;
+            /**
+             * Format: uuid
+             * @description What the ticket is about, as setting its topic afterwards takes it: a topic of the list, at
+             *     any level and not retired, those requesters do not see included. Omit it, or give null, for
+             *     none. Opening tickets is enough to give it here.
+             */
+            topic_id?: string | null;
         };
         NewTopic: {
             /** @description Its name in each language of the product, `{"en": "...", "it": "..."}`, each required. */
@@ -3762,12 +4203,29 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /** @description A topic a requester may choose in the portal, with the topics under it they may choose too. */
+        OfferedTopic: {
+            /** @description The topics under it requesters may choose, by English name. */
+            children: components["schemas"]["OfferedTopic"][];
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Its name in each language of the product, `{"en": "...", "it": "..."}`: in English where it
+             *     has none in a language the product speaks since it was named.
+             */
+            names: components["schemas"]["BTreeMap"];
+        };
         OpenTicket: {
             /**
              * Format: uuid
              * @description The customer the new ticket belongs to.
              */
             customer_id: string;
+        };
+        /** @description The ticket the requester opened. */
+        OpenedPortalTicket: {
+            /** Format: int64 */
+            number: number;
         };
         OpenedTicket: {
             /** Format: int64 */
@@ -3818,6 +4276,36 @@ export interface components {
          * @enum {string}
          */
         Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control";
+        /** @description An asset the requester holds, as the portal offers it for a new ticket. */
+        PortalAsset: {
+            /** Format: uuid */
+            id: string;
+            /** @description The name of its asset kind: laptop, printer, application, licence… */
+            kind: string;
+            name: string;
+        };
+        /** @description A message of a ticket's conversation, as the requester reads it. */
+        PortalMessage: {
+            /**
+             * @description Who wrote it, as its e-mail named them: for a message received, its sender's name, else
+             *     their address; for a reply, the help desk's name, if it has one.
+             */
+            author?: string | null;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description `inbound` for a message the help desk received, `outbound` for a reply it sent. */
+            direction: components["schemas"]["Direction"];
+            /** Format: uuid */
+            id: string;
+            /** @description The requester wrote it, from one of their addresses. */
+            yours: boolean;
+        };
+        PortalProviderState: {
+            issuer: string;
+            /** @description What the portal's sign-in button names. */
+            label: string;
+        };
         /** @description The requester signed in to the portal. */
         PortalSession: {
             /** @description The address they signed in with. */
@@ -3828,6 +4316,86 @@ export interface components {
             language: components["schemas"]["Language"];
             /** @description Their name, when the help desk knows it. */
             name?: string | null;
+        };
+        /** @description How requesters can sign in to the portal, for its sign-in page. */
+        PortalSignInOptions: {
+            /**
+             * @description Whether they can ask for a link sent by e-mail: always, unless the installation switched it
+             *     off and an identity provider for requesters is configured.
+             */
+            email_link: boolean;
+            identity_provider?: components["schemas"]["IdentityProviderButton"] | null;
+        };
+        /** @description How requesters sign in to the portal. */
+        PortalSignInState: {
+            /**
+             * @description Whether they can with a link sent by e-mail: unless switched off with an identity provider
+             *     for requesters configured.
+             */
+            email_link: boolean;
+            identity_provider?: components["schemas"]["PortalProviderState"] | null;
+        };
+        /** @description A ticket as the requester's list shows it. */
+        PortalTicket: {
+            /** Format: int64 */
+            number: number;
+            /** @description Whose ticket it is: always the requester's own in a list that is not a key requester's. */
+            requester: components["schemas"]["PortalTicketRequester"];
+            state: components["schemas"]["TicketState"];
+            title: string;
+            topic?: components["schemas"]["BTreeMap"] | null;
+            /**
+             * Format: date-time
+             * @description When the ticket last changed.
+             */
+            updated_at: string;
+        };
+        /** @description A ticket the requester sees, with its conversation. */
+        PortalTicketDetail: {
+            /**
+             * @description The messages the help desk received on the ticket and the replies it sent to the requester,
+             *     at one of their addresses, oldest first; to a key requester, the replies sent to anyone of
+             *     their customer, each once. Never a message received from an address that belongs to a
+             *     person of another customer than the ticket's, as on a ticket moved without its people, an
+             *     internal note, a draft, a proposal, a reply still waiting to leave or sent to someone else,
+             *     nor an announcement.
+             */
+            conversation: components["schemas"]["PortalMessage"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            number: number;
+            state: components["schemas"]["TicketState"];
+            title: string;
+            topic?: components["schemas"]["BTreeMap"] | null;
+            /**
+             * Format: date-time
+             * @description When the ticket last changed.
+             */
+            updated_at: string;
+        };
+        /** @description The tickets a requester sees, as their list shows them. */
+        PortalTicketList: {
+            /**
+             * @description For a key requester, their customer's name: the list holds every ticket of it, their
+             *     colleagues' and those without a requester included. None for any other requester, whose
+             *     list holds only their own tickets. Read on every request, as whether they are a key
+             *     requester is.
+             */
+            customer?: string | null;
+            tickets: components["schemas"]["PortalTicket"][];
+        };
+        /** @description Whose a ticket in the requester's list is. */
+        PortalTicketRequester: {
+            /** @enum {string} */
+            kind: "you";
+        } | {
+            /** @enum {string} */
+            kind: "colleague";
+            name?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "none";
         };
         /**
          * @description How soon a ticket needs attention.
@@ -3846,12 +4414,17 @@ export interface components {
          * @description A refusal the UI recognises, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "local_sign_in_off" | "sign_in_links_unavailable";
+        ProblemCode: "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
             problems: number;
         };
+        /**
+         * @description How bad an open problem is: never ok, since it is open.
+         * @enum {string}
+         */
+        ProblemState: "warning" | "problem";
         ProposalCreated: {
             /** Format: uuid */
             id: string;
@@ -4062,8 +4635,9 @@ export interface components {
             last_picked?: string | null;
             name?: string | null;
             /**
-             * @description The address the requester last wrote from on this ticket, where a reply goes. Empty when
-             *     they have not written on it: a reply then goes to the address the agent picks.
+             * @description The address the requester last wrote from by e-mail on this ticket or, until then, opened it
+             *     with in the portal, where a reply goes. Empty when they have done neither: a reply then
+             *     goes to the address the agent picks.
              */
             reply_to?: string | null;
             /**
@@ -4100,6 +4674,11 @@ export interface components {
             /** @description Internal notes, seen only by agents. */
             notes: string;
             phone_numbers: string[];
+            /**
+             * Format: date-time
+             * @description When the requester last signed in to the portal; empty while they never have.
+             */
+            portal_signed_in_at?: string | null;
             site?: components["schemas"]["SiteRef"] | null;
         };
         /** @description What agents who manage customers correct on a requester. */
@@ -4376,6 +4955,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             customer: components["schemas"]["TicketCustomer"];
+            follows?: components["schemas"]["FollowedTicket"] | null;
             /** Format: uuid */
             id: string;
             /**
@@ -4408,14 +4988,15 @@ export interface components {
             /** @description Messages, notes, announcements and remote sessions opened from the ticket, oldest first. */
             timeline: components["schemas"]["TimelineEntry"][];
             title: string;
+            topic?: components["schemas"]["TicketTopic"] | null;
             /** Format: date-time */
             updated_at: string;
             /**
              * @description Whether an agent has worked on the ticket: once they have been its assignee, written a
              *     reply, a note or an announcement on it, or changed it by hand (its state, even to the one it
-             *     had, as when attaching an inbox message to it; its priority, links or customer; a child
-             *     attached to or detached from it, or it to or from a parent). It stays so, also once the
-             *     agent is unassigned. Notes of add-ons and messages received do not count.
+             *     had, as when attaching an inbox message to it; its priority, topic, links or customer; a
+             *     child attached to or detached from it, or it to or from a parent). It stays so, also once
+             *     the agent is unassigned. Notes of add-ons and messages received do not count.
              */
             worked_on_by_agent: boolean;
         };
@@ -4474,8 +5055,24 @@ export interface components {
             sites: components["schemas"]["SiteRef"][];
             state: components["schemas"]["TicketState"];
             title: string;
+            topic?: components["schemas"]["TicketTopic"] | null;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A ticket's topic, as the ticket and the ticket list give it. */
+        TicketTopic: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Its place in the list, from the top, in each language of the product, in English where it
+             *     has no name in a language: `{"en": "Account › Unlock", "it": "Account › Sblocco"}`.
+             */
+            path: components["schemas"]["BTreeMap"];
+            /**
+             * Format: date-time
+             * @description When it was retired: a ticket keeps a retired topic, but it is given to no other.
+             */
+            retired_at?: string | null;
         };
         /** @description How long the session has left before it ends, in whole seconds. */
         TimeLeft: {
@@ -4525,17 +5122,52 @@ export interface components {
              */
             path: components["schemas"]["BTreeMap"];
             /**
+             * @description Whether requesters see it in the portal: it is seen by requesters and so is every topic
+             *     above it, as a topic hidden from requesters hides the topics under it whatever their own
+             *     mark. It says nothing of retirement: requesters choose among topics that also have no
+             *     `retired_at`.
+             */
+            requesters_see: boolean;
+            /**
              * Format: date-time
-             * @description When it was retired; a retired topic stays on the tickets that have it.
+             * @description When it was retired; a retired topic stays on the tickets that have it, and the topics
+             *     under it are retired too.
              */
             retired_at?: string | null;
-            /** @description Whether requesters may choose it in the portal. */
+            /**
+             * @description Its own mark: whether requesters may choose it in the portal, unless a topic above it is
+             *     hidden from them. Agents change it; `requesters_see` says what requesters get.
+             */
+            seen_by_requesters: boolean;
+        };
+        TopicChange: {
+            /**
+             * Format: uuid
+             * @description A topic of the list, at any level and not retired, those requesters do not see included;
+             *     null removes the ticket's topic. The topic the ticket already has is accepted even once
+             *     retired.
+             */
+            topic_id?: string | null;
+        };
+        TopicForRequesters: {
+            /**
+             * @description Whether requesters may choose it in the portal; a topic hidden from them hides the topics
+             *     under it, whatever their own mark.
+             */
             seen_by_requesters: boolean;
         };
         /** @description A topic's names to give it: one in each language of the product. */
         TopicNames: {
             /** @description `{"en": "...", "it": "..."}`, each required. */
             names: components["schemas"]["BTreeMap"];
+        };
+        TopicParent: {
+            /**
+             * Format: uuid
+             * @description The topic to put it under; null for the top of the list. Required, so that a body that
+             *     forgets it moves nothing.
+             */
+            parent_id: string | null;
         };
         Triage: {
             /** @enum {string} */
@@ -4568,6 +5200,15 @@ export interface components {
          * @enum {string}
          */
         View: "desktop" | "terminal" | "files";
+        /** @description The ticket the requester's message is on. */
+        WrittenPortalMessage: {
+            /**
+             * Format: int64
+             * @description The ticket's number: the one written on or, when it was closed, the new ticket the message
+             *     opened.
+             */
+            number: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -5485,6 +6126,86 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    live_details_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveDetailsOrder"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_live_details_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveDetailsOrder"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8280,6 +9001,107 @@ export interface operations {
             };
         };
     };
+    held_assets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalAsset"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    begin: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The language a requester signing in for the first time takes, as with a link: the one the
+                 *     page speaks if the person chose it there, else their browser's. English when not given.
+                 */
+                language?: components["schemas"]["Language"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the identity provider, or back to the portal's sign-in page with `sign_in_error=failed` when it cannot be reached */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No identity provider for requesters is configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many sign-ins to the portal under way from the client's address; `Retry-After` says when one ends */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description The provider's refusal, such as `access_denied`. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the portal, signed in, or to its sign-in page with the reason */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No identity provider for requesters is configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     choose_language: {
         parameters: {
             query?: never;
@@ -8376,11 +9198,32 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SignedOut"];
+                };
+            };
+        };
+    };
+    sign_in_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalSignInOptions"];
+                };
             };
         };
     };
@@ -8427,7 +9270,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Sent, if the address leads to a requester */
+            /** @description Sent, if the address leads to a requester or a registered domain and the request is within the limits */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -8442,8 +9285,217 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Signing in with an e-mail link is off: `code` is `sign_in_links_off` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The help desk cannot send sign-in links: `code` is `sign_in_links_unavailable` */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_tickets: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated states, e.g. `open,waiting`; every state when empty. */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalTicketList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    open_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPortalTicket"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedPortalTicket"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalTicketDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    write_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPortalMessage"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrittenPortalMessage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    offered_topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferedTopic"][];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9777,6 +10829,8 @@ export interface operations {
                 site?: string;
                 /** @description An asset's id, retired ones included: the tickets linking that asset. */
                 asset?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
                 /**
                  * @description Text found in the title, any of the requester's addresses or the customer's name; `#12` or
                  *     `12` also finds ticket 12.
@@ -10728,6 +11782,62 @@ export interface operations {
             };
         };
     };
+    set_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_topics: {
         parameters: {
             query?: never;
@@ -10810,6 +11920,58 @@ export interface operations {
             };
         };
     };
+    bring_topic_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The topic */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     rename_topic: {
         parameters: {
             query?: never;
@@ -10823,6 +11985,170 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TopicNames"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    move_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The topic */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicParent"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retire_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The topic */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mark_topic_for_requesters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The topic */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicForRequesters"];
             };
         };
         responses: {

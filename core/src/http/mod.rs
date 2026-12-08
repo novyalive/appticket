@@ -38,6 +38,7 @@ mod identity_provider;
 mod imports;
 mod inbox;
 mod portal;
+mod portal_identity_provider;
 mod remote_access;
 mod tickets;
 mod topics;
@@ -232,7 +233,7 @@ fn live_details() -> utoipa::openapi::path::Operation {
              of one add-on at once. The core waits {} seconds at most; an add-on that does not \
              answer in time, answers another status (404 too) or something that is not live \
              details has its details shown as unavailable. A label may also be a single string, \
-             taken as English.",
+             taken as English. A key the core does not know is left out. Instants are RFC 3339.",
             crate::live_details::READS_PER_ADDON,
             crate::live_details::TIMEOUT.as_secs(),
         )))
@@ -335,15 +336,21 @@ pub struct AppState {
     pub identity_provider: Option<Arc<crate::oidc::Provider>>,
     /// What signing in through the identity provider last did, when one is configured.
     pub identity_provider_activity: Option<crate::mail_status::Tracker>,
+    /// The identity provider for requesters, which they may sign in to the portal through, when
+    /// configured.
+    pub portal_identity_provider: Option<Arc<crate::oidc::Provider>>,
     /// The client the core asks add-ons for the live details of assets with.
     pub addon_client: reqwest::Client,
-    /// The time remote sessions are recorded and read by, and the add-ons' bulk reads of asset
-    /// states kept.
+    /// The time remote sessions are recorded and read by, the add-ons' bulk reads of asset states
+    /// kept, and the values of live details told current or old.
     pub clock: crate::clock::Clock,
     /// The add-ons' bulk reads of asset states, kept in memory and shared by every agent.
     pub asset_states: crate::asset_states::Cache,
     /// Where requesters' sign-in links lead and who sends them, when the deployment says both.
     pub portal_links: Option<crate::portal::LinkSender>,
+    /// Work a request leaves running once it has answered, such as sending a sign-in link, so
+    /// that how long the answer takes says nothing of it; tests wait for it here.
+    pub after_answer: tokio_util::task::TaskTracker,
 }
 
 #[cfg(test)]
@@ -359,13 +366,22 @@ impl AppState {
             trusted_proxies: TrustedProxies::default(),
             identity_provider: None,
             identity_provider_activity: None,
+            portal_identity_provider: None,
             clock: crate::clock::Clock::shifted(),
             asset_states: crate::asset_states::Cache::default(),
             portal_links: Some(crate::portal::LinkSender::new(
                 "https://helpdesk.example.com",
                 crate::testing::sender(),
             )),
+            after_answer: tokio_util::task::TaskTracker::new(),
         }
+    }
+
+    /// Waits until the work requests left running once they answered is done.
+    pub async fn settle(&self) {
+        self.after_answer.close();
+        self.after_answer.wait().await;
+        self.after_answer.reopen();
     }
 }
 
@@ -378,6 +394,7 @@ pub async fn serve(
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("binding {listen}"))?;
+    let after_answer = state.after_answer.clone();
     let app = match &web_dir {
         Some(dir) => {
             tracing::info!(dir = %dir.display(), "serving the UI");
@@ -393,7 +410,30 @@ pub async fn serve(
     )
     .with_graceful_shutdown(shutdown_signal())
     .await
-    .context("serving the HTTP API")
+    .context("serving the HTTP API")?;
+    // The requests have answered: what they left running, such as a sign-in link the page said
+    // was on its way, gets a short while to end before the process does.
+    if !finish_after_answers(&after_answer, AFTER_ANSWER_LIMIT).await {
+        tracing::warn!(
+            left = after_answer.len(),
+            "stopping before the work requests left running ended, such as sending sign-in links"
+        );
+    }
+    Ok(())
+}
+
+/// How long a core that stops waits, once the requests under way have ended (which has no limit of
+/// its own), for the work they left running after they answered.
+const AFTER_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Takes no more work and waits up to `limit` for the work left running to end; false when some
+/// is still running.
+async fn finish_after_answers(
+    tracker: &tokio_util::task::TaskTracker,
+    limit: std::time::Duration,
+) -> bool {
+    tracker.close();
+    tokio::time::timeout(limit, tracker.wait()).await.is_ok()
 }
 
 /// Ctrl-C, or SIGTERM where there is one: a container's stop signal.
@@ -442,6 +482,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(addon::routes())
         .merge(admin::routes())
         .merge(portal::routes())
+        .merge(portal_identity_provider::routes())
 }
 
 pub fn router(state: AppState) -> Router {
@@ -477,6 +518,8 @@ pub enum ApiError {
     /// A sign-in link asked for while the deployment does not say where links lead or who sends
     /// them: the same answer for every address.
     SignInLinksUnavailable,
+    /// A sign-in link asked for while the e-mail link is off: the same answer for every address.
+    SignInLinksOff,
     Internal(anyhow::Error),
 }
 
@@ -524,6 +567,14 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
                     "the help desk cannot send sign-in links: write to it by e-mail".to_owned(),
+                )
+            }
+            ApiError::SignInLinksOff => {
+                code = Some(ProblemCode::SignInLinksOff);
+                (
+                    StatusCode::FORBIDDEN,
+                    "signing in with an e-mail link is off: sign in through the identity provider"
+                        .to_owned(),
                 )
             }
             ApiError::Internal(error) => {
@@ -602,6 +653,8 @@ pub enum ProblemCode {
     LocalSignInOff,
     /// A sign-in link to the portal asked for while the help desk cannot send them.
     SignInLinksUnavailable,
+    /// A sign-in link to the portal asked for while the e-mail link is off.
+    SignInLinksOff,
 }
 
 /// The header with which the UI says that a request is one it makes on its own, such as a

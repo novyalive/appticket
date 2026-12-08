@@ -402,13 +402,15 @@ pub async fn add_requester(
     Ok(requester)
 }
 
-/// Offboards a customer: it gets no new tickets, and mail from its requesters and domains waits
-/// in the inbox. Its history stays. The help desk's own organization cannot be offboarded.
+/// Offboards a customer: it gets no new tickets, mail from its requesters and domains waits in
+/// the inbox, and its requesters' portal sessions end. Its history stays. The help desk's own
+/// organization cannot be offboarded.
 pub async fn offboard(db: &PgPool, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     if lock_active(&mut tx, id).await? {
         return rule("the help desk's own organization cannot be offboarded");
     }
+    crate::portal::end_customer_sessions(&mut *tx, id).await?;
     sqlx::query("UPDATE customers SET offboarded_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -680,6 +682,7 @@ mod tests {
             requester_email: Some("ada@brightfield.test".to_owned()),
             note: None,
             asset_ids: vec![],
+            topic_id: None,
         };
         crate::tickets::open(&db, &by_hand, agent, &CustomerAccess::All)
             .await

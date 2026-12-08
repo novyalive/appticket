@@ -5,8 +5,9 @@
 //! `HD_TEST_MESHCENTRAL_CA_FILE`), the test database server (`DATABASE_URL`) and the core's
 //! binary (`cargo build -p hd-core`); CI runs them.
 //!
-//! The test MeshCentral has local devices only, which are never online: the state and values of
-//! devices with an agent, online or not, and MeshCentral's events are tested without it, in
+//! The test MeshCentral's devices are never online: its local devices, and the devices with an
+//! agent seed.jq adds with the system information their agents would have sent. The state and
+//! values of devices online, and MeshCentral's events, are tested without it, in
 //! `src/details.rs`.
 
 mod common;
@@ -15,7 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{Core, LOCAL_DEVICES, SYSTEM, TestMeshCentral, ca_file, meshcentral_url};
+use common::{
+    Core, LOCAL_DEVICES, SEEDED_GROUP, SYSTEM, TestMeshCentral, ca_file, meshcentral_url,
+};
 use hd_addon_sdk::Verifier;
 use hd_addon_sdk::live_details::TIMEOUT;
 use hd_meshcentral::details::{self, Cache};
@@ -425,5 +428,136 @@ async fn the_asset_list_shows_the_state_of_a_device_from_the_bulk_read_without_a
         json!([{"addon": common::ADDON, "state": "warning",
                 "summary": {"en": "Offline", "it": "Offline"}}])
     );
+    mc.clean_up().await;
+}
+
+/// The live details of the customer's asset `name` as the core reads them from the add-on, once
+/// they have measures, within 30 seconds.
+async fn with_measures(core: &Core, customer: Uuid, name: &str) -> Value {
+    let assets = core.get(&format!("/api/customers/{customer}/assets")).await;
+    let id = assets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} in {assets}"))["id"]
+        .clone();
+    let started = Instant::now();
+    loop {
+        let read = core
+            .get(&format!("/api/customers/{customer}/assets/live-details"))
+            .await;
+        let details = read
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["asset_id"] == id && d["addon"] == common::ADDON)
+            .map(|d| d["details"].clone())
+            .unwrap_or_default();
+        if details["measures"].is_array() {
+            return details;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the live details of {name} are still {details}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The measures of `details` as `(English label, value, max, unit, standard measure, as of)`, as
+/// the core writes them, its numbers as numbers whatever their JSON form.
+fn measures(details: &Value) -> Vec<(String, f64, f64, String, String, String)> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    details["measures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            (
+                text(&m["label"]["en"]),
+                m["value"].as_f64().unwrap(),
+                m["max"].as_f64().unwrap(),
+                text(&m["unit"]),
+                text(&m["measure"]),
+                text(&m["as_of"]),
+            )
+        })
+        .collect()
+}
+
+/// The value of the field labelled `label` in English, if any.
+fn value_of<'a>(details: &'a Value, label: &str) -> Option<&'a str> {
+    details["fields"]
+        .as_array()?
+        .iter()
+        .find(|f| f["label"]["en"] == label)?["value"]
+        .as_str()
+}
+
+#[tokio::test]
+#[ignore = "needs the MeshCentral in a container and the test database"]
+async fn a_device_shows_its_cpu_memory_and_local_volumes_as_of_when_its_agent_sent_them() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core = Core::start_at(&format!("http://{}", listener.local_addr().unwrap())).await;
+    let mut mc = TestMeshCentral::connect().await;
+    // Device Details alone.
+    mc.seeded_group().await;
+    let oakmont = core.customer("Oakmont").await;
+    core.reference(oakmont, SEEDED_GROUP).await;
+    let addon = Running::start(listener, &core.event_secret, mc.meshcentral()).await;
+    let round = addon.syncer(&core, mc.meshcentral()).run().await.unwrap();
+    assert_eq!(round.refused, 0, "{round:?}");
+
+    // As seed.jq gives them, read by the persistent session after the round, as of when the
+    // agents sent them, though the devices are offline.
+    let sent = "2026-01-01T00:00:00Z".to_owned();
+    let volume = |name: &str, used: f64, size: f64| {
+        (
+            format!("Volume {name}"),
+            used,
+            size,
+            "bytes".to_owned(),
+            format!("volume:{name}"),
+            sent.clone(),
+        )
+    };
+    let windows = with_measures(&core, oakmont, "ws-02").await;
+    // Not E:, the CD drive.
+    assert_eq!(
+        measures(&windows),
+        [volume("C:", 322_068_017_152.0, 509_722_226_688.0)]
+    );
+    assert_eq!(
+        value_of(&windows, "Processor"),
+        Some("Kestrel K5-1145 @ 2.60GHz")
+    );
+    assert_eq!(value_of(&windows, "Installed memory"), Some("8 GB"));
+    assert_eq!(value_of(&windows, "Pending reboot"), Some("File Rename"));
+    let linux = with_measures(&core, oakmont, "web-01").await;
+    // Not the snap's image; in bytes from KiB.
+    assert_eq!(
+        measures(&linux),
+        [volume("/", 42_194_624_512.0, 105_089_261_568.0)]
+    );
+    assert_eq!(
+        value_of(&linux, "Processor"),
+        Some("Kestrel K9-7300 16-Core Processor")
+    );
+    assert_eq!(value_of(&linux, "Installed memory"), Some("16 GB"));
+
+    // Neither serial numbers, hardware identifiers nor BitLocker data.
+    let answers = format!("{windows}{linux}");
+    for held in [
+        "HD-SEED-",
+        "HD-BOARD-",
+        "HD-MEM-",
+        "3f6b1d2e-8a47-4c95-b0e3-5d18a7c4e926",
+        "A7C2E5F1-4B38-4D6A-9E17-C8F03B2D6A54",
+        "6E1C0B52-3A9D-4F27-8B40-D5C1E7A93F06",
+        "118844-220077",
+    ] {
+        assert!(!answers.contains(held), "{held} in {answers}");
+    }
     mc.clean_up().await;
 }

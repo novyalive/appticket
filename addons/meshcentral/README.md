@@ -86,16 +86,74 @@ keeps a session of its own open on MeshCentral's control channel, which serves o
 each device's live state. When the session opens, and after each round, it reads the state of
 every device its account sees (`nodes`, and `lastconnects` for since when the offline ones are);
 in between, MeshCentral's `nodeconnect` events tell it when a device goes online or offline, and
-its `changenode` events when a device's address, OS or agent changes. A `ping` every 30 seconds
-tells a connection that no longer answers.
+its `changenode` events, which carry the device's whole record, when its address, OS, agent, boot
+time, signed-in users or security center change. A `ping` every 30 seconds tells a connection that
+no longer answers.
+
+The same session keeps each device's **system and network information**, as its agent sent it to
+MeshCentral: it reads them (`getsysinfo`, `getnetworkinfo`) when the device's agent connects, when
+MeshCentral says they changed (its `sysinfohash` and `ifchange` events), and, after each round, of
+the devices with an agent it has none of; never when agents look at an asset. What MeshCentral
+answers it has nothing of, as for a device whose agent has not sent it yet, or for any device when
+the account lacks Device Details, is not read again at each round, only at the device's next
+connection or change, or when the session opens again. At most 4 such reads are under way at
+once; one MeshCentral does not answer within the session's timeout (`meshcentral.timeout_seconds`)
+is made again after the next round, the live details keeping meanwhile what was read before, and
+logged as a warning with the device's id alone, once until it is answered. The right **Device
+Details** on the device's group, which the account already has, is enough: without it MeshCentral
+answers that it has none ([research](../../docs/research/meshcentral.md#2-least-privilege)).
 
 | What | Shows |
 |---|---|
-| State | *ok* when the device is online, *warning* when it is offline; never *problem*: MeshCentral is not monitoring. A local device, which MeshCentral never connects to, is always a warning. |
+| State | *ok* when the device is online, *warning* when it is offline; never *problem*: MeshCentral is not monitoring. A local device, which MeshCentral never connects to, is always a warning. A security center that is not OK colours its own line, never the state. |
 | Online since / Offline since | When its agent (or Intel AMT) connected, or since when it is offline, as `2026-11-27 17:45:16 UTC`. When MeshCentral gives no time, as for a local device, *Connection* says *Online* or *Offline* alone. |
+| Started (*Avviato*) | When the device last started, as its agent says (`lastbootuptime`), which agents see as how long ago, while its agent is connected; the standard measure `boot`. |
 | Address of the last connection | The address its agent last connected from, as MeshCentral saw it (`ip`), without the port. |
-| OS | What its agent says of its OS (`osdesc`), such as *Debian GNU/Linux 12 (bookworm)*. |
+| OS | What its agent says of its OS (`osdesc`), such as *Debian GNU/Linux 12 (bookworm)*; the standard measure `os`. |
 | Agent version | Its agent's version, when the agent gives one other than 0 (MeshCentral shows none then either). |
+| Logged-in users (*Utenti collegati*) | Who is signed in to it, as its agent says (`users`), such as `OAK-PC-014\ada`, while its agent is connected. |
+| Antivirus | What Windows Security Center says of its antivirus (`wsc.antiVirus`), after the products Windows lists for it (`av`) but those it says are disabled, as `Larchwood Antivirus (OK)`. |
+| Firewall | What Windows Security Center (`wsc.firewall`) or, on Linux, the agent (`lsc.firewall`) says of its firewall. |
+| Automatic updates (*Aggiornamenti automatici*) | What Windows Security Center says of its automatic updates (`wsc.autoUpdate`). |
+| Processor (*Processore*) | The model of its CPU, as `Kestrel K5-1145 @ 2.60GHz`. |
+| Installed memory (*Memoria installata*) | The memory installed, in the largest unit that holds it whole, as `16 GB` or `1536 MB`: on Windows the sum of its modules; on Linux of what DMI gives each slot, and on macOS of what `system_profiler` does, empty slots left out. |
+| Local IPv4 addresses (*Indirizzi IPv4 locali*) | The IPv4 addresses of its network interfaces that are up, as `192.0.2.114, 192.0.2.129`, without loopback (`127.0.0.0/8`) and link-local (`169.254.0.0/16`) ones. |
+| Pending reboot (*Riavvio in sospeso*) | Why Windows waits for a reboot, as `File Rename`, a *warning*; only when it does. |
+| Volume `C:`, Volume `/srv` | Each local volume a bar of the bytes used out of its size, the standard measure `volume:<name>`: on Windows its drives of a local disk, by drive letter, not CD drives, removable or network drives; on Linux the file systems `df` lists, by mount point, but snap images (`squashfs`), container layers (`overlay`), memory (`tmpfs`, `devtmpfs`, `ramfs`), CDs and network shares (NFS, SMB, FUSE). None on macOS, whose agent gives sizes rounded for people. |
+
+The security center's lines are in MeshCentral's words, `OK`, `WARNING`, `PROBLEM` or `UNKNOWN`
+(Linux's firewall may say `BAD`): *ok* when `OK`, a *warning* otherwise. Each line, as each value,
+is shown only when the device's agent reports it, so a device whose agent reports none of them, as
+an older agent or a local device, shows what it showed before.
+
+When it started, the users and the security center are current only while the device's agent is
+connected to MeshCentral. Of a device that is offline, when it started and the users are left
+out, so that another add-on's boot time, if any, is shown rather than one no longer current, and
+the security center is what its agent said last, dated when the device went offline, as agents see
+once that is more than 15 minutes ago; when MeshCentral does not say since when the device is
+offline, the security center is left out too. A device online through Intel AMT alone, without
+its agent, shows none of them. A value longer than 500 characters, as the users of a terminal
+server may be, is cut, and a list of antivirus products before what the security center says of
+them.
+
+The local IPv4 addresses are current only while the agent is connected too, and are dated as the
+security center is when the device is offline. The pending reboot and the volumes are dated when
+the agent sent its system information (MeshCentral's `time`), online or not, and are left out when
+MeshCentral does not say when; the processor and the memory installed, which do not change with
+it, are not dated. Of a device whose information the add-on has not read yet, or that MeshCentral
+has none of, as a device just added or a local device, these lines are left out. Nothing else of
+the device is sent: no serial number, hardware identifier, MAC address or BitLocker data (the
+last MeshCentral gives only to an account with Full Rights).
+
+Boot, OS and each volume are standard measures
+([ADR 0018](../../docs/adr/0018-live-details-carry-typed-values-and-one-add-on-speaks-for-each-standard-measure.md)):
+when another add-on of the asset gives one of them too, such as Zabbix, agents see the value of the
+add-on that comes first in the order of add-ons for live details (*Administration → Add-ons*), and
+the other's only when the first does not answer or does not give it, or when the first's was read
+more than 15 minutes ago and the other's within the last 15 minutes, as a device's volumes are once
+its agent sent its system information that long ago. A core older than typed live details shows neither when the device
+started nor its volumes, and the other lines without their colour or date:
+upgrade the core and the add-on together, as the chart and Compose do.
 
 Each label is in English and Italian. The **links** open the device in MeshCentral at
 `meshcentral.public_url`, the address of the domain as agents' browsers reach it, given apart from

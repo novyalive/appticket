@@ -251,13 +251,17 @@ pub struct Ticket {
     pub reference: Option<String>,
     /// Whether an agent has worked on the ticket: once they have been its assignee, written a
     /// reply, a note or an announcement on it, or changed it by hand (its state, even to the one
-    /// it had, as when attaching an inbox message to it; its priority, links or customer; a child
-    /// attached to or detached from it, or it to or from a parent), and so for good; notes of
-    /// add-ons and messages received do not count. The notes themselves are never given to
-    /// add-ons. True from a core that does not say, so that an add-on resolving only tickets
-    /// nobody worked on leaves them alone.
+    /// it had, as when attaching an inbox message to it; its priority, topic, links or
+    /// customer; a child attached to or detached from it, or it to or from a parent), and so for
+    /// good; notes of add-ons and messages received do not count. The notes themselves are never
+    /// given to add-ons. True from a core that does not say, so that an add-on resolving only
+    /// tickets nobody worked on leaves them alone.
     #[serde(default = "worked_on_unless_said")]
     pub worked_on_by_agent: bool,
+    /// The closed ticket a message, by e-mail or written in the portal, was on when it opened
+    /// this one; empty for a ticket opened any other way, and from a core that does not say.
+    #[serde(default)]
+    pub follows: Option<FollowedTicket>,
     /// Assets already linked to the ticket.
     #[serde(default)]
     pub assets: Vec<LinkedAsset>,
@@ -298,6 +302,15 @@ pub struct Requester {
     pub last_picked: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+}
+
+/// The closed ticket a ticket follows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowedTicket {
+    pub number: i64,
+    /// Always given to add-ons, which are not limited to some customers.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
