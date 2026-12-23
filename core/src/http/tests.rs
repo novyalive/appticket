@@ -17,6 +17,7 @@ use crate::customer_access::CustomerAccess;
 use crate::testing;
 
 mod addon_catalog;
+mod addon_display_names;
 mod addon_state;
 mod asset_kind_icons;
 mod asset_list;
@@ -28,6 +29,7 @@ mod customers_narrowed;
 mod hardware_uuid;
 mod inbox_within_access;
 mod installation_wide;
+mod link_by_hand;
 mod link_proposals_by_hardware_uuid;
 mod live_details;
 mod moves_within_access;
@@ -53,6 +55,7 @@ mod tickets_following_closed_ones;
 mod tickets_of_an_asset;
 mod tickets_opened_on_an_asset;
 mod tickets_within_access;
+mod topic_proposals;
 mod topics;
 
 /// What the core logs on this thread while the guard [`Logs::capture`] returns is kept.
@@ -2900,6 +2903,7 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
             "POST /api/addon/tickets/{number}/resolve",
             "PUT /api/addon/assets/{id}",
             "PUT /api/addon/conflicts",
+            "PUT /api/addon/display-name",
             "PUT /api/addon/names",
         ]
     );

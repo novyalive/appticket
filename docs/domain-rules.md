@@ -85,8 +85,8 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   that are not closed lose their assignee. No ticket can be assigned to a deactivated agent. A
   deactivated agent can be reactivated.
 - Accepting a proposal needs the permission of what it does: sorting the inbox for an inbox
-  message, working tickets for priority, assets and services, replying to requesters for a draft
-  reply. Discarding one needs sorting the inbox or working tickets in the same way.
+  message, working tickets for priority, assets, services and topic, replying to requesters for a
+  draft reply. Discarding one needs sorting the inbox or working tickets in the same way.
 - Agents change their own password by giving the current one. An agent who manages agents resets
   another agent's password to a generated one, shown once. Either way the agent's other sessions
   end.
@@ -128,8 +128,10 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   internal notes on a parent, which are about every customer the failure affects. A child shows the
   announcements its customer's key requesters received, with those recipients only, to every agent.
 - On a ticket that follows a closed one of a customer outside their access, because the closed
-  ticket moved since or its sender was another customer's, a limited agent sees the closed
-  ticket's number only, and cannot open it.
+  ticket moved since, its sender was another customer's or an agent opened it from the inbox for
+  another customer, a limited agent sees the closed ticket's number only, and cannot open it. So
+  too, on a closed ticket, for the tickets following it that are of a customer outside their
+  access.
 - A limited agent sees and changes only the external references of their customers, of an add-on's
   name list only the names their customers have. Every name of an add-on's list being either some
   customer's or one that no customer has yet, a limited agent maps none, all refused alike, so that
@@ -221,9 +223,13 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   not set it for now.
 - A ticket's states are open, waiting, resolved (a reply from the requester reopens it) and closed
   (final; a new message opens a new ticket). A message on a closed ticket, by e-mail or written in
-  the portal, opens a ticket of its sender's that follows the closed one: agents see which, on the
-  new ticket, the closed one staying as it was; the sender sees nothing of it. Tickets opened any
-  other way follow none.
+  the portal, opens a ticket of its sender's that follows the closed one. A message on a closed
+  ticket that waits in the inbox instead (its sender unidentified, or a requester who departed)
+  makes the ticket an agent opens from it follow the closed one too, for whichever customer the
+  agent opens it. The closed ticket is the one the message's mail headers lead to, as for a reply,
+  judged as the new ticket is opened. Agents see on the new ticket which ticket it follows, and on
+  the closed one every ticket that follows it, newest first; the closed ticket changes in nothing
+  else, and the sender sees nothing of it. Tickets opened any other way follow none.
 - A ticket that is not closed can be moved to another customer. Linked assets and services that do
   not fit the new customer are unlinked after a warning, and the agent either moves the requester
   too or removes the requester from the ticket. Moving the requester means the requester was
@@ -263,6 +269,11 @@ Decided in [ADR 0016](adr/0016-a-ticket-has-one-topic-from-one-translated-list-t
   under a topic under it. A retired topic moves too and stays retired, to be brought back where
   it is then.
 - Managing topics needs its permission and access to all customers.
+- The Assistant proposes a topic for a ticket that is not closed and has none, among the topics
+  agents can give, at any level of the list. An agent who works tickets accepts it, which gives
+  the ticket that topic as giving it by hand does, or discards it. A proposal whose topic was
+  retired since, or on a ticket that got a topic or was closed since, cannot be accepted: the ticket
+  stays as it is and the agent discards the proposal, as one whose asset was retired since.
 - A new help desk starts with Account › Unlock, Password reset, New account; Software ›
   Installation, Problem; Hardware › Failure; Network › Connection; Mail; Printing, in English and
   Italian, all seen by requesters, and can rename and change them; a help desk whose database was
@@ -305,6 +316,16 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   address or to any of the same requester's. An address of a registered domain
   becomes a requester when its link is followed, by the rule as it stands then, not when the link
   is asked for.
+- Links to addresses of a registered domain that lead to no requester yet are also limited per
+  domain, so that made-up addresses of one domain (plus-addressing, a catch-all mailbox), asked for
+  from many network addresses, do not flood the customer's mailbox: within the window, at most as
+  many as a setting of its own, larger by default than what one address may ask for, as a
+  customer's people sign in for the first time together. Past it no link is sent, and none sent
+  before is voided, until the oldest has left the window. They are counted where the address is
+  looked up, after the page has answered: the answer is the one every request gets, with the same
+  status, body and timing, so it tells neither a registered domain nor one over its limit apart.
+  An address that is already a requester's is never counted per domain, so a flood never holds
+  back the customer's own people.
 - Agents see on a requester's page whether and when they last signed in to the portal.
 - A requester's session ends as an agent's does (browser closing, inactivity, maximum from sign-in,
   same settings), and at once when the requester departs, is moved to another customer, is merged
@@ -401,6 +422,12 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 
 ## Add-ons
 
+- Agents read an add-on by its display name, the name of its system as it is written
+  ("MeshCentral"), which the add-on gives the core itself at every start, wherever the add-on is
+  named, the core's sentences to them included; one that gives none, such as one of an earlier
+  version, reads as its registered name: with a capital letter in the UI, as registered in the
+  core's sentences. The registered name stays the identifier of commands, configuration and the
+  API, and Administration shows it beside a display name that reads otherwise.
 - An add-on changes only what it is the source of: the assets it supplied (their name, kind,
   serial number, hardware UUID and site, and retiring them when they leave its system), never a
   holder, an asset entered by hand or one another add-on supplied. Customers and requesters
@@ -439,6 +466,19 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   holds unless the asset is retired, which the reference then reaches as it is, so that the add-on
   unlinks itself. A linked add-on unlinks itself when the asset leaves its
   system, which never retires the asset; an asset lists its source and its linked add-ons.
+- For the pair no link proposal matched, agents who manage the catalog link by hand an active asset
+  an add-on supplied into another active asset of the same customer that it is, entered by hand or
+  supplied by another add-on: the add-on that is the first asset's source becomes linked to the
+  chosen asset with its reference, as when a link proposal is accepted, and the first asset is
+  retired, losing its holder and the reference, and says which asset it was linked into. It is
+  refused for an asset entered by hand, for two assets of the same add-on, for a chosen asset that
+  add-on is already linked to, for assets of different customers, for a retired asset on either
+  side, and for two assets whose hardware UUIDs both exist and differ. Tickets that are not closed
+  and link the first asset link the chosen one in its place; closed tickets keep the first asset,
+  as a closed ticket changes no more, and so do the remote sessions recorded on it. Other add-ons
+  linked to the first asset unlink themselves, as from any retired asset, and open link proposals
+  on it can only be discarded. It is not undone by hand: the add-on unlinks itself when the asset
+  leaves its system, as from any asset it is linked to.
 - Agents who manage customers set a customer's external references in an add-on's system,
   choosing from the add-on's name list; the add-on only reads them. The add-on replaces its whole
   name list, with the nesting of its names (each name once ignoring case, nested in another of
@@ -469,7 +509,9 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 - The live details of an asset come from its source and each add-on it is linked to, asked with
   that add-on's reference when the asset is shown, and only for an active asset of a customer
   that is not offboarded; when an add-on does not answer within 2 seconds, answers with an error
-  or is switched off, they are unavailable, and nothing else changes or waits for it.
+  or is switched off, they are unavailable, and nothing else changes or waits for it. A ticket
+  asks first for its assets with a problem, then those with a warning, by the asset states the
+  core already has, and shows them in its own order all the same.
 - A measure, time or text field of live details that names a standard measure (CPU, memory, a
   volume by its name, boot, operating system) is shown only from the first of the asset's add-ons
   that gives it in the order of add-ons for live details; the others' values of that measure are
@@ -546,7 +588,8 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 ## Assistant
 
 - It proposes on inbox messages (open a ticket for a customer, attach to a ticket, discard) and on
-  tickets (priority, assets and services involved, a draft reply).
+  tickets (priority, assets and services involved, a draft reply, and a topic for a ticket without
+  one).
 - It never acts alone: every proposal waits for an agent to accept, edit or discard it. An
   accepted draft reply goes into the composer; the agent sends it.
 - A proposal's rationale is written in every language of the agents' UI, and each agent reads it in

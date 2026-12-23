@@ -400,9 +400,14 @@ async fn an_agent_opens_one_view_of_a_device_through_a_share_removed_at_its_end(
     assert_eq!(sessions[0]["addon_session_id"], publicid, "{sessions}");
     assert_eq!(sessions[0]["view"], "desktop");
 
-    // The link opens MeshCentral's page for the share, until the share is removed at its end.
+    // The link opens MeshCentral's page for the share, until the share is removed at its end: the
+    // device's own viewer, in a browser with no MeshCentral session, never MeshCentral's sign-in,
+    // so no identity provider's sign-in stands between the agent and the view.
     let page = browser().get(&url).send().await.unwrap();
     assert_eq!(page.status(), reqwest::StatusCode::OK);
+    let viewer = page.text().await.unwrap();
+    assert!(viewer.contains(web), "not the viewer of {web}");
+    assert!(!viewer.contains("type=password"), "a sign-in page");
     assert_eq!(
         shares
             .remove_due(&mc.meshcentral(), ends_at - time::Duration::seconds(1))
@@ -544,7 +549,7 @@ async fn the_asset_list_shows_how_long_a_device_is_online_and_its_remote_access_
         if asset["name"] == web {
             assert_eq!(
                 said,
-                &json!({"addon": common::ADDON, "state": "ok",
+                &json!({"addon": common::ADDON, "addon_display_name": "MeshCentral", "state": "ok",
                         "summary": {"en": "online for 3 days", "it": "online da 3 giorni"},
                         "remote_access": every_view_online()})
             );
@@ -623,9 +628,11 @@ async fn a_device_linked_to_an_asset_the_customer_had_is_in_the_bulk_read_as_one
         .collect();
     assert_eq!(
         from_meshcentral,
-        [&json!({"addon": common::ADDON, "state": "ok",
+        [
+            &json!({"addon": common::ADDON, "addon_display_name": "MeshCentral", "state": "ok",
                  "summary": {"en": "online for 2 hours", "it": "online da 2 ore"},
-                 "remote_access": every_view_online()})],
+                 "remote_access": every_view_online()})
+        ],
         "{asset}"
     );
     mc.clean_up().await;

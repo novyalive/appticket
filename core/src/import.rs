@@ -1568,6 +1568,7 @@ fn changeable(asset: &StoredAsset, look: Look) -> Result<()> {
         Look::UnderTheLock => ("has just come", "has just been"),
     };
     if let Some(addon) = &asset.source_addon {
+        let addon = crate::addons::shown_name(addon, asset.source_addon_display_name.as_deref());
         return rule(format!(
             "the asset {} {comes} from the add-on {addon}: only its source changes it, an import \
              does not",

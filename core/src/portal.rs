@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::identities::AuthorizedGroup;
 use crate::outbound::Sender;
 use crate::requesters::{self, Recognised};
+use crate::sign_in_limits::SignInLimits;
 
 /// Name of the cookie that carries a requester's session token: apart from the agents' one, so
 /// that a person who is both signs in to each separately.
@@ -27,10 +28,6 @@ pub const API_PATH: &str = "/api/portal";
 
 /// How long a sign-in link works after it was asked for.
 pub const LINK_LIFETIME: Duration = Duration::minutes(15);
-
-/// The class of the advisory locks that requests for links take their turn under: one that no other
-/// `pg_advisory_xact_lock` of the core takes, so that they wait for nothing else.
-const LINKS_LOCK_CLASS: i32 = 5;
 
 /// The languages the portal speaks to requesters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
@@ -80,8 +77,10 @@ impl std::fmt::Debug for LinkToken {
 /// recognised as an incoming message's sender is: an address of a requester who has not departed,
 /// of a customer not offboarded, or an address of nobody whose domain is registered on a customer
 /// not offboarded, which becomes a requester of that customer only when the link is followed. Any
-/// other address gets nothing. The link works once, for [`LINK_LIFETIME`] from `now`, and voids
-/// the links sent before to the address or to any of the requester's. The e-mail is written in the
+/// other address gets nothing, and so does an address of nobody once its domain has had as many
+/// links as `limits` allow within their window. The link works once, for [`LINK_LIFETIME`] from
+/// `now`, and voids the links sent before to the address or to any of the requester's; a link not
+/// sent voids nothing. The e-mail is written in the
 /// requester's portal language, or before their first sign-in in `language`, the page's, and
 /// queued for the loop that delivers the outbox. Nothing is sent while the e-mail link is off with
 /// an identity provider for requesters configured (`provider_configured`), even if it went off
@@ -89,6 +88,7 @@ impl std::fmt::Debug for LinkToken {
 pub async fn send_link(
     db: &PgPool,
     links: &LinkSender,
+    limits: &SignInLimits,
     address: &str,
     language: Language,
     provider_configured: bool,
@@ -114,7 +114,17 @@ pub async fn send_link(
                     .await?;
             (Some(id), name, portal_language)
         }
-        Recognised::Domain { .. } => (None, None, None),
+        Recognised::Domain { .. } => {
+            // Made-up addresses of the domain, asked for from many network addresses, must not
+            // flood the customer's mailbox; a requester's addresses are never counted here.
+            let domain = address
+                .rsplit_once('@')
+                .map_or(address, |(_, domain)| domain);
+            if !limits.count_domain_link(&mut tx, domain).await? {
+                return Ok(());
+            }
+            (None, None, None)
+        }
         Recognised::Excluded | Recognised::Unknown => return Ok(()),
     };
     // The links sent before to the address and to any of the requester's, their e-mail with them
@@ -169,7 +179,7 @@ pub async fn send_link(
 /// requester's id, until `tx` ends.
 async fn take_turn(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
-        .bind(LINKS_LOCK_CLASS)
+        .bind(crate::advisory_locks::PORTAL_LINKS_TO_ONE)
         .bind(key)
         .execute(&mut **tx)
         .await?;

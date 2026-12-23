@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.11.0"
+    "version": "0.12.0"
   },
   "paths": {
     "/api/addon/assets": {
@@ -442,6 +442,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addon/display-name": {
+      "put": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "Gives the name of the add-on's system as it is written, such as \"MeshCentral\", which agents\nread wherever the add-on is named in place of its registered name; the core keeps the latest\none given. Give it at every start, and again until the core has answered. Needs no scope.",
+        "operationId": "give_display_name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisplayName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body without `display_name`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1050,6 +1100,47 @@
         }
       }
     },
+    "/api/addon/topics": {
+      "get": {
+        "tags": [
+          "add-ons"
+        ],
+        "summary": "The topics agents can give a ticket, at every level of the list, each followed by the topics\nunder it, with its path in each language of the product; retired ones are left out. Scope\n`directory:read`.",
+        "operationId": "topics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TopicToGive"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/addon/whoami": {
       "get": {
         "tags": [
@@ -1167,7 +1258,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LiveDetailsOrder"
+                "$ref": "#/components/schemas/LiveDetailsOrderSet"
               }
             }
           },
@@ -3032,6 +3123,76 @@
         "responses": {
           "204": {},
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}/link-into": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Links an asset an add-on supplied into another active asset of its customer that it is, for the\npair no link proposal matched: the add-on that is its source is linked to the chosen asset with\nits reference, as when a link proposal is accepted, and the asset is retired, with no reference\nany more. Its tickets that are not closed link the chosen asset in its place; closed ones keep\nit. Refused for an asset entered by hand, a retired asset on either side, two assets of\ndifferent customers or of the same add-on, a chosen asset that add-on is linked to already, and\ntwo assets whose hardware UUIDs both exist and differ. Needs managing the catalog; either asset\nof a customer outside the agent's customer access is not found, as one that does not exist.\nNot undone by hand: the add-on unlinks itself when the asset leaves its system.",
+        "operationId": "link_asset_into",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The asset an add-on supplied",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkInto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5012,7 +5173,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Sends a link to sign in to the portal to the address, valid once for 15 minutes, when it is one\nof a requester's or its domain is registered on a customer; it voids the links sent before to\nthe address or to any of the requester's. Every request counts in the limits on failed\nsign-ins, for the address and from the client's network address: past them it is slowed, then\nrefused without a link. The answer is the same whether or not the address leads to anyone, and\nwhether or not the request was refused; it comes once the request is counted, before the\naddress is looked up, so that its time says nothing of the address either. Refused (403) while\nthe e-mail link is off, and (503) when the deployment does not say the help desk's public\naddress or its own address, which links need.",
+        "summary": "Sends a link to sign in to the portal to the address, valid once for 15 minutes, when it is one\nof a requester's or its domain is registered on a customer; it voids the links sent before to\nthe address or to any of the requester's. Every request counts in the limits on failed\nsign-ins, for the address and from the client's network address: past them it is slowed, then\nrefused without a link. Links to addresses of a registered domain that lead to no requester yet\nare limited per domain as well, once the address is looked up. The answer is the same whether\nor not the address leads to anyone, and whether or not the request was refused or held back\nfor its domain; it comes once the request is counted, before the address is looked up, so that\nits time says nothing of the address either. Refused (403) while\nthe e-mail link is off, and (503) when the deployment does not say the help desk's public\naddress or its own address, which links need.",
         "operationId": "ask_sign_in_link",
         "requestBody": {
           "content": {
@@ -9094,6 +9255,13 @@
             "type": "string",
             "description": "The add-on, the asset's source or linked to it."
           },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on gave, if any: agents read it in place of its name."
+          },
           "remote_access": {
             "oneOf": [
               {
@@ -9276,6 +9444,13 @@
           "failing"
         ],
         "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of its system it gave, as agents read it, such as \"MeshCentral\"; none until it\ngives one, and agents then read its name."
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -9762,6 +9937,17 @@
             },
             "description": "The other add-ons linked to it, by name, each with the reference it knows it by: they\nchange nothing of it, and only supply live details and links."
           },
+          "linked_into": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssetRef",
+                "description": "The asset of its customer that agents linked it into, when they found that it is that one:\nits source is linked to that asset with the reference it knew this one by, which this one no\nlonger has, and this one is retired."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "moves_with_holder": {
             "type": "boolean",
             "description": "Whether its kind moves with its holder; otherwise it stays at its own site."
@@ -9806,6 +9992,13 @@
               "null"
             ],
             "description": "The add-on it came from, when an add-on supplies it: only that add-on changes its kind,\nname, serial number and site, and retires it."
+          },
+          "source_addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name that add-on gave, if any: agents read it in place of its name."
           }
         }
       },
@@ -9939,6 +10132,13 @@
             "type": "string",
             "description": "The add-on that would supply the asset."
           },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name that add-on gave, if any: agents read it in place of its name."
+          },
           "asset_hardware_uuid": {
             "type": [
               "string",
@@ -10009,6 +10209,13 @@
             "type": "string",
             "description": "The add-on asked."
           },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on gave, if any: agents read it in place of its name."
+          },
           "asset_id": {
             "type": "string",
             "format": "uuid"
@@ -10023,6 +10230,23 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "AssetRef": {
+        "type": "object",
+        "description": "An asset, by name.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -10042,6 +10266,13 @@
               "null"
             ],
             "description": "The add-on asked; null when the add-on named does not reach the asset."
+          },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on gave, if any: agents read it in place of its name."
           },
           "agent_name": {
             "type": "string"
@@ -10404,6 +10635,26 @@
                 "enum": [
                   "reply"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The topic of a ticket that has none: one of the list that is not retired, at any level.",
+            "required": [
+              "topic_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "topic"
+                ]
+              },
+              "topic_id": {
+                "type": "string",
+                "format": "uuid"
               }
             }
           }
@@ -10896,7 +11147,8 @@
             ]
           },
           "value": {
-            "type": "string"
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Per language, as a label; agents read theirs, else English. It may have no text."
           }
         }
       },
@@ -11065,6 +11317,22 @@
           "outbound"
         ]
       },
+      "DisplayName": {
+        "type": "object",
+        "description": "The name of the add-on's system as agents read it.",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As it is written, such as \"MeshCentral\": trimmed, at most 50 characters, without control\ncharacters. Empty or null for none: agents then read the add-on's registered name.\nRequired, so that a body that forgets it clears nothing."
+          }
+        }
+      },
       "Draft": {
         "type": "object",
         "required": [
@@ -11219,7 +11487,7 @@
       },
       "FollowedTicket": {
         "type": "object",
-        "description": "The closed ticket a ticket follows. An agent without access to its customer, such as when it\nwas moved since, sees its number only, and cannot open it.",
+        "description": "The closed ticket a ticket follows, or a ticket that follows a closed one. An agent without\naccess to its customer, such as when it was moved since or is another customer's, sees its\nnumber only, and cannot open it.",
         "required": [
           "number"
         ],
@@ -11233,7 +11501,7 @@
               "string",
               "null"
             ],
-            "description": "Empty when the closed ticket's customer is outside the agent's customer access."
+            "description": "Empty when the ticket's customer is outside the agent's customer access."
           }
         }
       },
@@ -11580,6 +11848,20 @@
           }
         }
       },
+      "LinkInto": {
+        "type": "object",
+        "description": "The asset an asset an add-on supplied is linked into.",
+        "required": [
+          "asset_id"
+        ],
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Another active asset of the same customer, which the asset is."
+          }
+        }
+      },
       "LinkedAddon": {
         "type": "object",
         "description": "An add-on linked to an asset, which is not its source, with the reference it knows it by.",
@@ -11590,6 +11872,13 @@
         "properties": {
           "addon": {
             "type": "string"
+          },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on gave, if any: agents read it in place of its name."
           },
           "reference": {
             "type": "string",
@@ -11733,6 +12022,33 @@
       "LiveDetailsOrder": {
         "type": "object",
         "description": "The order of add-ons for live details: when two add-ons of an asset give the same standard\nmeasure, agents read the value of the one that comes first, and the next one's only when the\nfirst does not answer or does not give that measure, or when the first's was read more than 15\nminutes ago and the next one's within the last 15 minutes.",
+        "required": [
+          "addons",
+          "display_names"
+        ],
+        "properties": {
+          "addons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every add-on's name, each once, the first to speak first."
+          },
+          "display_names": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The display name each of them gave, in the same order, null for one that gave none; read\nonly: setting the order does not take it."
+          }
+        }
+      },
+      "LiveDetailsOrderSet": {
+        "type": "object",
+        "description": "The order of add-ons for live details to set, without the display names that reading it gives.",
         "required": [
           "addons"
         ],
@@ -12007,6 +12323,13 @@
           "addon": {
             "type": "string",
             "description": "The add-on that lists them."
+          },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name that add-on gave, if any: agents read it in place of its name."
           },
           "names": {
             "type": "array",
@@ -12373,6 +12696,13 @@
           "created_at"
         ],
         "properties": {
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on that wrote it gave, if any: agents read it in place of\n`author_name`."
+          },
           "author_name": {
             "type": "string",
             "description": "The name of the agent who wrote it, or of the add-on."
@@ -13016,6 +13346,13 @@
             "type": "string",
             "description": "The add-on that made it."
           },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name that add-on gave, if any: agents read it in place of its name."
+          },
           "assets": {
             "type": "array",
             "items": {
@@ -13051,6 +13388,17 @@
               "$ref": "#/components/schemas/ProposedService"
             },
             "description": "For a services proposal: the services' names."
+          },
+          "topic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TicketTopic",
+                "description": "For a topic proposal: the topic, with its path in each language of the product and when it\nwas retired, if it was since."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -13287,6 +13635,13 @@
             ],
             "description": "The add-on asked; null when the add-on named does not reach the asset."
           },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on gave, if any: agents read it in place of its name."
+          },
           "addon_session_id": {
             "type": [
               "string",
@@ -13389,6 +13744,13 @@
         "properties": {
           "addon": {
             "type": "string"
+          },
+          "addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name the add-on gave, if any: agents read it in place of its name."
           },
           "agent_name": {
             "type": "string"
@@ -14277,6 +14639,7 @@
           "services",
           "children",
           "is_parent",
+          "followed_by",
           "proposals",
           "created_at",
           "updated_at",
@@ -14314,11 +14677,18 @@
           "customer": {
             "$ref": "#/components/schemas/TicketCustomer"
           },
+          "followed_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FollowedTicket"
+            },
+            "description": "The tickets that follow this one, newest first; outside the agent's customer access, by\nnumber only."
+          },
           "follows": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FollowedTicket",
-                "description": "The closed ticket a message, by e-mail or written in the portal, was on when it opened this\none; empty for a ticket opened any other way."
+                "description": "The closed ticket a message, by e-mail or written in the portal, was on when it opened this\none, or when an agent opened this one from it in the inbox; empty for a ticket opened any\nother way."
               },
               {
                 "type": "null"
@@ -14353,6 +14723,13 @@
               "null"
             ],
             "description": "The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent\nor a message opened."
+          },
+          "opened_by_addon_display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name that add-on gave, if any: agents read it in place of its name."
           },
           "parent": {
             "oneOf": [
@@ -14823,6 +15200,24 @@
             ],
             "format": "uuid",
             "description": "The topic to put it under; null for the top of the list. Required, so that a body that\nforgets it moves nothing."
+          }
+        }
+      },
+      "TopicToGive": {
+        "type": "object",
+        "description": "A topic agents can give a ticket, as add-ons read it.",
+        "required": [
+          "id",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Its place in the list, from the top, in each language of the product, in English where it\nhas no name in a language: `{\"en\": \"Account › Unlock\", \"it\": \"Account › Sblocco\"}`."
           }
         }
       },

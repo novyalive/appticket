@@ -6,9 +6,9 @@ use axum::{
     Json, Router,
     extract::{Path, Query},
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::{get, post, put},
 };
-use hd_addon_sdk::api::{Direction, Priority, TicketState, TimelineEntry};
+use hd_addon_sdk::api::{Direction, FollowedTicket, Priority, TicketState, TimelineEntry};
 use hd_addon_sdk::proposals::in_english;
 use hd_addon_sdk::{Client, Content, Error, NewTicket, OpenedTicket, Rationale, Target, Triage};
 use serde_json::{Value, json};
@@ -98,6 +98,7 @@ async fn fake_core() -> (String, Posted) {
                         "customer": {"id": CUSTOMER, "name": "Brightfield"}, "requester": null,
                         "opened_by_addon": "watchtower", "worked_on_by_agent": false,
                         "follows": {"number": 30, "title": "SRV-01: disk full"},
+                        "followed_by": [{"number": 33, "title": "SRV-01: disk full again"}],
                         "timeline": []})));
                 }
                 if number != 12 {
@@ -199,6 +200,28 @@ async fn fake_core() -> (String, Posted) {
             }),
         )
         .route(
+            "/api/addon/display-name",
+            put({
+                let posted = posted.clone();
+                move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                    if !authorized(&headers) {
+                        return Err(problem(StatusCode::UNAUTHORIZED, "Not signed in."));
+                    }
+                    if body["display_name"]
+                        .as_str()
+                        .is_some_and(|n| n.chars().count() > 50)
+                    {
+                        return Err(problem(
+                            StatusCode::CONFLICT,
+                            "The display name is longer than 50 characters.",
+                        ));
+                    }
+                    posted.lock().unwrap().push(body);
+                    Ok(StatusCode::NO_CONTENT)
+                }
+            }),
+        )
+        .route(
             "/api/addon/remote-sessions/end",
             post({
                 let posted = posted.clone();
@@ -272,6 +295,7 @@ async fn reads_what_an_addon_needs_and_ignores_the_rest() {
     assert_eq!(ticket.priority, Priority::High);
     assert_eq!(ticket.opened_by_addon, None, "from a core that predates it");
     assert_eq!(ticket.follows, None, "from a core that predates it");
+    assert_eq!(ticket.followed_by, [], "from a core that predates it");
     assert!(
         ticket.worked_on_by_agent,
         "a core that does not say counts as worked on"
@@ -469,6 +493,13 @@ async fn an_addon_resolves_a_ticket_nobody_worked_on() {
         (follows.number, follows.title.as_deref()),
         (30, Some("SRV-01: disk full"))
     );
+    assert_eq!(
+        ticket.followed_by,
+        [FollowedTicket {
+            number: 33,
+            title: Some("SRV-01: disk full again".into())
+        }]
+    );
     client.resolve_ticket(31).await.unwrap();
     let refused = client.resolve_ticket(12).await.unwrap_err();
     assert_eq!(refused.status(), Some(409));
@@ -499,5 +530,26 @@ async fn an_addon_says_that_a_remote_session_ended() {
     assert_eq!(
         posted.lock().unwrap()[..],
         [json!({"ended": {"id": "share-a1b2c3"}})]
+    );
+}
+
+/// The add-on gives the name of its system as it is written, in one call; the core's refusal
+/// carries its sentence.
+#[tokio::test]
+async fn an_addon_gives_its_display_name() {
+    let (url, posted) = fake_core().await;
+    let client = Client::new(&url, TOKEN).unwrap();
+
+    client.give_display_name("Watchtower").await.unwrap();
+    let refused = client.give_display_name(&"W".repeat(51)).await.unwrap_err();
+    assert_eq!(refused.status(), Some(409));
+    assert_eq!(
+        refused.to_string(),
+        "the core answered 409: The display name is longer than 50 characters."
+    );
+
+    assert_eq!(
+        posted.lock().unwrap()[..],
+        [json!({"display_name": "Watchtower"})]
     );
 }

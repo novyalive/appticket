@@ -10,7 +10,10 @@ The part of the product that is always present and owns the help desk's own data
 
 **Add-on**:
 A separate program that extends the core and that the core can switch on and off; it may keep data
-of its own, and switching it off never makes the core's own data unusable.
+of its own, and switching it off never makes the core's own data unusable. It is registered under a
+name, an identifier for commands, configuration and the API (`meshcentral`), and gives the core its
+display name, the name of its system as it is written (`MeshCentral`), which agents read wherever
+the add-on is named; one that gives none is read by its registered name.
 _Avoid_: Plugin, extension, module
 
 ## Organizations and people
@@ -122,8 +125,9 @@ and each customer's ticket attached to it.
 _Avoid_: Major incident, problem, master ticket
 
 **Follows**:
-What a ticket opened by a message on a closed ticket does to that closed ticket, which stays as it
-was: agents see which ticket the new one follows.
+What a ticket opened by a message on a closed ticket does to that closed ticket, also when an agent
+opens it from such a message waiting in the inbox: agents see which ticket the new one follows, and
+on the closed ticket, which stays as it was otherwise, which tickets follow it ("Followed by").
 _Avoid_: Reopens, continues, related ticket
 
 **Ticket reference**:
@@ -180,7 +184,8 @@ _Avoid_: Configuration item, CI, device, item, target
 **Source**:
 The add-on an asset comes from; only its source changes what it supplied, while other add-ons
 linked to the asset only show their live details. The source identifies the asset by a reference
-of its own, which is not an External reference (a customer's name in another system).
+of its own, which is not an External reference (a customer's name in another system). An asset
+agents linked into another keeps its source, but its reference then identifies the other asset.
 _Avoid_: Origin, owner, provider
 
 **Hardware UUID**:
@@ -218,7 +223,9 @@ _Avoid_: Connection, remote control session, share
 A proposal, recorded by the core, that an asset an add-on would create is one its customer already
 has, with the same hardware UUID, else serial number, else name; two assets whose hardware UUIDs
 differ are never proposed as one. Agents who manage the catalog accept it, linking the add-on to
-that asset, or discard it.
+that asset, or discard it. For a pair no key matches, they link by hand instead: they link the
+add-on's asset into the one it is, which links the add-on to that asset as accepting a proposal
+would, and retires the add-on's asset.
 _Avoid_: Match, duplicate, merge request
 
 **Alert**:
@@ -249,5 +256,6 @@ _Avoid_: AI agent, bot
 
 **Proposal**:
 A course of action the Assistant suggests on a message or a ticket, which takes effect only once an
-agent accepts it.
+agent accepts it: what to do with an inbox message, or a ticket's priority, assets, services, a draft
+reply and, for a ticket without one, its topic.
 _Avoid_: Suggestion, recommendation

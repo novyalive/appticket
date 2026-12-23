@@ -64,6 +64,8 @@ impl From<DetailState> for AssetState {
 pub struct AddonAssetState {
     /// The add-on, the asset's source or linked to it.
     pub addon: String,
+    /// The display name the add-on gave, if any: agents read it in place of its name.
+    pub addon_display_name: Option<String>,
     /// `ok`, `warning` or `problem` as the add-on says, or `no_answer`.
     pub state: AssetState,
     /// Why, in each language the add-on wrote it in; agents read theirs, else English. Left out
@@ -156,10 +158,12 @@ type Slot = Arc<tokio::sync::Mutex<Option<Kept>>>;
 /// The bulk reads of every add-on, kept in this core's memory for [`KEPT`] and shared by every
 /// agent. Each add-on has a slot of its own, held while it is read, so that agents asking
 /// meanwhile wait for that read and share it rather than make another; a request that goes away
-/// while it reads releases the slot to the next one.
+/// while it reads releases the slot to the next one. Each add-on's last read also stays, however
+/// old, for what only orders the reads of live details, without waiting for a slot.
 #[derive(Clone, Default)]
 pub struct Cache {
     addons: Arc<Mutex<HashMap<String, Slot>>>,
+    last: Arc<Mutex<HashMap<String, Arc<Read>>>>,
 }
 
 impl Cache {
@@ -189,7 +193,23 @@ impl Cache {
             at: clock.now(),
             read: read.clone(),
         });
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(addon.addon.clone(), read.clone());
         read
+    }
+
+    /// The asset state of each of `to_ask`'s assets, as the list would give it, by the last bulk
+    /// read of each add-on this core holds, however old: no add-on is asked, nor is a read under
+    /// way waited for. An add-on not read yet gives no entry, and an asset without entries is left
+    /// out.
+    pub fn last_states(&self, to_ask: &[ToAsk]) -> HashMap<Uuid, AssetState> {
+        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        entries(to_ask, |addon| last.get(addon).cloned())
+            .into_iter()
+            .filter_map(|(asset, entries)| Some((asset, worst(&entries)?)))
+            .collect()
     }
 }
 
@@ -205,14 +225,10 @@ async fn entries_of(
     assets: &[Uuid],
 ) -> Result<HashMap<Uuid, Vec<AddonAssetState>>> {
     // Read first: no connection is held while the add-ons are asked.
-    let to_ask: Vec<ToAsk> = addons_to_ask(db, assets)
-        .await?
-        .into_iter()
-        // A switched-off add-on is not asked, and gives no entry.
-        .filter(|one| one.enabled)
-        .collect();
+    let to_ask: Vec<ToAsk> = addons_to_ask(db, assets).await?;
     let mut addons: BTreeMap<&str, &ToAsk> = BTreeMap::new();
-    for one in &to_ask {
+    // A switched-off add-on is not asked, and gives no entry.
+    for one in to_ask.iter().filter(|one| one.enabled) {
         addons.entry(&one.addon).or_insert(one);
     }
     let reads: HashMap<&str, Arc<Read>> = futures_util::future::join_all(
@@ -223,29 +239,42 @@ async fn entries_of(
     .await
     .into_iter()
     .collect();
+    Ok(entries(&to_ask, |addon| reads.get(addon).cloned()))
+}
+
+/// The entries of `to_ask`'s assets, by asset, from each add-on's bulk read as `read_of` gives it.
+/// A switched-off add-on gives none, nor does one without a read. An asset without entries is
+/// left out.
+fn entries(
+    to_ask: &[ToAsk],
+    read_of: impl Fn(&str) -> Option<Arc<Read>>,
+) -> HashMap<Uuid, Vec<AddonAssetState>> {
     let mut entries: HashMap<Uuid, Vec<AddonAssetState>> = HashMap::new();
-    for one in &to_ask {
-        let entry = match reads.get(one.addon.as_str()).map(|read| &**read) {
+    for one in to_ask.iter().filter(|one| one.enabled) {
+        let read = read_of(&one.addon);
+        let entry = match read.as_deref() {
             Some(Read::Answered(said)) => match said.get(&one.reference) {
                 Some(said) => AddonAssetState {
                     addon: one.addon.clone(),
+                    addon_display_name: one.display_name.clone(),
                     state: said.state.into(),
                     summary: said.summary.clone(),
                     remote_access: said.remote_access.clone(),
                 },
-                None => no_answer(&one.addon),
+                None => no_answer(one),
             },
-            Some(Read::NoAnswer) => no_answer(&one.addon),
+            Some(Read::NoAnswer) => no_answer(one),
             Some(Read::NotOffered) | None => continue,
         };
         entries.entry(one.asset_id).or_default().push(entry);
     }
-    Ok(entries)
+    entries
 }
 
-fn no_answer(addon: &str) -> AddonAssetState {
+fn no_answer(one: &ToAsk) -> AddonAssetState {
     AddonAssetState {
-        addon: addon.to_owned(),
+        addon: one.addon.clone(),
+        addon_display_name: one.display_name.clone(),
         state: AssetState::NoAnswer,
         summary: None,
         remote_access: None,
@@ -502,6 +531,7 @@ mod tests {
                 .iter()
                 .map(|state| AddonAssetState {
                     addon: "watchtower".into(),
+                    addon_display_name: None,
                     state: *state,
                     summary: None,
                     remote_access: None,

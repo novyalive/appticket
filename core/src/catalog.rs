@@ -40,6 +40,8 @@ pub struct Asset {
     /// The add-on it came from, when an add-on supplies it: only that add-on changes its kind,
     /// name, serial number and site, and retires it.
     pub source_addon: Option<String>,
+    /// The display name that add-on gave, if any: agents read it in place of its name.
+    pub source_addon_display_name: Option<String>,
     /// The reference that add-on knows it by, which is not an external reference.
     pub reference: Option<String>,
     /// The other add-ons linked to it, by name, each with the reference it knows it by: they
@@ -47,9 +49,20 @@ pub struct Asset {
     pub linked_addons: Vec<LinkedAddon>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
+    /// The asset of its customer that agents linked it into, when they found that it is that one:
+    /// its source is linked to that asset with the reference it knew this one by, which this one no
+    /// longer has, and this one is retired.
+    pub linked_into: Option<AssetRef>,
     /// How many of the tickets linking it are not closed. They are all of its customer's, so that
     /// whoever reads the asset may read them.
     pub active_tickets: i64,
+}
+
+/// An asset, by name.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AssetRef {
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// The requester an asset has been given to.
@@ -82,9 +95,12 @@ struct AssetRow {
     at_site_id: Option<Uuid>,
     at_site_name: Option<String>,
     source_addon: Option<String>,
+    source_addon_display_name: Option<String>,
     source_ref: Option<String>,
     linked_addons: sqlx::types::Json<Vec<LinkedAddon>>,
     retired_at: Option<OffsetDateTime>,
+    linked_into_id: Option<Uuid>,
+    linked_into_name: Option<String>,
     active_tickets: i64,
 }
 
@@ -112,9 +128,14 @@ impl From<AssetRow> for Asset {
             }),
             at_site: site(row.at_site_id, row.at_site_name),
             source_addon: row.source_addon,
+            source_addon_display_name: row.source_addon_display_name,
             reference: row.source_ref,
             linked_addons: row.linked_addons.0,
             retired_at: row.retired_at,
+            linked_into: row
+                .linked_into_id
+                .zip(row.linked_into_name)
+                .map(|(id, name)| AssetRef { id, name }),
             active_tickets: row.active_tickets,
         }
     }
@@ -122,8 +143,8 @@ impl From<AssetRow> for Asset {
 
 /// The assets picked by the end of the query (`WHERE`, `ORDER BY`, on `assets a` and `asset_kinds
 /// k`), with their site and holder, the site each is at (the `asset_sites` view follows its kind),
-/// the add-ons linked to each, by name, and how many of the tickets linking each are not closed. The
-/// end may be in parts, as `concat!` takes them.
+/// the add-ons linked to each, by name, the asset each was linked into, if any, and how many of the
+/// tickets linking each are not closed. The end may be in parts, as `concat!` takes them.
 macro_rules! select_assets {
     ($($rest:tt)+) => {
         concat!(
@@ -134,13 +155,18 @@ macro_rules! select_assets {
                     (SELECT ha.address FROM requester_addresses ha WHERE ha.requester_id = h.id
                      ORDER BY ha.created_at, ha.address LIMIT 1) AS holder_address,
                     w.site_id AS at_site_id, ws.name AS at_site_name,
-                    a.source_addon, a.source_ref,
+                    a.source_addon, ",
+            crate::addons::display_name_of!("a.source_addon"),
+            " AS source_addon_display_name,
+                    a.source_ref,
                     coalesce((SELECT json_agg(json_build_object('addon', l.addon,
+                                                                'addon_display_name', d.display_name,
                                                                 'reference', l.reference)
                                               ORDER BY l.addon)
-                              FROM asset_linked_addons l WHERE l.asset_id = a.id),
+                              FROM asset_linked_addons l JOIN addons d ON d.name = l.addon
+                              WHERE l.asset_id = a.id),
                              '[]') AS linked_addons,
-                    a.retired_at,
+                    a.retired_at, a.linked_into AS linked_into_id, li.name AS linked_into_name,
                     (SELECT count(*) FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
                      WHERE ta.asset_id = a.id AND t.state <> 'closed') AS active_tickets
              FROM assets a
@@ -150,6 +176,7 @@ macro_rules! select_assets {
              LEFT JOIN requesters h ON h.id = a.holder_id
              JOIN asset_sites w ON w.asset_id = a.id
              LEFT JOIN sites ws ON ws.id = w.site_id
+             LEFT JOIN assets li ON li.id = a.linked_into
              ",
             $($rest)+
         )
@@ -385,7 +412,11 @@ pub(crate) struct StoredAsset {
     pub site_id: Option<Uuid>,
     pub holder_id: Option<Uuid>,
     pub source_addon: Option<String>,
+    /// The display name that add-on gave, if any (see [`crate::addons::shown_name`]).
+    pub source_addon_display_name: Option<String>,
     pub retired: bool,
+    /// The asset agents linked it into, if any: it is then retired.
+    pub linked_into: Option<Uuid>,
 }
 
 impl StoredAsset {
@@ -406,7 +437,10 @@ macro_rules! stored_assets {
     ($($rest:literal),+) => {
         concat!(
             "SELECT id, kind_id, name, serial_number, hardware_uuid, site_id, holder_id,
-                    source_addon, retired_at IS NOT NULL AS retired
+                    source_addon, ",
+            crate::addons::display_name_of!("assets.source_addon"),
+            " AS source_addon_display_name,
+                    retired_at IS NOT NULL AS retired, linked_into
              FROM assets ",
             $($rest),+
         )
@@ -547,7 +581,7 @@ pub(crate) async fn update_asset_in(
     {
         return only_its_source(
             &stored.name,
-            addon,
+            crate::addons::shown_name(addon, stored.source_addon_display_name.as_deref()),
             "changes its kind, name, serial number and site, while agents give it a holder",
         );
     }
@@ -654,11 +688,12 @@ pub async fn retire_asset(db: &PgPool, id: Uuid) -> Result<()> {
         Some(StoredAsset {
             name,
             source_addon: Some(addon),
+            source_addon_display_name,
             ..
         }) => {
             return only_its_source(
                 &name,
-                &addon,
+                crate::addons::shown_name(&addon, source_addon_display_name.as_deref()),
                 "retires it, when it leaves the add-on's system",
             );
         }
@@ -672,7 +707,8 @@ pub async fn retire_asset(db: &PgPool, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Refuses an agent's change to an asset `addon` supplied: only its source does `what`.
+/// Refuses an agent's change to an asset `addon` supplied: only its source does `what`. The
+/// add-on is named as agents read it.
 fn only_its_source<T>(name: &str, addon: &str, what: &str) -> Result<T> {
     rule(format!(
         "the asset {name} comes from the add-on {addon}: only its source {what}"
@@ -1091,6 +1127,15 @@ pub async fn require_asset_within(db: &PgPool, asset: Uuid, access: &CustomerAcc
 /// Links an asset of the ticket's customer to the ticket, or unlinks it.
 pub async fn link_asset(db: &PgPool, number: i64, asset: Uuid, linked: bool) -> Result<()> {
     let mut tx = db.begin().await?;
+    if linked {
+        // Taken before the ticket, as by every change that locks both: linking an asset into
+        // another by hand and moving its holder hold the asset while they wait for the ticket.
+        // Whether it exists and fits is checked once the ticket is known (`ensure_asset_fits`).
+        sqlx::query("SELECT 1 FROM assets WHERE id = $1 FOR SHARE")
+            .bind(asset)
+            .execute(&mut *tx)
+            .await?;
+    }
     let (ticket, customer) = open_ticket(&mut tx, number).await?;
     if linked {
         ensure_asset_fits(&mut tx, asset, customer).await?;

@@ -89,8 +89,9 @@ HD_SMTP_URL=smtp://127.0.0.1:55025
 Other variables: `HD_LISTEN` (default `127.0.0.1:8080`), `HD_MAIL_FROM_NAME` (default `Help desk`),
 `HD_LOG` (a `tracing` filter, default `info,sqlx=warn`) and `HD_WEB_DIR` (the built UI, `web/dist`,
 for the core to serve itself, as the container image does; in development Vite serves the UI).
-`HD_SIGN_IN_FAILURES` (default 5), `HD_SIGN_IN_WINDOW_SECONDS` (default 900) and
-`HD_TRUSTED_PROXIES` (none by default) set the limits on failed sign-ins and the reverse proxies
+`HD_SIGN_IN_FAILURES` (default 5), `HD_SIGN_IN_WINDOW_SECONDS` (default 900),
+`HD_SIGN_IN_LINKS_PER_DOMAIN` (default 30) and `HD_TRUSTED_PROXIES` (none by default) set the
+limits on failed sign-ins and on the portal's links per domain, and the reverse proxies
 whose `X-Forwarded-For` is believed; Vite's development proxy is not one of them, so in
 development every sign-in counts under `127.0.0.1`.
 Production deployment: [`deploy.md`](deploy.md), on Kubernetes [`kubernetes.md`](kubernetes.md);
@@ -358,6 +359,18 @@ database to the migrations of the branch it runs from. The tests of the separate
 parameters (`core/tests/database_parameters.rs`) also create a PostgreSQL user of their own that
 owns it. The user of `DATABASE_URL` therefore needs to be allowed to create both: `hd`, the test
 server's user, is a PostgreSQL superuser.
+
+The UI's unit tests run with Vitest, without the core or a browser:
+
+```sh
+cd web
+npm test                      # once; npx vitest watches and runs them again on each change
+```
+
+They are the `*.test.ts` files beside the code they test in `web/src`, such as
+`liveFormat.test.ts`, which checks how live details read in English and in Italian. A test that
+formats numbers or times stubs the browser's languages (`vi.stubGlobal('navigator', …)`), so that
+it reads the same on any machine. CI runs them in the job `web`, before the build.
 
 ## API specification
 

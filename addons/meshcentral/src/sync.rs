@@ -202,6 +202,8 @@ impl Syncer {
             .whoami()
             .await
             .context("asking the core who the add-on is")?;
+        // At every round, so that the core has it however long it took to answer.
+        self.core.offer_display_name(crate::DISPLAY_NAME).await;
         let customers = self
             .core
             .customers()

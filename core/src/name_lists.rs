@@ -40,6 +40,8 @@ pub struct SystemName {
 pub struct NameList {
     /// The add-on that lists them.
     pub addon: String,
+    /// The display name that add-on gave, if any: agents read it in place of its name.
+    pub addon_display_name: Option<String>,
     /// The system external references picked from the list are in.
     pub system: String,
     /// When the add-on last sent the list.
@@ -351,8 +353,9 @@ pub(crate) async fn pick_listed(
     system: &str,
     name: &str,
 ) -> Result<Option<Picked>> {
-    let found: Option<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT l.addon, l.system, n.name FROM name_lists l
+    let found: Option<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT l.addon, d.display_name, l.system, n.name FROM name_lists l
+         JOIN addons d ON d.name = l.addon
          LEFT JOIN listed_names n
                 ON n.addon = l.addon AND lower(n.name) COLLATE \"C\" = lower($2) COLLATE \"C\"
          WHERE lower(l.system) = lower($1)",
@@ -363,9 +366,10 @@ pub(crate) async fn pick_listed(
     .await?;
     match found {
         None => Ok(None),
-        Some((_, system, Some(name))) => Ok(Some(Picked { system, name })),
-        Some((addon, system, None)) => rule(format!(
-            "the name {name:?} is not in the name list the add-on {addon} sends of {system}"
+        Some((_, _, system, Some(name))) => Ok(Some(Picked { system, name })),
+        Some((addon, display_name, system, None)) => rule(format!(
+            "the name {name:?} is not in the name list the add-on {} sends of {system}",
+            crate::addons::shown_name(&addon, display_name.as_deref())
         )),
     }
 }
@@ -382,6 +386,7 @@ pub(crate) fn named(name: &str, parent: Option<&str>) -> SystemName {
 #[derive(sqlx::FromRow)]
 struct ListRow {
     addon: String,
+    addon_display_name: Option<String>,
     system: String,
     updated_at: OffsetDateTime,
 }
@@ -405,7 +410,9 @@ struct NameRow {
 /// The lists themselves are the add-ons', and every agent reads them.
 pub async fn all(db: &PgPool, access: &CustomerAccess) -> Result<Vec<NameList>> {
     let lists: Vec<ListRow> = sqlx::query_as(
-        "SELECT addon, system, updated_at FROM name_lists ORDER BY lower(system), addon",
+        "SELECT l.addon, d.display_name AS addon_display_name, l.system, l.updated_at
+         FROM name_lists l JOIN addons d ON d.name = l.addon
+         ORDER BY lower(l.system), l.addon",
     )
     .fetch_all(db)
     .await?;
@@ -431,6 +438,7 @@ pub async fn all(db: &PgPool, access: &CustomerAccess) -> Result<Vec<NameList>> 
         .map(|list| NameList {
             names: in_tree_order(by_addon.remove(&list.addon).unwrap_or_default()),
             addon: list.addon,
+            addon_display_name: list.addon_display_name,
             system: list.system,
             updated_at: list.updated_at,
         })

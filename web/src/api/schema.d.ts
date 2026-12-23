@@ -183,6 +183,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/addon/display-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Gives the name of the add-on's system as it is written, such as "MeshCentral", which agents
+         *     read wherever the add-on is named in place of its registered name; the core keeps the latest
+         *     one given. Give it at every start, and again until the core has answered. Needs no scope.
+         */
+        put: operations["give_display_name"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/addon/external-references/offboarded": {
         parameters: {
             query?: never;
@@ -395,6 +416,27 @@ export interface paths {
          *     worked on, the add-on's rules decide. Scope `tickets:write`.
          */
         post: operations["resolve_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/addon/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The topics agents can give a ticket, at every level of the list, each followed by the topics
+         *     under it, with its path in each language of the product; retired ones are left out. Scope
+         *     `directory:read`.
+         */
+        get: operations["topics"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -968,6 +1010,33 @@ export interface paths {
          */
         put: operations["update_asset"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/link-into": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Links an asset an add-on supplied into another active asset of its customer that it is, for the
+         *     pair no link proposal matched: the add-on that is its source is linked to the chosen asset with
+         *     its reference, as when a link proposal is accepted, and the asset is retired, with no reference
+         *     any more. Its tickets that are not closed link the chosen asset in its place; closed ones keep
+         *     it. Refused for an asset entered by hand, a retired asset on either side, two assets of
+         *     different customers or of the same add-on, a chosen asset that add-on is linked to already, and
+         *     two assets whose hardware UUIDs both exist and differ. Needs managing the catalog; either asset
+         *     of a customer outside the agent's customer access is not found, as one that does not exist.
+         *     Not undone by hand: the add-on unlinks itself when the asset leaves its system.
+         */
+        post: operations["link_asset_into"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1678,9 +1747,11 @@ export interface paths {
          *     of a requester's or its domain is registered on a customer; it voids the links sent before to
          *     the address or to any of the requester's. Every request counts in the limits on failed
          *     sign-ins, for the address and from the client's network address: past them it is slowed, then
-         *     refused without a link. The answer is the same whether or not the address leads to anyone, and
-         *     whether or not the request was refused; it comes once the request is counted, before the
-         *     address is looked up, so that its time says nothing of the address either. Refused (403) while
+         *     refused without a link. Links to addresses of a registered domain that lead to no requester yet
+         *     are limited per domain as well, once the address is looked up. The answer is the same whether
+         *     or not the address leads to anyone, and whether or not the request was refused or held back
+         *     for its domain; it comes once the request is counted, before the address is looked up, so that
+         *     its time says nothing of the address either. Refused (403) while
          *     the e-mail link is off, and (503) when the deployment does not say the help desk's public
          *     address or its own address, which links need.
          */
@@ -2992,6 +3063,8 @@ export interface components {
         AddonAssetState: {
             /** @description The add-on, the asset's source or linked to it. */
             addon: string;
+            /** @description The display name the add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             remote_access?: components["schemas"]["RemoteAccess"] | null;
             /** @description `ok`, `warning` or `problem` as the add-on says, or `no_answer`. */
             state: components["schemas"]["AssetState"];
@@ -3049,6 +3122,11 @@ export interface components {
         AddonRefusal: "offline" | "no_rights" | "not_offered";
         /** @description An add-on as the command line and those who manage add-ons see it; never its secrets. */
         AddonRow: {
+            /**
+             * @description The name of its system it gave, as agents read it, such as "MeshCentral"; none until it
+             *     gives one, and agents then read its name.
+             */
+            display_name?: string | null;
             enabled: boolean;
             /** @description Event kinds it receives. */
             events: string[];
@@ -3238,6 +3316,7 @@ export interface components {
              *     change nothing of it, and only supply live details and links.
              */
             linked_addons: components["schemas"]["LinkedAddon"][];
+            linked_into?: components["schemas"]["AssetRef"] | null;
             /** @description Whether its kind moves with its holder; otherwise it stays at its own site. */
             moves_with_holder: boolean;
             name: string;
@@ -3252,6 +3331,8 @@ export interface components {
              *     name, serial number and site, and retires it.
              */
             source_addon?: string | null;
+            /** @description The display name that add-on gave, if any: agents read it in place of its name. */
+            source_addon_display_name?: string | null;
         };
         /** @description What agents who manage the catalog set on an asset. */
         AssetFields: {
@@ -3298,6 +3379,8 @@ export interface components {
         AssetLinkProposal: {
             /** @description The add-on that would supply the asset. */
             addon: string;
+            /** @description The display name that add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             /**
              * Format: uuid
              * @description That asset's hardware UUID as it is now, if any: when both it and `hardware_uuid` exist and
@@ -3339,9 +3422,17 @@ export interface components {
         AssetLiveDetails: {
             /** @description The add-on asked. */
             addon: string;
+            /** @description The display name the add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             /** Format: uuid */
             asset_id: string;
             details?: components["schemas"]["LiveDetails"] | null;
+        };
+        /** @description An asset, by name. */
+        AssetRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /**
          * @description A remote session or a refused attempt, as the asset's page lists it: not the add-on's
@@ -3351,6 +3442,8 @@ export interface components {
         AssetRemoteSession: {
             /** @description The add-on asked; null when the add-on named does not reach the asset. */
             addon?: string | null;
+            /** @description The display name the add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             agent_name: string;
             /**
              * Format: date-time
@@ -3469,6 +3562,11 @@ export interface components {
             body: string;
             /** @enum {string} */
             kind: "reply";
+        } | {
+            /** @enum {string} */
+            kind: "topic";
+            /** Format: uuid */
+            topic_id: string;
         };
         Created: {
             /** Format: uuid */
@@ -3622,7 +3720,8 @@ export interface components {
             /** @description The standard measure the value is, as a measure's. */
             measure?: string | null;
             state?: components["schemas"]["DetailState"] | null;
-            value: string;
+            /** @description Per language, as a label; agents read theirs, else English. It may have no text. */
+            value: components["schemas"]["BTreeMap"];
         };
         DetailLink: {
             /** @description Per language; agents read theirs, else English. */
@@ -3692,6 +3791,15 @@ export interface components {
          * @enum {string}
          */
         Direction: "inbound" | "outbound";
+        /** @description The name of the add-on's system as agents read it. */
+        DisplayName: {
+            /**
+             * @description As it is written, such as "MeshCentral": trimmed, at most 50 characters, without control
+             *     characters. Empty or null for none: agents then read the add-on's registered name.
+             *     Required, so that a body that forgets it clears nothing.
+             */
+            display_name: string | null;
+        };
         Draft: {
             body: string;
             mode: components["schemas"]["DraftMode"];
@@ -3750,13 +3858,14 @@ export interface components {
             token: string;
         };
         /**
-         * @description The closed ticket a ticket follows. An agent without access to its customer, such as when it
-         *     was moved since, sees its number only, and cannot open it.
+         * @description The closed ticket a ticket follows, or a ticket that follows a closed one. An agent without
+         *     access to its customer, such as when it was moved since or is another customer's, sees its
+         *     number only, and cannot open it.
          */
         FollowedTicket: {
             /** Format: int64 */
             number: number;
-            /** @description Empty when the closed ticket's customer is outside the agent's customer access. */
+            /** @description Empty when the ticket's customer is outside the agent's customer access. */
             title?: string | null;
         };
         /** @description A password made by the core, shown once to the agent who asked for it. */
@@ -3886,9 +3995,19 @@ export interface components {
         LanguageChoice: {
             language: components["schemas"]["Language"];
         };
+        /** @description The asset an asset an add-on supplied is linked into. */
+        LinkInto: {
+            /**
+             * Format: uuid
+             * @description Another active asset of the same customer, which the asset is.
+             */
+            asset_id: string;
+        };
         /** @description An add-on linked to an asset, which is not its source, with the reference it knows it by. */
         LinkedAddon: {
             addon: string;
+            /** @description The display name the add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             /** @description The add-on's own reference for the asset, which is not an external reference. */
             reference: string;
         };
@@ -3938,6 +4057,16 @@ export interface components {
          *     minutes ago and the next one's within the last 15 minutes.
          */
         LiveDetailsOrder: {
+            /** @description Every add-on's name, each once, the first to speak first. */
+            addons: string[];
+            /**
+             * @description The display name each of them gave, in the same order, null for one that gave none; read
+             *     only: setting the order does not take it.
+             */
+            display_names: (string | null)[];
+        };
+        /** @description The order of add-ons for live details to set, without the display names that reading it gives. */
+        LiveDetailsOrderSet: {
             /** @description Every add-on's name, each once, the first to speak first. */
             addons: string[];
         };
@@ -4032,6 +4161,8 @@ export interface components {
         NameList: {
             /** @description The add-on that lists them. */
             addon: string;
+            /** @description The display name that add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             /**
              * @description Every name followed by those nested in it; the names of one level by name, ignoring case
              *     and accents.
@@ -4193,6 +4324,11 @@ export interface components {
             parent_id?: string | null;
         };
         NoteEntry: {
+            /**
+             * @description The display name the add-on that wrote it gave, if any: agents read it in place of
+             *     `author_name`.
+             */
+            addon_display_name?: string | null;
             /** @description The name of the agent who wrote it, or of the add-on. */
             author_name: string;
             body: string;
@@ -4433,6 +4569,8 @@ export interface components {
         ProposalView: {
             /** @description The add-on that made it. */
             addon: string;
+            /** @description The display name that add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             /** @description For an assets proposal: the assets' names. */
             assets: components["schemas"]["ProposedAsset"][];
             content: components["schemas"]["Content"];
@@ -4446,6 +4584,7 @@ export interface components {
             rationale: components["schemas"]["BTreeMap"];
             /** @description For a services proposal: the services' names. */
             services: components["schemas"]["ProposedService"][];
+            topic?: components["schemas"]["TicketTopic"] | null;
         };
         ProposedAsset: {
             /** Format: uuid */
@@ -4543,6 +4682,8 @@ export interface components {
         RemoteSession: {
             /** @description The add-on asked; null when the add-on named does not reach the asset. */
             addon?: string | null;
+            /** @description The display name the add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             /**
              * @description The add-on's identifier for the session, as its system's log names it (with MeshCentral,
              *     the share); null unless it opened, or was refused as the add-on's failure after the add-on
@@ -4584,6 +4725,8 @@ export interface components {
         /** @description A remote session opened from a ticket, as the ticket's history shows it. It holds no link. */
         RemoteSessionEntry: {
             addon: string;
+            /** @description The display name the add-on gave, if any: agents read it in place of its name. */
+            addon_display_name?: string | null;
             agent_name: string;
             /** Format: uuid */
             asset_id: string;
@@ -4955,6 +5098,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             customer: components["schemas"]["TicketCustomer"];
+            /**
+             * @description The tickets that follow this one, newest first; outside the agent's customer access, by
+             *     number only.
+             */
+            followed_by: components["schemas"]["FollowedTicket"][];
             follows?: components["schemas"]["FollowedTicket"] | null;
             /** Format: uuid */
             id: string;
@@ -4977,6 +5125,8 @@ export interface components {
              *     or a message opened.
              */
             opened_by_addon?: string | null;
+            /** @description The display name that add-on gave, if any: agents read it in place of its name. */
+            opened_by_addon_display_name?: string | null;
             parent?: components["schemas"]["ParentTicket"] | null;
             priority: components["schemas"]["Priority"];
             /** @description Open proposals of add-ons such as the Assistant. */
@@ -5168,6 +5318,16 @@ export interface components {
              *     forgets it moves nothing.
              */
             parent_id: string | null;
+        };
+        /** @description A topic agents can give a ticket, as add-ons read it. */
+        TopicToGive: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Its place in the list, from the top, in each language of the product, in English where it
+             *     has no name in a language: `{"en": "Account › Unlock", "it": "Account › Sblocco"}`.
+             */
+            path: components["schemas"]["BTreeMap"];
         };
         Triage: {
             /** @enum {string} */
@@ -5571,6 +5731,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    give_display_name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisplayName"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A body without `display_name` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };
@@ -6073,6 +6279,41 @@ export interface operations {
             };
         };
     };
+    topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicToGive"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     whoami: {
         parameters: {
             query?: never;
@@ -6179,7 +6420,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LiveDetailsOrder"];
+                "application/json": components["schemas"]["LiveDetailsOrderSet"];
             };
         };
         responses: {
@@ -7682,6 +7923,62 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    link_asset_into: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The asset an add-on supplied */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkInto"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

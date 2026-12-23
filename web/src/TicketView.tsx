@@ -351,10 +351,27 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
               <dt>{t('ticket.opened')}</dt>
               <dd className="when">
                 {formatTime(ticket.created_at)}
-                {ticket.opened_by_addon && <> {t('ticket.openedByAddon', { addon: addonName(ticket.opened_by_addon) })}</>}
+                {ticket.opened_by_addon && <> {t('ticket.openedByAddon', { addon: addonName(ticket.opened_by_addon, ticket.opened_by_addon_display_name) })}</>}
               </dd>
             </div>
-            {ticket.follows && <FollowedTicket followed={ticket.follows} />}
+            {ticket.follows && (
+              <div>
+                <dt>{t('ticket.follows')}</dt>
+                <dd><FollowedTicket followed={ticket.follows} /></dd>
+              </div>
+            )}
+            {ticket.followed_by.length > 0 && (
+              <div>
+                <dt>{t('ticket.followedBy')}</dt>
+                <dd>
+                  <ul className="items">
+                    {ticket.followed_by.map((following) => (
+                      <li key={following.number}><FollowedTicket followed={following} /></li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
           </dl>
           {moving && (
             <MoveCustomer ticket={ticket} customers={customers} busy={busy} onCancel={() => setMoving(false)}
@@ -388,21 +405,15 @@ export function TicketView({ number, backHref, onChanged, onSignedOut }: Props) 
 }
 
 /**
- * The closed ticket a message was on when it opened this one: a link to it, or its number alone
- * when its customer is outside the agent's customer access, for which it does not exist.
+ * The closed ticket a message was on when it opened this one, or a ticket that follows this one:
+ * a link to it, or its number alone when its customer is outside the agent's customer access, for
+ * which it does not exist.
  */
 function FollowedTicket({ followed }: { followed: NonNullable<TicketDetail['follows']> }) {
   const { t } = useI18n()
-  return (
-    <div>
-      <dt>{t('ticket.follows')}</dt>
-      <dd>
-        {followed.title != null
-          ? <a href={ticketHref(followed.number)}><span className="number">#{followed.number}</span> {followed.title}</a>
-          : <><span className="number">#{followed.number}</span> <span className="muted">{t('ticket.followsOutsideAccess')}</span></>}
-      </dd>
-    </div>
-  )
+  return followed.title != null
+    ? <a href={ticketHref(followed.number)}><span className="number">#{followed.number}</span> {followed.title}</a>
+    : <span><span className="number">#{followed.number}</span> <span className="muted">{t('ticket.followsOutsideAccess')}</span></span>
 }
 
 function Entry({ entry }: { entry: TimelineEntry }) {
@@ -413,7 +424,7 @@ function Entry({ entry }: { entry: TimelineEntry }) {
       <li className="entry note">
         <div className="entry-head">
           <span className="tag note-tag">{t('entry.note')}</span>
-          <span className="who">{entry.by_addon ? t('entry.byAddon', { addon: addonName(entry.author_name) }) : entry.author_name}</span>
+          <span className="who">{entry.by_addon ? t('entry.byAddon', { addon: addonName(entry.author_name, entry.addon_display_name) }) : entry.author_name}</span>
           <time className="when" dateTime={entry.created_at}>{formatTime(entry.created_at)}</time>
         </div>
         <p className="body">{entry.body}</p>
@@ -460,7 +471,7 @@ function Entry({ entry }: { entry: TimelineEntry }) {
         </div>
         <p className="body">
           {rich('entry.remoteSessionBody', {
-            view: t(`remoteAccess.${entry.view}`), asset: entry.asset_name, addon: addonName(entry.addon),
+            view: t(`remoteAccess.${entry.view}`), asset: entry.asset_name, addon: addonName(entry.addon, entry.addon_display_name),
             link: (inner) => <a href={assetHref(entry.asset_id)}>{inner}</a>,
           })}{' '}
           <span className="muted">{remoteSessionEnd({ t, formatTime }, entry, entry.link_ends_at)}</span>
@@ -547,7 +558,7 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
   body: string
   /** The mode the agent picked; null for the default. The poll never changes it. */
   chosen: Mode | null
-  /** The add-on whose accepted draft reply is in the composer, not sent yet. */
+  /** The add-on whose accepted draft reply is in the composer, not sent yet, as agents read it. */
   draftFrom: string | null
   /** A new request puts the caret after the text, and maybe brings the composer into view with the focus. */
   caretAsked: CaretRequest | null
@@ -672,7 +683,7 @@ function Composer({ ticket, allowed, body, chosen: picked, draftFrom, caretAsked
       )}
       {draftFrom && mode === 'reply' && (
         <p className="draft-notice" role="status">
-          {rich('proposals.draftReady', { addon: addonName(draftFrom), strong })}
+          {rich('proposals.draftReady', { addon: draftFrom, strong })}
         </p>
       )}
       <textarea ref={textarea} id={`${id}-body`} rows={5} value={body} aria-describedby={`${id}-hint`}

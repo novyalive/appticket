@@ -25,10 +25,12 @@ use crate::tickets::{self, Priority, TicketDetail, TicketState};
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(whoami))
+        .routes(routes!(give_display_name))
         .routes(routes!(customers))
         .routes(routes!(offboarded_references))
         .routes(routes!(customer_assets))
         .routes(routes!(customer_services))
+        .routes(routes!(topics))
         .routes(routes!(open_tickets))
         .routes(routes!(opened_tickets))
         .routes(routes!(ticket_by_reference))
@@ -82,6 +84,34 @@ async fn whoami(caller: Caller) -> Json<AddonIdentity> {
             .map(|l| (*l).to_owned())
             .collect(),
     })
+}
+
+/// The name of the add-on's system as agents read it.
+#[derive(Deserialize, ToSchema)]
+pub struct DisplayName {
+    /// As it is written, such as "MeshCentral": trimmed, at most 50 characters, without control
+    /// characters. Empty or null for none: agents then read the add-on's registered name.
+    /// Required, so that a body that forgets it clears nothing.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true)]
+    display_name: Option<String>,
+}
+
+/// Gives the name of the add-on's system as it is written, such as "MeshCentral", which agents
+/// read wherever the add-on is named in place of its registered name; the core keeps the latest
+/// one given. Give it at every start, and again until the core has answered. Needs no scope.
+#[utoipa::path(put, path = "/api/addon/display-name", tag = "add-ons", request_body = DisplayName,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = UNPROCESSABLE_ENTITY, description = "A body without `display_name`",
+            body = String, content_type = "text/plain"),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn give_display_name(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(given): Json<DisplayName>,
+) -> Result<StatusCode, ApiError> {
+    addons::set_display_name(&state.db, caller.id, given.display_name.as_deref()).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -457,6 +487,20 @@ async fn customer_services(
             .filter(|s| s.retired_at.is_none())
             .collect(),
     ))
+}
+
+/// The topics agents can give a ticket, at every level of the list, each followed by the topics
+/// under it, with its path in each language of the product; retired ones are left out. Scope
+/// `directory:read`.
+#[utoipa::path(get, path = "/api/addon/topics", tag = "add-ons",
+    responses((status = OK, body = Vec<crate::topics::TopicToGive>),
+        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn topics(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<Vec<crate::topics::TopicToGive>>, ApiError> {
+    caller.require(DIRECTORY_READ)?;
+    Ok(Json(crate::topics::to_give(&state.db).await?))
 }
 
 #[derive(Serialize, ToSchema)]

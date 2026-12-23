@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::api::{
     Asset, Customer, ExternalReference, Identity, Service, Supplied, SuppliedAsset,
-    SuppliedDetails, Ticket, TicketSummary,
+    SuppliedDetails, Ticket, TicketSummary, Topic,
 };
 use crate::conflicts::Conflict;
 use crate::names::SystemNames;
@@ -216,6 +216,35 @@ impl Client {
         self.get("/whoami", &[]).await
     }
 
+    /// Gives the name of the add-on's system as it is written, such as "MeshCentral", which
+    /// agents read wherever the add-on is named, in place of the name it was registered with: at
+    /// most 50 characters once trimmed, without control characters (the core refuses it with
+    /// 409), and an empty one for none. The core keeps the latest one given, so give it at every
+    /// start, and again whenever the core did not take it, as where the add-on calls
+    /// [`Client::whoami`]; a core older than the call answers 404. Needs no scope.
+    pub async fn give_display_name(&self, name: &str) -> Result<(), Error> {
+        #[derive(Serialize)]
+        struct DisplayName<'a> {
+            display_name: &'a str,
+        }
+        let response = self
+            .http
+            .put(self.url("/display-name"))
+            .bearer_auth(&self.token)
+            .json(&DisplayName { display_name: name })
+            .send()
+            .await?;
+        Self::read_nothing(response).await
+    }
+
+    /// [`Client::give_display_name`] where the add-on goes on whether the core takes the name or
+    /// not, as at every start and round: a refusal, or a core older than the call, is only logged.
+    pub async fn offer_display_name(&self, name: &str) {
+        if let Err(e) = self.give_display_name(name).await {
+            tracing::warn!(error = %e, "the core did not take the add-on's display name");
+        }
+    }
+
     /// Customers that can get tickets, with their mail domains and external references. Scope
     /// `directory:read`.
     pub async fn customers(&self) -> Result<Vec<Customer>, Error> {
@@ -240,6 +269,12 @@ impl Client {
     pub async fn customer_services(&self, customer: Uuid) -> Result<Vec<Service>, Error> {
         self.get(&format!("/customers/{customer}/services"), &[])
             .await
+    }
+
+    /// The topics agents can give a ticket, at every level of the list, each followed by the
+    /// topics under it; retired ones are left out. Scope `directory:read`.
+    pub async fn topics(&self) -> Result<Vec<Topic>, Error> {
+        self.get("/topics", &[]).await
     }
 
     /// Tickets that are not closed whose requester has this address among theirs, most recent

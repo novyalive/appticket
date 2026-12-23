@@ -23,6 +23,8 @@ for links:
   [Changing the URL or the secrets](#changing-the-url-or-the-secrets) says.
 - The name, the events and the scopes cannot be changed, and nothing removes an add-on. A second
   `hd addon add` with the same name is refused (`there is already an add-on called assistant`).
+- The name is an identifier: agents read the name of the add-on's system as it is written, which
+  the add-on gives the core itself (see [Display name](#display-name)).
 
 `hd addon disable <name>` switches it off: its token is refused and its events wait;
 `hd addon enable <name>` delivers them.
@@ -169,19 +171,22 @@ percent-encoded), in place of a body: check them before answering. The add-on an
 | Field | Meaning |
 |---|---|
 | `state` | `ok`, `warning` or `problem`: how the asset is doing in the add-on's system. |
-| `fields` | Up to 40 values (at most 500 characters each), each with its `label`. Optional. |
+| `fields` | Up to 40 values, each with its `label`. A value is written as a label is, `{ "en": "Off", "it": "Disattivato" }` or a single string taken as English, at most 500 characters in each language, and may be blank. Optional. |
 | `links` | Up to 10 `http` or `https` links (at most 2000 characters each) into the add-on's system, each with its `label`. Optional. |
 
 A `label` (at most 100 characters) is written in every language of the agents' UI, as a
 rationale is (`GET /api/addon/whoami` lists them); a single string is taken as English. Agents
 read the label in their language; when it is missing, in English; and only when both are
-missing, in the first language the add-on gave. They see the fields, state and links beside the
-asset.
+missing, in the first language the add-on gave. They read a field's value the same way, so give in
+every language a value that the add-on's system words in them, as an availability, and as a single
+string one that has no language, as a name or an address. They see the fields, state and links
+beside the asset. A core older than values per language (0.11.0 and earlier) takes an answer with
+one as unavailable as a whole: there, give every value as a single string.
 
 Beside its fields, an add-on may give typed values: the asset's open problems, measures such as
 CPU, memory and disks, and times such as when it started
 ([ADR 0018](../docs/adr/0018-live-details-carry-typed-values-and-one-add-on-speaks-for-each-standard-measure.md)).
-Values carry no language: the core formats numbers, units, sizes and times in each agent's
+Typed values carry no language: the core formats numbers, units, sizes and times in each agent's
 language. All of them are optional, and a key the core does not know is left out, so an older
 core reads the rest of the answer as before and an add-on that gives none of them is read as
 before; an older core reads at most 20 fields, though, and an answer with more is unavailable
@@ -207,8 +212,8 @@ there. An answer with all of them:
               "measure": "boot" }],
   "fields": [{ "label": { "en": "Operating system", "it": "Sistema operativo" },
                "value": "Windows Server 2022 Standard", "measure": "os" },
-             { "label": { "en": "Firewall" }, "value": "Off", "state": "warning",
-               "as_of": "2026-12-07T06:00:00Z" }],
+             { "label": { "en": "Firewall" }, "value": { "en": "Off", "it": "Disattivato" },
+               "state": "warning", "as_of": "2026-12-07T06:00:00Z" }],
   "links": [{ "label": { "en": "Open in Watchtower" },
               "url": "https://watchtower.example.com/hosts/1042" }] }
 ```
@@ -229,7 +234,7 @@ there. An answer with all of them:
 | `measures[].max` | The largest the value can be, as a disk's size, which makes the measure a bar; above 0. A `percent` is a bar out of 100 without it. Without it, other units show the value as a number. The value may be below 0 or above `max`. Optional. |
 | `measures[].state` | `ok`, `warning` or `problem`: how the add-on's system judges the value, which colours it. The core sets no thresholds of its own. Optional. |
 | `measures[].measure` | The standard measure the value is, below. Optional. |
-| `measures[].as_of` | When the value was read, if not now: agents see when once it is older than 15 minutes. Optional. |
+| `measures[].as_of` | When the value was read, if not now: agents see when once it is older than 15 minutes. When the add-on's system keeps a value that has not changed without reading it again, the latest instant the add-on knows the value still held. Optional. |
 | `times` | Up to 10 instants, as when the asset started, which agents see as how long ago. Optional. |
 | `times[].label` | As a field's label. |
 | `times[].at` | The instant. |
@@ -250,8 +255,8 @@ and the next one's only when the first does not answer or does not give it. A va
 is more than 15 minutes old by the core's clock yields to the first later add-on whose value of
 the same standard measure is current, with an `as_of` within 15 minutes or none; when no later
 one is, the first's shows however old it is. An add-on with one old value of a standard measure
-yields that measure as a whole, so give `as_of` as when the value was read, and leave it out only
-for a value read now.
+yields that measure as a whole, so give `as_of` as when the value was read, or the latest instant
+the add-on knows it still held, and leave it out only for a value read now.
 Volume names compare ignoring case, the spaces around them and trailing `/` and `\`, with any
 spaces between those, and a drive letter reads as the drive: `C:\`, `C: \`, `c:` and `C:` are the
 volume `C:`, `/var/` and `/Var /` are `/var`, and `/` stays `/`. A volume name has at most 200
@@ -261,7 +266,11 @@ standard measure and are always shown.
 An add-on answers for every asset it supplies or is linked to. The core
 asks every add-on at once, at most 8 reads of one add-on at a time, the others waiting their
 turn, and all of them end within one deadline 2 seconds after the agents' page asked, whatever
-is still under way, so one slow add-on holds nothing else up. When the add-on does not answer by
+is still under way, so one slow add-on holds nothing else up. On a ticket, an add-on is asked
+first for the assets with a problem, then those with a warning, then the rest, by the states the
+core last had from the add-ons' bulk reads (see below), so that a slow add-on leaves those that
+need attention the last without an answer; the ticket shows its assets in its own order all the
+same. When the add-on does not answer by
 then, answers any other status (404 included), or answers anything that does not keep to the
 above as a whole (an unknown state, unit or standard measure, too many fields, problems,
 measures or times, a text too long, an instant that is not RFC 3339, a link to another scheme,
@@ -440,12 +449,14 @@ sentence saying which scope is missing.
 | Call | Scope | What it does |
 |---|---|---|
 | `GET /api/addon/whoami` | none | The add-on's name, scopes and the languages of the agents' UI. |
+| `PUT /api/addon/display-name` | none | Gives the name of the add-on's system as it is written, which agents read (see [Display name](#display-name)). |
 | `GET /api/addon/customers` | `directory:read` | Customers that can get tickets, with their mail domains and external references. |
 | `GET /api/addon/external-references/offboarded` | `directory:read` | The external references of offboarded customers, without the customers. |
 | `GET /api/addon/customers/{id}/assets` | `directory:read` | A customer's active assets. |
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
+| `GET /api/addon/topics` | `directory:read` | The topics agents can give a ticket, at every level of the list, each followed by the topics under it, with its `path` in each language of the agents' UI (`{"en": "Account › Unlock", "it": "Account › Sblocco"}`); retired ones are left out. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, whether an agent has worked on it, and in `follows` the closed ticket a message on it opened this one from, by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
 | `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
 | `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
@@ -493,6 +504,36 @@ The full request and response shapes are in the core's OpenAPI specification
 `ticket.state_changed`, the read of live details (`live_details`) and the request for a link
 (`remote_access`) among its `webhooks`.
 
+### Display name
+
+The name an add-on is registered with is an identifier, for commands, configuration and the API.
+What agents read is the name of the add-on's system as it is written, which the add-on gives the
+core itself, so that nobody types it at registration:
+
+```json
+{ "display_name": "Watchtower" }
+```
+
+- `PUT /api/addon/display-name` gives it (204); it needs no scope. The core keeps the latest one
+  given, and agents read it wherever the add-on is named: the asset page and list, a ticket's
+  assets, live details, remote access, proposals, Administration and the core's sentences to them.
+  It is one name, not one per language: it is a product's name.
+- Trimmed, it is at most 50 characters, without control characters; one that does not fit is
+  refused (409) with a sentence, and the one given before stays. An empty one, or `null`, gives
+  none. The field is required: a body without it is refused (422) and changes nothing.
+- An add-on that gives none, such as one of an earlier version, is read by its registered name:
+  the UI writes it with a capital letter, the core's sentences as registered.
+- Give it at every start, where the add-on first calls the core, and again whenever the core did
+  not take it, such as at every round or wherever the add-on calls `whoami` again: a running
+  installation then reads it from the add-on's next start on. A call the core refuses, or a core
+  older than the call (404), should not stop the add-on.
+- It is not the `system` of the add-on's name list (see
+  [Names of the add-on's system](#names-of-the-add-ons-system)), which names where external
+  references are and which an installation may set.
+
+The Rust SDK gives it with `Client::give_display_name`; the Zabbix, MeshCentral and Assistant
+add-ons give "Zabbix", "MeshCentral" and "Assistant" at every round, or with the agents' languages.
+
 ### Supplying assets
 
 An add-on such as an inventory or monitoring integration supplies the assets of its system to the
@@ -536,7 +577,8 @@ else.
   supplied by another add-on, or one of an offboarded customer, is refused (409) by both calls.
 
 Agents see which add-on an asset comes from; they still give it a holder, but do not change its
-kind, name, serial number, hardware UUID or site, nor retire it.
+kind, name, serial number, hardware UUID or site, nor retire it, except by linking it into another
+asset (see [Linked add-ons](#linked-add-ons)).
 
 An add-on brings the catalog in line with its system in rounds, as often as it chooses. In one
 round it reads its whole system, then the assets it is the source of or linked to from each
@@ -650,6 +692,18 @@ linked add-on changes nothing of the asset: it only supplies live details and li
   asset of an offboarded customer.
 - After unlinking, the add-on's next attempt with that reference is treated as new: when the asset
   still matches, the core records a new link proposal for the agents.
+- Agents who manage the catalog may also link by hand, for the pair no link proposal matched, such
+  as a computer one system knows by hardware UUID and the other without one, under another serial
+  number and name, which the add-on supplied as an asset of its own beside the one the customer
+  had. They link the add-on's asset into another active asset of its customer that it is: the
+  add-on is then linked to that asset with the reference it knew its own by, exactly as when a link
+  proposal is accepted, and its own asset is retired and has no reference any more. In the
+  customer's asset list the reference is then on the chosen asset, whose `source_addon` is not the
+  add-on, and the retired asset is not listed; supplying the reference again reaches the chosen
+  asset, never the retired one. The add-on needs to do nothing: its next round leaves the asset as
+  it is, as any asset it is linked to, whatever name it has for it, and it unlinks itself when the
+  asset leaves its system. Its old asset, by its id, is refused (409) by `PUT` and retired already.
+  Agents cannot undo it.
 
 ### Names of the add-on's system
 
@@ -754,10 +808,14 @@ not in the agents'.
 | `assets` | ticket | `asset_ids`: active assets of the ticket's customer |
 | `services` | ticket | `service_ids`: active services the ticket's customer uses |
 | `reply` | ticket | `body`: a draft reply; an accepted draft becomes the agent's saved draft on the ticket, it is never sent by itself |
+| `topic` | ticket without a topic | `topic_id`: one of the topics `GET /api/addon/topics` lists, at any level of the list; accepted, it becomes the ticket's topic as an agent giving it does |
 
 A new proposal replaces the open one of the same kind on the same message or ticket. The core
 refuses (409) a proposal that does not apply any more: a message already out of the inbox, a closed
-ticket, an asset of another customer. Nothing takes effect until an agent accepts it.
+ticket, an asset of another customer, a retired topic, a topic for a ticket that has one; a topic
+that does not exist is not found (404). Nothing takes effect until an agent accepts it, and a
+proposal that stopped applying since it was made, such as a topic retired or a ticket given a topic
+meanwhile, cannot be accepted: the agent discards it.
 
 ### Tickets
 
@@ -803,8 +861,9 @@ about it carry it as `reference`; other add-ons and agents never read it.
 
 `POST /api/addon/tickets/{number}/notes` with `{"body": "…"}` adds an internal note to any ticket,
 closed ones too. Agents see the add-on as the author of the ticket and of its notes; a ticket read
-with `tickets:read` names the add-on that opened it in `opened_by_addon`. Notes are still never
-given to add-ons, theirs included.
+with `tickets:read` names the add-on that opened it in `opened_by_addon`, and the display name it
+gave in `opened_by_addon_display_name`, null when it gave none (see [Display name](#display-name)).
+Notes are still never given to add-ons, theirs included.
 
 `POST /api/addon/tickets/{number}/resolve` resolves a ticket the add-on opened, open or waiting
 (204), such as when the problem it was opened for recovers; `ticket.state_changed` then names the

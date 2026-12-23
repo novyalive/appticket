@@ -38,6 +38,8 @@ pub enum Content {
     Services { service_ids: Vec<Uuid> },
     /// A draft reply to the requester; accepting it puts it in the agent's composer.
     Reply { body: String },
+    /// The topic of a ticket that has none: one of the list that is not retired, at any level.
+    Topic { topic_id: Uuid },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -56,6 +58,7 @@ impl Content {
             Content::Assets { .. } => "assets",
             Content::Services { .. } => "services",
             Content::Reply { .. } => "reply",
+            Content::Topic { .. } => "topic",
         }
     }
 }
@@ -69,7 +72,8 @@ pub enum Target {
 
 /// Records an add-on's proposal, replacing the open one of the same kind on the same target.
 /// The proposal must make sense now: the message waits in the inbox, the ticket is not closed,
-/// the customer, ticket and assets exist and fit.
+/// the customer, ticket and assets exist and fit, a proposed topic is not retired and goes to a
+/// ticket that has none.
 pub async fn submit(
     db: &PgPool,
     addon: &str,
@@ -135,14 +139,15 @@ pub async fn submit(
             return rule("only triage is proposed on an inbox message");
         }
         (Target::Ticket(number), content) => {
-            let row: Option<(Uuid, Uuid, TicketState, bool)> = sqlx::query_as(
-                "SELECT id, customer_id, state, requester_id IS NOT NULL FROM tickets
-                 WHERE number = $1",
+            let row: Option<(Uuid, Uuid, TicketState, bool, bool)> = sqlx::query_as(
+                "SELECT id, customer_id, state, requester_id IS NOT NULL, topic_id IS NOT NULL
+                 FROM tickets WHERE number = $1",
             )
             .bind(number)
             .fetch_optional(&mut *tx)
             .await?;
-            let (ticket, customer, state, has_requester) = row.ok_or(Error::NotFound("ticket"))?;
+            let (ticket, customer, state, has_requester, has_topic) =
+                row.ok_or(Error::NotFound("ticket"))?;
             if state == TicketState::Closed {
                 return rule("the ticket is closed");
             }
@@ -196,6 +201,24 @@ pub async fn submit(
                         )?;
                     }
                 }
+                Content::Topic { topic_id } => {
+                    if has_topic {
+                        return crate::tickets::already_has_a_topic();
+                    }
+                    let retired: Option<bool> = sqlx::query_scalar(
+                        "SELECT retired_at IS NOT NULL FROM topics WHERE id = $1",
+                    )
+                    .bind(topic_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    match retired {
+                        None => return Err(Error::NotFound("topic")),
+                        Some(true) => {
+                            return crate::tickets::retired_topic(db, Some(*topic_id)).await;
+                        }
+                        Some(false) => {}
+                    }
+                }
                 Content::Priority { .. } | Content::Triage(_) => {}
             }
             (None, Some(ticket))
@@ -236,6 +259,8 @@ pub struct ProposalView {
     pub id: Uuid,
     /// The add-on that made it.
     pub addon: String,
+    /// The display name that add-on gave, if any: agents read it in place of its name.
+    pub addon_display_name: Option<String>,
     pub content: Content,
     /// Why it is proposed, by language; show the agent's language, else English.
     pub rationale: Rationale,
@@ -247,6 +272,9 @@ pub struct ProposalView {
     pub assets: Vec<ProposedAsset>,
     /// For a services proposal: the services' names.
     pub services: Vec<ProposedService>,
+    /// For a topic proposal: the topic, with its path in each language of the product and when it
+    /// was retired, if it was since.
+    pub topic: Option<crate::topics::TicketTopic>,
 }
 
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
@@ -266,6 +294,7 @@ pub struct ProposedAsset {
 struct Row {
     id: Uuid,
     addon: String,
+    addon_display_name: Option<String>,
     content: sqlx::types::Json<Content>,
     rationale: sqlx::types::Json<Rationale>,
     created_at: OffsetDateTime,
@@ -273,8 +302,21 @@ struct Row {
 
 async fn views(db: &PgPool, rows: Vec<Row>) -> Result<Vec<ProposalView>> {
     let mut out = Vec::with_capacity(rows.len());
+    // The list of topics, read once and only for a topic proposal.
+    let mut topics = None;
     for row in rows {
         let content = row.content.0;
+        let topic = match &content {
+            Content::Topic { topic_id } => {
+                if topics.is_none() {
+                    topics = Some(crate::topics::by_id(db).await?);
+                }
+                topics
+                    .as_ref()
+                    .and_then(|topics| topics.get(topic_id).cloned())
+            }
+            _ => None,
+        };
         let customer_name = match &content {
             Content::Triage(Triage::OpenTicket { customer_id }) => {
                 sqlx::query_scalar("SELECT name FROM customers WHERE id = $1")
@@ -309,12 +351,14 @@ async fn views(db: &PgPool, rows: Vec<Row>) -> Result<Vec<ProposalView>> {
         out.push(ProposalView {
             id: row.id,
             addon: row.addon,
+            addon_display_name: row.addon_display_name,
             content,
             rationale: row.rationale.0,
             created_at: row.created_at,
             customer_name,
             assets,
             services,
+            topic,
         });
     }
     Ok(out)
@@ -401,7 +445,8 @@ pub async fn open_on_ticket(
     access: &CustomerAccess,
 ) -> Result<Vec<ProposalView>> {
     let rows = sqlx::query_as(concat!(
-        "SELECT p.id, a.name AS addon, p.content, p.rationale, p.created_at
+        "SELECT p.id, a.name AS addon, a.display_name AS addon_display_name, p.content,
+                p.rationale, p.created_at
          FROM proposals p JOIN addons a ON a.id = p.addon_id
          WHERE p.ticket_id = $1 AND p.state = 'open' AND ",
         assets_within!(),
@@ -429,7 +474,8 @@ pub async fn open_on_messages(
         row: Row,
     }
     let rows: Vec<WithMessage> = sqlx::query_as(concat!(
-        "SELECT p.message_id, p.id, a.name AS addon, p.content, p.rationale, p.created_at
+        "SELECT p.message_id, p.id, a.name AS addon, a.display_name AS addon_display_name,
+                p.content, p.rationale, p.created_at
          FROM proposals p JOIN addons a ON a.id = p.addon_id
          WHERE p.message_id = ANY($1) AND p.state = 'open' AND ",
         triage_within!()
@@ -515,6 +561,10 @@ pub async fn accept(
             crate::drafts::save(db, number, agent, crate::drafts::DraftMode::Reply, &body).await?;
             accepted.ticket_number = Some(number);
             accepted.reply_body = Some(body);
+        }
+        (Content::Topic { topic_id }, _, Some(number)) => {
+            crate::tickets::give_topic_to_one_without(db, number, topic_id).await?;
+            accepted.ticket_number = Some(number);
         }
         _ => {
             return Err(Error::Internal(anyhow::anyhow!(

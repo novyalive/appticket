@@ -1,8 +1,9 @@
 //! Linked add-ons (docs/domain-rules.md, "Add-ons"; ADR 0002): besides its source, an asset can be
 //! linked to other add-ons, each knowing it by a reference of its own, once agents who manage the
-//! catalog accept a link proposal. A linked add-on's calls with its reference reach the asset but
-//! change nothing of it: it only supplies live details and links, and unlinks itself when the asset
-//! leaves its system, which retires nothing.
+//! catalog accept a link proposal, or link by hand an asset an add-on supplied into it. A linked
+//! add-on's calls with its reference reach the asset but change nothing of it: it only supplies
+//! live details and links, and unlinks itself when the asset leaves its system, which retires
+//! nothing.
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -17,6 +18,9 @@ use crate::supplied_assets::reference_of_another_customer;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct LinkedAddon {
     pub addon: String,
+    /// The display name the add-on gave, if any: agents read it in place of its name.
+    #[serde(default)]
+    pub addon_display_name: Option<String>,
     /// The add-on's own reference for the asset, which is not an external reference.
     pub reference: String,
 }
@@ -50,6 +54,24 @@ pub(crate) async fn reference_of(
     .bind(asset)
     .fetch_optional(&mut **tx)
     .await?)
+}
+
+/// Refuses, in a sentence to agents, to link `addon` to the asset, called `name`, when it is linked
+/// to it already.
+pub(crate) async fn ensure_not_linked(
+    tx: &mut Transaction<'_, Postgres>,
+    addon: &str,
+    asset: Uuid,
+    name: &str,
+) -> Result<()> {
+    let Some(reference) = reference_of(tx, addon, asset).await? else {
+        return Ok(());
+    };
+    let addon = crate::addons::read_shown_name(&mut **tx, addon).await?;
+    rule(format!(
+        "the add-on {addon} is linked to {name} already, by the reference {reference}: an add-on \
+         knows an asset by one reference"
+    ))
 }
 
 /// Links `addon` to the asset with `reference`, as the `proposal`, accepted in this transaction,
@@ -124,10 +146,13 @@ pub async fn unlink(db: &PgPool, addon: &str, asset: Uuid) -> Result<()> {
             .await?
             .rows_affected();
     if unlinked == 0 {
-        // Unlinking again: an accepted proposal says it was linked.
+        // Unlinking again: an accepted proposal says it was linked, and so does an asset of the
+        // add-on that agents linked into this one.
         let was_linked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM asset_link_proposals
-                            WHERE asset_id = $1 AND addon = $2 AND state = 'accepted')",
+                            WHERE asset_id = $1 AND addon = $2 AND state = 'accepted')
+                    OR EXISTS (SELECT 1 FROM assets
+                               WHERE linked_into = $1 AND source_addon = $2)",
         )
         .bind(asset)
         .bind(addon)
@@ -141,6 +166,152 @@ pub async fn unlink(db: &PgPool, addon: &str, asset: Uuid) -> Result<()> {
             ));
         }
     }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Links by hand, for `agent`, the asset `id` an add-on supplied into the asset `into` of the same
+/// customer, which agents found it is, for the pair no link proposal matched: the add-on that is the
+/// source of `id` is linked to `into` with its reference, as when a link proposal is accepted, and
+/// from then on finds `into` by it; `id` is retired, losing its holder and the reference, and says
+/// it was linked into `into`. The tickets that are not closed and link `id` link `into` in its
+/// place; closed ones, which change no more, keep `id`, and so do its remote sessions.
+///
+/// Refused when `id` was entered by hand, when either asset is retired, when they are of different
+/// customers, when both come from the same add-on, when that add-on is linked to `into` already,
+/// and when both have a hardware UUID and they differ: they are two machines. Agents do not change
+/// an offboarded customer's catalog. It is not undone by hand: the add-on unlinks itself when the
+/// asset leaves its system, as from any asset it is linked to.
+pub async fn link_into(db: &PgPool, id: Uuid, into: Uuid, agent: Uuid) -> Result<()> {
+    if id == into {
+        return rule("an asset is linked into another asset, not into itself");
+    }
+    let mut tx = db.begin().await?;
+    // Locks are taken as by every change to a customer's assets, the customer first, then the
+    // assets, then the tickets (see tickets::move_to_customer). Assets never change customer, so
+    // theirs is read before they are locked, and two of different customers are refused before
+    // anything is: two agents linking such assets into each other would otherwise each lock their
+    // own customer and wait for each other at the assets.
+    let customer_of = |asset: Uuid| {
+        sqlx::query_as::<_, (Uuid, String)>("SELECT customer_id, name FROM assets WHERE id = $1")
+            .bind(asset)
+    };
+    let (customer, name) = customer_of(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::NotFound("asset"))?;
+    let (other_customer, other_name) = customer_of(into)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::NotFound("asset"))?;
+    if other_customer != customer {
+        return rule(format!(
+            "the assets {name} and {other_name} belong to different customers: an asset is \
+             linked only into another asset of its customer"
+        ));
+    }
+    crate::customers::lock_active(&mut tx, customer).await?;
+    // Two agents linking the same two assets each way wait for each other at the customer.
+    let asset = crate::catalog::lock_stored(&mut tx, id).await?;
+    let chosen = crate::catalog::lock_stored(&mut tx, into).await?;
+    let Some(addon) = asset.source_addon.clone() else {
+        return rule(format!(
+            "the asset {} was entered by hand: only an asset an add-on supplied is linked into \
+             another",
+            asset.name
+        ));
+    };
+    // The add-on as agents read it, in the sentences to them.
+    let shown =
+        crate::addons::shown_name(&addon, asset.source_addon_display_name.as_deref()).to_owned();
+    if asset.retired {
+        return rule(format!(
+            "the asset {} is retired: only an active asset is linked into another",
+            asset.name
+        ));
+    }
+    if chosen.retired {
+        return rule(format!(
+            "the asset {} is retired: an asset is linked only into an active one",
+            chosen.name
+        ));
+    }
+    if chosen.source_addon.as_deref() == Some(addon.as_str()) {
+        return rule(format!(
+            "the assets {} and {} both come from the add-on {shown}: two assets of one add-on \
+             are two assets",
+            asset.name, chosen.name
+        ));
+    }
+    ensure_not_linked(&mut tx, &addon, into, &chosen.name).await?;
+    // Two hardware UUIDs differ only when both exist; then the two assets are two machines.
+    if let (Some(its), Some(theirs)) = (asset.hardware_uuid, chosen.hardware_uuid)
+        && its != theirs
+    {
+        return rule(format!(
+            "the asset {} has the hardware UUID {its} and {} has {theirs}: they are two machines",
+            asset.name, chosen.name
+        ));
+    }
+    let reference: String = sqlx::query_scalar("SELECT source_ref FROM assets WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+    // The tickets that are not closed, locked so that one being closed meanwhile is seen closed
+    // and keeps the asset; by number, as every change to several tickets takes them.
+    let open_tickets: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM tickets t
+         WHERE t.state <> 'closed'
+           AND EXISTS (SELECT 1 FROM ticket_assets ta WHERE ta.ticket_id = t.id AND ta.asset_id = $1)
+         ORDER BY t.number
+         FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    // Those that still link it now that they are locked: one that dropped it while this waited, or
+    // moved to another customer, which drops it too, gets nothing in its place.
+    let relinked: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM ticket_assets WHERE asset_id = $1 AND ticket_id = ANY($2)
+         RETURNING ticket_id",
+    )
+    .bind(id)
+    .bind(&open_tickets)
+    .fetch_all(&mut *tx)
+    .await?;
+    // Those that link both keep the chosen one once.
+    sqlx::query(
+        "INSERT INTO ticket_assets (ticket_id, customer_id, asset_id)
+         SELECT unnest($1::uuid[]), $2, $3 ON CONFLICT DO NOTHING",
+    )
+    .bind(&relinked)
+    .bind(customer)
+    .bind(into)
+    .execute(&mut *tx)
+    .await?;
+
+    // Retired first, giving up its reference: the database links a reference to one asset only.
+    sqlx::query(
+        "UPDATE assets SET retired_at = now(), holder_id = NULL, source_ref = NULL,
+                           linked_into = $2, linked_by = $3
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(into)
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO asset_linked_addons (asset_id, addon, reference, linked_from)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(into)
+    .bind(&addon)
+    .bind(&reference)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }

@@ -13,8 +13,10 @@ Apache-2.0, like the rest of `sdk/`.
 - `signature`: `Verifier` checks `hd-signature` (HMAC-SHA-256 over `<hd-timestamp>.<raw body>`) in
   constant time and refuses timestamps more than five minutes off; its clock can be replaced in
   tests. `sign` computes the header, for testing an add-on.
-- `Client`: the add-on API (`whoami`, `customers`, `offboarded_references` for the external
-  references of offboarded customers, without the customers, `customer_assets`, `customer_services`,
+- `Client`: the add-on API (`whoami`, `give_display_name` for the name of the add-on's system
+  agents read, given at every start, or `offer_display_name`, which only logs a refusal,
+  `topics` for the topics agents can give a ticket, `customers`, `offboarded_references` for the
+  external references of offboarded customers, without the customers, `customer_assets`, `customer_services`,
   `open_tickets_of_requester`, `open_tickets_of_customer`, `ticket`, `propose`, `open_ticket`,
   `ticket_by_reference`, `opened_tickets`, `add_note` and `resolve_ticket` for the tickets the
   add-on opens, `supply_asset`,
@@ -116,7 +118,8 @@ Apache-2.0, like the rest of `sdk/`.
   `Unit` (`Percent`, `Bytes`, `BitsPerSecond`, `Celsius`, `Rpm` or `Text`), and optional `max`,
   `state`, `standard_measure` and `as_of`; each `Time` with its label, instant and optional
   `standard_measure` and `as_of`. A `Field` takes an optional `state`, `standard_measure` and
-  `as_of` too. A `StandardMeasure` is `cpu`, `memory`, `volume(name)`, `boot` or `os`; a
+  `as_of` too, and its value as one text taken as English (`Field::new`) or as a `Label` per
+  language (`Field::new_in`), which is written as one text when it has only English, as before. A `StandardMeasure` is `cpu`, `memory`, `volume(name)`, `boot` or `os`; a
   volume's name is read as the core reads it, so `volume("C:\\")`, `volume("c:")` and
   `volume("C:")` are `volume:C:` and `volume("/Var/")` is `volume:/var`. `TypedDetails::answer`
   gives the JSON, or why the core would refuse it as a whole: a `ContractBreach` naming the limit

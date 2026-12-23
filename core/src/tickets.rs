@@ -57,9 +57,35 @@ pub async fn set_priority(db: &PgPool, number: i64, priority: Priority) -> Resul
 /// refused, while the one the ticket already has, retired or not, is written again; either way it
 /// is the agent's work on the ticket, as changing its priority is.
 pub async fn set_topic(db: &PgPool, number: i64, topic: Option<Uuid>) -> Result<()> {
+    write_topic(db, number, topic, false).await
+}
+
+/// Gives the ticket the topic `topic` as [`set_topic`] does, but only while it has none, as
+/// accepting a proposed topic does: a ticket that got a topic meanwhile keeps it.
+pub async fn give_topic_to_one_without(db: &PgPool, number: i64, topic: Uuid) -> Result<()> {
+    write_topic(db, number, Some(topic), true).await
+}
+
+/// Writes the ticket's topic; refused when `only_without` and the ticket has one.
+async fn write_topic(
+    db: &PgPool,
+    number: i64,
+    topic: Option<Uuid>,
+    only_without: bool,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     let (ticket_id, state) = lock(&mut tx, number).await?;
     not_closed(state)?;
+    if only_without {
+        let has_one: bool =
+            sqlx::query_scalar("SELECT topic_id IS NOT NULL FROM tickets WHERE id = $1")
+                .bind(ticket_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if has_one {
+            return already_has_a_topic();
+        }
+    }
     let updated = sqlx::query("UPDATE tickets SET topic_id = $2, updated_at = now() WHERE id = $1")
         .bind(ticket_id)
         .bind(topic)
@@ -71,6 +97,11 @@ pub async fn set_topic(db: &PgPool, number: i64, topic: Option<Uuid>) -> Result<
     worked_on(&mut tx, ticket_id).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Refuses a topic, proposed or accepted, for a ticket that has one.
+pub(crate) fn already_has_a_topic<T>() -> Result<T> {
+    rule("the ticket already has a topic")
 }
 
 /// Puts into words the database's refusal `e` of the topic `topic` written on a ticket in `tx`,
@@ -89,13 +120,20 @@ async fn topic_refused<T>(
         }
         sqlx::Error::Database(e) if e.constraint() == Some("tickets_topic_not_retired") => {
             tx.rollback().await?;
-            rule(format!(
-                "the topic {} is retired and is given to no more tickets: choose another one",
-                crate::topics::path_of(db, topic).await?
-            ))
+            retired_topic(db, topic).await
         }
         e => Err(e.into()),
     }
+}
+
+/// Refuses the retired topic `topic` by its path, in the one sentence every way of giving a ticket
+/// a topic answers: opening the ticket with it, giving it afterwards, by hand or by accepting a
+/// proposal, and proposing it.
+pub(crate) async fn retired_topic<T>(db: &PgPool, topic: Option<Uuid>) -> Result<T> {
+    rule(format!(
+        "the topic {} is retired and is given to no more tickets: choose another one",
+        crate::topics::path_of(db, topic).await?
+    ))
 }
 
 /// Records that a ticket was opened, for the add-ons registered for `ticket.opened`.
@@ -964,6 +1002,8 @@ pub struct TicketDetail {
     /// The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent
     /// or a message opened.
     pub opened_by_addon: Option<String>,
+    /// The display name that add-on gave, if any: agents read it in place of its name.
+    pub opened_by_addon_display_name: Option<String>,
     /// Whether an agent has worked on the ticket: once they have been its assignee, written a
     /// reply, a note or an announcement on it, or changed it by hand (its state, even to the one it
     /// had, as when attaching an inbox message to it; its priority, topic, links or customer; a
@@ -985,8 +1025,12 @@ pub struct TicketDetail {
     /// internal notes on a parent.
     pub is_parent: bool,
     /// The closed ticket a message, by e-mail or written in the portal, was on when it opened this
-    /// one; empty for a ticket opened any other way.
+    /// one, or when an agent opened this one from it in the inbox; empty for a ticket opened any
+    /// other way.
     pub follows: Option<FollowedTicket>,
+    /// The tickets that follow this one, newest first; outside the agent's customer access, by
+    /// number only.
+    pub followed_by: Vec<FollowedTicket>,
     /// Open proposals of add-ons such as the Assistant.
     pub proposals: Vec<crate::proposals::ProposalView>,
     #[serde(with = "time::serde::rfc3339")]
@@ -997,12 +1041,13 @@ pub struct TicketDetail {
     pub timeline: Vec<TimelineEntry>,
 }
 
-/// The closed ticket a ticket follows. An agent without access to its customer, such as when it
-/// was moved since, sees its number only, and cannot open it.
-#[derive(Serialize, ToSchema)]
+/// The closed ticket a ticket follows, or a ticket that follows a closed one. An agent without
+/// access to its customer, such as when it was moved since or is another customer's, sees its
+/// number only, and cannot open it.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct FollowedTicket {
     pub number: i64,
-    /// Empty when the closed ticket's customer is outside the agent's customer access.
+    /// Empty when the ticket's customer is outside the agent's customer access.
     pub title: Option<String>,
 }
 
@@ -1101,6 +1146,9 @@ pub struct NoteEntry {
     pub author_name: String,
     /// An add-on wrote it, not an agent.
     pub by_addon: bool,
+    /// The display name the add-on that wrote it gave, if any: agents read it in place of
+    /// `author_name`.
+    pub addon_display_name: Option<String>,
     pub body: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -1150,6 +1198,7 @@ async fn detail_of(
         assignee_id: Option<Uuid>,
         assignee_name: Option<String>,
         opened_by_addon: Option<String>,
+        opened_by_addon_display_name: Option<String>,
         worked_on_by_agent: bool,
         follows_number: Option<i64>,
         follows_title: Option<String>,
@@ -1166,7 +1215,8 @@ async fn detail_of(
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
                 r.departed_at IS NOT NULL AS requester_departed,
                 a.id AS assignee_id, a.name AS assignee_name, ad.name AS opened_by_addon,
-                t.worked_on_by_agent, f.number AS follows_number,
+                ad.display_name AS opened_by_addon_display_name, t.worked_on_by_agent,
+                f.number AS follows_number,
                 CASE WHEN $2::uuid[] IS NULL OR f.customer_id = ANY($2) THEN f.title END
                     AS follows_title,
                 t.created_at, t.updated_at
@@ -1183,6 +1233,18 @@ async fn detail_of(
     .fetch_optional(db)
     .await?
     .ok_or(Error::NotFound("ticket"))?;
+
+    // Judged as the ticket followed is: by the customer each has now.
+    let followed_by: Vec<FollowedTicket> = sqlx::query_as(
+        "SELECT number, CASE WHEN $2::uuid[] IS NULL OR customer_id = ANY($2) THEN title END
+                    AS title
+         FROM tickets WHERE follows_id = $1
+         ORDER BY created_at DESC, number DESC",
+    )
+    .bind(row.id)
+    .bind(access.narrowing())
+    .fetch_all(db)
+    .await?;
 
     let is_parent = crate::parents::is_parent(db, number).await?;
     // A parent receives the answers of key requesters of every customer the failure affects. A
@@ -1210,7 +1272,7 @@ async fn detail_of(
     // a limited agent sees none there.
     let notes: Vec<NoteEntry> = sqlx::query_as(
         "SELECT n.id, coalesce(a.name, ad.name) AS author_name, n.addon_id IS NOT NULL AS by_addon,
-                n.body, n.created_at
+                ad.display_name AS addon_display_name, n.body, n.created_at
          FROM notes n
          LEFT JOIN agents a ON a.id = n.author_id
          LEFT JOIN addons ad ON ad.id = n.addon_id
@@ -1290,6 +1352,7 @@ async fn detail_of(
             name: row.assignee_name.unwrap_or_default(),
         }),
         opened_by_addon: row.opened_by_addon,
+        opened_by_addon_display_name: row.opened_by_addon_display_name,
         worked_on_by_agent: row.worked_on_by_agent,
         assets,
         services,
@@ -1300,6 +1363,7 @@ async fn detail_of(
             number,
             title: row.follows_title,
         }),
+        followed_by,
         proposals,
         created_at: row.created_at,
         updated_at: row.updated_at,

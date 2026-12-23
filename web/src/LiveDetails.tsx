@@ -4,6 +4,7 @@
 import type { DetailField, DetailMeasure, DetailState, LiveDetails } from './api/client'
 import { inLanguage } from './addon'
 import { useI18n } from './i18n/context'
+import { Instant } from './Instant'
 import { agedLike, isStale, panelAge, readMeasure, relativeTime } from './liveFormat'
 
 /** A state's shape in its colour, as the asset state's: ok a dot, warning a triangle, problem a diamond. */
@@ -16,10 +17,10 @@ export function StateShape({ state }: { state: DetailState }) {
   )
 }
 
-/** An instant as how long ago it is, the exact date and time on hover. */
+/** An instant as how long ago it is, its exact date and time when pressed (Instant). */
 export function When({ at, now }: { at: string; now: number }) {
-  const { locale, formatTime } = useI18n()
-  return <time dateTime={at} title={formatTime(at)}>{relativeTime(at, now, locale)}</time>
+  const { locale } = useI18n()
+  return <Instant at={at}>{relativeTime(at, now, locale)}</Instant>
 }
 
 /** The age the panel says once for its values, as panelAge finds it; null when each says its own. */
@@ -152,9 +153,9 @@ function Measure({ measure: m, shared, now }: { measure: DetailMeasure; shared: 
 }
 
 /**
- * A text field. On the asset's page a field with a state has its label and value in the state's
- * colour, the shape before the value, without changing the asset state; and one read long ago says
- * when.
+ * A text field, its label and value in the agent's language, else in English. On the asset's page a
+ * field with a state has its label and value in the state's colour, the shape before the value,
+ * without changing the asset state; and one read long ago says when.
  */
 function Field({ field: f, typed, shared, now }: { field: DetailField; typed: boolean; shared: Shared; now: number }) {
   const { locale } = useI18n()
@@ -164,7 +165,7 @@ function Field({ field: f, typed, shared, now }: { field: DetailField; typed: bo
       <dt className={state ? `field-state state-${state}` : undefined}>{inLanguage(f.label, locale)}</dt>
       <dd className={state ? `field-state state-${state}` : undefined}>
         {state && <StateShape state={state} />}
-        {f.value}
+        {inLanguage(f.value, locale)}
         {typed && <Updated asOf={f.as_of} shared={shared} now={now} />}
       </dd>
     </div>

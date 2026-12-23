@@ -690,6 +690,15 @@ export async function retireAsset(id: string): Promise<void> {
 }
 
 /**
+ * Links an asset an add-on supplied into another active asset of its customer that it is: the
+ * add-on is linked to that asset with its reference, and this one is retired, its tickets that are
+ * not closed referring to the other instead. Not undone.
+ */
+export async function linkAssetInto(id: string, into: string): Promise<void> {
+  await call('POST', `${assetPath(id)}/link-into`, { asset_id: into })
+}
+
+/**
  * The live details of one asset, asked now of its source and the add-ons linked to it, as a
  * customer's are; none for a retired asset or one of an offboarded customer, whose add-ons are not
  * asked. Not found outside the agent's customer access, as an unknown asset.
@@ -909,15 +918,18 @@ export async function setAddonUrl(name: string, url: string): Promise<void> {
   await call('PUT', `/api/admin/addons/${encodeURIComponent(name)}/url`, request)
 }
 
-/** Every add-on's name, the one that speaks first for a standard measure of live details first. */
-export async function liveDetailsOrder(): Promise<string[]> {
+/** An add-on in the order of add-ons for live details: its name and the display name it gave. */
+export type OrderedAddon = { name: string; displayName: string | null }
+
+/** Every add-on, the one that speaks first for a standard measure of live details first. */
+export async function liveDetailsOrder(): Promise<OrderedAddon[]> {
   const order: Schemas['LiveDetailsOrder'] = await json('GET', '/api/admin/addons/live-details-order')
-  return order.addons
+  return order.addons.map((name, i) => ({ name, displayName: order.display_names[i] ?? null }))
 }
 
 /** Sets the order of add-ons for live details, naming every add-on once. */
 export async function setLiveDetailsOrder(addons: string[]): Promise<void> {
-  const request: Schemas['LiveDetailsOrder'] = { addons }
+  const request: Schemas['LiveDetailsOrderSet'] = { addons }
   await call('PUT', '/api/admin/addons/live-details-order', request)
 }
 

@@ -3,7 +3,9 @@
 //! each file system as a volume, and when it started. The items' `component` tag confirms a key:
 //! an item tagged as another component is not taken for one, while an item without the tag is
 //! taken by its key. Only the latest value of an enabled, supported item counts, and each measure
-//! is as of when Zabbix received it. The items of other templates are read by the rows of the
+//! is as of when Zabbix received it, or, for an item whose preprocessing discards unchanged values
+//! until a heartbeat, of the latest instant the add-on can vouch for it ([`as_of`]), which its
+//! update interval moves on. The items of other templates are read by the rows of the
 //! configuration's [`ItemTable`], which come before these keys.
 
 use std::cmp::Reverse;
@@ -18,7 +20,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::details::{at_most, label, measure_state};
+use crate::details::{at_most, item, label, measure_state};
 use crate::item_table::ItemTable;
 use crate::rules::Severity;
 
@@ -40,11 +42,20 @@ const KEYS: [&str; 11] = [
 ];
 
 /// `item.get` of the items of the host with this id whose keys begin as one of [`KEYS`] or as the
-/// name of a key of `table`'s, with their latest values, tags and the triggers that use them, and,
-/// for the table's rows, their names and the inventory fields they fill. Disabled and unsupported items are left out by [`of`],
-/// since `searchByAny` would take a filter as one more way to match.
+/// name of a key of `table`'s, with their types, update intervals, latest values, preprocessing,
+/// tags and the triggers that use them, and, for the table's rows, their names and the inventory
+/// fields they fill. Disabled and unsupported items are left out by [`of`], since `searchByAny`
+/// would take a filter as one more way to match.
 pub fn item_params(host: &str, table: &ItemTable) -> Value {
-    let mut output = vec!["key_", "status", "state", "lastvalue", "lastclock"];
+    let mut output = vec![
+        "key_",
+        "type",
+        "delay",
+        "status",
+        "state",
+        "lastvalue",
+        "lastclock",
+    ];
     let mut keys: Vec<&str> = KEYS.to_vec();
     if !table.is_empty() {
         output.extend(["name", "name_resolved", "inventory_link"]);
@@ -62,6 +73,7 @@ pub fn item_params(host: &str, table: &ItemTable) -> Value {
         "searchByAny": true,
         "selectTags": ["tag", "value"],
         "selectTriggers": ["triggerid"],
+        "selectPreprocessing": ["type", "params"],
     })
 }
 
@@ -77,6 +89,13 @@ pub struct RawMeasureItem {
     pub(crate) name_resolved: String,
     #[serde(default)]
     pub(crate) inventory_link: String,
+    /// One of the codes in [`item`](crate::details::item).
+    #[serde(default, rename = "type")]
+    kind: String,
+    /// Its update interval as written: `0` for an item that does not poll, such as a dependent
+    /// one, and with `;` and flexible or scheduling intervals after the first.
+    #[serde(default)]
+    delay: String,
     /// `0` enabled, `1` disabled.
     #[serde(default)]
     status: String,
@@ -93,7 +112,25 @@ pub struct RawMeasureItem {
     tags: Vec<RawTag>,
     #[serde(default)]
     triggers: Vec<RawTrigger>,
+    /// Its preprocessing steps, in their order.
+    #[serde(default)]
+    preprocessing: Vec<RawStep>,
 }
+
+/// A preprocessing step of an item.
+#[derive(Debug, Deserialize)]
+struct RawStep {
+    /// Zabbix's code of the step, such as [`DISCARD_UNCHANGED_WITH_HEARTBEAT`].
+    #[serde(rename = "type")]
+    kind: String,
+    /// Its parameters, one per line.
+    #[serde(default)]
+    params: String,
+}
+
+/// The code of the preprocessing step that discards a value unchanged since the one kept before,
+/// until its heartbeat, its only parameter, has passed since that one.
+const DISCARD_UNCHANGED_WITH_HEARTBEAT: &str = "20";
 
 #[derive(Debug, Deserialize)]
 struct RawTag {
@@ -268,27 +305,120 @@ pub(crate) fn parse_key(key: &str) -> Option<(&str, Vec<String>)> {
     }
 }
 
-/// The latest value of an item and when Zabbix received it, with the severity of the worst open
-/// problem of a trigger that uses it.
+/// The latest value of an item, when Zabbix received it and the latest instant it is known to
+/// hold ([`as_of`]), with the severity of the worst open problem of a trigger that uses it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reading {
     pub value: f64,
+    /// When Zabbix received the value, from which an uptime counts.
     pub at: OffsetDateTime,
+    /// What the value is as of.
+    pub as_of: OffsetDateTime,
     pub severity: Option<Severity>,
 }
 
-/// The latest value of `item` when it is enabled, supported and has one that is a finite number.
+/// The latest value of `item` when it is enabled, supported and has one that is a finite number,
+/// as of the latest instant it is known to hold when the host's items last received a value at
+/// `latest` ([`latest_received`]).
 pub(crate) fn reading(
     item: &RawMeasureItem,
     triggers: &HashMap<String, Severity>,
+    latest: Option<OffsetDateTime>,
 ) -> Option<Reading> {
     let at = received(item)?;
     let value: f64 = item.lastvalue.trim().parse().ok()?;
     value.is_finite().then(|| Reading {
         value,
         at,
+        as_of: vouched(item, at, latest),
         severity: severity(item, triggers),
     })
+}
+
+/// When the host's `items` last received a value, as the newest of their latest values: those
+/// whose values come from the host, leaving out the items the server makes itself (calculated
+/// and internal ones), whose values may keep coming when the host's do not.
+pub(crate) fn latest_received(items: &[RawMeasureItem]) -> Option<OffsetDateTime> {
+    items
+        .iter()
+        .filter(|item| !MADE_BY_THE_SERVER.contains(&item.kind.as_str()))
+        .filter_map(received)
+        .max()
+}
+
+/// The types of the items whose values Zabbix's server makes itself.
+const MADE_BY_THE_SERVER: [&str; 2] = [item::CALCULATED, item::INTERNAL];
+
+/// What the latest value of `item` is as of, when it is enabled, supported and has one, the host's
+/// items having last received a value at `latest` ([`latest_received`]): when Zabbix received it,
+/// unless the item's preprocessing discards unchanged values until a heartbeat, so that an
+/// unchanged value is not received again; then the latest instant the add-on can vouch for it,
+/// the newest of when it was received and `latest`, but never more than the heartbeat and the
+/// item's update interval after it was received, by when its first poll after the heartbeat
+/// would have kept an unchanged value again. An interval it cannot read ([`interval`]) leaves
+/// the heartbeat alone.
+pub(crate) fn as_of(
+    item: &RawMeasureItem,
+    latest: Option<OffsetDateTime>,
+) -> Option<OffsetDateTime> {
+    received(item).map(|at| vouched(item, at, latest))
+}
+
+/// What `item`'s value received at `at` is as of, as [`as_of`] says.
+fn vouched(
+    item: &RawMeasureItem,
+    at: OffsetDateTime,
+    latest: Option<OffsetDateTime>,
+) -> OffsetDateTime {
+    let Some(heartbeat) = heartbeat(item) else {
+        return at;
+    };
+    let vouched_for = interval(item)
+        .and_then(|interval| heartbeat.checked_add(interval))
+        .unwrap_or(heartbeat);
+    let until = at.checked_add(vouched_for).unwrap_or(at);
+    latest.map_or(at, |latest| latest.max(at)).min(until)
+}
+
+/// The heartbeat of the step of `item`'s preprocessing that discards unchanged values, as
+/// [`duration`] reads it. None without such a step, or when it is anything else, such as a user
+/// macro, which `item.get` does not resolve.
+fn heartbeat(item: &RawMeasureItem) -> Option<time::Duration> {
+    let step = item
+        .preprocessing
+        .iter()
+        .find(|step| step.kind == DISCARD_UNCHANGED_WITH_HEARTBEAT)?;
+    duration(&step.params)
+}
+
+/// The update interval of `item`, as [`duration`] reads it. None for an item that does not poll,
+/// and when it is anything else: a user macro, which `item.get` does not resolve, or an interval
+/// with flexible or scheduling ones after it, when the poll after the heartbeat may come later.
+fn interval(item: &RawMeasureItem) -> Option<time::Duration> {
+    duration(&item.delay)
+}
+
+/// A time as Zabbix writes it: whole seconds, or a whole number with `s`, `m`, `h`, `d` or `w`.
+/// None when it is anything else, or zero.
+fn duration(given: &str) -> Option<time::Duration> {
+    let given = given.trim();
+    let (number, unit) = match given.strip_suffix(|c: char| c.is_ascii_alphabetic()) {
+        Some(number) => (number, &given[number.len()..]),
+        None => (given, "s"),
+    };
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let seconds: i64 = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        "w" => 604_800,
+        _ => return None,
+    };
+    let duration = number.parse::<i64>().ok()?.checked_mul(seconds)?;
+    (duration > 0).then(|| time::Duration::seconds(duration))
 }
 
 /// When Zabbix received the latest value of `item`, when it is enabled, supported and has one.
@@ -358,12 +488,12 @@ impl Volume {
                 Measure::new(label, bytes, Unit::Bytes)
                     .max(total.value)
                     .standard_measure(standard),
-                used.at.min(total.at),
+                used.as_of.min(total.as_of),
                 used.severity.max(total.severity),
             ),
             None => measured(
                 Measure::new(label, used.value, Unit::Percent).standard_measure(standard),
-                used.at,
+                used.as_of,
                 used.severity,
             ),
         })
@@ -395,7 +525,7 @@ impl MemorySizes {
                 Measure::new(label("Memory", "Memoria"), bytes, Unit::Bytes)
                     .max(total.value)
                     .standard_measure(StandardMeasure::memory()),
-                total.at.min(read.at),
+                total.as_of.min(read.as_of),
                 total.severity.max(read.severity),
             )
         })
@@ -445,7 +575,8 @@ pub fn of(
     triggers: &HashMap<String, Severity>,
     table: &ItemTable,
 ) -> (Vec<Measure>, Vec<Time>, Vec<Field>) {
-    let given = table.read_items(items, triggers);
+    let latest = latest_received(items);
+    let given = table.read_items(items, triggers, latest);
     let mut cpu: Option<Reading> = None;
     let mut cpus: Vec<Reading> = vec![];
     let mut memory: Option<(MemoryItem, Reading)> = None;
@@ -457,7 +588,7 @@ pub fn of(
         if given.taken.contains(&i) {
             continue;
         }
-        let (Some(role), Some(read)) = (role(item), reading(item, triggers)) else {
+        let (Some(role), Some(read)) = (role(item), reading(item, triggers, latest)) else {
             continue;
         };
         match &role {
@@ -508,6 +639,7 @@ pub fn of(
     let cpu = cpu.or_else(|| {
         Some(Reading {
             at: cpus.iter().map(|c| c.at).min()?,
+            as_of: cpus.iter().map(|c| c.as_of).min()?,
             value: cpus.iter().map(|c| c.value).sum::<f64>() / cpus.len() as f64,
             severity: cpus.iter().filter_map(|c| c.severity).max(),
         })
@@ -516,7 +648,7 @@ pub fn of(
         measures.push(measured(
             Measure::new(label("CPU", "CPU"), cpu.value, Unit::Percent)
                 .standard_measure(StandardMeasure::cpu()),
-            cpu.at,
+            cpu.as_of,
             cpu.severity,
         ));
     }
@@ -524,7 +656,7 @@ pub fn of(
         Some((_, memory)) => Some(measured(
             Measure::new(label("Memory", "Memoria"), memory.value, Unit::Percent)
                 .standard_measure(StandardMeasure::memory()),
-            memory.at,
+            memory.as_of,
             memory.severity,
         )),
         None => memory_sizes.measure(),
@@ -536,7 +668,7 @@ pub fn of(
             Some(
                 Time::new(label("Started", "Avviato"), started(source, &read)?)
                     .standard_measure(StandardMeasure::boot())
-                    .as_of(read.at),
+                    .as_of(read.as_of),
             )
         })
         .into_iter()

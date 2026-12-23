@@ -10,18 +10,19 @@ the agent sends it.
 | Event | What it reads | What it may propose |
 |---|---|---|
 | `message.received`, message in the inbox | the sender, the customers with their mail domains, the sender's open tickets | **triage**: open a ticket for a customer, attach the message to one of the sender's tickets, or discard it (spam, newsletter, automatic reply) |
-| `message.received` on a ticket, and `ticket.opened` | the ticket's messages (not its internal notes), the customer's active assets and the services it uses | **priority**, **assets** and **services** involved, a **draft reply** in the language of the requester's latest message |
+| `message.received` on a ticket, and `ticket.opened` | the ticket's messages (not its internal notes), the customer's active assets and the services it uses, and for a ticket without a topic the topics agents can give, by their path in English | **priority**, **assets** and **services** involved, a **draft reply** in the language of the requester's latest message, and for a ticket without a topic a **topic**, at any level of the list |
 
 The model's answer is checked before anything is proposed, and whatever does not pass is dropped:
 
-- a customer, asset, service or ticket the model was not shown (the model picks assets and
-  services by short references, A1 or S1; one unknown reference drops that whole proposal);
+- a customer, asset, service, topic or ticket the model was not shown (the model picks assets,
+  services and topics by short references, A1, S1 or T1; one unknown reference drops that whole
+  proposal);
 - a ticket opened for a customer without words in the message that name it: the model must quote
   them, the quote must appear in the message and contain the customer's name or one of its mail
   domains (a domain that merely resembles a customer's is not enough);
 - an answer that is not the JSON asked for, that was cut off, or that the model declined to give;
 - anything that would change nothing: the priority the ticket already has, assets or services already
-  linked;
+  linked, a topic for a ticket that has one;
 - a draft reply when the ticket has no requester, or when the help desk wrote last.
 
 When the model is unsure it is asked to propose nothing, which is the answer agents prefer to a
@@ -29,7 +30,8 @@ wrong one.
 
 Every proposal carries a rationale, a short sentence telling the agent why, in each language of
 the agents' UI, so that each agent reads it in their own. The Assistant reads those languages from
-the core (`GET /api/addon/whoami`) at startup and again every ten minutes, asks the model for one
+the core (`GET /api/addon/whoami`) at startup and again every ten minutes, when it also gives the
+core its display name, "Assistant", which agents read; it asks the model for one
 sentence per language in the same answer (written in each language, not translated word by word),
 and sends them all. A language the model left out or empty is dropped, and agents working in it
 read the English sentence; a proposal without an English sentence is not made. The draft reply is

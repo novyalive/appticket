@@ -67,7 +67,7 @@ async fn live_details(core: &Core, customer: Uuid) -> Vec<Option<Read>> {
                         (
                             text(f, "en"),
                             text(f, "it"),
-                            f["value"].as_str().unwrap().to_owned(),
+                            f["value"]["en"].as_str().unwrap().to_owned(),
                         )
                     })
                     .collect(),
@@ -425,7 +425,7 @@ async fn the_asset_list_shows_the_state_of_a_device_from_the_bulk_read_without_a
     assert_eq!(asset["state"], "warning");
     assert_eq!(
         asset["state_by_addon"],
-        json!([{"addon": common::ADDON, "state": "warning",
+        json!([{"addon": common::ADDON, "addon_display_name": "MeshCentral", "state": "warning",
                 "summary": {"en": "Offline", "it": "Offline"}}])
     );
     mc.clean_up().await;
@@ -491,7 +491,7 @@ fn value_of<'a>(details: &'a Value, label: &str) -> Option<&'a str> {
     details["fields"]
         .as_array()?
         .iter()
-        .find(|f| f["label"]["en"] == label)?["value"]
+        .find(|f| f["label"]["en"] == label)?["value"]["en"]
         .as_str()
 }
 

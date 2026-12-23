@@ -41,16 +41,42 @@ function PortalTopicPath({ path }: { path: Record<string, string> }) {
   return inLocale(path, locale)
 }
 
-/** Whose a ticket in a key requester's list is: theirs, a colleague's, or nobody's. */
+/**
+ * Whose a ticket in a key requester's list is: theirs, a colleague's, or nobody's. A colleague
+ * too long for the column, as one known only by a long address, is cut short in a wide window
+ * (portal.css), and is there in full on hover, to screen readers, and while the ticket's row has
+ * the keyboard's focus.
+ */
 function Whose({ requester }: { requester: PortalTicketRequester }) {
   const { t } = useI18n()
+  const who = requester.kind === 'you' ? t('portal.tickets.you')
+    : requester.kind === 'none' ? t('portal.tickets.noRequester')
+      : requester.name ?? t('portal.tickets.unnamed')
   return (
-    <span className={`whose ${requester.kind}`}>
+    <span className={`whose ${requester.kind}`} title={requester.kind === 'colleague' ? who : undefined}>
       <span className="visually-hidden">{t('portal.tickets.requester')}: </span>
-      {requester.kind === 'you' ? t('portal.tickets.you')
-        : requester.kind === 'none' ? t('portal.tickets.noRequester')
-          : requester.name ?? t('portal.tickets.unnamed')}
+      {who}
     </span>
+  )
+}
+
+/**
+ * Whose tickets the requester's list holds, as the core last said it: a key requester's customer, by
+ * name; null for the requester's own; undefined while it is not known yet.
+ */
+export type OfCustomer = string | null | undefined
+
+/**
+ * The way back to the list, from a ticket or the form of a new one, named as the list is: a key
+ * requester's by their customer (`ofCustomer`); nothing while it is not known yet.
+ */
+export function BackToList({ ofCustomer }: { ofCustomer: OfCustomer }) {
+  const { t } = useI18n()
+  if (ofCustomer === undefined) return null
+  return (
+    <a className="back" href={portalHomeHref}>
+      {ofCustomer ? t('portal.ticket.backToCustomer', { customer: ofCustomer }) : t('portal.ticket.back')}
+    </a>
   )
 }
 
@@ -65,7 +91,7 @@ function Whose({ requester }: { requester: PortalTicketRequester }) {
 export function TicketList({ filter, onFilter, ofCustomer, onOfCustomer, onSignedOut }: {
   filter: ListFilter
   onFilter: (filter: ListFilter) => void
-  ofCustomer: string | null | undefined
+  ofCustomer: OfCustomer
   onOfCustomer: (customer: string | null) => void
   onSignedOut: () => void
 }) {
@@ -132,48 +158,66 @@ export function TicketList({ filter, onFilter, ofCustomer, onOfCustomer, onSigne
 /**
  * The ticket the address opens, numbered `numberInAddress` as the address writes it: one too long
  * to be any ticket's is not among the requester's, as the core answers for one it does not show.
+ * It speaks of the requester's tickets as the list does, of their customer's for a key requester
+ * (`ofCustomer`, as the list last said it; undefined until it is known, when the page names
+ * neither).
  */
-export function TicketPage({ numberInAddress, onSignedOut }: {
+export function TicketPage({ numberInAddress, ofCustomer, onSignedOut }: {
   numberInAddress: string
+  ofCustomer: OfCustomer
   onSignedOut: () => void
 }) {
   // A ticket opens at its top, wherever the list was scrolled to.
   useEffect(() => { window.scrollTo(0, 0) }, [numberInAddress])
   const number = ticketNumber(numberInAddress)
   return number === null
-    ? <NotFound numberInAddress={numberInAddress} />
-    : <Ticket number={number} numberInAddress={numberInAddress} onSignedOut={onSignedOut} />
+    ? <NotFound numberInAddress={numberInAddress} ofCustomer={ofCustomer} />
+    : <Ticket number={number} numberInAddress={numberInAddress} ofCustomer={ofCustomer} onSignedOut={onSignedOut} />
 }
 
 /**
  * A ticket's page that knows only its number, while it loads or when it cannot be shown: the way
  * back and a heading naming the ticket by that number, above what is said instead.
  */
-function NumberOnly({ numberInAddress, children }: { numberInAddress: string; children?: ReactNode }) {
+function NumberOnly({ numberInAddress, ofCustomer, children }: {
+  numberInAddress: string
+  ofCustomer: OfCustomer
+  children?: ReactNode
+}) {
   const { t } = useI18n()
   return (
     <>
-      <a className="back" href={portalHomeHref}>{t('portal.ticket.back')}</a>
+      <BackToList ofCustomer={ofCustomer} />
       <h1>{t('portal.ticket.heading', { number: numberInAddress })}</h1>
       {children}
     </>
   )
 }
 
-/** A ticket that is not among the requester's, whether it exists or not. */
-function NotFound({ numberInAddress }: { numberInAddress: string }) {
+/**
+ * A ticket that is not among the requester's, whether it exists or not; for a key requester, not
+ * among their customer's.
+ */
+function NotFound({ numberInAddress, ofCustomer }: { numberInAddress: string; ofCustomer: OfCustomer }) {
   const { t } = useI18n()
   return (
-    <NumberOnly numberInAddress={numberInAddress}>
-      <p className="empty" role="alert">{t('portal.ticket.notFound', { number: numberInAddress })}</p>
+    <NumberOnly numberInAddress={numberInAddress} ofCustomer={ofCustomer}>
+      {ofCustomer !== undefined && (
+        <p className="empty" role="alert">
+          {ofCustomer
+            ? t('portal.ticket.notFoundOfCustomer', { number: numberInAddress, customer: ofCustomer })
+            : t('portal.ticket.notFound', { number: numberInAddress })}
+        </p>
+      )}
     </NumberOnly>
   )
 }
 
 /** A ticket the requester sees: what it is, where it stands, and its conversation. */
-function Ticket({ number, numberInAddress, onSignedOut }: {
+function Ticket({ number, numberInAddress, ofCustomer, onSignedOut }: {
   number: number
   numberInAddress: string
+  ofCustomer: OfCustomer
   onSignedOut: () => void
 }) {
   const { t, formatTime, errorText } = useI18n()
@@ -183,17 +227,19 @@ function Ticket({ number, numberInAddress, onSignedOut }: {
   usePoll(reload)
 
   // Not found also once shown: the ticket became a parent, say, and the requester sees it no more.
-  if (error instanceof Refused && error.status === 404) return <NotFound numberInAddress={numberInAddress} />
+  if (error instanceof Refused && error.status === 404) {
+    return <NotFound numberInAddress={numberInAddress} ofCustomer={ofCustomer} />
+  }
   if (ticket === null) {
     return (
-      <NumberOnly numberInAddress={numberInAddress}>
+      <NumberOnly numberInAddress={numberInAddress} ofCustomer={ofCustomer}>
         {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
       </NumberOnly>
     )
   }
   return (
     <>
-      <a className="back" href={portalHomeHref}>{t('portal.ticket.back')}</a>
+      <BackToList ofCustomer={ofCustomer} />
       <h1>
         <span className="number">#{ticket.number}</span> {ticket.title}
       </h1>
@@ -228,8 +274,8 @@ function Ticket({ number, numberInAddress, onSignedOut }: {
             </ol>
           )}
       </section>
-      <WriteMessage number={ticket.number} closed={ticket.state === 'closed'} onWritten={reload}
-        onSignedOut={onSignedOut} />
+      <WriteMessage number={ticket.number} closed={ticket.state === 'closed'} ofCustomer={ofCustomer}
+        onWritten={reload} onSignedOut={onSignedOut} />
     </>
   )
 }
@@ -239,9 +285,10 @@ function Ticket({ number, numberInAddress, onSignedOut }: {
  * as one received by e-mail: on a closed ticket it opens a new ticket, which the portal then shows.
  * What is being written stays while the ticket is read again on its timer, and cannot change while it\n * is being sent, so that clearing the field once it is sent loses nothing.
  */
-function WriteMessage({ number, closed, onWritten, onSignedOut }: {
+function WriteMessage({ number, closed, ofCustomer, onWritten, onSignedOut }: {
   number: number
   closed: boolean
+  ofCustomer: OfCustomer
   onWritten: () => Promise<void>
   onSignedOut: () => void
 }) {
@@ -271,7 +318,8 @@ function WriteMessage({ number, closed, onWritten, onSignedOut }: {
 
   const refusal = tried && empty ? t('portal.write.empty')
     : action.error === null ? null
-      : action.error instanceof Refused && action.error.status === 404 ? t('portal.write.gone')
+      : action.error instanceof Refused && action.error.status === 404
+        ? (ofCustomer ? t('portal.write.goneOfCustomer', { customer: ofCustomer }) : t('portal.write.gone'))
         : errorText(action.error)
 
   return (
