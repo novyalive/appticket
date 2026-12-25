@@ -5,16 +5,19 @@
 # a value of another type than the templates expect is refused too, naming its key; and a key that
 # is gone, core.oidc.sessionHours, is refused naming the values that replaced it, core.session's,
 # which are rendered within the bounds the core keeps them in and refused out of them, as the limit
-# per domain on links to the portal, core.signIn.linksPerDomain, is; an upgrade with --reuse-values
-# from values that lack sign-in and session settings, those of 0.11 among them, renders each at the
-# chart's default. What stays
-# open is accepted: `global`, at the top level and with the chart as a dependency of another, whose
-# misspelt keys under the chart's name are refused as well, and `enabled`, for a parent's condition
-# hd.enabled; the free-form places, each with keys of its own: annotations, node selectors,
-# tolerations, affinity, resources, extra environment variables, image pull Secrets, NetworkPolicy
-# peers and the CloudNativePG cluster's resources; names the templates quote, given as bare numbers;
-# and NetworkPolicy ports by name. The default values, the staging example and the guides' snippets
-# are rendered against the schema by scripts/chart-database-modes.sh and scripts/chart-guides.sh.
+# per domain on links to the portal, core.signIn.linksPerDomain, and the largest message read whole,
+# core.mail.maxMessageBytes, are; the sites that may show the help desk in a frame,
+# core.frameAncestors, are rendered, and refused when one is not an origin; an upgrade with
+# --reuse-values from values that lack that size or sign-in and session settings, those of 0.11
+# among them, renders each at the chart's default, and from values that lack those sites renders no
+# variable for them. What stays open is accepted: `global`, at the top level and with the chart as a
+# dependency of another, whose misspelt keys under the chart's name are refused as well, and
+# `enabled`, for a parent's condition hd.enabled; the free-form places, each with keys of its own:
+# annotations, node selectors, tolerations, affinity, resources, extra environment variables, image
+# pull Secrets, NetworkPolicy peers and the CloudNativePG cluster's resources; names the templates
+# quote, given as bare numbers; and NetworkPolicy ports by name. The default values, the staging
+# example and the guides' snippets are rendered against the schema by
+# scripts/chart-database-modes.sh and scripts/chart-guides.sh.
 #
 # Usage:
 #   bash scripts/chart-values-schema.sh
@@ -172,6 +175,52 @@ finish "core.signIn.linksPerDomain at its lower bound, 1: accepted"
 render --set core.signIn.linksPerDomain=10000
 finish "core.signIn.linksPerDomain at its upper bound, 10000: accepted"
 
+# The largest message read whole, in plain digits however it is given: Helm holds a number of a
+# values file as a float, and would write 26214400 as 2.62144e+07.
+message_limit() {
+  expect_lines core.yaml Deployment hd-core "            - name: HD_MAIL_MAX_MESSAGE_BYTES
+              value: \"$1\""
+}
+render
+message_limit 26214400
+finish "core.mail.maxMessageBytes: rendered as HD_MAIL_MAX_MESSAGE_BYTES, 26214400 by default"
+printf '%s\n' 'core:' '  mail:' '    maxMessageBytes: 52428800' > "$work/message-limit.yaml"
+render -f "$work/message-limit.yaml"
+message_limit 52428800
+finish "core.mail.maxMessageBytes from a values file: rendered in plain digits"
+render --set core.mail.maxMessageBytes=268435456
+message_limit 268435456
+finish "core.mail.maxMessageBytes with --set, at its upper bound: rendered in plain digits"
+schema_refuses "core.mail.maxMessageBytes below 1: refused, naming it" \
+  maxMessageBytes "$below" --set core.mail.maxMessageBytes=0
+schema_refuses "core.mail.maxMessageBytes above 268435456: refused, naming it" \
+  maxMessageBytes "$above" --set core.mail.maxMessageBytes=268435457
+schema_refuses "core.mail.maxMessageBytes as text (25MB): refused, naming it" \
+  maxMessageBytes "$wrong_type" --set core.mail.maxMessageBytes=25MB
+
+# The sites that may show the help desk in a frame: none by default, where the core gets no
+# variable, and each an origin: Helm refuses what is none, but for a port from 65536 to 99999, which
+# stops the core. The words: "does not match pattern", in older versions of Helm 3 with a capital.
+no_frame_ancestors() {
+  if template core.yaml | grep -F -- HD_FRAME_ANCESTORS > /dev/null; then
+    problem "the core gets HD_FRAME_ANCESTORS, expected none"
+  fi
+}
+render
+no_frame_ancestors
+finish "core.frameAncestors, empty by default: no HD_FRAME_ANCESTORS"
+render --set 'core.frameAncestors={https://intranet.example.com,http://192.0.2.10:8080}'
+expect_lines core.yaml Deployment hd-core '            - name: HD_FRAME_ANCESTORS
+              value: "https://intranet.example.com,http://192.0.2.10:8080"'
+finish "core.frameAncestors: rendered as HD_FRAME_ANCESTORS, separated by commas"
+for site in 'https://*.example.com' https://intranet.example.com/wiki intranet.example.com \
+  https://intranet.example.com:0; do
+  schema_refuses "core.frameAncestors with $site: refused, naming it" \
+    frameAncestors 'match pattern' --set "core.frameAncestors={$site}"
+done
+schema_refuses "core.frameAncestors as one string: refused, naming it" \
+  frameAncestors "$wrong_type" --set core.frameAncestors=https://intranet.example.com
+
 # An upgrade with --reuse-values: Helm renders this chart's templates with the values of the
 # release it upgrades, the defaults of that release's chart included, in place of this chart's
 # values.yaml, so a setting added since is missing from them. Each sign-in and session setting
@@ -218,6 +267,16 @@ awk '/^  (signIn|session):/ { skip = 1; next } skip && /^  [^ ]/ { skip = 0 } !s
   "$chart/values.yaml" > "$work/values-before.yaml"
 reused "$work/values-before.yaml"
 finish "an upgrade with --reuse-values from values without core.signIn and core.session: rendered at the chart's defaults"
+
+grep -v '^    maxMessageBytes:' "$chart/values.yaml" > "$work/values-0.12.yaml"
+reused "$work/values-0.12.yaml"
+message_limit 26214400
+finish "an upgrade with --reuse-values from values without core.mail.maxMessageBytes: rendered at the chart's default"
+
+grep -v '^  frameAncestors:' "$chart/values.yaml" > "$work/values-no-frames.yaml"
+reused "$work/values-no-frames.yaml"
+no_frame_ancestors
+finish "an upgrade with --reuse-values from values without core.frameAncestors: no HD_FRAME_ANCESTORS"
 
 # ---------------------------------------------------------------------------------------------
 # What stays open

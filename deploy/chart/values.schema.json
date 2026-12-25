@@ -41,7 +41,8 @@
             "smtp": { "$ref": "#/definitions/secret" },
             "ca": { "$ref": "#/definitions/secret" },
             "pollSeconds": { "type": "integer" },
-            "importExisting": { "type": "boolean" }
+            "importExisting": { "type": "boolean" },
+            "maxMessageBytes": { "type": "integer", "minimum": 1, "maximum": 268435456 }
           }
         },
         "signIn": {
@@ -63,6 +64,13 @@
           }
         },
         "publicUrl": { "type": "string" },
+        "frameAncestors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*(:[1-9][0-9]{0,4})?$"
+          }
+        },
         "oidc": {
           "type": "object",
           "additionalProperties": false,

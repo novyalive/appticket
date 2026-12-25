@@ -3,8 +3,8 @@
    words are the sidebar's, the page's are the desk's. */
 
 /* The pages before signing in are the agents' sign-in panel (.center, .sign-in in index.css); the
-   panel's second heading and its introduction, here. */
-.sign-in h2 { margin: 0; font-size: 1.2rem; }
+   panel's second heading, a card's title, and its introduction, here. */
+.sign-in h2 { margin: 0; font-size: 1.0667rem; }
 .sign-in p { margin: 0; }
 
 /* Signed in: a bar with the portal's name, who is signed in, the preferences and the way out, and
@@ -27,8 +27,6 @@
 .portal-bar .who .customer { color: var(--shell-muted); font-size: 0.8667rem; }
 .portal-bar .preferences { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .portal-bar select { background: var(--shell-bg); color: var(--shell-muted); }
-/* The glow of the desk's page, which fades out before the middle of a wide one. */
-.portal > main { background: radial-gradient(48rem 28rem at 100% 0, var(--glow), transparent); }
 .portal-page {
   width: min(48rem, 100%);
   margin: 0 auto;
@@ -39,32 +37,47 @@
 }
 /* The list's page: the greeting, and beside it, or under it on a phone, the way to a new ticket. */
 .portal-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
-/* The page title's size, as .page-head h1. */
-.portal-page h1 { margin: 0; font-size: 1.7333rem; line-height: 1.2; overflow-wrap: anywhere; }
+/* The page's title, as .page-head h1. */
+.portal-page h1 { margin: 0; overflow-wrap: anywhere; }
 .portal-page .warning.session-ending { margin-bottom: 0; }
 
-/* The requester's tickets: one link per ticket, its number, title and topic, then its state and
-   last change; on a phone the state and last change go under the title rather than out of the
-   panel. Closed tickets are dimmed, as in the agents' list. */
+/* The requester's tickets: one link per ticket, its number, title and topic, then its state, and its
+   last change under the state; on a phone both go under the title rather than out of the panel.
+   The last change holds a button, which a link cannot, so it stands beside the link, over the room
+   the link leaves it: the link fills the row, on the row's own tracks. Closed tickets are dimmed,
+   as in the agents' list. */
 .portal-ticket-list { list-style: none; margin: 0; padding: 0; }
 .portal-ticket-list li + li { border-top: 1px solid var(--line); }
+.portal-ticket-list li {
+  display: grid;
+  grid-template: auto 1fr / 3.5rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.15rem 0.75rem;
+}
 .portal-ticket-list a {
   display: grid;
-  grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+  grid-area: 1 / 1 / -1 / -1;
+  grid-template: subgrid / subgrid;
   align-items: baseline;
-  gap: 0.2rem 0.75rem;
   padding: 0.65rem 0.4rem;
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--text);
   text-decoration: none;
 }
-.portal-ticket-list a:hover { background: var(--bg); }
+.portal-ticket-list li:hover a { background: var(--bg); }
 .portal-ticket-list a:hover .title, .portal-ticket-list a:focus-visible .title { text-decoration: underline; }
 .portal-ticket-list .number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.portal-ticket-list :is(.number, .main, .whose) { grid-row: 1 / -1; }
 .portal-ticket-list .main { display: grid; gap: 0.15rem; }
 .portal-ticket-list .title { font-weight: 600; overflow-wrap: anywhere; }
 .portal-ticket-list .topic, .portal-ticket-list .when { color: var(--muted); font-size: 0.8667rem; }
-.portal-ticket-list .meta { display: grid; justify-items: end; gap: 0.15rem; }
+.portal-ticket-list span.state { grid-column: -2; justify-self: end; }
+/* The words around the time let a press through to the link; only the button takes it, reaching a
+   little past its text, for a finger. Its margin is the link's padding, so that it lines up with
+   what the link holds. */
+.portal-ticket-list .when { grid-area: 2 / -2; justify-self: end; margin: 0 0.4rem 0.65rem 0; pointer-events: none; }
+.portal-ticket-list .when button { position: relative; pointer-events: auto; }
+.portal-ticket-list .when button::after { content: ''; position: absolute; inset: -0.3rem -0.4rem; }
 .portal-ticket-list .closed :is(.title, span.state) { color: var(--muted); }
 /* A key requester's list: whose each ticket is, in a column of its own between the title and the
    state, its tracks shared by every row so that it lines up whatever each row's last change says;
@@ -74,8 +87,8 @@
   grid-template-columns: 3.5rem minmax(0, 1fr) minmax(0, 11rem) auto;
   column-gap: 0.75rem;
 }
-.portal-ticket-list.of-customer :is(li, a) { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
-.portal-ticket-list .whose { font-size: 0.9333rem; overflow-wrap: anywhere; }
+.portal-ticket-list.of-customer li { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.portal-ticket-list .whose { overflow-wrap: anywhere; }
 .portal-ticket-list .whose.none { color: var(--muted); }
 /* In a wide window, where a pointer hovers, a colleague too long for the column, as a long address,
    is cut short on one line rather than wrapped over several: in full on hover (its title) and while
@@ -106,13 +119,12 @@
   .portal-bar { padding: 0.6rem 1rem; gap: 0.5rem 1rem; }
   .portal-bar .who { margin-left: 0; flex-basis: 100%; text-align: left; }
   .portal-page { padding: 1rem; }
-  .portal-ticket-list.of-customer, .portal-ticket-list.of-customer li { display: block; }
-  .portal-ticket-list a, .portal-ticket-list.of-customer a { grid-template-columns: auto minmax(0, 1fr); }
-  .portal-ticket-list .whose { grid-column: 2; }
-  .portal-ticket-list .meta {
-    grid-column: 2;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.2rem 0.75rem;
-  }
+  .portal-ticket-list.of-customer { display: block; }
+  .portal-ticket-list li, .portal-ticket-list.of-customer li { grid-template: auto auto / auto auto minmax(0, 1fr); }
+  .portal-ticket-list.of-customer li { grid-template-rows: auto auto auto; }
+  .portal-ticket-list .number { grid-row: 1; }
+  .portal-ticket-list .main { grid-area: 1 / 2 / auto / -1; }
+  .portal-ticket-list .whose { grid-area: 2 / 2 / auto / -1; }
+  .portal-ticket-list span.state { grid-area: -2 / 2; }
+  .portal-ticket-list .when { grid-area: -2 / 3; justify-self: start; }
 }

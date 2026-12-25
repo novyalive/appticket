@@ -218,10 +218,11 @@ impl Client {
 
     /// Gives the name of the add-on's system as it is written, such as "MeshCentral", which
     /// agents read wherever the add-on is named, in place of the name it was registered with: at
-    /// most 50 characters once trimmed, without control characters (the core refuses it with
-    /// 409), and an empty one for none. The core keeps the latest one given, so give it at every
-    /// start, and again whenever the core did not take it, as where the add-on calls
-    /// [`Client::whoami`]; a core older than the call answers 404. Needs no scope.
+    /// most 50 characters once trimmed, without control characters, and not, case aside, the
+    /// registered name or the display name of another add-on (the core refuses it with 409, and
+    /// keeps the one given before), and an empty one for none. The core keeps the latest one
+    /// given, so give it at every start, and again whenever the core did not take it, as where the
+    /// add-on calls [`Client::whoami`]; a core older than the call answers 404. Needs no scope.
     pub async fn give_display_name(&self, name: &str) -> Result<(), Error> {
         #[derive(Serialize)]
         struct DisplayName<'a> {
@@ -238,7 +239,8 @@ impl Client {
     }
 
     /// [`Client::give_display_name`] where the add-on goes on whether the core takes the name or
-    /// not, as at every start and round: a refusal, or a core older than the call, is only logged.
+    /// not, as at every start and round: a refusal, as when another add-on has the name, or a core
+    /// older than the call, is only logged.
     pub async fn offer_display_name(&self, name: &str) {
         if let Err(e) = self.give_display_name(name).await {
             tracing::warn!(error = %e, "the core did not take the add-on's display name");
@@ -372,8 +374,9 @@ impl Client {
 
     /// Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:
     /// the asset stays as it was, and the add-on's reference no longer reaches it. Unlinking again
-    /// changes nothing; an add-on that never was linked to the asset is refused (409), its source
-    /// included, which retires it instead. Scope `catalog:write`.
+    /// changes nothing; an add-on that never was linked to the asset, nor to one agents linked into
+    /// it by hand, is refused (409), its source included, which retires it instead. Scope
+    /// `catalog:write`.
     pub async fn unlink_asset(&self, id: Uuid) -> Result<(), Error> {
         let response = self
             .http

@@ -2,6 +2,8 @@
 //! exactly one requester, and a reply goes to the address the requester last wrote from on the
 //! ticket. Rules are in docs/domain-rules.md ("People").
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -120,7 +122,7 @@ pub(crate) async fn recognise(
         Some((_, _, true)) => return Ok(Recognised::Excluded),
         None => {}
     }
-    let Some((_, domain)) = address.rsplit_once('@') else {
+    let Some(domain) = domain_of(address) else {
         return Ok(Recognised::Unknown);
     };
     let customer: Option<Uuid> = sqlx::query_scalar(
@@ -156,13 +158,15 @@ enum Source {
     Free,
     /// It belongs to a requester who departed from another customer: a person who changed
     /// customer keeps their address, which passes to the requester they are now.
-    Departed,
+    Departed { requester: Uuid },
 }
 
 /// Where `address` would come from as an address of a requester of `customer` (`requester` when it
 /// is one already); refused when it belongs to someone it cannot be taken from, naming the
 /// customer of that someone as `access` lets the agent see it. An address passes from a departed
-/// requester only within `access`: one of a customer outside it is not changed for the agent.
+/// requester only within `access`: one of a customer outside it is not changed for the agent. One
+/// that belongs to nobody needs access to all customers, unless its domain is registered on
+/// `customer`: whose its sender is from then on is not for a limited agent to decide (ADR 0012).
 async fn source_of(
     tx: &mut Transaction<'_, Postgres>,
     customer: Uuid,
@@ -171,7 +175,15 @@ async fn source_of(
     access: &CustomerAccess,
 ) -> Result<Source> {
     match owner_of(tx, address).await? {
-        None => Ok(Source::Free),
+        None => {
+            // Read, and so locked, only when the answer depends on it.
+            let at_their_domain = !access.is_all() && at_a_domain_of(tx, customer, address).await?;
+            if may_register_new(at_their_domain, access) {
+                Ok(Source::Free)
+            } else {
+                Err(Error::AddressOutsideDomains)
+            }
+        }
         Some(owner) if Some(owner.requester_id) == requester => rule(format!(
             "the address {address} already belongs to this requester"
         )),
@@ -180,7 +192,9 @@ async fn source_of(
                 && owner.customer_id != customer
                 && access.includes(owner.customer_id) =>
         {
-            Ok(Source::Departed)
+            Ok(Source::Departed {
+                requester: owner.requester_id,
+            })
         }
         Some(owner) if owner.departed && owner.customer_id == customer => rule(format!(
             "the address {address} belongs to a requester who has departed from {}: bring them back from their page instead",
@@ -193,8 +207,39 @@ async fn source_of(
     }
 }
 
+/// Whether an agent with `access` may give a requester an address that belongs to nobody, by the
+/// rule of [`source_of`]: `at_their_domain`, whether its domain is registered on the customer,
+/// counts only for a limited agent.
+fn may_register_new(at_their_domain: bool, access: &CustomerAccess) -> bool {
+    access.is_all() || at_their_domain
+}
+
+/// Whether the domain of `address`, which is clean, is registered on `customer`; it stays so until
+/// the transaction ends, a removal at the same time waiting for it. Only this customer's domains
+/// are read, so that the answer depends on no other's.
+async fn at_a_domain_of(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+    address: &str,
+) -> Result<bool> {
+    let registered: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM customer_domains WHERE domain = $1 AND customer_id = $2 FOR KEY SHARE",
+    )
+    .bind(domain_of(address))
+    .bind(customer)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(registered.is_some())
+}
+
+/// The mail domain of a clean address; none when it has no `@`, as a sender that cannot be read.
+fn domain_of(address: &str) -> Option<&str> {
+    address.rsplit_once('@').map(|(_, domain)| domain)
+}
+
 /// Gives `requester` the address from its [`source_of`], registered after the ones they have: one
-/// passing from a departed requester leaves them and counts as newly registered.
+/// passing from a departed requester leaves them, with what was opened with it in the portal, and
+/// counts as newly registered.
 async fn give_address(
     tx: &mut Transaction<'_, Postgres>,
     requester: Uuid,
@@ -208,7 +253,7 @@ async fn give_address(
              SELECT $1, $2, greatest(now(), max(created_at) + interval '1 microsecond')
              FROM requester_addresses WHERE requester_id = $2",
         ),
-        Source::Departed => sqlx::query(
+        Source::Departed { .. } => sqlx::query(
             "UPDATE requester_addresses SET requester_id = $2,
                  created_at = (SELECT greatest(now(), max(created_at) + interval '1 microsecond')
                                FROM requester_addresses WHERE requester_id = $2)
@@ -224,7 +269,13 @@ async fn give_address(
             "the address {address} already belongs to a requester"
         )),
         Err(e) => Err(e.into()),
-        Ok(_) => Ok(()),
+        Ok(_) => match source {
+            Source::Free => Ok(()),
+            // No provider's identity keeps a session here: departing ended them all.
+            Source::Departed { requester: left } => {
+                crate::portal::end_sign_ins_with(tx, left, &[address.to_owned()], None).await
+            }
+        },
     }
 }
 
@@ -247,7 +298,8 @@ async fn insert(
 
 /// Adds a requester of `customer` with its first address, which must be clean and belong to
 /// nobody yet, or to a requester who departed from another customer within `access`. A refusal
-/// names the customer the address belongs to as `access` lets the agent see it.
+/// names the customer the address belongs to as `access` lets the agent see it. An address of
+/// nobody follows the rule of [`source_of`].
 pub async fn create(
     tx: &mut Transaction<'_, Postgres>,
     customer: Uuid,
@@ -324,8 +376,8 @@ pub(crate) async fn stored<'e>(
 
 /// The requester of `customer` the address belongs to, registered with `name` if new; an address
 /// of another customer's requester is refused unless they departed, and a departed requester of
-/// `customer` is refused too, naming the customer as `access` lets the agent see it. A known
-/// requester without a name takes `name`.
+/// `customer` is refused too, naming the customer as `access` lets the agent see it. A new address
+/// follows the rule of [`source_of`]. A known requester without a name takes `name`.
 pub async fn find_or_create(
     tx: &mut Transaction<'_, Postgres>,
     customer: Uuid,
@@ -346,6 +398,39 @@ pub async fn find_or_create(
     }
 }
 
+/// Of `addresses`, which are clean, those that belong to nobody and that an agent with `access`
+/// gives to a requester of none of `customers`, by the rule of [`source_of`]. For a limited agent
+/// with no customers, that is every address of nobody. Everything is read once for all the
+/// addresses, with nothing locked.
+pub(crate) async fn outside_domains(
+    db: &PgPool,
+    addresses: &[String],
+    customers: &[Uuid],
+    access: &CustomerAccess,
+) -> Result<HashSet<String>> {
+    let owned: HashSet<String> = owners(db, addresses)
+        .await?
+        .into_iter()
+        .map(|owner| owner.address)
+        .collect();
+    let domains: Vec<&str> = addresses.iter().filter_map(|a| domain_of(a)).collect();
+    let registered: Vec<String> = sqlx::query_scalar(
+        "SELECT domain FROM customer_domains WHERE domain = ANY($1) AND customer_id = ANY($2)",
+    )
+    .bind(domains)
+    .bind(customers)
+    .fetch_all(db)
+    .await?;
+    Ok(addresses
+        .iter()
+        .filter(|address| {
+            let at_a_domain = domain_of(address).is_some_and(|d| registered.iter().any(|r| r == d));
+            !owned.contains(*address) && !may_register_new(at_a_domain, access)
+        })
+        .cloned()
+        .collect())
+}
+
 /// The requester's addresses, the first registered first.
 pub async fn addresses<'e>(db: impl sqlx::PgExecutor<'e>, requester: Uuid) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
@@ -360,6 +445,7 @@ pub async fn addresses<'e>(db: impl sqlx::PgExecutor<'e>, requester: Uuid) -> Re
 /// Gives the requester one more address. An address already belonging to a requester is refused,
 /// unless that requester departed from another customer within `access`: then it passes to this
 /// one. The refusal names the customer the address belongs to as `access` lets the agent see it.
+/// An address of nobody follows the rule of [`source_of`].
 pub async fn add_address(
     db: &PgPool,
     requester: Uuid,
@@ -376,8 +462,15 @@ pub async fn add_address(
 }
 
 /// Takes an address from the requester, who keeps at least one. A key requester's contact address
-/// stays until an agent picks another.
-pub async fn remove_address(db: &PgPool, requester: Uuid, address: &str) -> Result<()> {
+/// stays until an agent picks another. The portal sessions opened with the address end, and the
+/// links sent to it are void; `portal_issuer` is the identity provider for requesters configured,
+/// if any, whose linked identities keep their sessions ([`crate::portal::end_sign_ins_with`]).
+pub async fn remove_address(
+    db: &PgPool,
+    requester: Uuid,
+    address: &str,
+    portal_issuer: Option<&str>,
+) -> Result<()> {
     let address = address.trim().to_lowercase();
     let mut tx = db.begin().await?;
     lock_with_customer(&mut tx, requester).await?;
@@ -404,6 +497,7 @@ pub async fn remove_address(db: &PgPool, requester: Uuid, address: &str) -> Resu
         .bind(&address)
         .execute(&mut *tx)
         .await?;
+    crate::portal::end_sign_ins_with(&mut tx, requester, &[address], portal_issuer).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -637,6 +731,7 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
     // A key requester merged away leaves `kept` one, written to at the same address, which passes
     // to `kept` below; a key requester that remains keeps their own contact address.
     let contact = crate::key_requesters::unmark_in(&mut tx, merged).await?;
+    let passing = addresses(&mut *tx, merged).await?;
     // Passed addresses count as newly registered, in their order, so the first address of `kept`
     // stays first.
     sqlx::query(
@@ -649,6 +744,9 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
     .bind(merged)
     .execute(&mut *tx)
     .await?;
+    // The sessions and links of `merged` go with them below; this voids the links sent to an
+    // address before it was theirs too.
+    crate::portal::end_sign_ins_with(&mut tx, merged, &passing, None).await?;
     if let Some(contact) = contact {
         sqlx::query(
             "INSERT INTO key_requesters (requester_id, customer_id, contact_address)
@@ -674,6 +772,7 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
     .bind(merged)
     .execute(&mut *tx)
     .await?;
+    crate::tickets::lock_of_requester(&mut tx, merged).await?;
     sqlx::query("UPDATE tickets SET requester_id = $1, updated_at = now() WHERE requester_id = $2")
         .bind(kept)
         .bind(merged)
@@ -705,13 +804,13 @@ pub async fn move_to_customer(
     Ok(moved)
 }
 
-/// Locks what moving `requester` to `customer` changes, in the order every change to requesters
-/// and tickets follows (customers, then requesters, then key requesters, then tickets): both
-/// customers, by id, which must exist and not be offboarded, then the requester, then their row as
-/// a key requester, if any, then the assets they hold, before any ticket, as linking an asset to a
-/// ticket takes them. The assets are locked only against changes (`FOR NO KEY UPDATE`), which still
-/// lets what is written meanwhile refer to them. Then the assignees of their tickets that
-/// are not closed, against changes of their customer access ([`crate::tickets::lock_assignees`]).
+/// Locks what moving `requester` to `customer` changes, in the order of locks (`advisory_locks`):
+/// both customers, by id, which must exist and not be offboarded, then the requester, then their
+/// row as a key requester, if any, then the assets they hold, before any ticket, as linking an
+/// asset to a ticket takes them. The assets are locked only against changes (`FOR NO KEY UPDATE`),
+/// which still lets what is written meanwhile refer to them. Then the assignees of their tickets
+/// that are not closed, against changes of their customer access
+/// ([`crate::tickets::lock_assignees`]), and last all their tickets, by number.
 /// The requester's customer, read here and again once the requester is locked, must be within
 /// `access`, the mover's, or `what` is not found before any refusal: the requester, or the ticket
 /// moved with them. Returns the requester's customer.
@@ -731,7 +830,9 @@ pub(crate) async fn lock_for_move(
     if current == customer {
         return rule("the requester already belongs to this customer");
     }
-    for c in [current.min(customer), current.max(customer)] {
+    let both = [current.min(customer), current.max(customer)];
+    crate::customers::before_several(tx, &both).await?;
+    for c in both {
         crate::customers::lock_active(tx, c).await?;
     }
     let now: Option<Uuid> =
@@ -763,6 +864,7 @@ pub(crate) async fn lock_for_move(
         .fetch_all(&mut **tx)
         .await?;
     crate::tickets::lock_assignees(tx, &tickets).await?;
+    crate::tickets::lock_of_requester(tx, requester).await?;
     Ok(current)
 }
 
@@ -1141,16 +1243,16 @@ mod tests {
             .await
             .unwrap();
 
-        remove_address(&db, ada, "ADA@brightfield.test")
+        remove_address(&db, ada, "ADA@brightfield.test", None)
             .await
             .unwrap();
         assert_eq!(addresses(&db, ada).await.unwrap(), ["ada@home.test"]);
         assert!(matches!(
-            remove_address(&db, ada, "ada@home.test").await,
+            remove_address(&db, ada, "ada@home.test", None).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            remove_address(&db, ada, "ada@brightfield.test").await,
+            remove_address(&db, ada, "ada@brightfield.test", None).await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1182,7 +1284,9 @@ mod tests {
         .await
         .unwrap();
 
-        remove_address(&db, ada, "ada@home.test").await.unwrap();
+        remove_address(&db, ada, "ada@home.test", None)
+            .await
+            .unwrap();
         let requester = tickets::detail_without_remote_sessions(&db, n)
             .await
             .unwrap()
@@ -1949,7 +2053,7 @@ mod tests {
         let parent = testing::ticket(&db, northgate, Some(marco), "p1@northgate.test").await;
         let report = testing::ticket(&db, northgate, Some(marco), "p2@northgate.test").await;
         let child = testing::ticket(&db, brightfield, None, "c1@brightfield.test").await;
-        crate::parents::attach(&db, child, parent).await.unwrap();
+        testing::attach(&db, child, parent).await.unwrap();
         assert!(refused(marco, harbor).await.contains("parent"));
         let Err(Error::Rule(why)) = tickets::move_to_customer(
             &db,

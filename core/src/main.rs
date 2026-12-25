@@ -81,7 +81,7 @@ enum Command {
         #[command(flatten)]
         imap_url: secret::ImapUrl,
         #[command(flatten)]
-        smtp_url: secret::SmtpUrl,
+        smtp_url: Box<secret::SmtpUrl>,
         /// PEM file of extra certificate authorities to trust for the mail servers.
         #[arg(long, env = "HD_MAIL_CA_FILE")]
         mail_ca_file: Option<std::path::PathBuf>,
@@ -99,10 +99,21 @@ enum Command {
         /// Seconds between two reads of the mailbox.
         #[arg(long, env = "HD_IMAP_POLL_SECONDS", default_value_t = 30)]
         imap_poll_seconds: u64,
+        /// The largest message read whole, in bytes. A larger one is kept with its sender, its
+        /// subject and a line saying that it was too large, without its body being downloaded.
+        #[arg(long, env = "HD_MAIL_MAX_MESSAGE_BYTES",
+            default_value_t = imap::DEFAULT_MAX_MESSAGE_BYTES,
+            value_parser = imap::parse_max_message_bytes, allow_negative_numbers = true)]
+        mail_max_message_bytes: u64,
         /// The built UI (`web/dist`) to serve next to the API. Without it only the API is
         /// served, as in development, where Vite serves the UI.
         #[arg(long, env = "HD_WEB_DIR")]
         web_dir: Option<PathBuf>,
+        /// Other web sites that may show the help desk in a frame, as origins separated by commas
+        /// (https://intranet.example.com). Without them none can.
+        #[arg(long, env = "HD_FRAME_ANCESTORS", default_value = "", hide_default_value = true,
+            value_parser = http::parse_frame_ancestors)]
+        frame_ancestors: http::FrameAncestors,
         /// Failed sign-ins within the window, for an account or from an address, after which
         /// attempts are slowed: the next four wait 1, 2, 4 and 8 seconds, and attempts after
         /// those are refused until a window has passed since the last failure.
@@ -135,7 +146,8 @@ enum Command {
         session_max_hours: u32,
         /// The address agents open the help desk at, such as https://helpdesk.example.com:
         /// https:// unless on this machine. The identity providers send agents and requesters
-        /// back to it after they sign in; needed with an identity provider.
+        /// back to it after they sign in; needed with an identity provider. A browser that names
+        /// only the address of the page a change starts from (Origin) must name this one.
         #[arg(long, env = "HD_PUBLIC_URL")]
         public_url: Option<String>,
         #[command(flatten)]
@@ -228,7 +240,9 @@ async fn main() -> anyhow::Result<()> {
             mail_from_name,
             imap_import_existing,
             imap_poll_seconds,
+            mail_max_message_bytes,
             web_dir,
+            frame_ancestors,
             sign_in_failures,
             sign_in_window_seconds,
             sign_in_links_per_domain,
@@ -292,6 +306,7 @@ async fn main() -> anyhow::Result<()> {
                 Some(url) => {
                     let mut config = imap::MailboxConfig::from_url(&url, mail_ca_file.clone())?;
                     config.import_existing = imap_import_existing;
+                    config.max_message_bytes = mail_max_message_bytes;
                     tracing::info!(host = %config.host, tls = config.tls, mailbox = %config.mailbox, "reading mail");
                     let tracker = mail_status::Tracker::new(
                         format!("{}:{} ({})", config.host, config.port, config.mailbox),
@@ -322,9 +337,10 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => tracing::warn!("HD_SMTP_URL is not set: replies stay in the outbox"),
             }
+            let addon_client = addons::http_client()?;
             tokio::spawn(addons::deliver(
                 db.clone(),
-                addons::http_client()?,
+                addon_client.clone(),
                 Duration::from_secs(5),
             ));
             tokio::spawn(auth::forget_ended_every(
@@ -346,16 +362,17 @@ async fn main() -> anyhow::Result<()> {
                 ),
                 session_limits,
                 trusted_proxies,
+                own_origin: http::OwnOrigin::of(public_url.as_deref()),
                 identity_provider,
                 identity_provider_activity,
                 portal_identity_provider,
-                addon_client: live_details::http_client()?,
+                addon_client,
                 clock: clock::Clock::system(),
                 asset_states: asset_states::Cache::default(),
                 portal_links,
                 after_answer: tokio_util::task::TaskTracker::new(),
             };
-            http::serve(state, listen, web_dir).await
+            http::serve(state, listen, web_dir, frame_ancestors).await
         }
     }
 }
@@ -418,7 +435,7 @@ fn refuse_removed_settings(
 
 #[cfg(test)]
 mod tests {
-    use clap::{CommandFactory, FromArgMatches};
+    use clap::{CommandFactory, FromArgMatches, Parser};
 
     use super::{Cli, Command};
     use crate::cli::{AddonCommand, AgentCommand, CustomerCommand, RoleCommand};
@@ -744,6 +761,97 @@ mod tests {
     #[test]
     fn the_command_line_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    /// `hd serve` with `value` as the largest message read whole: what it is taken for, or how
+    /// it is refused.
+    fn max_message_bytes(value: Option<&str>) -> Result<u64, String> {
+        let given = value.map(|v| format!("--mail-max-message-bytes={v}"));
+        let command = ["hd", "serve"].into_iter().map(str::to_owned).chain(given);
+        match Cli::try_parse_from(command)
+            .map_err(|e| e.to_string())?
+            .command
+        {
+            Command::Serve {
+                mail_max_message_bytes,
+                ..
+            } => Ok(mail_max_message_bytes),
+            _ => unreachable!("not `hd serve`"),
+        }
+    }
+
+    /// The limit is 25 MiB by default; a value that is no positive number, empty as Compose
+    /// passes a line without a value, or more than the core reads, stops the start with a sentence
+    /// naming the variable.
+    #[test]
+    fn a_message_limit_that_is_not_a_positive_number_stops_the_core() {
+        assert_eq!(max_message_bytes(None), Ok(26_214_400));
+        assert_eq!(max_message_bytes(Some("1")), Ok(1));
+        assert_eq!(max_message_bytes(Some("268435456")), Ok(268_435_456));
+        for refused in ["0", "-1", "25MB", "2.5", "", "268435457"] {
+            let error = max_message_bytes(Some(refused)).unwrap_err();
+            assert!(
+                error.contains(
+                    "HD_MAIL_MAX_MESSAGE_BYTES must be a positive number of bytes, at most \
+                     268435456, such as 26214400"
+                ),
+                "{refused:?}: {error}"
+            );
+        }
+    }
+
+    /// `hd serve` with `value` as the sites that may show the help desk in a frame: accepted, or
+    /// how it is refused.
+    fn frame_ancestors(value: &str) -> Result<(), String> {
+        let given = format!("--frame-ancestors={value}");
+        Cli::try_parse_from(["hd", "serve", &given])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// No site, as Compose passes a line without a value, or a list of origins; anything else
+    /// stops the start with a sentence naming the variable and the entry.
+    #[test]
+    fn sites_to_be_framed_by_that_are_not_origins_stop_the_core() {
+        for accepted in [
+            "",
+            " ",
+            "https://intranet.example.com",
+            "https://intranet.example.com, http://192.0.2.10:8080,",
+        ] {
+            assert_eq!(frame_ancestors(accepted), Ok(()), "{accepted:?}");
+        }
+        for refused in [
+            "intranet.example.com",
+            "*",
+            "https://*.example.com",
+            "https:",
+            "https://",
+            "ftp://intranet.example.com",
+            "https://intranet.example.com/",
+            "https://intranet.example.com/wiki",
+            "https://intranet.example.com?a=b",
+            "https://ada@intranet.example.com",
+            "https://intranet.example.com:",
+            "https://intranet.example.com:0",
+            "https://intranet.example.com:+443",
+            "https://intranet.example.com:65536",
+            "https://intranet..example.com",
+            "https://[2001:db8::1]",
+            "https://b\u{fc}ro.example.com",
+            "'self'",
+            "https://intranet.example.com https://wiki.example.com",
+            "https://intranet.example.com; script-src *",
+            "https://intranet.example.com\r\nX-Test: 1",
+        ] {
+            let error =
+                frame_ancestors(&format!("https://wiki.example.com,{refused}")).unwrap_err();
+            assert!(
+                error.contains("HD_FRAME_ANCESTORS must be a list of origins separated by commas")
+                    && error.contains(&format!("{refused:?} is not one")),
+                "{refused:?}: {error}"
+            );
+        }
     }
 
     #[test]

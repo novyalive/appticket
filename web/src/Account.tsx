@@ -1,7 +1,7 @@
 // The signed-in agent's own account: who they are, their role, and changing their password if
 // they have a local one.
 import { useId, useState, type FormEvent } from 'react'
-import { changeOwnPassword, Refused } from './api/client'
+import { changeOwnPassword, notFromOwnPages, Refused } from './api/client'
 import { useI18n } from './i18n/context'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
@@ -65,8 +65,6 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
     })
   }
 
-  // The core answers 403 for a wrong current password: said in the agent's language.
-  const wrongCurrent = action.error instanceof Refused && action.error.status === 403
   return (
     <section className="panel" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>{t('account.changePassword')}</h2>
@@ -91,7 +89,7 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
           <p className="error" role="alert">{t('account.tooShort', { count: minPasswordLength })}</p>
         )}
         {invalid === 'mismatch' && <p className="error" role="alert">{t('account.mismatch')}</p>}
-        {wrongCurrent ? <p className="error" role="alert">{t('account.wrongCurrent')}</p> : <Problem error={action.error} />}
+        <NotChanged error={action.error} />
         {done && <p className="done" role="status">{t('account.changed')}</p>}
         <div className="move-foot">
           <button type="submit" disabled={action.busy || !current || !next || !repeat}>
@@ -101,4 +99,26 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
       </form>
     </section>
   )
+}
+
+/**
+ * Why the core did not change the password, in the agent's language where the status says it: 403
+ * for a wrong current password, unless it is the refusal of a request that does not come from the
+ * help desk's own pages; 429 for too many failed sign-ins, which wrong ones count as.
+ */
+function NotChanged({ error }: { error: unknown }) {
+  const { t } = useI18n()
+  if (error instanceof Refused && error.status === 403 && !notFromOwnPages(error)) {
+    return <p className="error" role="alert">{t('account.wrongCurrent')}</p>
+  }
+  if (error instanceof Refused && error.status === 429) {
+    return (
+      <p className="error" role="alert">
+        {error.retryAfter === null
+          ? t('signIn.tooManyFailures')
+          : t('account.tooManyFailures', { count: Math.ceil(error.retryAfter / 60) })}
+      </p>
+    )
+  }
+  return <Problem error={error} />
 }

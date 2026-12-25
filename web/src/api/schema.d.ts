@@ -25,8 +25,9 @@ export interface paths {
          *     An asset whose hardware UUID differs from the one sent never matches, whatever its serial number
          *     or name; a hardware UUID missing on either side blocks nothing. Sending the asset again while
          *     the proposal is open answers the same proposal, with the name, serial number and hardware UUID
-         *     just sent, even when the asset it matched was renamed or retired since; once agents discard it,
-         *     the next attempt creates the asset.
+         *     just sent, even when the asset it matched was renamed or retired since; when agents linked that
+         *     asset into another by hand, the proposal is about that one. Once agents discard it, the next
+         *     attempt creates the asset.
          *
          *     Once agents accept it, the add-on is linked to that asset and the reference reaches it: sending
          *     what the asset has answers it with 200 and changes nothing, while any change to its kind, name,
@@ -98,9 +99,9 @@ export interface paths {
         /**
          * Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:
          *     the asset stays as it was, retired or not, and the add-on's reference no longer reaches it.
-         *     Unlinking again changes nothing; an add-on that never was linked to the asset is refused, its
-         *     source included, which retires it instead, as is an asset of an offboarded customer. Scope
-         *     `catalog:write`.
+         *     Unlinking again changes nothing; an add-on that never was linked to the asset, nor to one agents
+         *     linked into it by hand, is refused, its source included, which retires it instead, as is an asset
+         *     of an offboarded customer. Scope `catalog:write`.
          */
         post: operations["unlink_asset"];
         delete?: never;
@@ -194,7 +195,9 @@ export interface paths {
         /**
          * Gives the name of the add-on's system as it is written, such as "MeshCentral", which agents
          *     read wherever the add-on is named in place of its registered name; the core keeps the latest
-         *     one given. Give it at every start, and again until the core has answered. Needs no scope.
+         *     one given. Give it at every start, and again until the core has answered. An add-on has its name
+         *     to itself: one that is another add-on's is refused, and the one given before stays. Needs no
+         *     scope.
          */
         put: operations["give_display_name"];
         post?: never;
@@ -835,7 +838,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes the role the one new agents get when none is named. */
+        /**
+         * Makes the role the one new agents get when none is named. Refused when it has a permission the
+         *     agent's own role lacks.
+         */
         post: operations["make_default"];
         delete?: never;
         options?: never;
@@ -914,7 +920,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Accepts an open link proposal: the add-on is linked to the asset it matched, with its
+         * Accepts an open link proposal: the add-on is linked to the asset it is about, with its
          *     reference, which from then on reaches that asset without changing anything of it. Refused when
          *     the asset was retired meanwhile, when the add-on is linked to it already by another reference,
          *     or when the hardware UUID the add-on sent last and the asset's both exist and differ by now:
@@ -1030,11 +1036,16 @@ export interface paths {
          *     pair no link proposal matched: the add-on that is its source is linked to the chosen asset with
          *     its reference, as when a link proposal is accepted, and the asset is retired, with no reference
          *     any more. Its tickets that are not closed link the chosen asset in its place; closed ones keep
-         *     it. Refused for an asset entered by hand, a retired asset on either side, two assets of
-         *     different customers or of the same add-on, a chosen asset that add-on is linked to already, and
-         *     two assets whose hardware UUIDs both exist and differ. Needs managing the catalog; either asset
-         *     of a customer outside the agent's customer access is not found, as one that does not exist.
-         *     Not undone by hand: the add-on unlinks itself when the asset leaves its system.
+         *     it. The services that run on it run on the chosen asset in its place, whichever customers use
+         *     them. The other add-ons linked to it become linked to the chosen asset with their references, its
+         *     open link proposals are about the chosen asset from then on, those that could not be accepted
+         *     there being discarded, and the chosen asset takes its holder unless it has one. Refused for an
+         *     asset entered by hand, a retired asset on either side, two assets of different customers or of
+         *     the same add-on, a chosen asset that add-on is linked to already or that another add-on linked
+         *     to the asset is the source of or linked to, and two assets whose hardware UUIDs both exist and
+         *     differ. Needs managing the catalog; either asset of a customer outside the agent's customer
+         *     access is not found, as one that does not exist. Not undone by hand: each add-on unlinks itself
+         *     when the asset leaves its system.
          */
         post: operations["link_asset_into"];
         delete?: never;
@@ -1188,7 +1199,8 @@ export interface paths {
         };
         /**
          * The open link proposals on the customer's assets, oldest first: an add-on would supply an asset
-         *     that has the same hardware UUID, serial number or name as one of them.
+         *     that has the same hardware UUID, serial number or name as one of them, or as one that agents
+         *     linked into it by hand since.
          */
         get: operations["customer_asset_link_proposals"];
         put?: never;
@@ -1268,7 +1280,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Registers a mail domain: mail from it opens tickets for this customer. */
+        /**
+         * Registers a mail domain: mail from it opens tickets for this customer. Needs access to all
+         *     customers.
+         */
         post: operations["add_domain"];
         delete?: never;
         options?: never;
@@ -1345,7 +1360,8 @@ export interface paths {
         put?: never;
         /**
          * Registers a requester with the customer. An address of a requester who departed from another
-         *     customer within the agent's customer access passes to the new requester.
+         *     customer within the agent's customer access passes to the new requester. An address nobody has
+         *     must be at one of the customer's mail domains, unless the agent has access to all customers.
          */
         post: operations["add_requester"];
         delete?: never;
@@ -1533,6 +1549,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A message waiting in the inbox, with its whole text, for the agents the inbox shows it to. One
+         *     that left the inbox, on a ticket or discarded, is not found.
+         */
+        get: operations["inbox_message"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inbox/{id}/attach": {
         parameters: {
             query?: never;
@@ -1576,7 +1612,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Opens a ticket for an inbox message; its sender becomes the ticket's requester. */
+        /**
+         * Opens a ticket for an inbox message; its sender becomes the ticket's requester. A sender nobody
+         *     knows is registered with the customer, by an agent without access to all customers only at one of
+         *     the customer's mail domains.
+         */
         post: operations["open_ticket"];
         delete?: never;
         options?: never;
@@ -1613,7 +1653,7 @@ export interface paths {
         };
         /**
          * Sends the browser to the identity provider for requesters to sign in to the portal; it comes
-         *     back to the callback.
+         *     back to the callback. A browser that starts again replaces the sign-in it had under way.
          */
         get: operations["begin"];
         put?: never;
@@ -1868,7 +1908,10 @@ export interface paths {
         put?: never;
         /**
          * Accepts a proposal: it is applied as if the agent did it. A draft reply comes back to be put
-         *     in the composer; nothing is sent. A proposal not shown to the agent is not found.
+         *     in the composer; nothing is sent. A proposal whose content is null cannot be accepted. A
+         *     proposal not shown to the agent is not found. One that opens a ticket for an inbox message
+         *     registers a sender nobody knows with the customer, whose address must be at one of the
+         *     customer's mail domains, unless the agent has access to all customers.
          */
         post: operations["accept_proposal"];
         delete?: never;
@@ -1927,7 +1970,9 @@ export interface paths {
         put?: never;
         /**
          * Gives a requester one more e-mail address; mail from it identifies them too. An address that
-         *     already belongs to a requester is refused.
+         *     already belongs to a requester is refused, unless that requester departed from another customer
+         *     within the agent's customer access: then it passes to this one. An address nobody has must be at
+         *     one of the customer's mail domains, unless the agent has access to all customers.
          */
         post: operations["add_address"];
         delete?: never;
@@ -1946,7 +1991,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Takes an e-mail address from a requester, who keeps at least one. */
+        /**
+         * Takes an e-mail address from a requester, who keeps at least one. Their portal sessions opened
+         *     with it end at once, except one opened through the identity provider for requesters where their
+         *     identity is linked, and the sign-in links sent to it no longer work.
+         */
         delete: operations["remove_address"];
         options?: never;
         head?: never;
@@ -2221,7 +2270,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Sends the browser to the identity provider to sign in; it comes back to the callback. */
+        /**
+         * Sends the browser to the identity provider to sign in; it comes back to the callback. A browser
+         *     that starts again replaces the sign-in it had under way.
+         */
         get: operations["begin"];
         put?: never;
         post?: never;
@@ -2282,6 +2334,9 @@ export interface paths {
         /**
          * Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
          *     without a local password.
+         * @description A wrong current password (403) counts as a failed sign-in of the agent's account and from the
+         *     address, and failed sign-ins count here: past the limits the change is slowed, then refused for
+         *     a while (`Retry-After` says how long) without the password being checked.
          */
         put: operations["change_password"];
         post?: never;
@@ -2356,12 +2411,40 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tickets within the agent's customer access, most recently updated first (at most 200). */
+        /**
+         * Tickets within the agent's customer access, a page at a time.
+         * @description The last changed first, or in the order of the bench (`order`). A page that is not the last
+         *     answers with the header `hd-next-cursor`: asked again with it as `cursor`, in the same order,
+         *     the list goes on from there. Every page takes the filters and the customer access of its own
+         *     request. A ticket that does not change meanwhile comes once, whatever happens to the others.
+         *
+         *     Read one state at a time in the order of the bench (`state=open&order=bench`), the open
+         *     tickets and the waiting ones are read forwards: a turn that changes moves its ticket further
+         *     on, never back, so that no ticket already among them is missed. A ticket whose turn starts
+         *     now, by a change of state or a message just received, is last among them, and comes again if
+         *     it was read already. An open ticket an agent attaches a message to from the inbox counts from
+         *     when the message was received, if that is later than its turn: it stays where it is or moves
+         *     further on, and need not be last nor come again. Attached to a waiting or resolved ticket,
+         *     the message reopens it, which counts from now as any return to Open.
+         *
+         *     A ticket that joins what is being read with its turn as it was (for instance one assigned to
+         *     the agent, moved to the customer, of a customer added to the agent's customer access, given
+         *     the topic, the site or the asset asked for) can be behind the place already read, and so can one whose change is
+         *     saved only after the page was read: it is there when the tickets are read again from the
+         *     first page. Among the resolved and the closed ones a ticket resolved or closed meanwhile is
+         *     first, on the first page when that is read again.
+         *
+         *     Read across the states, the order of the bench misses a ticket that moves back to a group
+         *     already read (one opened or returned to Open past the open tickets, one that goes from
+         *     Resolved back to Waiting past the waiting ones), and the list's own order every ticket not
+         *     read yet that changes, until the list is read again from its first page.
+         */
         get: operations["list_tickets"];
         put?: never;
         /**
          * Opens a ticket by hand for a customer within the agent's customer access, with the assets it is
-         *     about linked; an asset outside that access is not found.
+         *     about linked; an asset outside that access is not found. A new requester's address must be at
+         *     one of the customer's mail domains, unless the agent has access to all customers.
          */
         post: operations["open_ticket"];
         delete?: never;
@@ -2661,7 +2744,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Gives the ticket a topic, changes it or removes it, except on a closed ticket. */
+        /**
+         * Gives the ticket a topic, changes it or removes it, except on a closed ticket. A topic given
+         *     closes the open topic proposal on the ticket; removing the topic closes none and brings none
+         *     back.
+         */
         put: operations["set_topic"];
         post?: never;
         delete?: never;
@@ -3390,7 +3477,8 @@ export interface components {
             asset_hardware_uuid?: string | null;
             /**
              * Format: uuid
-             * @description The asset it matched, of the same customer.
+             * @description The asset it is about, of the same customer: the one it matched or, once agents linked that
+             *     one into another by hand, the one they chose.
              */
             asset_id: string;
             /** @description That asset's name as it is now. */
@@ -3406,6 +3494,7 @@ export interface components {
             hardware_uuid?: string | null;
             /** Format: uuid */
             id: string;
+            matched_asset?: components["schemas"]["AssetRef"] | null;
             /**
              * @description What the two assets had in common when the proposal was recorded: a hardware UUID decides
              *     over a serial number, which decides over a name.
@@ -3661,6 +3750,7 @@ export interface components {
             /** @description An `http` or `https` address; one without a scheme gets `https://`. */
             website?: string | null;
         };
+        /** @description A customer that can get new tickets. */
         CustomerEntry: {
             /** Format: uuid */
             id: string;
@@ -3796,7 +3886,8 @@ export interface components {
             /**
              * @description As it is written, such as "MeshCentral": trimmed, at most 50 characters, without control
              *     characters. Empty or null for none: agents then read the add-on's registered name.
-             *     Required, so that a body that forgets it clears nothing.
+             *     Required, so that a body that forgets it clears nothing. One that equals, case aside, the
+             *     registered name or the display name of another add-on is refused.
              */
             display_name: string | null;
         };
@@ -3858,9 +3949,9 @@ export interface components {
             token: string;
         };
         /**
-         * @description The closed ticket a ticket follows, or a ticket that follows a closed one. An agent without
-         *     access to its customer, such as when it was moved since or is another customer's, sees its
-         *     number only, and cannot open it.
+         * @description The closed ticket a ticket follows, or that a message waiting in the inbox answers, or a ticket
+         *     that follows a closed one. An agent without access to its customer, such as when it was moved
+         *     since or is another customer's, sees its number only, and cannot open it.
          */
         FollowedTicket: {
             /** Format: int64 */
@@ -3950,7 +4041,12 @@ export interface components {
             reason?: string | null;
         };
         InboxMessage: {
-            body_text: string;
+            answers_closed?: components["schemas"]["FollowedTicket"] | null;
+            /**
+             * @description A mail system wrote it by itself, such as an out-of-office reply: it waits here rather than
+             *     open a ticket, whoever its sender is.
+             */
+            automatic: boolean;
             /**
              * @description When the sender is a departed requester, the customer they left: their messages wait here
              *     and no ticket is opened for them there.
@@ -3960,6 +4056,18 @@ export interface components {
             from_name?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Only an agent with access to all customers can open a ticket from the message, by hand or by
+             *     accepting a proposal: nobody knows its sender, whose address the signed-in agent may register
+             *     with none of the customers they can open tickets for. Do not offer it then. Never set for an
+             *     agent with access to all customers. When it is not set, opening may still be refused for
+             *     another reason, which the refusal says.
+             */
+            opening_needs_all_customers: boolean;
+            /** @description The first 300 characters of the message's text; the whole text comes with the message alone. */
+            preview: string;
+            /** @description Whether the text goes on after the preview. */
+            preview_is_cut: boolean;
             proposal?: components["schemas"]["ProposalView"] | null;
             /** Format: date-time */
             received_at: string;
@@ -4097,6 +4205,11 @@ export interface components {
         MessageEntry: {
             /** @description The agent who wrote an outbound message. */
             author_name?: string | null;
+            /**
+             * @description A mail system wrote it by itself, such as an out-of-office reply. One that joined the ticket
+             *     it answers changed nothing else there; one an agent attached reopened it as any other.
+             */
+            automatic: boolean;
             body_text: string;
             /** Format: date-time */
             created_at: string;
@@ -4302,7 +4415,8 @@ export interface components {
             /**
              * @description The requester's address; a new one is registered with the customer, and one of a requester
              *     who departed from another customer passes to a new requester. A departed requester of
-             *     this customer is refused. Omit it for planned work without a requester.
+             *     this customer is refused, and so is a new address outside the customer's mail domains, unless
+             *     the agent has access to all customers. Omit it for planned work without a requester.
              */
             requester_email?: string | null;
             title: string;
@@ -4427,6 +4541,11 @@ export interface components {
              *     their address; for a reply, the help desk's name, if it has one.
              */
             author?: string | null;
+            /**
+             * @description A mail system wrote it by itself, such as an out-of-office reply, from the address of its
+             *     author.
+             */
+            automatic: boolean;
             body: string;
             /** Format: date-time */
             created_at: string;
@@ -4444,7 +4563,10 @@ export interface components {
         };
         /** @description The requester signed in to the portal. */
         PortalSession: {
-            /** @description The address they signed in with. */
+            /**
+             * @description The address they signed in with, or another of theirs their session goes on with since that
+             *     one was taken from them.
+             */
             address: string;
             /** @description Their customer's name. */
             customer: string;
@@ -4550,7 +4672,7 @@ export interface components {
          * @description A refusal the UI recognises, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off";
+        ProblemCode: "address_outside_domains" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -4573,7 +4695,7 @@ export interface components {
             addon_display_name?: string | null;
             /** @description For an assets proposal: the assets' names. */
             assets: components["schemas"]["ProposedAsset"][];
-            content: components["schemas"]["Content"];
+            content?: components["schemas"]["Content"] | null;
             /** Format: date-time */
             created_at: string;
             /** @description For triage that opens a ticket: the customer's name. */
@@ -5182,6 +5304,11 @@ export interface components {
         };
         TicketSummary: {
             assignee_name?: string | null;
+            /**
+             * Format: date-time
+             * @description When the ticket was opened.
+             */
+            created_at: string;
             customer_name: string;
             /** Format: uuid */
             id: string;
@@ -5198,6 +5325,8 @@ export interface components {
              *     one an agent last picked there, else the first they registered.
              */
             requester_email?: string | null;
+            /** @description The requester's name, when the ticket has a requester and they have one. */
+            requester_name?: string | null;
             /**
              * @description The sites the ticket is at: those of the assets it links, else its requester's; a closed
              *     ticket stays at the sites it was at when it was closed. By name.
@@ -5206,6 +5335,15 @@ export interface components {
             state: components["schemas"]["TicketState"];
             title: string;
             topic?: components["schemas"]["TicketTopic"] | null;
+            /**
+             * Format: date-time
+             * @description Since when it is the turn the state says. On an open ticket, since when the help desk owes
+             *     the next step: the last of its opening, its return to Open and the last message received on
+             *     it, an automatic one that joined it by itself aside; an agent's reply does not change it.
+             *     On a waiting ticket, since when it waits; on a resolved or closed one, when it was resolved
+             *     or closed.
+             */
+            turn_since: string;
             /** Format: date-time */
             updated_at: string;
         };
@@ -5360,6 +5498,10 @@ export interface components {
          * @enum {string}
          */
         View: "desktop" | "terminal" | "files";
+        /** @description A message waiting in the inbox, with its whole text. */
+        WholeInboxMessage: components["schemas"]["InboxMessage"] & {
+            body_text: string;
+        };
         /** @description The ticket the requester's message is on. */
         WrittenPortalMessage: {
             /**
@@ -5911,6 +6053,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A body that cannot be read, such as a `content` of a kind the core does not know */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };
@@ -8610,6 +8761,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8785,6 +8944,14 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9156,6 +9323,44 @@ export interface operations {
             };
         };
     };
+    inbox_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The inbox message */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeInboxMessage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     attach: {
         parameters: {
             query?: never;
@@ -9280,6 +9485,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -9346,6 +9559,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The browser marks the request as something other than a navigation (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             /** @description No identity provider for requesters is configured */
             404: {
@@ -9830,6 +10052,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -10001,6 +10231,14 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10873,6 +11111,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The browser marks the request as something other than a navigation (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description No identity provider is configured */
             404: {
                 headers: {
@@ -10981,6 +11228,16 @@ export interface operations {
             };
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    /** @description Seconds until attempts are accepted again */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11133,6 +11390,19 @@ export interface operations {
                  *     `12` also finds ticket 12.
                  */
                 q?: string;
+                /**
+                 * @description `updated`, the last changed first, which is the order when none is asked for; or `bench`,
+                 *     whose turn it is: open tickets by the longest wait, then waiting ones by the longest wait,
+                 *     then resolved ones by the latest, then closed ones by the latest, each by `turn_since`.
+                 */
+                order?: "updated" | "bench";
+                /** @description How many tickets a page holds at most, from 1 to 200; 200 when omitted. */
+                limit?: number;
+                /**
+                 * @description Where the page starts: the `hd-next-cursor` the page before answered with, asked with the
+                 *     same order. None for the first page.
+                 */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -11142,6 +11412,8 @@ export interface operations {
         responses: {
             200: {
                 headers: {
+                    /** @description The cursor of the next page; absent on the last page */
+                    "hd-next-cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11196,6 +11468,14 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

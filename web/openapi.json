@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Help desk core API",
-    "description": "API of the help desk core.\n\nAn agent's requests carry the session cookie `hd_session`. A request that also carries the header `hd-refresh`, with any value, is one the UI makes on its own, such as a periodic refresh: it needs a live session, on every route, but is no activity of the agent's and does not keep the session open (ADR 0013).\n\nA requester's requests to the portal's API, under `/api/portal`, carry the session cookie `hd_portal_session` instead, which the browser sends there only; each cookie opens its own API and not the other. The header `hd-refresh` means the same there.",
+    "description": "API of the help desk core.\n\nAn agent's requests carry the session cookie `hd_session`. A request that also carries the header `hd-refresh`, with any value, is one the UI makes on its own, such as a periodic refresh: it needs a live session, on every route, but is no activity of the agent's and does not keep the session open (ADR 0013).\n\nA requester's requests to the portal's API, under `/api/portal`, carry the session cookie `hd_portal_session` instead, which the browser sends there only; each cookie opens its own API and not the other. The header `hd-refresh` means the same there.\n\nA request with either cookie that changes something (any method but GET, HEAD and OPTIONS) is taken only from the installation's own pages, on every route: one that the browser says another site started, in `Sec-Fetch-Site` or, without it, in `Origin`, is refused (403) with the `code` `not_from_own_pages` before anything is read or changed. A request with neither header, or without the cookies, such as an add-on's, is not checked.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.12.0"
+    "version": "0.13.0"
   },
   "paths": {
     "/api/addon/assets": {
@@ -16,7 +16,7 @@
           "add-ons"
         ],
         "summary": "Creates an asset of a customer known by the add-on's reference, or updates the one the add-on\nalready supplied with that reference (bringing it back if it retired it), so that the add-on\ncan send its whole inventory again safely: 201 when created, 200 when updated. Its kind and its\nsite are named; what is left out is cleared, and its holder, whom agents choose, stays.",
-        "description": "When the add-on would create the asset and its customer already has an active one with the same\nhardware UUID, else the same serial number, else the same name, serial numbers and names\ncompared ignoring case, that the add-on is not the source of, nothing is created: the answer is\n202 with the link proposal recorded for the agents, which says which asset matched and by what.\nAn asset whose hardware UUID differs from the one sent never matches, whatever its serial number\nor name; a hardware UUID missing on either side blocks nothing. Sending the asset again while\nthe proposal is open answers the same proposal, with the name, serial number and hardware UUID\njust sent, even when the asset it matched was renamed or retired since; once agents discard it,\nthe next attempt creates the asset.\n\nOnce agents accept it, the add-on is linked to that asset and the reference reaches it: sending\nwhat the asset has answers it with 200 and changes nothing, while any change to its kind, name,\nserial number or site is refused, since only its source changes them, and so is a hardware UUID\nother than the asset's; one left out, or sent for an asset that has none, is not compared.\nScope `catalog:write`.",
+        "description": "When the add-on would create the asset and its customer already has an active one with the same\nhardware UUID, else the same serial number, else the same name, serial numbers and names\ncompared ignoring case, that the add-on is not the source of, nothing is created: the answer is\n202 with the link proposal recorded for the agents, which says which asset matched and by what.\nAn asset whose hardware UUID differs from the one sent never matches, whatever its serial number\nor name; a hardware UUID missing on either side blocks nothing. Sending the asset again while\nthe proposal is open answers the same proposal, with the name, serial number and hardware UUID\njust sent, even when the asset it matched was renamed or retired since; when agents linked that\nasset into another by hand, the proposal is about that one. Once agents discard it, the next\nattempt creates the asset.\n\nOnce agents accept it, the add-on is linked to that asset and the reference reaches it: sending\nwhat the asset has answers it with 200 and changes nothing, while any change to its kind, name,\nserial number or site is refused, since only its source changes them, and so is a hardware UUID\nother than the asset's; one left out, or sent for an asset that has none, is not compared.\nScope `catalog:write`.",
         "operationId": "supply_asset",
         "requestBody": {
           "content": {
@@ -212,7 +212,7 @@
         "tags": [
           "add-ons"
         ],
-        "summary": "Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:\nthe asset stays as it was, retired or not, and the add-on's reference no longer reaches it.\nUnlinking again changes nothing; an add-on that never was linked to the asset is refused, its\nsource included, which retires it instead, as is an asset of an offboarded customer. Scope\n`catalog:write`.",
+        "summary": "Unlinks the add-on from an asset it is linked to, when the asset leaves the add-on's system:\nthe asset stays as it was, retired or not, and the add-on's reference no longer reaches it.\nUnlinking again changes nothing; an add-on that never was linked to the asset, nor to one agents\nlinked into it by hand, is refused, its source included, which retires it instead, as is an asset\nof an offboarded customer. Scope `catalog:write`.",
         "operationId": "unlink_asset",
         "parameters": [
           {
@@ -454,7 +454,7 @@
         "tags": [
           "add-ons"
         ],
-        "summary": "Gives the name of the add-on's system as it is written, such as \"MeshCentral\", which agents\nread wherever the add-on is named in place of its registered name; the core keeps the latest\none given. Give it at every start, and again until the core has answered. Needs no scope.",
+        "summary": "Gives the name of the add-on's system as it is written, such as \"MeshCentral\", which agents\nread wherever the add-on is named in place of its registered name; the core keeps the latest\none given. Give it at every start, and again until the core has answered. An add-on has its name\nto itself: one that is another add-on's is refused, and the one given before stays. Needs no\nscope.",
         "operationId": "give_display_name",
         "requestBody": {
           "content": {
@@ -643,6 +643,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that cannot be read, such as a `content` of a kind the core does not know",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -2543,7 +2553,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Makes the role the one new agents get when none is named.",
+        "summary": "Makes the role the one new agents get when none is named. Refused when it has a permission the\nagent's own role lacks.",
         "operationId": "make_default",
         "parameters": [
           {
@@ -2792,7 +2802,7 @@
         "tags": [
           "catalog"
         ],
-        "summary": "Accepts an open link proposal: the add-on is linked to the asset it matched, with its\nreference, which from then on reaches that asset without changing anything of it. Refused when\nthe asset was retired meanwhile, when the add-on is linked to it already by another reference,\nor when the hardware UUID the add-on sent last and the asset's both exist and differ by now:\nthey are two machines, and the proposal can only be discarded. Needs managing the catalog; an\noffboarded customer's proposals are not accepted.",
+        "summary": "Accepts an open link proposal: the add-on is linked to the asset it is about, with its\nreference, which from then on reaches that asset without changing anything of it. Refused when\nthe asset was retired meanwhile, when the add-on is linked to it already by another reference,\nor when the hardware UUID the add-on sent last and the asset's both exist and differ by now:\nthey are two machines, and the proposal can only be discarded. Needs managing the catalog; an\noffboarded customer's proposals are not accepted.",
         "operationId": "accept_asset_link_proposal",
         "parameters": [
           {
@@ -3157,7 +3167,7 @@
         "tags": [
           "catalog"
         ],
-        "summary": "Links an asset an add-on supplied into another active asset of its customer that it is, for the\npair no link proposal matched: the add-on that is its source is linked to the chosen asset with\nits reference, as when a link proposal is accepted, and the asset is retired, with no reference\nany more. Its tickets that are not closed link the chosen asset in its place; closed ones keep\nit. Refused for an asset entered by hand, a retired asset on either side, two assets of\ndifferent customers or of the same add-on, a chosen asset that add-on is linked to already, and\ntwo assets whose hardware UUIDs both exist and differ. Needs managing the catalog; either asset\nof a customer outside the agent's customer access is not found, as one that does not exist.\nNot undone by hand: the add-on unlinks itself when the asset leaves its system.",
+        "summary": "Links an asset an add-on supplied into another active asset of its customer that it is, for the\npair no link proposal matched: the add-on that is its source is linked to the chosen asset with\nits reference, as when a link proposal is accepted, and the asset is retired, with no reference\nany more. Its tickets that are not closed link the chosen asset in its place; closed ones keep\nit. The services that run on it run on the chosen asset in its place, whichever customers use\nthem. The other add-ons linked to it become linked to the chosen asset with their references, its\nopen link proposals are about the chosen asset from then on, those that could not be accepted\nthere being discarded, and the chosen asset takes its holder unless it has one. Refused for an\nasset entered by hand, a retired asset on either side, two assets of different customers or of\nthe same add-on, a chosen asset that add-on is linked to already or that another add-on linked\nto the asset is the source of or linked to, and two assets whose hardware UUIDs both exist and\ndiffer. Needs managing the catalog; either asset of a customer outside the agent's customer\naccess is not found, as one that does not exist. Not undone by hand: each add-on unlinks itself\nwhen the asset leaves its system.",
         "operationId": "link_asset_into",
         "parameters": [
           {
@@ -3694,7 +3704,7 @@
         "tags": [
           "catalog"
         ],
-        "summary": "The open link proposals on the customer's assets, oldest first: an add-on would supply an asset\nthat has the same hardware UUID, serial number or name as one of them.",
+        "summary": "The open link proposals on the customer's assets, oldest first: an add-on would supply an asset\nthat has the same hardware UUID, serial number or name as one of them, or as one that agents\nlinked into it by hand since.",
         "operationId": "customer_asset_link_proposals",
         "parameters": [
           {
@@ -3971,7 +3981,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Registers a mail domain: mail from it opens tickets for this customer.",
+        "summary": "Registers a mail domain: mail from it opens tickets for this customer. Needs access to all\ncustomers.",
         "operationId": "add_domain",
         "parameters": [
           {
@@ -3998,6 +4008,15 @@
         "responses": {
           "204": {},
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4203,7 +4222,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Registers a requester with the customer. An address of a requester who departed from another\ncustomer within the agent's customer access passes to the new requester.",
+        "summary": "Registers a requester with the customer. An address of a requester who departed from another\ncustomer within the agent's customer access passes to the new requester. An address nobody has\nmust be at one of the customer's mail domains, unless the agent has access to all customers.",
         "operationId": "add_requester",
         "parameters": [
           {
@@ -4238,6 +4257,15 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4681,6 +4709,56 @@
         }
       }
     },
+    "/api/inbox/{id}": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "A message waiting in the inbox, with its whole text, for the agents the inbox shows it to. One\nthat left the inbox, on a ticket or discarded, is not found.",
+        "operationId": "inbox_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The inbox message",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WholeInboxMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inbox/{id}/attach": {
       "post": {
         "tags": [
@@ -4798,7 +4876,7 @@
         "tags": [
           "inbox"
         ],
-        "summary": "Opens a ticket for an inbox message; its sender becomes the ticket's requester.",
+        "summary": "Opens a ticket for an inbox message; its sender becomes the ticket's requester. A sender nobody\nknows is registered with the customer, by an agent without access to all customers only at one of\nthe customer's mail domains.",
         "operationId": "open_ticket",
         "parameters": [
           {
@@ -4833,6 +4911,15 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4899,7 +4986,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Sends the browser to the identity provider for requesters to sign in to the portal; it comes\nback to the callback.",
+        "summary": "Sends the browser to the identity provider for requesters to sign in to the portal; it comes\nback to the callback. A browser that starts again replaces the sign-in it had under way.",
         "operationId": "begin",
         "parameters": [
           {
@@ -4915,6 +5002,16 @@
         "responses": {
           "303": {
             "description": "To the identity provider, or back to the portal's sign-in page with `sign_in_error=failed` when it cannot be reached"
+          },
+          "403": {
+            "description": "The browser marks the request as something other than a navigation (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "description": "No identity provider for requesters is configured",
@@ -5481,7 +5578,7 @@
         "tags": [
           "proposals"
         ],
-        "summary": "Accepts a proposal: it is applied as if the agent did it. A draft reply comes back to be put\nin the composer; nothing is sent. A proposal not shown to the agent is not found.",
+        "summary": "Accepts a proposal: it is applied as if the agent did it. A draft reply comes back to be put\nin the composer; nothing is sent. A proposal whose content is null cannot be accepted. A\nproposal not shown to the agent is not found. One that opens a ticket for an inbox message\nregisters a sender nobody knows with the customer, whose address must be at one of the\ncustomer's mail domains, unless the agent has access to all customers.",
         "operationId": "accept_proposal",
         "parameters": [
           {
@@ -5506,6 +5603,15 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5700,7 +5806,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Gives a requester one more e-mail address; mail from it identifies them too. An address that\nalready belongs to a requester is refused.",
+        "summary": "Gives a requester one more e-mail address; mail from it identifies them too. An address that\nalready belongs to a requester is refused, unless that requester departed from another customer\nwithin the agent's customer access: then it passes to this one. An address nobody has must be at\none of the customer's mail domains, unless the agent has access to all customers.",
         "operationId": "add_address",
         "parameters": [
           {
@@ -5735,6 +5841,15 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5761,7 +5876,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Takes an e-mail address from a requester, who keeps at least one.",
+        "summary": "Takes an e-mail address from a requester, who keeps at least one. Their portal sessions opened\nwith it end at once, except one opened through the identity provider for requesters where their\nidentity is linked, and the sign-in links sent to it no longer work.",
         "operationId": "remove_address",
         "parameters": [
           {
@@ -6798,11 +6913,21 @@
         "tags": [
           "session"
         ],
-        "summary": "Sends the browser to the identity provider to sign in; it comes back to the callback.",
+        "summary": "Sends the browser to the identity provider to sign in; it comes back to the callback. A browser\nthat starts again replaces the sign-in it had under way.",
         "operationId": "begin",
         "responses": {
           "303": {
             "description": "To the identity provider, or back to the sign-in page with `sign_in_error=failed` when it cannot be reached"
+          },
+          "403": {
+            "description": "The browser marks the request as something other than a navigation (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "description": "No identity provider is configured",
@@ -6904,6 +7029,7 @@
           "session"
         ],
         "summary": "Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent\nwithout a local password.",
+        "description": "A wrong current password (403) counts as a failed sign-in of the agent's account and from the\naddress, and failed sign-ins count here: past the limits the change is slowed, then refused for\na while (`Retry-After` says how long) without the password being checked.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -6936,6 +7062,25 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until attempts are accepted again"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7107,7 +7252,8 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Tickets within the agent's customer access, most recently updated first (at most 200).",
+        "summary": "Tickets within the agent's customer access, a page at a time.",
+        "description": "The last changed first, or in the order of the bench (`order`). A page that is not the last\nanswers with the header `hd-next-cursor`: asked again with it as `cursor`, in the same order,\nthe list goes on from there. Every page takes the filters and the customer access of its own\nrequest. A ticket that does not change meanwhile comes once, whatever happens to the others.\n\nRead one state at a time in the order of the bench (`state=open&order=bench`), the open\ntickets and the waiting ones are read forwards: a turn that changes moves its ticket further\non, never back, so that no ticket already among them is missed. A ticket whose turn starts\nnow, by a change of state or a message just received, is last among them, and comes again if\nit was read already. An open ticket an agent attaches a message to from the inbox counts from\nwhen the message was received, if that is later than its turn: it stays where it is or moves\nfurther on, and need not be last nor come again. Attached to a waiting or resolved ticket,\nthe message reopens it, which counts from now as any return to Open.\n\nA ticket that joins what is being read with its turn as it was (for instance one assigned to\nthe agent, moved to the customer, of a customer added to the agent's customer access, given\nthe topic, the site or the asset asked for) can be behind the place already read, and so can one whose change is\nsaved only after the page was read: it is there when the tickets are read again from the\nfirst page. Among the resolved and the closed ones a ticket resolved or closed meanwhile is\nfirst, on the first page when that is read again.\n\nRead across the states, the order of the bench misses a ticket that moves back to a group\nalready read (one opened or returned to Open past the open tickets, one that goes from\nResolved back to Waiting past the waiting ones), and the list's own order every ticket not\nread yet that changes, until the list is read again from its first page.",
         "operationId": "list_tickets",
         "parameters": [
           {
@@ -7181,10 +7327,53 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "`updated`, the last changed first, which is the order when none is asked for; or `bench`,\nwhose turn it is: open tickets by the longest wait, then waiting ones by the longest wait,\nthen resolved ones by the latest, then closed ones by the latest, each by `turn_since`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The orders the ticket list is read in. Each ends with the ticket's number, so that tickets of\nthe same instant keep one place and a page starts right after the ticket the one before ended\nwith.",
+              "enum": [
+                "updated",
+                "bench"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many tickets a page holds at most, from 1 to 200; 200 when omitted.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Where the page starts: the `hd-next-cursor` the page before answered with, asked with the\nsame order. None for the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
+            "headers": {
+              "hd-next-cursor": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The cursor of the next page; absent on the last page"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7220,7 +7409,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Opens a ticket by hand for a customer within the agent's customer access, with the assets it is\nabout linked; an asset outside that access is not found.",
+        "summary": "Opens a ticket by hand for a customer within the agent's customer access, with the assets it is\nabout linked; an asset outside that access is not found. A new requester's address must be at\none of the customer's mail domains, unless the agent has access to all customers.",
         "operationId": "open_ticket",
         "requestBody": {
           "content": {
@@ -7252,6 +7441,15 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -8411,7 +8609,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Gives the ticket a topic, changes it or removes it, except on a closed ticket.",
+        "summary": "Gives the ticket a topic, changes it or removes it, except on a closed ticket. A topic given\ncloses the open topic proposal on the ticket; removing the topic closes none and brings none\nback.",
         "operationId": "set_topic",
         "parameters": [
           {
@@ -9941,7 +10139,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AssetRef",
-                "description": "The asset of its customer that agents linked it into, when they found that it is that one:\nits source is linked to that asset with the reference it knew this one by, which this one no\nlonger has, and this one is retired."
+                "description": "The asset of its customer that agents linked it into, when they found that it is that one:\nthis one is retired, and its source is linked to that asset with the reference it knew this\none by, which this one no longer has. Its other linked add-ons, its open link proposals and,\nif that asset had none, its holder passed to it too, except on assets linked before the core\ndid so."
               },
               {
                 "type": "null"
@@ -10150,7 +10348,7 @@
           "asset_id": {
             "type": "string",
             "format": "uuid",
-            "description": "The asset it matched, of the same customer."
+            "description": "The asset it is about, of the same customer: the one it matched or, once agents linked that\none into another by hand, the one they chose."
           },
           "asset_name": {
             "type": "string",
@@ -10175,6 +10373,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "matched_asset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssetRef",
+                "description": "The asset it matched, which `matched_by` is about, when agents linked it into another by\nhand since; none while it is `asset_id`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "matched_by": {
             "$ref": "#/components/schemas/MatchedBy",
@@ -10977,6 +11186,7 @@
       },
       "CustomerEntry": {
         "type": "object",
+        "description": "A customer that can get new tickets.",
         "required": [
           "id",
           "name",
@@ -11329,7 +11539,7 @@
               "string",
               "null"
             ],
-            "description": "As it is written, such as \"MeshCentral\": trimmed, at most 50 characters, without control\ncharacters. Empty or null for none: agents then read the add-on's registered name.\nRequired, so that a body that forgets it clears nothing."
+            "description": "As it is written, such as \"MeshCentral\": trimmed, at most 50 characters, without control\ncharacters. Empty or null for none: agents then read the add-on's registered name.\nRequired, so that a body that forgets it clears nothing. One that equals, case aside, the\nregistered name or the display name of another add-on is refused."
           }
         }
       },
@@ -11487,7 +11697,7 @@
       },
       "FollowedTicket": {
         "type": "object",
-        "description": "The closed ticket a ticket follows, or a ticket that follows a closed one. An agent without\naccess to its customer, such as when it was moved since or is another customer's, sees its\nnumber only, and cannot open it.",
+        "description": "The closed ticket a ticket follows, or that a message waiting in the inbox answers, or a ticket\nthat follows a closed one. An agent without access to its customer, such as when it was moved\nsince or is another customer's, sees its number only, and cannot open it.",
         "required": [
           "number"
         ],
@@ -11733,13 +11943,28 @@
         "required": [
           "id",
           "from_address",
+          "automatic",
+          "opening_needs_all_customers",
           "subject",
-          "body_text",
+          "preview",
+          "preview_is_cut",
           "received_at"
         ],
         "properties": {
-          "body_text": {
-            "type": "string"
+          "answers_closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FollowedTicket",
+                "description": "The closed ticket the message answers, which a ticket opened from the message follows;\nempty when it answers a ticket that is not closed, or none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "A mail system wrote it by itself, such as an out-of-office reply: it waits here rather than\nopen a ticket, whoever its sender is."
           },
           "departed_from": {
             "type": [
@@ -11761,11 +11986,23 @@
             "type": "string",
             "format": "uuid"
           },
+          "opening_needs_all_customers": {
+            "type": "boolean",
+            "description": "Only an agent with access to all customers can open a ticket from the message, by hand or by\naccepting a proposal: nobody knows its sender, whose address the signed-in agent may register\nwith none of the customers they can open tickets for. Do not offer it then. Never set for an\nagent with access to all customers. When it is not set, opening may still be refused for\nanother reason, which the refusal says."
+          },
+          "preview": {
+            "type": "string",
+            "description": "The first 300 characters of the message's text; the whole text comes with the message alone."
+          },
+          "preview_is_cut": {
+            "type": "boolean",
+            "description": "Whether the text goes on after the preview."
+          },
           "proposal": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ProposalView",
-                "description": "The open triage proposal of an add-on, if any. An agent limited to some customers gets it\nonly when it opens a ticket for one of them, attaches the message to a ticket of one of\nthem, or discards the message."
+                "description": "The open triage proposal of an add-on, if any, or else one this version does not know, whose\ncontent is null. An agent limited to some customers gets it only when it opens a ticket for\none of them, attaches the message to a ticket of one of them, or discards the message."
               },
               {
                 "type": "null"
@@ -12153,7 +12390,8 @@
           "body_text",
           "created_at",
           "gave_up",
-          "written_in_portal"
+          "written_in_portal",
+          "automatic"
         ],
         "properties": {
           "author_name": {
@@ -12162,6 +12400,10 @@
               "null"
             ],
             "description": "The agent who wrote an outbound message."
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "A mail system wrote it by itself, such as an out-of-office reply. One that joined the ticket\nit answers changed nothing else there; one an agent attached reopened it as any other."
           },
           "body_text": {
             "type": "string"
@@ -12651,7 +12893,7 @@
               "string",
               "null"
             ],
-            "description": "The requester's address; a new one is registered with the customer, and one of a requester\nwho departed from another customer passes to a new requester. A departed requester of\nthis customer is refused. Omit it for planned work without a requester."
+            "description": "The requester's address; a new one is registered with the customer, and one of a requester\nwho departed from another customer passes to a new requester. A departed requester of\nthis customer is refused, and so is a new address outside the customer's mail domains, unless\nthe agent has access to all customers. Omit it for planned work without a requester."
           },
           "title": {
             "type": "string"
@@ -12944,6 +13186,7 @@
           "id",
           "direction",
           "yours",
+          "automatic",
           "body",
           "created_at"
         ],
@@ -12954,6 +13197,10 @@
               "null"
             ],
             "description": "Who wrote it, as its e-mail named them: for a message received, its sender's name, else\ntheir address; for a reply, the help desk's name, if it has one."
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "A mail system wrote it by itself, such as an out-of-office reply, from the address of its\nauthor."
           },
           "body": {
             "type": "string"
@@ -13003,7 +13250,7 @@
         "properties": {
           "address": {
             "type": "string",
-            "description": "The address they signed in with."
+            "description": "The address they signed in with, or another of theirs their session goes on with since that\none was taken from them."
           },
           "customer": {
             "type": "string",
@@ -13290,6 +13537,8 @@
         "type": "string",
         "description": "A refusal the UI recognises, whatever the wording of `error`.",
         "enum": [
+          "address_outside_domains",
+          "not_from_own_pages",
           "local_sign_in_off",
           "sign_in_links_unavailable",
           "sign_in_links_off"
@@ -13335,7 +13584,6 @@
         "required": [
           "id",
           "addon",
-          "content",
           "rationale",
           "created_at",
           "assets",
@@ -13361,7 +13609,15 @@
             "description": "For an assets proposal: the assets' names."
           },
           "content": {
-            "$ref": "#/components/schemas/Content"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Content",
+                "description": "What is proposed; null when this version does not know it, a proposal of another kind or\nwith a content it cannot read: it can only be discarded."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -14885,6 +15141,8 @@
           "customer_name",
           "requester_departed",
           "sites",
+          "created_at",
+          "turn_since",
           "updated_at"
         ],
         "properties": {
@@ -14893,6 +15151,11 @@
               "string",
               "null"
             ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the ticket was opened."
           },
           "customer_name": {
             "type": "string"
@@ -14920,6 +15183,13 @@
             ],
             "description": "The address a reply goes to: the one the requester last wrote from on the ticket, else the\none an agent last picked there, else the first they registered."
           },
+          "requester_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The requester's name, when the ticket has a requester and they have one."
+          },
           "sites": {
             "type": "array",
             "items": {
@@ -14943,6 +15213,11 @@
                 "type": "null"
               }
             ]
+          },
+          "turn_since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when it is the turn the state says. On an open ticket, since when the help desk owes\nthe next step: the last of its opening, its return to Open and the last message received on\nit, an automatic one that joined it by itself aside; an agent's reply does not change it.\nOn a waiting ticket, since when it waits; on a resolved or closed one, when it was resolved\nor closed."
           },
           "updated_at": {
             "type": "string",
@@ -15311,6 +15586,25 @@
           "terminal",
           "files"
         ]
+      },
+      "WholeInboxMessage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/InboxMessage"
+          },
+          {
+            "type": "object",
+            "required": [
+              "body_text"
+            ],
+            "properties": {
+              "body_text": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "A message waiting in the inbox, with its whole text."
       },
       "WrittenPortalMessage": {
         "type": "object",

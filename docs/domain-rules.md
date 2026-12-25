@@ -7,9 +7,26 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 
 - A reply to an existing ticket attaches to that ticket, whoever sends it: replies are recognised
   by their mail headers, not by the sender.
-- A new message from a known requester opens a new ticket.
+- A new message from a known requester opens a new ticket, unless it is automatic (see below).
 - A message from an unidentified sender waits in the inbox, where an agent opens a ticket for it,
   attaches it to an existing ticket or discards it.
+- An e-mail over the size limit of the install is not read whole: it is kept with its sender,
+  subject and other headers, by which it joins its ticket, opens one or waits in the inbox as any
+  other, and its text says that it was too large and how large it was. So is one the mail server
+  does not give whole; without a sender it waits in the inbox. The text kept of an e-mail
+  is at most 1 MiB, and one that was cut says so in its last line. Its subject is kept up to 500
+  characters and its sender's name up to 200, the ellipsis that ends a cut one included; a ticket
+  opened from the message is titled with the subject as kept. Of the messages it says it refers to
+  (References) the last 100 count, besides those it says it answers (In-Reply-To).
+- An automatic message is one a mail system wrote by itself, such as an out-of-office reply, and
+  its headers say so: `Auto-Submitted` with any value but `no` or, without one, `Precedence` with
+  `auto_reply`, `bulk` or `junk`. It is marked as automatic wherever agents read it, and in the
+  portal. One that answers a ticket joins it and changes nothing else: not the ticket's state, not
+  when it last changed, not the address replies go to; an agent's next reply answers what the
+  requester wrote. One that answers no ticket, or a closed one, waits in the inbox, whoever sends
+  it: it opens no ticket and registers no requester. There agents sort it as any other message;
+  attached to a ticket, it reopens it. A delivery report (a `multipart/report` of type
+  `delivery-status`) is treated as any other message, and is not marked.
 - The sender is identified first by address (a registered requester), then by domain (a domain
   registered on a customer, which creates a new requester of that customer); otherwise the sender
   is unidentified.
@@ -57,17 +74,20 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 ## Agents, roles and permissions
 
 - Every agent has exactly one role. Every signed-in agent can read tickets, the inbox, customers,
-  assets and services within their customer access; anything else needs a permission of the
-  agent's role.
+  assets, services and statistics within their customer access; anything else needs a permission
+  of the agent's role.
 - The product defines the permissions: work tickets (notes, state, priority, topic, links to
   assets and services, parent and child tickets, taking a ticket for oneself), reply to
   requesters, open tickets by hand (linking at once the customer's assets the ticket is about and
   giving it its topic), assign tickets to others, move tickets to another customer, sort the
-  inbox, manage customers, manage the catalog (assets and services), manage topics, manage agents,
-  manage roles, manage add-ons, view the state of the mail and of signing in, and control assets
-  remotely. The help desk defines the roles.
-- Managing customers covers their sites, external references, requesters and key requesters;
-  managing the catalog covers asset kinds and every detail of an asset, its holder included.
+  inbox, manage customers, manage the catalog (assets and services), manage topics, manage SLAs,
+  manage agents, manage roles, manage add-ons, view the state of the mail and of signing in,
+  control assets remotely, and see the figures of other agents (see Statistics). The help desk
+  defines the roles.
+- Managing customers covers their sites, external references, requesters and key requesters, and
+  which SLA a customer has; managing the catalog covers asset kinds and every detail of an asset,
+  its holder included. Managing SLAs covers the SLAs, the standard values that go with them and
+  the inbox time limit (see SLAs).
 - Permissions apply to every customer of the agent's customer access.
 - The Administrator role exists exactly once and allows everything, including permissions later
   versions add; it is never changed or removed.
@@ -77,9 +97,16 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   only by an agent who holds every permission it has (before and after the change), and an agent's
   role can be changed, their password reset or the agent deactivated only by an agent who holds
   every permission of that agent's role. Only an Administrator acts on Administrators.
-- One role, not the Administrator, is the default for new agents. The first agent of an
+- One role, not the Administrator, is the default for new agents. Making a role the default gives it
+  to them, so only an agent who holds every permission it has does it. The first agent of an
   installation gets the Administrator role.
 - A role that some agent has cannot be removed, nor can the default role.
+- The product makes a ready-made role, Supervisor, in a new installation and at the upgrade that
+  adds the permission to see the figures of other agents. It holds that permission and those the
+  ready-made Agent role starts with: working on tickets, replying, opening, assigning and moving
+  them, and triaging the inbox. Where a role of that name exists already, the upgrade leaves it as
+  it is and makes none. It is a role like any other: the help desk changes it, renames it or
+  removes it.
 - Changes to a role or to an agent apply from the agent's next request, without signing in again.
 - A deactivated agent cannot sign in, their sessions end at once and the tickets assigned to them
   that are not closed lose their assignee. No ticket can be assigned to a deactivated agent. A
@@ -107,13 +134,28 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions,
-  importing, asset kinds, topics, creating, changing and removing services, creating, offboarding and
-  bringing back customers, mapping a name of an add-on's system that no customer has yet, sending
-  an announcement from a parent ticket and resolving its children.
+  importing, asset kinds, topics, SLAs and the inbox time limit, turning the figures per agent on,
+  creating, changing and removing services, creating, offboarding and
+  bringing back customers, mapping a name of an add-on's system that no customer has yet,
+  registering a customer's mail domain, sending an announcement from a parent ticket and resolving
+  its children.
+- A limited agent gives a requester of their customers, new or already there, an address nobody has
+  only at a mail domain registered on that customer (a subdomain is another domain); any other needs
+  an agent with access to all customers. So on every way an agent registers an address: on the
+  customer's and the requester's pages, opening a ticket by hand or from the inbox. The refusal is
+  the same whether the address's domain is registered on another customer or on none. The address of
+  a requester who departed from another customer within the agent's access passes at any domain. A
+  limited agent still removes the domains and addresses of their customers.
 - A limited agent sees in the inbox only the messages whose sender leads to one of their customers
   for certain (a departed requester, an address or domain of an offboarded customer, with nothing
-  about the sender leading to another customer), and sorts them only towards their customers.
-  Messages from unidentified senders are for agents with access to all customers.
+  about the sender leading to another customer), and sorts them only towards their customers. They
+  are not offered to open a ticket, by hand or by accepting a proposal, from the message of a sender
+  nobody knows whose address they may register with none of the customers they can open tickets for,
+  as one at the domain of an offboarded customer: the inbox says that only an agent with access to
+  all customers can, and they still attach or discard it. Every other message is offered, and a
+  refusal gives its own reason, such as a departed requester to bring back first. Messages from
+  unidentified senders are for agents with access to all customers, and so are the automatic
+  messages that wait there from any other requester or customer's domain.
 - A ticket is assigned only to an agent with access to its customer, and the choice of assignee
   offers only them. When a ticket moves to a customer its assignee has no access to, or an agent
   loses access to a customer, the tickets of that customer assigned to them that are not closed
@@ -130,8 +172,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
 - On a ticket that follows a closed one of a customer outside their access, because the closed
   ticket moved since, its sender was another customer's or an agent opened it from the inbox for
   another customer, a limited agent sees the closed ticket's number only, and cannot open it. So
-  too, on a closed ticket, for the tickets following it that are of a customer outside their
-  access.
+  too, in the inbox, on a message answering such a closed ticket and, on a closed ticket, for the
+  tickets following it that are of a customer outside their access.
 - A limited agent sees and changes only the external references of their customers, of an add-on's
   name list only the names their customers have. Every name of an add-on's list being either some
   customer's or one that no customer has yet, a limited agent maps none, all refused alike, so that
@@ -140,7 +182,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   to: on a ticket of one of their customers, any but one of assets of another customer, made
   before the ticket moved; on an inbox message they see, one that opens a ticket for one of their
   customers, attaches the message to one of their tickets or discards it, the message being shown
-  without any other. A proposal not shown is not found, to accept and to discard alike.
+  without any other. One this version does not know (see "Assistant") may name anyone, so they see
+  none. A proposal not shown is not found, to accept and to discard alike.
 - Add-ons and the command line are not limited by any customer access.
 
 ## Signing in
@@ -175,6 +218,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   are not. The UI warns before either limit, and the warning before the inactivity limit lets the
   agent stay signed in; the maximum cannot be extended. After either the agent signs in again and
   comes back to the page they were on.
+- A request with a session, an agent's or a requester's, that changes something is taken only from
+  the installation's own pages: one that the browser says another site started is refused before
+  anything is read or changed. A client that says nothing, as a command-line one, is taken.
 - Signing out ends the product's session and, for a session opened through an identity provider
   that offers it, the provider's session too. A session that ends on its own ends only the
   product's.
@@ -191,6 +237,13 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   password that could not be checked is no failure. Signing in clears the account's failures,
   not the address's. The account is what was typed in, trimmed and in lower case, whether or not
   an agent has it; an IPv6 address counts by its /64 network.
+- An agent who changes their own password gives the current one, under the same limits and the same
+  count as signing in with it: a wrong one is a failed sign-in of the agent's account, failed
+  sign-ins hold back the change too, and past the limit the change is refused, also with the right
+  one, for as long as a sign-in is. The right one changes the password, clears the account's
+  failures and ends the agent's other sessions. A change refused for another reason (no local
+  password, a new password the product does not accept, a session that has ended meanwhile) is no
+  failure.
 - Unlinking an agent's identity or removing their local password follows the rules for acting on
   an agent above, and is done by another agent: nobody changes how they sign in themselves.
   Neither leaves an agent without a sure way to sign in: an identity is unlinked only from an
@@ -202,13 +255,17 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 - A ticket has a priority: low, normal (the default), high or urgent. Agents change it, except on
   a closed ticket.
+- A ticket has an origin, set as it is opened and never changed: mail, the portal, an add-on, or
+  an agent who opened it by hand. A ticket an agent opens from a message in the inbox comes from
+  mail ([ADR 0020](adr/0020-waiting-needs-a-reason-and-the-core-keeps-each-ticket-s-history.md)).
 
 - Every ticket belongs to exactly one customer; the requester is optional (planned work, monitoring
   alerts) and, when present, belongs to that customer.
 - A reply on a ticket with a requester goes to the requester; on a ticket without one, it goes to
   every key requester of the ticket's customer, and the ticket stays without a requester. A ticket
   with neither cannot be replied to. A reply goes through the outbox and moves the ticket to the
-  state the agent picks: waiting, unless the agent says otherwise.
+  state the agent picks: waiting, unless the agent says otherwise. A reply that leaves the ticket
+  waiting gives it the reason waiting for the customer.
 - What an agent writes on a ticket and has not sent yet is kept as their draft, one per agent and
   ticket, until they send it as a reply or a note; it survives leaving the page.
 - A closed ticket changes no more: no state change, no assignee change, no reply, no message
@@ -221,15 +278,70 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   requester opens the ticket in the portal. Agents who work tickets set and change it, except on
   a closed ticket, and agents who open tickets by hand may give it as they open one; add-ons do
   not set it for now.
-- A ticket's states are open, waiting, resolved (a reply from the requester reopens it) and closed
-  (final; a new message opens a new ticket). A message on a closed ticket, by e-mail or written in
-  the portal, opens a ticket of its sender's that follows the closed one. A message on a closed
-  ticket that waits in the inbox instead (its sender unidentified, or a requester who departed)
-  makes the ticket an agent opens from it follow the closed one too, for whichever customer the
-  agent opens it. The closed ticket is the one the message's mail headers lead to, as for a reply,
-  judged as the new ticket is opened. Agents see on the new ticket which ticket it follows, and on
-  the closed one every ticket that follows it, newest first; the closed ticket changes in nothing
-  else, and the sender sees nothing of it. Tickets opened any other way follow none.
+- A ticket's states are open, waiting, resolved (a reply from the requester reopens it, an automatic
+  message does not) and closed (final; a new message opens a new ticket). A message on a closed
+  ticket, by e-mail or written in the portal, opens a ticket of its sender's that follows the closed
+  one. A message on a closed ticket that waits in the inbox instead (automatic, its sender
+  unidentified, or a requester who departed) makes the ticket an agent opens from it follow the
+  closed one too, for whichever customer the agent opens it. The closed ticket is the one the
+  message's mail headers lead to, as for a reply, judged as the new ticket is opened; the inbox says
+  beforehand which one it is, judged as the inbox is read, and nothing when the ticket the message
+  answers is not closed. Agents see on the new ticket which ticket it follows, and on the closed one
+  every ticket that follows it, newest first; the closed ticket changes in nothing else, and the
+  sender sees nothing of it. Tickets opened any other way follow none.
+- A ticket is waiting only with a waiting reason, and has one only while it waits. The reasons
+  are a fixed list of the product, not the help desk's to extend: waiting for the customer,
+  waiting for a supplier or another third party, an intervention agreed for a date. The last has
+  its date, which is required and not in the past; the others have none. A requester's message
+  reopens a waiting ticket whatever the reason
+  ([ADR 0020](adr/0020-waiting-needs-a-reason-and-the-core-keeps-each-ticket-s-history.md)).
+- A ticket waiting for an intervention agreed for a date returns to Open by itself on that day,
+  in the installation's time zone: at the start of that day's coverage of the ticket's SLA, of the
+  default SLA for a ticket without one, and at the start of the day when the SLA has no coverage
+  that day or no SLA exists. Nobody makes this change: the history and the add-ons told of it say
+  that the product did. A ticket that left Waiting before that day does not return anywhere.
+- A ticket that is waiting when an installation upgrades is waiting for the customer.
+- A ticket keeps since when it is the turn its state says. On an open ticket the help desk owes
+  the next step since the last of its opening, its return to Open and the last message received
+  on it. An agent's reply or note does not change that, nor does an automatic message that joined
+  the ticket by itself; a message an agent attaches from the inbox counts from when the help desk
+  received it. A waiting ticket keeps since when it waits, a resolved or closed one when it was
+  resolved or closed. At the upgrade the tickets there are take it from the changes of state
+  recorded for add-ons and from the messages received. One whose last change of state is older
+  than that record has when it last changed in any way, if it is waiting, resolved or closed, and
+  the last of its opening and the last message received, if it is open.
+- Agents read the ticket list in pages of at most 200 tickets, the last changed first or by whose
+  turn it is, which is the order of the bench: open tickets by the longest wait, then waiting ones
+  by the longest wait, then resolved ones by the latest, then closed ones by the latest. Every
+  page is narrowed to the agent's customer access and to the filters asked with it, whatever the
+  page before was. A ticket that does not change while the list is read comes once.
+- Read one state at a time in the order of the bench, as the bench reads it, the open tickets and
+  the waiting ones are read forwards: a turn that changes moves its ticket further on, never back,
+  so that no ticket already among them is missed. A ticket whose turn starts now, by a change of
+  state or a message just received, is last among them, further on than any page read, and comes
+  again if it was read already. An open ticket an agent attaches a message to from the inbox
+  counts from when the message was received, if that is later than its turn: it stays where it is
+  or moves further on, and need not be last nor come again. Attached to a waiting or resolved
+  ticket, the message reopens it, which counts from now as any return to Open.
+- A ticket that joins what is being read with its turn as it was can be behind the place already
+  read: for instance one assigned to the agent, moved to the customer, of a customer added to the
+  agent's customer access, or given the topic, the site or the asset asked for. So can one whose
+  change is saved only after the page was read. It is there when the tickets are read again from
+  the first page. Among the resolved and the closed ones a ticket resolved or closed meanwhile is first: it
+  is on the first page when that is read again.
+- Read whole in the order of the bench, across the states, the list misses a ticket that moves
+  back to a group already read: one opened or returned to Open once the reading is past the open
+  tickets, and one that goes from Resolved back to Waiting once it is past the waiting ones. Read
+  the last changed first, it misses every ticket not read yet that changes, which moves to the
+  start. Such a ticket is there when the list is read again from its first page; one that moves
+  further on comes again there, as it is then. A change that is saved only after a page was read
+  counts from when it began, and can be missed in the same way.
+- The core keeps the history of every ticket: each change of its state and of its priority, and
+  each move to another customer, with its time and who or what made it (an agent, a received
+  message, an add-on or the product itself), and, for a change to Waiting, the reason. It lasts
+  as long as the ticket, and nobody changes or deletes it. It is apart from the events stored for
+  add-ons, and is filled at the upgrade from the changes of state they recorded; changes of
+  priority and moves made before the upgrade are not known.
 - A ticket that is not closed can be moved to another customer. Linked assets and services that do
   not fit the new customer are unlinked after a warning, and the agent either moves the requester
   too or removes the requester from the ticket. Moving the requester means the requester was
@@ -271,13 +383,112 @@ Decided in [ADR 0016](adr/0016-a-ticket-has-one-topic-from-one-translated-list-t
 - Managing topics needs its permission and access to all customers.
 - The Assistant proposes a topic for a ticket that is not closed and has none, among the topics
   agents can give, at any level of the list. An agent who works tickets accepts it, which gives
-  the ticket that topic as giving it by hand does, or discards it. A proposal whose topic was
-  retired since, or on a ticket that got a topic or was closed since, cannot be accepted: the ticket
-  stays as it is and the agent discards the proposal, as one whose asset was retired since.
+  the ticket that topic as giving it by hand does, or discards it. Giving the ticket a topic by
+  hand closes the open proposal of one, superseded as by a newer proposal; removing the topic
+  neither closes a proposal nor brings one back. A proposal whose topic was retired since, or on a
+  ticket that was closed since, cannot be accepted: the ticket stays as it is and the agent discards
+  the proposal, as one whose asset was retired since.
 - A new help desk starts with Account › Unlock, Password reset, New account; Software ›
   Installation, Problem; Hardware › Failure; Network › Connection; Mail; Printing, in English and
   Italian, all seen by requesters, and can rename and change them; a help desk whose database was
   already there starts with none.
+
+## SLAs
+
+Decided in [ADR 0019](adr/0019-a-customer-has-an-sla-and-its-timer-starts-again-when-the-priority-changes.md).
+
+- The help desk makes any number of SLAs, each with a name. While any exists, exactly one that is
+  not retired is the default. SLAs are retired, never deleted: a retired SLA stays on the tickets
+  that have it and is chosen for no customer.
+- Every customer has one SLA by name, the default, whichever SLA that is at the time, or none.
+  Several customers can have the same one. A customer has the default until another choice is
+  made for it. There is no contract in the product: an agent who manages customers chooses.
+- An SLA gives each priority a first response time and a solution time; either can be missing,
+  and a ticket whose priority has no time has no deadline of that kind.
+- Times go by priority only. Nothing else about a ticket, its topic included, changes them.
+- An SLA has its own coverage: the days of the week and the hours of each in which its times
+  count. It can count a priority at all hours of every day, closed days included. It says whether
+  the national holidays of the installation's country are closed days, and lists any other closed
+  day by hand.
+- An installation has one country, of the list the product knows (only Italy for now), and one
+  time zone. The product computes the national holidays of the country; nobody enters them.
+- A ticket takes the SLA its customer has when it is opened, and which deadlines it has goes by
+  its origin. From mail or from the portal: first response and solution. Opened by an agent by
+  hand: only the solution. Opened by an add-on: no SLA, ever, also when its customer has one and
+  when it moves to another customer. A ticket of a customer without an SLA has none.
+- A child ticket has the SLA of its own customer, whatever its parent has. A ticket that follows
+  a closed one is a new ticket, with an SLA and deadlines of its own.
+- Both times count from when the ticket is opened, within the coverage, never from when a message
+  arrived: the time a message waited in the inbox is not part of them.
+- The first response time ends with the first reply an agent writes on the ticket. Waiting does
+  not stop it.
+- The solution time ends when the ticket is resolved. It stops while the ticket is waiting,
+  whatever the waiting reason, and runs on when the ticket returns to Open.
+- When a resolved ticket is reopened the solution time runs on, the time it spent resolved not
+  counted, and the ticket is judged at its last solution. Reopened tickets are counted apart.
+- When the priority of a ticket changes, its solution time starts again from the change, with the
+  time its SLA gives the new priority as the SLA reads at that moment; its first response time
+  starts again too, if no reply was written yet. Every change is in the ticket's history, and
+  tickets whose priority changed are counted.
+- When a ticket moves to another customer it takes that customer's SLA as it reads at that
+  moment, and its times start again from the move as on a change of priority; moved to a customer
+  without an SLA, it has none from then on.
+- A deadline that was missed stays missed, whatever happens to the ticket afterwards: a change of
+  priority, a move, a reopening.
+- Closing a ticket without resolving it stops its times. A deadline missed by then is missed; one
+  not missed counts neither as met nor as missed.
+- Apart from a change of priority and a move, a ticket keeps the SLA it was opened with, as it
+  read then: editing an SLA, retiring it, giving a customer another one or making another one the
+  default applies to the tickets opened afterwards.
+- The installation has two standard values: the share of deadlines to respect, which statistics
+  show the share met against, and the threshold under which a ticket with a deadline not yet
+  missed is at risk. Each can be replaced on a single customer, for that customer's tickets.
+- A deadline missed, or at risk, is shown to agents and counted. It changes nothing by itself:
+  not the ticket's state, priority or assignee. No notification is sent and no event goes to
+  add-ons for now. Requesters never see a deadline, in the portal or in a message.
+- The inbox has a time limit of its own, one for the installation and part of no SLA: the time
+  within which a message that waits there should be sorted, counted from when it arrived, in the
+  coverage of the default SLA, and in clock hours while no SLA exists. It is set where the mail
+  is administered. A message past the limit is shown and counted, and nothing else happens to it.
+- Managing SLAs needs its permission and access to all customers; it covers the SLAs, the two
+  standard values and the inbox time limit. Choosing a customer's SLA, and replacing the standard
+  values on it, needs managing customers and access to that customer.
+- After an upgrade no SLA exists and no inbox time limit is set, and the tickets open then stay
+  without an SLA.
+
+## Statistics
+
+Decided in [ADR 0021](adr/0021-figures-per-agent-are-off-until-the-help-desk-turns-them-on.md).
+
+- Every agent reads statistics, with no permission. They count only the customers of the agent's
+  customer access: a customer outside it changes no figure, and appears in no list, filter or
+  export. So too for the inbox: an agent's figures count the messages that agent sees there.
+- Statistics count from what the core keeps: the tickets, their origin and their history, the
+  deadlines met and missed, and the messages of the inbox sorted within its time limit or not.
+  They count apart the tickets that were reopened and those whose priority changed, and the time
+  tickets waited by waiting reason.
+- A ticket's times are counted in the coverage of its SLA, and of the default SLA for a ticket
+  without one; they can be read in clock hours instead.
+- The share of deadlines met is shown against the share to respect: the installation's standard
+  value over several customers, the customer's own over one customer.
+- Figures that single out a requester, such as those with the most tickets, are no figures per
+  agent and are shown as any other.
+- Figures per agent are the ones that single out an agent: a table by agent, a filter by agent,
+  the assignee in an export. They are off in a new installation and after an upgrade.
+- An agent who manages roles and has access to all customers turns them on, with a step that says
+  that laws on monitoring workers may apply (in Italy, article 4 of law 300/1970) and that the
+  help desk must check its own obligations; the product keeps who turned them on and when. The
+  same agents turn them off again, which is kept too.
+- While they are on, the statistics page says so to every agent, and every agent sees their own
+  figures. The figures of other agents need the permission to see them, within the agent's
+  customer access. While they are off nobody sees any, whatever their role.
+- Agents are never ranked: no figure orders them from best to worst.
+- An export is made by the core, one row per ticket, under the same rules as the page it comes
+  from: the customers of the agent's customer access, and the assignee only for an agent who may
+  see the figures of other agents while figures per agent are on.
+- A report for one customer has only that customer's SLA, times and volumes, and no agent's name,
+  whatever is turned on.
+- Requesters see no statistics.
 
 ## Portal
 
@@ -307,6 +518,8 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   the help desk's to make there: the product neither creates nor syncs them. A departed requester,
   or one of an offboarded customer, does not sign in, and is never created or brought back by
   signing in.
+- The e-mail with the link says that it is automatic (`Auto-Submitted: auto-generated`), so that
+  other systems do not answer it. Replies and announcements are agents' words and do not.
 - Requests for e-mail links are slowed and refused like failed sign-ins, per address and per
   network address, with the same settings, but counted apart from agents' failed sign-ins: link
   requests count only against link requests, and wrong passwords only against wrong passwords, so
@@ -329,8 +542,16 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 - Agents see on a requester's page whether and when they last signed in to the portal.
 - A requester's session ends as an agent's does (browser closing, inactivity, maximum from sign-in,
   same settings), and at once when the requester departs, is moved to another customer, is merged
-  into another requester, or their customer is offboarded. Signing out also ends the identity
-  provider's session when it offers it.
+  into another requester, or their customer is offboarded, and when the address it was opened with
+  is no longer theirs, as follows. Signing out also ends the identity provider's session when it
+  offers it.
+- An address that is removed from a requester, or passes to another one, ends at once the
+  requester's sessions opened with it, and voids the links sent to it; their sessions opened with
+  other addresses stay. A session opened through the identity provider for requesters stays too,
+  while the requester's identity is linked at the provider configured, as that identity leads to
+  them: it goes on with the address they would sign in with there now. The requester's page says so
+  before an agent removes an address. Someone at a removed address signs in again only as the rules
+  above recognise the address then.
 - A requester sees the tickets they are the requester of; a key requester also sees every ticket of
   their customer, those without a requester included, from their next request after becoming one
   and no longer once they stop. Notes are never shown, and parent tickets are never shown to
@@ -341,7 +562,8 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 - A requester opens a ticket of their own, for their customer, with a title, a message and a topic
   seen by requesters, and optionally an active asset they hold; no priority, and no ticket for
   someone else. It does not pass through the inbox, and no e-mail confirms it.
-- A requester reads the conversation of the tickets they see, with the state of each, and writes
+- A requester reads the conversation of the tickets they see, with the state of each and, of a
+  waiting one, its waiting reason, never its deadlines, and writes
   messages on them, as a key requester on their colleagues' tickets too; a message written in the
   portal counts as one received by e-mail: it reopens a resolved ticket, and on a closed one opens
   a new ticket, the writer's own, with the closed one's title and no topic, whose replies go as on
@@ -399,7 +621,8 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 - A service is linked explicitly to the customers that use it, and optionally to the assets it runs
   on, which can belong to any customer.
 - Assets and services are retired, never deleted: a retired one stays on the tickets that refer to
-  it but gets no new links. A retired asset loses its holder.
+  it but gets no new links, except that a retired service passes to the chosen asset when the asset
+  it runs on is linked by hand (see Add-ons). A retired asset loses its holder.
 - A customer stops using a service only once none of its tickets refers to the service; the help
   desk's own organization never stops.
 - The links of a closed ticket do not change.
@@ -428,6 +651,12 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   version, reads as its registered name: with a capital letter in the UI, as registered in the
   core's sentences. The registered name stays the identifier of commands, configuration and the
   API, and Administration shows it beside a display name that reads otherwise.
+- No two add-ons come to read the same: an add-on is not given a display name that equals, case
+  aside, the registered name or the display name of another, switched off or not, and keeps the one
+  it had; nor is one registered under the display name of another. Those that read the same from
+  before the rule keep their names.
+- The core calls an add-on only at the URL it is registered at: it follows no redirect, and an event
+  answered with one is not delivered.
 - An add-on changes only what it is the source of: the assets it supplied (their name, kind,
   serial number, hardware UUID and site, and retiring them when they leave its system), never a
   holder, an asset entered by hand or one another add-on supplied. Customers and requesters
@@ -475,10 +704,25 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   add-on is already linked to, for assets of different customers, for a retired asset on either
   side, and for two assets whose hardware UUIDs both exist and differ. Tickets that are not closed
   and link the first asset link the chosen one in its place; closed tickets keep the first asset,
-  as a closed ticket changes no more, and so do the remote sessions recorded on it. Other add-ons
-  linked to the first asset unlink themselves, as from any retired asset, and open link proposals
-  on it can only be discarded. It is not undone by hand: the add-on unlinks itself when the asset
-  leaves its system, as from any asset it is linked to.
+  as a closed ticket changes no more, and so do the remote sessions recorded on it. It is not
+  undone by hand: each add-on unlinks itself when the asset leaves its system, as from any asset it
+  is linked to.
+- When an asset is linked by hand, this passes to the chosen asset too:
+  - The services that run on it run on the chosen asset in its place, retired ones too, and one that
+    runs on both runs on the chosen asset once. The link passes them whichever customers use them,
+    also those outside the access of the agent who links, and tells that agent nothing of those
+    customers. A service removed from the first asset after the link stays on the chosen one.
+  - The other add-ons linked to it become linked to the chosen asset, each with its reference. One
+    that already knows the chosen asset by another reference, as its source or linked to it,
+    refuses the whole link: an add-on knows an asset by one reference. When the two are one asset,
+    the first reference is removed from the add-on's system, and the add-on unlinks itself from the
+    first asset.
+  - The open link proposals about it are about the chosen asset from then on, and still say which
+    asset matched, and by what. Those agents could not accept there are discarded, by the agent who
+    links: those of an add-on that is the chosen asset's source or linked to it, and those whose
+    hardware UUID differs from either asset's. As after any discard, the add-on's next attempt with
+    that reference creates its own asset. The proposals already on the chosen asset stay.
+  - Its holder, when the chosen asset has none; the chosen asset otherwise keeps its own.
 - Agents who manage customers set a customer's external references in an add-on's system,
   choosing from the add-on's name list; the add-on only reads them. The add-on replaces its whole
   name list, with the nesting of its names (each name once ignoring case, nested in another of
@@ -545,7 +789,7 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   not offered. The help desk records every remote session, and every refused attempt with its
   reason: agent, asset, customer, view, start, end (or the link's expiry), the ticket it was
   opened from and the add-on's identifier for it. Nobody changes or deletes that record. A remote
-  session opened from a ticket shows in the ticket's history; an asset's remote sessions and
+  session opened from a ticket shows on that ticket; an asset's remote sessions and
   refused attempts show on its page to every agent with access to its customer, whatever the role
   allows, with the ticket each was opened from only when that ticket's customer is within the
   agent's access too; the whole record is read in Administration by an agent with access to all
@@ -568,8 +812,9 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   add-ons do not.
 - Add-ons registered for `ticket.state_changed` are told of every change of a ticket's state,
   once, with the state it left, the state it reached and who changed it: an agent, a received
-  message that reopened it, or the add-on that resolved a ticket it opened. A move to the state
-  the ticket is already in is no change.
+  message that reopened it, the add-on that resolved a ticket it opened, or the product itself,
+  when a ticket waiting for an agreed date returns to Open. A move to the state the ticket is
+  already in is no change.
 - An alert opens a ticket of the customer of the asset it is about, only when the monitoring
   add-on's rules say so, and at most one ticket per problem of the monitoring system: the add-on
   gives the ticket the problem's id as its ticket reference. When the problem recovers, the add-on
@@ -591,18 +836,24 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   tickets (priority, assets and services involved, a draft reply, and a topic for a ticket without
   one).
 - It never acts alone: every proposal waits for an agent to accept, edit or discard it. An
-  accepted draft reply goes into the composer; the agent sends it.
+  accepted draft reply goes into the composer; the agent sends it. An automatic message that joins
+  a ticket leads to no proposal there, and is no answer of the requester's to draft a reply to.
 - A proposal's rationale is written in every language of the agents' UI, and each agent reads it in
   the language they chose (English when theirs is missing). A draft reply is in the requester's
   language.
 - A message or ticket has at most one open proposal of each kind; a newer one replaces it. A
   proposal that no longer applies (the message left the inbox, the ticket was closed) cannot be
   accepted.
+- A stored proposal this version does not know, of another kind or of a known kind with a content it
+  cannot read, keeps no ticket and no message from opening: it is shown without its content, only
+  with its rationale, and an agent discards it but cannot accept it. On an inbox message the triage
+  is shown before it. An add-on that proposes such a thing is refused.
 - Its language model is a setting: an external service by default, or one on the help desk's own
   servers. Sending customers' mail to an external service is each help desk's data-protection
   decision, and the configuration says so.
 
 ## Out of scope for now
 
-SLAs, contracts and billing; an API for requesters' own programs; identity providers of single
-customers for the portal; attachments; custom ticket states.
+Contracts and billing; notifications about deadlines and SLA events for add-ons; an API for
+requesters' own programs; identity providers of single customers for the portal; attachments;
+custom ticket states.

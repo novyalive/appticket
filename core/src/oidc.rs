@@ -35,11 +35,11 @@ mod check;
 #[cfg(test)]
 pub mod keycloak {
     /// The realm's issuer.
-    pub const ISSUER: &str = "http://127.0.0.1:55080/realms/helpdesk";
+    pub const ISSUER: &str = "http://127.0.0.1:25080/realms/helpdesk";
     /// The secret of the client `hd-core`.
     pub const SECRET: &str = "dev-only-client-secret";
     /// The issuer of the realm for requesters.
-    pub const REQUESTERS_ISSUER: &str = "http://127.0.0.1:55080/realms/requesters";
+    pub const REQUESTERS_ISSUER: &str = "http://127.0.0.1:25080/realms/requesters";
     /// The secret of its client `hd-portal`.
     pub const PORTAL_SECRET: &str = "dev-only-portal-client-secret";
 
@@ -416,9 +416,7 @@ pub struct Provider {
 
 impl Provider {
     pub fn new(config: Config) -> anyhow::Result<Arc<Provider>> {
-        // The provider's answers are used as they come: following a redirect could lead the
-        // core's requests elsewhere.
-        let http = crate::http_client::http_client(reqwest::redirect::Policy::none())?;
+        let http = crate::http_client::http_client()?;
         Ok(Arc::new(Provider { config, http }))
     }
 
@@ -478,7 +476,16 @@ impl Provider {
     /// Sets a sign-in out from `address`: where to send the browser, and the state it must
     /// bring back; or, with too many sign-ins under way from that address on the provider's side,
     /// how long until one ends. The provider is asked only for a sign-in allowed to set out.
-    pub async fn begin(&self, db: &PgPool, address: IpAddr) -> anyhow::Result<Begin> {
+    ///
+    /// `replaced` is the state the browser kept from the sign-in it set out with before, if any:
+    /// still under way on this side, that one ends and gives its place up, wherever it set out
+    /// from. A sign-in refused for the address's limit leaves it under way.
+    pub async fn begin(
+        &self,
+        db: &PgPool,
+        address: IpAddr,
+        replaced: Option<&str>,
+    ) -> anyhow::Result<Begin> {
         forget_ended_sign_ins(db).await;
         let side = self.config.side.name;
         let address = AddressKey::new(address).0;
@@ -495,6 +502,17 @@ impl Provider {
             .bind(&address)
             .execute(&mut *tx)
             .await?;
+        if let Some(replaced) = replaced {
+            // Before the count, so that a browser whose address is at the limit can start again.
+            // One set out from another address needs no turn there: that count only goes down.
+            sqlx::query(
+                "DELETE FROM identity_provider_sign_ins WHERE state_hash = $1 AND side = $2",
+            )
+            .bind(auth::token_hash(replaced))
+            .bind(side)
+            .execute(&mut *tx)
+            .await?;
+        }
         let (under_way, first_ends_in): (i64, Option<f64>) = sqlx::query_as(
             "SELECT count(*), extract(epoch FROM min(expires_at) - now())::float8
              FROM identity_provider_sign_ins
@@ -1074,7 +1092,7 @@ mod tests {
         );
         assert!(Config::from_settings(settings(), Some("http://helpdesk.example.com")).is_err());
         let local = Settings {
-            issuer: Some("http://127.0.0.1:55080/realms/helpdesk".to_owned()),
+            issuer: Some("http://127.0.0.1:25080/realms/helpdesk".to_owned()),
             ..settings()
         };
         assert!(

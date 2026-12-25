@@ -50,8 +50,10 @@ pub struct Asset {
     #[serde(with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
     /// The asset of its customer that agents linked it into, when they found that it is that one:
-    /// its source is linked to that asset with the reference it knew this one by, which this one no
-    /// longer has, and this one is retired.
+    /// this one is retired, and its source is linked to that asset with the reference it knew this
+    /// one by, which this one no longer has. Its other linked add-ons, its open link proposals and,
+    /// if that asset had none, its holder passed to it too, except on assets linked before the core
+    /// did so.
     pub linked_into: Option<AssetRef>,
     /// How many of the tickets linking it are not closed. They are all of its customer's, so that
     /// whoever reads the asset may read them.
@@ -59,7 +61,7 @@ pub struct Asset {
 }
 
 /// An asset, by name.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct AssetRef {
     pub id: Uuid,
     pub name: String,
@@ -806,6 +808,11 @@ pub async fn service_detail(
 pub async fn create_service(db: &PgPool, name: &str, description: &str) -> Result<Uuid> {
     let name = text(name, "name")?;
     let mut tx = db.begin().await?;
+    // Taken before the name, as its use of the service refers to it: linking its assets by hand holds
+    // it while waiting for a service being renamed, which waits for a name another service is given.
+    sqlx::query("SELECT 1 FROM customers WHERE is_help_desk FOR KEY SHARE")
+        .execute(&mut *tx)
+        .await?;
     let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM services WHERE name = $1)")
         .bind(&name)
         .fetch_one(&mut *tx)
@@ -966,8 +973,16 @@ pub async fn stop_using_service(db: &PgPool, service: Uuid, customer: Uuid) -> R
     Ok(())
 }
 
-/// Records that the service runs on the asset (an asset of any customer).
+/// Records that the service runs on the asset (an asset of any customer), or no longer does.
 pub async fn runs_on(db: &PgPool, service: Uuid, asset: Uuid, linked: bool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    // Shared-locked before it is checked: linking the asset into another by hand, which passes its
+    // services to that one, waits for this change, or this change for the link, and then finds the
+    // asset retired and no service running on it.
+    sqlx::query("SELECT 1 FROM assets WHERE id = $1 FOR SHARE")
+        .bind(asset)
+        .execute(&mut *tx)
+        .await?;
     if linked {
         let ok: Option<(bool, bool)> = sqlx::query_as(
             "SELECT s.retired_at IS NULL, a.retired_at IS NULL FROM services s, assets a
@@ -975,7 +990,7 @@ pub async fn runs_on(db: &PgPool, service: Uuid, asset: Uuid, linked: bool) -> R
         )
         .bind(service)
         .bind(asset)
-        .fetch_optional(db)
+        .fetch_optional(&mut *tx)
         .await?;
         match ok {
             None => return Err(Error::NotFound("service or asset")),
@@ -988,15 +1003,16 @@ pub async fn runs_on(db: &PgPool, service: Uuid, asset: Uuid, linked: bool) -> R
         )
         .bind(service)
         .bind(asset)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
     } else {
         sqlx::query("DELETE FROM service_assets WHERE service_id = $1 AND asset_id = $2")
             .bind(service)
             .bind(asset)
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1155,11 +1171,10 @@ pub async fn link_asset(db: &PgPool, number: i64, asset: Uuid, linked: bool) -> 
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("UPDATE tickets SET updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE tickets SET updated_at = now(), worked_on_by_agent = true WHERE id = $1")
         .bind(ticket)
         .execute(&mut *tx)
         .await?;
-    crate::tickets::worked_on(&mut tx, ticket).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1186,11 +1201,10 @@ pub async fn link_service(db: &PgPool, number: i64, service: Uuid, linked: bool)
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("UPDATE tickets SET updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE tickets SET updated_at = now(), worked_on_by_agent = true WHERE id = $1")
         .bind(ticket)
         .execute(&mut *tx)
         .await?;
-    crate::tickets::worked_on(&mut tx, ticket).await?;
     tx.commit().await?;
     Ok(())
 }

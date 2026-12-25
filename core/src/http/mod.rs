@@ -1,7 +1,7 @@
 //! The HTTP API the agents' UI uses. Its OpenAPI specification is served at /api/openapi.json.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -9,6 +9,7 @@ use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
     http::{HeaderValue, StatusCode, header, request::Parts},
+    middleware::from_fn_with_state,
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -30,6 +31,7 @@ mod addon_catalog;
 mod addon_conflicts;
 mod addon_names;
 mod admin;
+mod browser_headers;
 mod catalog;
 mod client_address;
 mod customers;
@@ -37,6 +39,7 @@ mod directory;
 mod identity_provider;
 mod imports;
 mod inbox;
+mod own_pages;
 mod portal;
 mod portal_identity_provider;
 mod remote_access;
@@ -44,9 +47,10 @@ mod tickets;
 mod topics;
 mod web;
 
+pub use browser_headers::{FrameAncestors, parse_frame_ancestors};
 pub use client_address::{TrustedProxies, parse_proxies};
 pub use identity_provider::connect as connect_identity_provider;
-pub use web::with_web;
+pub use own_pages::OwnOrigin;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -59,7 +63,12 @@ pub use web::with_web;
             session open (ADR 0013).\n\nA requester's requests to the portal's API, under \
             `/api/portal`, carry the session cookie `hd_portal_session` instead, which the \
             browser sends there only; each cookie opens its own API and not the other. The \
-            header `hd-refresh` means the same there."
+            header `hd-refresh` means the same there.\n\nA request with either cookie that changes \
+            something (any method but GET, HEAD and OPTIONS) is taken only from the \
+            installation's own pages, on every route: one that the browser says another site \
+            started, in `Sec-Fetch-Site` or, without it, in `Origin`, is refused (403) with the \
+            `code` `not_from_own_pages` before anything is read or changed. A request with \
+            neither header, or without the cookies, such as an add-on's, is not checked."
     ),
     components(schemas(
         TicketStateChangedEvent,
@@ -332,6 +341,8 @@ pub struct AppState {
     pub session_limits: SessionLimits,
     /// The reverse proxies whose forwarded client addresses are believed.
     pub trusted_proxies: TrustedProxies,
+    /// Where the installation's own pages are, which changes with a session are taken from.
+    pub own_origin: OwnOrigin,
     /// The OpenID Connect identity provider agents may sign in through, when configured.
     pub identity_provider: Option<Arc<crate::oidc::Provider>>,
     /// What signing in through the identity provider last did, when one is configured.
@@ -339,7 +350,7 @@ pub struct AppState {
     /// The identity provider for requesters, which they may sign in to the portal through, when
     /// configured.
     pub portal_identity_provider: Option<Arc<crate::oidc::Provider>>,
-    /// The client the core asks add-ons for the live details of assets with.
+    /// The client the core calls add-ons with ([`crate::addons::http_client`]).
     pub addon_client: reqwest::Client,
     /// The time remote sessions are recorded and read by, the add-ons' bulk reads of asset states
     /// kept, and the values of live details told current or old.
@@ -357,13 +368,14 @@ pub struct AppState {
 impl AppState {
     pub fn for_tests(db: &PgPool) -> AppState {
         AppState {
-            addon_client: crate::live_details::http_client().expect("an HTTP client"),
+            addon_client: crate::addons::http_client().expect("an HTTP client"),
             db: db.clone(),
             sender: Some(crate::testing::sender()),
             mail: MailStatus::default(),
             sign_in_limits: SignInLimits::for_tests(5, std::time::Duration::from_secs(15 * 60)),
             session_limits: SessionLimits::for_tests(),
             trusted_proxies: TrustedProxies::default(),
+            own_origin: OwnOrigin::default(),
             identity_provider: None,
             identity_provider_activity: None,
             portal_identity_provider: None,
@@ -385,23 +397,33 @@ impl AppState {
     }
 }
 
-/// Serves the API on `listen`, and the built UI from `web_dir` when given.
+/// All that the core serves: the API, and the built UI from `web_dir` when given, which the sites
+/// of `frame_ancestors` may show in a frame.
+fn app(state: AppState, web_dir: Option<&Path>, frame_ancestors: &FrameAncestors) -> Router {
+    let app = match web_dir {
+        Some(dir) => web::with_web(router(state), dir),
+        None => router(state),
+    };
+    // Outermost, so that no answer leaves without them.
+    browser_headers::on_every_answer(app, frame_ancestors)
+}
+
+/// Serves the API on `listen`, and the built UI from `web_dir` when given, which the sites of
+/// `frame_ancestors` may show in a frame.
 pub async fn serve(
     state: AppState,
     listen: SocketAddr,
     web_dir: Option<PathBuf>,
+    frame_ancestors: FrameAncestors,
 ) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("binding {listen}"))?;
     let after_answer = state.after_answer.clone();
-    let app = match &web_dir {
-        Some(dir) => {
-            tracing::info!(dir = %dir.display(), "serving the UI");
-            with_web(router(state), dir)
-        }
-        None => router(state),
-    };
+    if let Some(dir) = &web_dir {
+        tracing::info!(dir = %dir.display(), "serving the UI");
+    }
+    let app = app(state, web_dir.as_deref(), &frame_ancestors);
     tracing::info!(%listen, "serving the HTTP API");
     // Each request carries its connection's address, which failed sign-ins are counted under.
     axum::serve(
@@ -487,8 +509,11 @@ fn api_router() -> OpenApiRouter<AppState> {
 
 pub fn router(state: AppState) -> Router {
     let (router, spec) = api_router().split_for_parts();
+    let own_origin = state.own_origin.clone();
     router
         .route("/api/openapi.json", get(move || async move { Json(spec) }))
+        // Last, so that it is in front of every route.
+        .layer(from_fn_with_state(own_origin, own_pages::required))
         .with_state(state)
 }
 
@@ -502,8 +527,14 @@ pub enum ApiError {
     /// The request is well formed but breaks a rule; the text says which.
     Conflict(String),
     /// The agent's role does not allow the request, or it needs access to all customers, which the
-    /// agent does not have; the text says what.
+    /// agent does not have, or the request is not one to answer, whoever sends it; the text says
+    /// what.
     Forbidden(String),
+    /// An address outside the customer's mail domains, which an agent with access to all customers
+    /// registers.
+    AddressOutsideDomains,
+    /// A change with a session that the browser says another site started.
+    NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
     TooManySignIns {
         retry_after: std::time::Duration,
@@ -539,6 +570,23 @@ impl IntoResponse for ApiError {
             ApiError::NotFound(what) => (StatusCode::NOT_FOUND, format!("{what} not found")),
             ApiError::Conflict(why) => (StatusCode::CONFLICT, why),
             ApiError::Forbidden(why) => (StatusCode::FORBIDDEN, why),
+            ApiError::AddressOutsideDomains => {
+                code = Some(ProblemCode::AddressOutsideDomains);
+                (
+                    StatusCode::FORBIDDEN,
+                    crate::error::Error::AddressOutsideDomains.to_string(),
+                )
+            }
+            ApiError::NotFromOwnPages => {
+                code = Some(ProblemCode::NotFromOwnPages);
+                (
+                    StatusCode::FORBIDDEN,
+                    "nothing was changed, as the browser says that the request does not come from \
+                     the help desk's own pages: open the help desk at its usual address and try \
+                     again"
+                        .to_owned(),
+                )
+            }
             ApiError::TooManySignIns { retry_after: wait } => {
                 retry_after = Some(whole_seconds(wait));
                 (
@@ -649,6 +697,12 @@ pub struct Problem {
 #[derive(Serialize, ToSchema, Debug, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemCode {
+    /// A new address, outside the customer's mail domains, given to a requester by an agent
+    /// without access to all customers.
+    AddressOutsideDomains,
+    /// A change with a session that, as the browser says, does not come from the installation's
+    /// own pages; on any route.
+    NotFromOwnPages,
     /// A local password while local sign-in is off.
     LocalSignInOff,
     /// A sign-in link to the portal asked for while the help desk cannot send them.
@@ -826,23 +880,52 @@ struct PasswordChange {
 
 /// Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
 /// without a local password.
+///
+/// A wrong current password (403) counts as a failed sign-in of the agent's account and from the
+/// address, and failed sign-ins count here: past the limits the change is slowed, then refused for
+/// a while (`Retry-After` says how long) without the password being checked.
 #[utoipa::path(put, path = "/api/session/password", tag = "session", request_body = PasswordChange,
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
-        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until attempts are accepted again")))))]
 async fn change_password(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     agent: SignedIn,
     Json(change): Json<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
-    crate::agents::change_own_password(
-        &state.db,
-        agent.id,
-        &agent.token,
-        &change.current_password,
-        &change.new_password,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
+    // Before the limits: there is no password to guess, so nothing is counted.
+    if !agent.has_local_password {
+        return Err(crate::agents::no_local_password().into());
+    }
+    let check = async {
+        crate::agents::change_own_password(
+            &state.db,
+            agent.id,
+            &agent.token,
+            &change.current_password,
+            &change.new_password,
+        )
+        .await
+        // Not `into_anyhow`, which keeps a refusal's text only: which refusal it is decides the
+        // answer below.
+        .map_err(anyhow::Error::msg)
+    };
+    match state
+        .sign_in_limits
+        .guard(&state.db, &agent.email, address, check)
+        .await
+    {
+        Ok(Guarded::Passed(())) => Ok(StatusCode::NO_CONTENT),
+        Ok(Guarded::Failed) => Err(ApiError::Forbidden("the current password is wrong".into())),
+        Ok(Guarded::Refused { retry_after }) => Err(ApiError::TooManySignIns { retry_after }),
+        // Refused for something else than the current password, which is no failure.
+        Err(error) => Err(match error.downcast::<crate::error::Error>() {
+            Ok(refused) => refused.into(),
+            Err(error) => ApiError::Internal(error),
+        }),
+    }
 }
 
 /// Signs an agent in and sets the session cookie.
@@ -938,6 +1021,8 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::NotFound(what) => ApiError::NotFound(what),
             crate::error::Error::Rule(why) => ApiError::Conflict(why),
             crate::error::Error::Forbidden(why) => ApiError::Forbidden(why),
+            crate::error::Error::AddressOutsideDomains => ApiError::AddressOutsideDomains,
+            crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
         }
     }

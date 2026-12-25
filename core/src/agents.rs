@@ -8,7 +8,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth;
-use crate::customer_access::{CustomerAccessChange, CustomerAccessView, DefaultCustomerAccess};
+use crate::customer_access::{
+    CustomerAccess, CustomerAccessChange, CustomerAccessView, DefaultCustomerAccess,
+};
 use crate::error::{Error, Result, rule};
 use crate::roles::{self, Grant, Permission};
 
@@ -299,9 +301,7 @@ async fn lock_for_change(
     agent: Uuid,
     what: &str,
 ) -> Result<Grant> {
-    sqlx::query("SELECT 1 FROM roles WHERE is_administrator FOR UPDATE")
-        .execute(&mut **tx)
-        .await?;
+    roles::lock_administrator_role(tx).await?;
     let role: Option<Uuid> =
         sqlx::query_scalar("SELECT role_id FROM agents WHERE id = $1 FOR UPDATE")
             .bind(agent)
@@ -366,6 +366,15 @@ pub async fn set_customer_access(
         );
     }
     let mut tx = db.begin().await?;
+    if let CustomerAccessChange::List { customer_ids } = access {
+        // The list refers to its customers: they are taken before the agent, as by every change to
+        // a customer that then records the agent who makes it.
+        crate::customers::before_several(&mut tx, customer_ids).await?;
+        sqlx::query("SELECT 1 FROM customers WHERE id = ANY($1) ORDER BY id FOR KEY SHARE")
+            .bind(customer_ids)
+            .execute(&mut *tx)
+            .await?;
+    }
     let role = lock_for_change(
         &mut tx,
         by,
@@ -426,15 +435,60 @@ pub async fn set_customer_access(
 /// Takes the agent off the tickets assigned to them that are not closed, but those of the
 /// customers in `keep`: every one of them when `keep` is empty. Returns how many.
 async fn unassign(tx: &mut Transaction<'_, Postgres>, agent: Uuid, keep: &[Uuid]) -> Result<u64> {
-    Ok(sqlx::query(
-        "UPDATE tickets SET assignee_id = NULL, updated_at = now()
-         WHERE assignee_id = $1 AND state <> 'closed' AND NOT customer_id = ANY($2)",
+    // By number, as linking an asset into another by hand takes the ones it changes.
+    let tickets: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM tickets
+         WHERE assignee_id = $1 AND state <> 'closed' AND NOT customer_id = ANY($2)
+         ORDER BY number
+         FOR NO KEY UPDATE",
     )
     .bind(agent)
     .bind(keep)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(
+        sqlx::query("UPDATE tickets SET assignee_id = NULL, updated_at = now() WHERE id = ANY($1)")
+            .bind(&tickets)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected(),
+    )
+}
+
+/// Locks the agent making a change to the customer, before its tickets, and checks that they still
+/// may: their session has ended when they were deactivated meanwhile, and `what` is not found when
+/// the customer is no longer within their access.
+pub(crate) async fn lock_acting(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: Uuid,
+    customer: Uuid,
+    what: &'static str,
+) -> Result<()> {
+    lock_signed_in(tx, agent)
+        .await?
+        .require_customer(customer, what)
+}
+
+/// Locks the agent making a change that records them, before the tickets it changes, as
+/// deactivating them and changing their customer access do, and gives their access as it is now:
+/// their session has ended when they were deactivated meanwhile.
+pub(crate) async fn lock_signed_in(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: Uuid,
+) -> Result<CustomerAccess> {
+    crate::tickets::lock_agents(tx, &[agent]).await?;
+    let (active, all, list): (bool, bool, Vec<Uuid>) = sqlx::query_as(
+        "SELECT deactivated_at IS NULL, all_customers,
+                ARRAY(SELECT customer_id FROM agent_customers WHERE agent_id = agents.id)
+         FROM agents WHERE id = $1",
+    )
+    .bind(agent)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !active {
+        return Err(Error::SessionEnded);
+    }
+    Ok(CustomerAccess::from_stored(all, list))
 }
 
 /// Sets another agent's password, the given one or a generated one (returned), and ends all of
@@ -466,31 +520,50 @@ pub async fn reset_password(
     Ok(generated)
 }
 
-/// An agent changes their own password; every session but `keep_session` ends. An agent without
-/// a local password has none to change.
+/// The refusal of changing one's own password by an agent who has no local password.
+pub fn no_local_password() -> Error {
+    Error::Rule(
+        "you have no local password: you sign in through the identity provider, and an \
+         administrator can give you a password"
+            .into(),
+    )
+}
+
+/// An agent changes their own password; every session but `keep_session`, the one they ask from,
+/// ends. `None`, and nothing changes, when `current` is not their password. An agent without a
+/// local password has none to change. Refused when `keep_session` has ended, as it does when
+/// another agent resets the password or deactivates the agent: judged with the agent locked, so
+/// that the change never undoes theirs.
 pub async fn change_own_password(
     db: &PgPool,
     agent: Uuid,
     keep_session: &str,
     current: &str,
     new: &str,
-) -> Result<()> {
-    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1")
-        .bind(agent)
-        .fetch_optional(db)
-        .await?
-        .ok_or(Error::NotFound("agent"))?;
-    let Some(hash) = hash else {
-        return rule(
-            "you have no local password: you sign in through the identity provider, and an \
-             administrator can give you a password",
-        );
-    };
+) -> Result<Option<()>> {
+    let mut tx = db.begin().await?;
+    let hash: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1 FOR UPDATE")
+            .bind(agent)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Error::NotFound("agent"))?;
+    // A statement of its own, which sees what whoever had the agent locked has done.
+    let signed_in: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE agent_id = $1 AND token_hash = $2)",
+    )
+    .bind(agent)
+    .bind(auth::token_hash(keep_session))
+    .fetch_one(&mut *tx)
+    .await?;
+    if !signed_in {
+        return Err(Error::SessionEnded);
+    }
+    let hash = hash.ok_or_else(no_local_password)?;
     if !auth::verify_password(current, &hash) {
-        return Err(Error::Forbidden("the current password is wrong".into()));
+        return Ok(None);
     }
     check_password(new)?;
-    let mut tx = db.begin().await?;
     sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
         .bind(agent)
         .bind(auth::hash_password(new)?)
@@ -502,7 +575,7 @@ pub async fn change_own_password(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(Some(()))
 }
 
 /// Deactivates an agent, who leaves the help desk: their sessions end and the tickets assigned to
@@ -859,17 +932,22 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        assert!(matches!(
-            change_own_password(&db, ada, &here, "wrong password", "second password").await,
-            Err(Error::Forbidden(_))
-        ));
+        assert!(
+            change_own_password(&db, ada, &here, "wrong password", "second password")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
             change_own_password(&db, ada, &here, "first password", "short").await,
             Err(Error::Rule(_))
         ));
-        change_own_password(&db, ada, &here, "first password", "second password")
-            .await
-            .unwrap();
+        assert!(
+            change_own_password(&db, ada, &here, "first password", "second password")
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(auth::tests::works(&db, &here).await);
         assert!(!auth::tests::works(&db, &elsewhere).await);
         assert!(

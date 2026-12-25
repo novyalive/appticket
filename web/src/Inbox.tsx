@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import {
   attachInboxMessage,
   discardInboxMessage,
+  getInboxMessage,
   listCustomers,
   openTicketFromInbox,
   Unauthorized,
@@ -9,7 +10,9 @@ import {
   type InboxMessage,
 } from './api/client'
 import { DepartedMarker } from './DepartedMarker'
+import { FollowedTicket } from './FollowedTicket'
 import { useI18n } from './i18n/context'
+import { ShortInstant } from './Instant'
 import { PageHead } from './PageHead'
 import { InboxProposal, type TriageDone } from './Proposals'
 import { ticketHref } from './route'
@@ -98,13 +101,14 @@ function InboxItem({ message: m, customers, canSort, onDone, onChanged, onSigned
   onChanged: () => void
   onSignedOut: () => void
 }) {
-  const { t, formatTime, errorText } = useI18n()
+  const { t, rich, errorText } = useI18n()
   const [action, setAction] = useState<Action>(null)
   const [customerId, setCustomerId] = useState('')
   const [ticketNumber, setTicketNumber] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const id = useId()
+  const canOpen = !m.opening_needs_all_customers
   const sender = m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address
 
   async function run(work: () => Promise<Done>) {
@@ -172,30 +176,39 @@ function InboxItem({ message: m, customers, canSort, onDone, onChanged, onSigned
       <div className="from">
         <span className="who">
           {sender}
+          {m.automatic && <> <span className="marker">{t('inbox.automatic')}</span></>}
           {m.departed_from && <DepartedMarker from={m.departed_from} />}
         </span>
-        <span className="when">{formatTime(m.received_at)}</span>
+        <span className="when"><ShortInstant at={m.received_at} /></span>
       </div>
       <div className="subject">{m.subject || t('inbox.noSubject')}</div>
-      <p className="body">{m.body_text}</p>
+      {m.answers_closed && (
+        <p className="answers">
+          {rich('inbox.answersClosed', { ticket: <FollowedTicket followed={m.answers_closed} /> })}
+        </p>
+      )}
+      <MessageText message={m} sender={sender} onSignedOut={onSignedOut} />
 
       {m.proposal && (
-        <InboxProposal proposal={m.proposal} sender={sender} onSignedOut={onSignedOut}
-          onDiscarded={onChanged}
+        <InboxProposal proposal={m.proposal} canOpenTicket={canOpen} sender={sender}
+          onSignedOut={onSignedOut} onDiscarded={onChanged}
           onDone={(done) => onDone(triageDone(done))} />
       )}
 
+      {canSort && !canOpen && <p className="hint">{t('inbox.cannotOpen')}</p>}
       {canSort && (
         <div className="actions">
-          <button type="button" className={action === 'open' ? 'current' : ''} aria-expanded={action === 'open'}
-            disabled={busy} onClick={() => choose(action === 'open' ? null : 'open')}>{t('inbox.open')}</button>
+          {canOpen && (
+            <button type="button" className={action === 'open' ? 'current' : ''} aria-expanded={action === 'open'}
+              disabled={busy} onClick={() => choose(action === 'open' ? null : 'open')}>{t('inbox.open')}</button>
+          )}
           <button type="button" className={action === 'attach' ? 'current' : ''} aria-expanded={action === 'attach'}
             disabled={busy} onClick={() => choose(action === 'attach' ? null : 'attach')}>{t('inbox.attach')}</button>
           <button type="button" className="danger" disabled={busy} onClick={discard}>{t('inbox.discard')}</button>
         </div>
       )}
 
-      {canSort && action === 'open' && (
+      {canSort && canOpen && action === 'open' && (
         <form className="action-form" onSubmit={open}>
           <label htmlFor={`${id}-customer`}>{t('inbox.customer')}</label>
           <select id={`${id}-customer`} required value={customerId} disabled={!customers}
@@ -222,5 +235,62 @@ function InboxItem({ message: m, customers, canSort, onDone, onChanged, onSigned
         <p className="error" role="alert">{error === notATicket ? t('inbox.notATicket') : errorText(error)}</p>
       )}
     </li>
+  )
+}
+
+/**
+ * The message's text: the preview the list has and, when there is more, a button that opens the
+ * whole of it below. It is read once, when the agent first opens it: a message's text never
+ * changes, so the list's refreshes neither close it nor read it again.
+ */
+function MessageText({ message: m, sender, onSignedOut }: {
+  message: InboxMessage
+  sender: string
+  onSignedOut: () => void
+}) {
+  const { t, errorText } = useI18n()
+  const [whole, setWhole] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const id = useId()
+
+  if (!m.preview_is_cut) return <p className="body">{m.preview}</p>
+
+  async function toggle() {
+    if (loading) return
+    setError(null)
+    if (open || whole !== null) {
+      setOpen(!open)
+      return
+    }
+    setLoading(true)
+    try {
+      setWhole((await getInboxMessage(m.id)).body_text)
+      setOpen(true)
+    } catch (e) {
+      if (e instanceof Unauthorized) onSignedOut()
+      else setError(e)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <>
+      {open ? (
+        // It scrolls when long, so it takes the focus for the keyboard to scroll it.
+        <div id={id} className="body whole" role="region" tabIndex={0}
+          aria-label={t('inbox.wholeText', { sender })}>{whole}</div>
+      ) : (
+        <p className="body">{m.preview}…</p>
+      )}
+      <p className="read-whole">
+        <button type="button" className="link" aria-expanded={open} aria-controls={open ? id : undefined}
+          onClick={() => void toggle()}>{t(open ? 'inbox.showPreview' : 'inbox.showWhole')}</button>
+        <span role="status">{loading && t('inbox.loadingWhole')}</span>
+      </p>
+      {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
+    </>
   )
 }

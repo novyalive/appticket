@@ -38,6 +38,7 @@ export type ImportKind = Schemas['ImportKind']
 export type ImportReport = Schemas['ImportReport']
 export type ImportRow = Schemas['ImportRow']
 export type InboxMessage = Schemas['InboxMessage']
+export type WholeInboxMessage = Schemas['WholeInboxMessage']
 export type MailState = Schemas['MailState']
 export type Moved = Schemas['Moved']
 export type MovePreview = Schemas['MovePreview']
@@ -67,18 +68,28 @@ export class Unauthorized extends Error {}
 
 /**
  * A request the core refused; `message` is the core's own explanation when it gave one, `code`
- * what went wrong when the core names it.
+ * what went wrong when the core names it, `retryAfter` the seconds to wait before trying again when
+ * it says so.
  */
 export class Refused extends Error {
   readonly status: number
   readonly code: Schemas['ProblemCode'] | null
+  readonly retryAfter: number | null
 
-  constructor(status: number, message: string, code: Schemas['ProblemCode'] | null = null) {
+  constructor(status: number, message: string, code: Schemas['ProblemCode'] | null = null, retryAfter: number | null = null) {
     super(message)
     this.status = status
     this.code = code
+    this.retryAfter = retryAfter
   }
 }
+
+/**
+ * Whether the core refused a change because the browser says that it does not come from the help
+ * desk's own pages. The session, if there was one, is still open.
+ */
+export const notFromOwnPages = (error: unknown): boolean =>
+  error instanceof Refused && error.code === 'not_from_own_pages'
 
 /**
  * Whether a request is one of the UI's own refreshes, which it makes on a timer whatever the agent
@@ -109,7 +120,9 @@ async function call(method: string, path: string, body?: unknown, { keepalive = 
   if (response.status === 401) throw new Unauthorized()
   if (!response.ok) {
     const { message, code } = await problem(response, method, path)
-    throw new Refused(response.status, message, code)
+    // The core gives seconds; absent, or a date from something in between, it is no number.
+    const retryAfter = Number.parseInt(response.headers.get('retry-after') ?? '', 10)
+    throw new Refused(response.status, message, code, Number.isNaN(retryAfter) ? null : retryAfter)
   }
   return response
 }
@@ -192,8 +205,9 @@ export function getTimeLeft(ownRefresh: OwnRefresh): Promise<TimeLeft> {
 
 /**
  * Changes the signed-in agent's own password; their other sessions end. Refused (403) when the
- * current password is wrong, and (409) when the new one is too short or the agent has no local
- * password.
+ * current password is wrong, (409) when the new one is too short or the agent has no local
+ * password, and (429, with `retryAfter`) when too many sign-ins or changes with a wrong password
+ * failed.
  */
 export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
   const request: Schemas['PasswordChange'] = { current_password: currentPassword, new_password: newPassword }
@@ -232,6 +246,11 @@ function withQuery(path: string, query: Readonly<Record<string, string | undefin
 
 export function listInbox(ownRefresh: OwnRefresh = false): Promise<InboxMessage[]> {
   return json('GET', '/api/inbox', undefined, { ownRefresh })
+}
+
+/** A message waiting in the inbox with its whole text, of which the list has only a preview. */
+export function getInboxMessage(id: string): Promise<WholeInboxMessage> {
+  return json('GET', inboxPath(id))
 }
 
 /** Every active agent, whatever their customer access: for the filter "assigned to". */
@@ -897,7 +916,7 @@ export async function removeRole(id: string): Promise<void> {
   await call('DELETE', rolePath(id))
 }
 
-/** New agents get this role when none is named. */
+/** New agents get this role when none is named. Refused when it has a permission the agent's own role lacks. */
 export async function makeDefaultRole(id: string): Promise<void> {
   await call('POST', `${rolePath(id)}/default`)
 }

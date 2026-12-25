@@ -3,9 +3,10 @@
 //! Routing follows docs/domain-rules.md ("Incoming messages"):
 //! a reply joins its ticket, a new message from a known requester opens a ticket, and anything
 //! else waits in the inbox, as does everything from a departed requester or an offboarded
-//! customer ("People", "Customers, assets and services").
+//! customer ("People", "Customers, assets and services"). A message a mail system wrote by itself
+//! joins the ticket it answers without changing it, and waits in the inbox rather than open one.
 
-use mail_parser::MessageParser;
+use mail_parser::{Message, MessageParser};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -13,16 +14,150 @@ use crate::customer_access::CustomerAccess;
 use crate::requesters::Recognised;
 use crate::tickets::TicketState;
 
+/// The most text kept of a message, in bytes, the line saying that it was cut included.
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
+
+/// The last line of a text that was cut.
+const CUT_NOTICE: &str = "\n[The text was cut here: at most 1 MiB of a message's text is kept.]";
+
+/// `text` as it is kept: whole up to [`MAX_TEXT_BYTES`], a longer one cut at a character boundary
+/// with [`CUT_NOTICE`] as its last line.
+fn kept_text(mut text: String) -> String {
+    if text.len() > MAX_TEXT_BYTES {
+        text.truncate(text.floor_char_boundary(MAX_TEXT_BYTES - CUT_NOTICE.len()));
+        text.push_str(CUT_NOTICE);
+    }
+    text
+}
+
+/// The most characters kept of a message's subject, the ellipsis of a cut one included.
+const MAX_SUBJECT_CHARS: usize = 500;
+
+/// The most characters kept of a sender's name, the ellipsis of a cut one included.
+const MAX_NAME_CHARS: usize = 200;
+
+/// How many of the messages listed in References are read: the last, the nearest to the answer.
+const MAX_REFERENCES: usize = 100;
+
+/// A decoded header `text` as it is kept: trimmed, and one longer than `max` characters cut, with
+/// an ellipsis as the last of them.
+fn kept_header(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().nth(max).is_none() {
+        return text.to_owned();
+    }
+    text.chars().take(max - 1).chain(['…']).collect()
+}
+
+/// The first word of a header's value as written, in lower case, without the comments and what
+/// follows a `;`, which are for people and parameters; none when nothing is left.
+fn first_word(value: &[u8]) -> Option<String> {
+    let mut words = String::new();
+    let mut comments = 0_u32;
+    let mut bytes = value.iter();
+    while let Some(&byte) = bytes.next() {
+        match byte {
+            // Within a comment a backslash takes the next character as it is.
+            b'\\' if comments > 0 => drop(bytes.next()),
+            b'(' => {
+                comments += 1;
+                words.push(' ');
+            }
+            b')' if comments > 0 => comments -= 1,
+            b';' if comments == 0 => break,
+            _ if comments == 0 => words.push(char::from(byte)),
+            _ => {}
+        }
+    }
+    let word = words.split_ascii_whitespace().next()?;
+    Some(word.to_ascii_lowercase())
+}
+
+/// Whether a mail system wrote the message by itself, as an out-of-office reply, by its headers:
+/// `Auto-Submitted` (RFC 3834) with any value but `no` or, when the message has none,
+/// `Precedence` with a value that mail systems give their automatic replies. `list` is not one of
+/// them: people write through mailing lists. A delivery report (RFC 3464) is none either, whatever
+/// it says of itself: it is treated as any other message.
+fn is_automatic(message: &Message) -> bool {
+    let delivery_report = message.is_content_type("multipart", "report")
+        && message
+            .content_type()
+            .and_then(|c| c.attribute("report-type"))
+            .is_some_and(|report| report.eq_ignore_ascii_case("delivery-status"));
+    if delivery_report {
+        return false;
+    }
+    let words = |name: &'static str| -> Vec<String> {
+        let headers = message.headers().all(name);
+        headers.filter_map(|h| first_word(h.raw_value())).collect()
+    };
+    let submitted = words("Auto-Submitted");
+    if submitted.is_empty() {
+        let automatic = ["auto_reply", "bulk", "junk"];
+        return words("Precedence")
+            .iter()
+            .any(|word| automatic.contains(&word.as_str()));
+    }
+    submitted.iter().any(|word| word != "no")
+}
+
+/// Why at most the headers of a message are kept.
+#[derive(Debug, Clone, Copy)]
+pub enum HeadersOnly {
+    /// It has `size` bytes, more than the limit.
+    TooLarge { size: u64 },
+    /// The mail server did not give the whole message, or not its size.
+    NotGiven,
+}
+
+impl HeadersOnly {
+    /// The text kept in place of the message's body, whose `headers` are empty when the server did
+    /// not give them either.
+    fn notice(self, headers: &[u8]) -> String {
+        let why = match self {
+            HeadersOnly::TooLarge { size } => {
+                format!("was too large to read ({})", readable_size(size))
+            }
+            HeadersOnly::NotGiven => {
+                "could not be read: the mail server did not give it".to_owned()
+            }
+        };
+        let kept = if headers.is_empty() {
+            ""
+        } else {
+            " Only its headers were kept."
+        };
+        format!("[This message {why}.{kept}]")
+    }
+}
+
+/// `bytes` as a person reads a size, such as "31.4 MiB".
+fn readable_size(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    match bytes {
+        ..KIB => format!("{bytes} bytes"),
+        KIB..MIB => format!("{:.1} KiB", bytes as f64 / KIB as f64),
+        MIB.. => format!("{:.1} MiB", bytes as f64 / MIB as f64),
+    }
+}
+
 /// A received e-mail, reduced to what routing and display need.
 #[derive(Debug, Clone)]
 pub struct Incoming {
     pub rfc_message_id: Option<String>,
     pub in_reply_to: Vec<String>,
+    /// At most the last 100.
     pub references: Vec<String>,
     pub from_address: String,
+    /// At most 200 characters: a longer name is cut, and ends with an ellipsis.
     pub from_name: Option<String>,
+    /// At most 500 characters, cut as the name is.
     pub subject: String,
+    /// At most 1 MiB: a longer text is cut, and says so in its last line.
     pub body_text: String,
+    /// A mail system wrote it by itself ([`is_automatic`]).
+    pub automatic: bool,
     pub raw: Vec<u8>,
 }
 
@@ -42,14 +177,20 @@ impl Incoming {
             l.map(|l| l.iter().map(|s| s.replace('\0', "")).collect())
                 .unwrap_or_default()
         };
+        let mut references = list(message.references());
+        references.drain(..references.len().saturating_sub(MAX_REFERENCES));
         Some(Incoming {
             rfc_message_id: message.message_id().map(clean),
             in_reply_to: list(message.in_reply_to()),
-            references: list(message.references()),
-            from_name: from.name().map(clean),
+            references,
+            from_name: from.name().map(|n| kept_header(&clean(n), MAX_NAME_CHARS)),
             from_address: clean(&from_address),
-            subject: clean(message.subject().unwrap_or_default().trim()),
-            body_text: message.body_text(0).map(|b| clean(&b)).unwrap_or_default(),
+            subject: kept_header(
+                &clean(message.subject().unwrap_or_default()),
+                MAX_SUBJECT_CHARS,
+            ),
+            body_text: kept_text(message.body_text(0).map(|b| clean(&b)).unwrap_or_default()),
+            automatic: is_automatic(&message),
             raw: raw.to_vec(),
         })
     }
@@ -103,21 +244,27 @@ pub async fn route(
     match answered(tx, &thread).await? {
         Some(Answered::Open(ticket_id)) => {
             let message = insert_message(tx, incoming, Some(ticket_id)).await?;
+            // An automatic one changes nothing on the ticket, not even when it last changed.
+            if incoming.automatic {
+                return Ok(Routed::Reply { ticket_id });
+            }
             // A reply reopens a waiting or resolved ticket, and always counts as an update.
-            crate::tickets::reopen(
-                tx,
-                ticket_id,
-                crate::tickets::StateChanger::Message(message),
-            )
-            .await
-            .map_err(crate::error::Error::into_anyhow)?;
+            crate::tickets::reopen(tx, ticket_id, message, None)
+                .await
+                .map_err(crate::error::Error::into_anyhow)?;
             return Ok(Routed::Reply { ticket_id });
         }
         Some(Answered::Closed(closed)) => follows = Some(closed),
         None => {}
     }
 
-    // 3. Identify the sender: a registered requester, or a domain registered on a customer.
+    // 3. An automatic message opens no ticket and registers no requester.
+    if incoming.automatic {
+        insert_message(tx, incoming, None).await?;
+        return Ok(Routed::Inbox);
+    }
+
+    // 4. Identify the sender: a registered requester, or a domain registered on a customer.
     let Some((requester_id, customer_id)) =
         identify_sender(tx, &incoming.from_address, incoming.from_name.as_deref()).await?
     else {
@@ -125,7 +272,7 @@ pub async fn route(
         return Ok(Routed::Inbox);
     };
 
-    // 4. A new message from a known requester opens a ticket, one answering a closed ticket too:
+    // 5. A new message from a known requester opens a ticket, one answering a closed ticket too:
     //    the sender's, which may be another customer's than the closed ticket's.
     let ticket_id = Uuid::new_v4();
     let title = if incoming.subject.is_empty() {
@@ -148,30 +295,45 @@ pub async fn route(
     Ok(Routed::NewTicket { ticket_id })
 }
 
+/// The SQL expression for the id of the ticket a message answers, recognised by its mail headers,
+/// not by its sender: that of the latest message on a ticket among those whose Message-ID is in
+/// `$thread`, an SQL array of the message's In-Reply-To and References; null when no message there
+/// is on a ticket. Closed or not is for the query it is put into to judge, of this ticket only:
+/// an older closed one in the thread does not count. Expands to a literal, to put into `concat!`.
+macro_rules! answered_ticket {
+    ($thread:literal) => {
+        concat!(
+            "(SELECT answered.ticket_id FROM messages answered
+              WHERE answered.rfc_message_id = ANY(",
+            $thread,
+            ") AND answered.ticket_id IS NOT NULL
+              ORDER BY answered.created_at DESC LIMIT 1)"
+        )
+    };
+}
+pub(crate) use answered_ticket;
+
 /// The ticket a message answers, by its mail headers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Answered {
+enum Answered {
     /// A ticket that is not closed, which the message joins.
     Open(Uuid),
     /// A closed ticket, which the ticket the message opens follows.
     Closed(Uuid),
 }
 
-/// The ticket a message answers, recognised by its mail headers, not by its sender: that of the
-/// latest message on a ticket among those whose Message-ID is in `thread` (the message's
-/// In-Reply-To and References); none when no message there is on a ticket.
-pub(crate) async fn answered(
+/// The ticket answered by a message whose In-Reply-To and References are `thread`, as
+/// `answered_ticket!` finds it.
+async fn answered(
     tx: &mut Transaction<'_, Postgres>,
     thread: &[&str],
 ) -> sqlx::Result<Option<Answered>> {
     if thread.is_empty() {
         return Ok(None);
     }
-    let found: Option<(Uuid, TicketState)> = sqlx::query_as(
-        "SELECT t.id, t.state FROM messages m JOIN tickets t ON t.id = m.ticket_id
-         WHERE m.rfc_message_id = ANY($1)
-         ORDER BY m.created_at DESC LIMIT 1",
-    )
+    let found: Option<(Uuid, TicketState)> = sqlx::query_as(concat!(
+        "SELECT t.id, t.state FROM tickets t WHERE t.id = ",
+        answered_ticket!("$1")
+    ))
     .bind(thread)
     .fetch_optional(&mut **tx)
     .await?;
@@ -242,20 +404,28 @@ async fn insert_message(
     ticket_id: Option<Uuid>,
 ) -> anyhow::Result<Uuid> {
     let id = Uuid::new_v4();
+    // `in_reply_to` holds one id: the others go with the references, so that a message sorted from
+    // the inbox is known to answer the same messages as a routed one.
+    let others_answered = incoming.in_reply_to.iter().skip(1);
+    let references: Vec<&String> = others_answered
+        .filter(|id| !incoming.references.contains(id))
+        .chain(&incoming.references)
+        .collect();
     sqlx::query(
         "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to, \"references\",
-                               from_address, from_name, subject, body_text, raw)
-         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10)",
+                               from_address, from_name, subject, body_text, automatic, raw)
+         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(id)
     .bind(ticket_id)
     .bind(&incoming.rfc_message_id)
     .bind(incoming.in_reply_to.first())
-    .bind(&incoming.references)
+    .bind(references)
     .bind(&incoming.from_address)
     .bind(&incoming.from_name)
     .bind(&incoming.subject)
     .bind(&incoming.body_text)
+    .bind(incoming.automatic)
     .bind(&incoming.raw)
     .execute(&mut **tx)
     .await?;
@@ -270,39 +440,49 @@ async fn insert_message(
     };
     emit_received(
         tx,
-        id,
-        ticket_number,
-        &incoming.from_address,
-        incoming.from_name.as_deref(),
-        &incoming.subject,
-        &incoming.body_text,
+        Received {
+            id,
+            ticket_number,
+            from_address: &incoming.from_address,
+            from_name: incoming.from_name.as_deref(),
+            subject: &incoming.subject,
+            body_text: &incoming.body_text,
+            automatic: incoming.automatic,
+        },
     )
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(id)
 }
 
-/// Records that the message `id` was received, on the ticket numbered `ticket_number` or in the
-/// inbox, for the add-ons registered for `message.received`: by e-mail, or written in the portal.
+/// A message received by e-mail or written in the portal, as add-ons hear of it.
+pub(crate) struct Received<'a> {
+    pub id: Uuid,
+    /// The ticket it is on; none in the inbox.
+    pub ticket_number: Option<i64>,
+    pub from_address: &'a str,
+    pub from_name: Option<&'a str>,
+    pub subject: &'a str,
+    pub body_text: &'a str,
+    pub automatic: bool,
+}
+
+/// Records that `message` was received, for the add-ons registered for `message.received`.
 pub(crate) async fn emit_received(
     tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    ticket_number: Option<i64>,
-    from_address: &str,
-    from_name: Option<&str>,
-    subject: &str,
-    body_text: &str,
+    message: Received<'_>,
 ) -> crate::error::Result<()> {
     crate::addons::emit(
         tx,
         crate::addons::MESSAGE_RECEIVED,
         serde_json::json!({
-            "message_id": id,
-            "ticket_number": ticket_number,
-            "from_address": from_address,
-            "from_name": from_name,
-            "subject": subject,
-            "body_text": body_text,
+            "message_id": message.id,
+            "ticket_number": message.ticket_number,
+            "from_address": message.from_address,
+            "from_name": message.from_name,
+            "subject": message.subject,
+            "body_text": message.body_text,
+            "automatic": message.automatic,
         }),
     )
     .await
@@ -311,7 +491,35 @@ pub(crate) async fn emit_received(
 /// Routes one fetched message. A message that cannot be parsed or routed is parked in the inbox
 /// as it is, so that one bad message never stops the ones after it.
 pub async fn store(tx: &mut Transaction<'_, Postgres>, uid: i64, raw: &[u8]) -> anyhow::Result<()> {
-    if let Some(incoming) = Incoming::parse(raw) {
+    route_or_park(tx, uid, Incoming::parse(raw), raw, "").await
+}
+
+/// Routes, or parks, a message of which at most the `headers` were fetched, as [`store`] does the
+/// others: its text says why in place of the body.
+pub async fn store_headers(
+    tx: &mut Transaction<'_, Postgres>,
+    uid: i64,
+    headers: &[u8],
+    why: HeadersOnly,
+) -> anyhow::Result<()> {
+    let notice = why.notice(headers);
+    let incoming = Incoming::parse(headers).map(|incoming| Incoming {
+        body_text: notice.clone(),
+        ..incoming
+    });
+    route_or_park(tx, uid, incoming, headers, &notice).await
+}
+
+/// Routes `incoming`, or parks what was fetched of it, `raw`, with the text `parked_text`: when
+/// it has no usable sender, `None`, or cannot be routed.
+async fn route_or_park(
+    tx: &mut Transaction<'_, Postgres>,
+    uid: i64,
+    incoming: Option<Incoming>,
+    raw: &[u8],
+    parked_text: &str,
+) -> anyhow::Result<()> {
+    if let Some(incoming) = incoming {
         let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
         match route(&mut attempt, &incoming).await {
             Ok(routed) => {
@@ -334,16 +542,26 @@ pub async fn store(tx: &mut Transaction<'_, Postgres>, uid: i64, raw: &[u8]) -> 
             "a message without a usable sender; parked in the inbox"
         );
     }
-    park(tx, raw).await
+    park(tx, raw, parked_text).await
 }
 
-/// Puts an unreadable message in the inbox with only its raw bytes.
-async fn park(tx: &mut Transaction<'_, Postgres>, raw: &[u8]) -> anyhow::Result<()> {
+/// Puts an unreadable message in the inbox with its raw bytes and `body_text`, empty unless there
+/// is something to say of it. It is marked as automatic when its headers say so, as any other.
+async fn park(
+    tx: &mut Transaction<'_, Postgres>,
+    raw: &[u8],
+    body_text: &str,
+) -> anyhow::Result<()> {
+    let automatic = MessageParser::default()
+        .parse(raw)
+        .is_some_and(|message| is_automatic(&message));
     sqlx::query(
-        "INSERT INTO messages (id, direction, from_address, subject, raw)
-         VALUES ($1, 'inbound', '(unreadable)', '(unreadable message)', $2)",
+        "INSERT INTO messages (id, direction, from_address, subject, body_text, automatic, raw)
+         VALUES ($1, 'inbound', '(unreadable)', '(unreadable message)', $2, $3, $4)",
     )
     .bind(Uuid::new_v4())
+    .bind(body_text)
+    .bind(automatic)
     .bind(raw)
     .execute(&mut **tx)
     .await?;

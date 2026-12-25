@@ -24,14 +24,22 @@ for links:
 - The name, the events and the scopes cannot be changed, and nothing removes an add-on. A second
   `hd addon add` with the same name is refused (`there is already an add-on called assistant`).
 - The name is an identifier: agents read the name of the add-on's system as it is written, which
-  the add-on gives the core itself (see [Display name](#display-name)).
+  the add-on gives the core itself (see [Display name](#display-name)). A name that another add-on
+  shows as its display name, in any case, is refused too.
+- The URL is the address the add-on itself answers at. The core calls it there and nowhere else: no
+  call of the core to an add-on follows a redirect, such as one from `http` to `https` or to
+  another path. An event answered with one is not delivered: it is retried as any other, and
+  Administration shows the redirect as the reason; a read of live details or asset states, or a
+  request for a link, gets nothing from the add-on.
 
 `hd addon disable <name>` switches it off: its token is refused and its events wait;
 `hd addon enable <name>` delivers them.
 
 A mistake in the name, the events or the scopes is put right by registering the add-on again under
 another name, which gets a token and event secret of its own, and switching the old one off with
-`hd addon disable`. What the old one did stays its own: the tickets it opened, and the assets it
+`hd addon disable`. The old one keeps its names, so agents read the new one by its registered name
+unless it gives a display name of its own (see [Display name](#display-name)): choose a name that
+reads well. What the old one did stays its own: the tickets it opened, and the assets it
 supplied, which keep it as their source; the new one's assets are matched to them as link
 proposals for an agent to accept, as
 [the Zabbix add-on's README](../addons/zabbix/README.md#registering-it-on-the-core) says for its
@@ -83,12 +91,13 @@ The add-on must check the signature over the raw body before parsing it, and sho
 timestamp more than five minutes away from its own clock. The `hd-event-id` header is not signed:
 to skip duplicates, use the `id` inside the verified body.
 
-Answer quickly and do the work in the background: the core waits at most 10 seconds and delivers
-to add-ons one event at a time. Once the core has a 2xx answer it does not send that event again,
-so an add-on that fails later must retry the work itself. Any 2xx answer counts as delivered;
-anything else, or no answer within 10 seconds, is retried after 30 seconds, then with a doubling
-delay up to an hour, twelve times in all. Events may arrive more than once and, across retries, out
-of order.
+Answer quickly and do the work in the background: the core waits at most 10 seconds and delivers to
+add-ons one event at a time. Once the core has a 2xx answer it does not send that event again, so an
+add-on that fails later must retry the work itself. Any 2xx answer counts as delivered; anything
+else, a redirect included, or no answer within 10 seconds, is retried after 30 seconds, then with a
+doubling delay up to an hour, twelve times in all. Take bodies of up to 8 MiB, as the SDK's events
+router does: an e-mail's text is at most 1 MiB, but JSON can write a character in six bytes. Events
+may arrive more than once and, across retries, out of order.
 
 ### `message.received`
 
@@ -101,8 +110,9 @@ ticket, it opens a new one, as an e-mail answering it does).
 |---|---|
 | `message_id` | The message's id in the core. |
 | `ticket_number` | The ticket it joined or opened, or `null` when it waits in the inbox. |
-| `from_address`, `from_name` | The sender. |
-| `subject`, `body_text` | The subject and the plain-text body. |
+| `from_address`, `from_name` | The sender. An e-mail's sender name is at most 200 characters: a longer one is cut, and ends with an ellipsis. |
+| `subject`, `body_text` | The subject and the plain-text body. An e-mail's subject is at most 500 characters, cut as the name is. Its body is at most 1 MiB: a longer one is cut, and its last line says so. Of an e-mail over the core's size limit, or that the mail server does not give whole, at most the headers are read: its `body_text` says so in place of the body. |
+| `automatic` | `true` when a mail system wrote the message by itself, such as an out-of-office reply, as its headers say (`Auto-Submitted`, `Precedence`). It joined the ticket it answers without changing anything else there, or waits in the inbox; it never opens a ticket. A delivery report is not marked. Missing, take it as `false`: in an event from a core older than this field, or recorded before the core was upgraded. |
 
 ### `ticket.opened`
 
@@ -275,7 +285,7 @@ then, answers any other status (404 included), or answers anything that does not
 above as a whole (an unknown state, unit or standard measure, too many fields, problems,
 measures or times, a text too long, an instant that is not RFC 3339, a link to another scheme,
 more than 64 KiB), agents see its details as unavailable, and the core's log says why. The core does
-not follow redirects, since the signature is for the add-on's own URL. A switched-off add-on is not
+not follow redirects (see [Registering](#registering)). A switched-off add-on is not
 asked: its details are unavailable. Answer from what the add-on already knows rather than asking its
 own system on every read.
 
@@ -456,7 +466,7 @@ sentence saying which scope is missing.
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
 | `GET /api/addon/topics` | `directory:read` | The topics agents can give a ticket, at every level of the list, each followed by the topics under it, with its `path` in each language of the agents' UI (`{"en": "Account › Unlock", "it": "Account › Sblocco"}`); retired ones are left out. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages, links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages (each with `automatic`, as in [`message.received`](#messagereceived)), links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
 | `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
 | `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
@@ -521,12 +531,19 @@ core itself, so that nobody types it at registration:
 - Trimmed, it is at most 50 characters, without control characters; one that does not fit is
   refused (409) with a sentence, and the one given before stays. An empty one, or `null`, gives
   none. The field is required: a body without it is refused (422) and changes nothing.
+- An add-on has its display name to itself: one that equals, case aside, the registered name or the
+  display name of another add-on is refused (409) with a sentence that names that add-on, which
+  counts switched off too, and the add-on keeps the one it had, or none. The registered name of the
+  add-on itself is free to it, and so is the display name it has, given again as it is. Of two
+  add-ons of the same system on one core, the first to give the name has it, and agents read the
+  other by its registered name; add-ons that had the same one before the core refused it keep it.
 - An add-on that gives none, such as one of an earlier version, is read by its registered name:
   the UI writes it with a capital letter, the core's sentences as registered.
 - Give it at every start, where the add-on first calls the core, and again whenever the core did
   not take it, such as at every round or wherever the add-on calls `whoami` again: a running
   installation then reads it from the add-on's next start on. A call the core refuses, or a core
-  older than the call (404), should not stop the add-on.
+  older than the call (404), should not stop the add-on: the SDK's `offer_display_name` logs a
+  warning and goes on.
 - It is not the `system` of the add-on's name list (see
   [Names of the add-on's system](#names-of-the-add-ons-system)), which names where external
   references are and which an installation may set.
@@ -628,7 +645,7 @@ that the add-on's asset is that existing one, and answers 202 with it:
   "name": "PC-FRONTDESK", "serial_number": null,
   "hardware_uuid": "7d3a9c1e-5b2f-4e8a-9c61-0f2b8d4e6a13", "matched_by": "hardware_uuid",
   "asset_id": "…", "asset_name": "WIN-3K2F8QJ1",
-  "asset_hardware_uuid": "7d3a9c1e-5b2f-4e8a-9c61-0f2b8d4e6a13",
+  "asset_hardware_uuid": "7d3a9c1e-5b2f-4e8a-9c61-0f2b8d4e6a13", "matched_asset": null,
   "created_at": "2026-11-27T09:00:00Z" }
 ```
 
@@ -651,7 +668,11 @@ that the add-on's asset is that existing one, and answers 202 with it:
   the same proposal, still 202, now with the `name`, `serial_number` and `hardware_uuid` just
   sent, so that agents compare what the add-on sends now. It stays open, proposing the same asset
   for the same reason, even when that asset was renamed or retired meanwhile, or what the add-on
-  sends now would match another asset or none: an agent decides. When `hardware_uuid` and
+  sends now would match another asset or none: an agent decides. Only when agents link that asset
+  into another by hand (see [Linked add-ons](#linked-add-ons)) is the proposal about another asset:
+  `asset_id`, `asset_name` and `asset_hardware_uuid` are then of the one they chose, while
+  `matched_asset` (`id` and `name`), null until then, is the one that matched. If agents could not
+  accept it on the chosen asset, it is discarded instead. When `hardware_uuid` and
   `asset_hardware_uuid` both exist and differ by then, the two are two machines: agents are told
   so, and can only discard the proposal. The reference stays with its customer meanwhile: sending
   it for another customer is refused (409).
@@ -688,8 +709,8 @@ linked add-on changes nothing of the asset: it only supplies live details and li
 - `POST /api/addon/assets/{id}/retire` is refused (409) to a linked add-on. When the asset leaves
   its system it unlinks itself with `POST /api/addon/assets/{id}/unlink` (204, also when it has
   already unlinked itself): the asset stays as it was, and the reference no longer reaches it. An
-  add-on that never was linked to the asset is refused (409), its source included, and so is an
-  asset of an offboarded customer.
+  add-on that never was linked to the asset, nor to one agents linked into it by hand, is refused
+  (409), its source included, and so is an asset of an offboarded customer.
 - After unlinking, the add-on's next attempt with that reference is treated as new: when the asset
   still matches, the core records a new link proposal for the agents.
 - Agents who manage the catalog may also link by hand, for the pair no link proposal matched, such
@@ -703,7 +724,9 @@ linked add-on changes nothing of the asset: it only supplies live details and li
   asset, never the retired one. The add-on needs to do nothing: its next round leaves the asset as
   it is, as any asset it is linked to, whatever name it has for it, and it unlinks itself when the
   asset leaves its system. Its old asset, by its id, is refused (409) by `PUT` and retired already.
-  Agents cannot undo it.
+  The other add-ons linked to the retired asset become linked to the chosen one, each with its own
+  reference, and need to do nothing either; an add-on that knows both assets, by two references,
+  keeps agents from linking them until it unlinks itself from the first. Agents cannot undo it.
 
 ### Names of the add-on's system
 
@@ -814,8 +837,14 @@ A new proposal replaces the open one of the same kind on the same message or tic
 refuses (409) a proposal that does not apply any more: a message already out of the inbox, a closed
 ticket, an asset of another customer, a retired topic, a topic for a ticket that has one; a topic
 that does not exist is not found (404). Nothing takes effect until an agent accepts it, and a
-proposal that stopped applying since it was made, such as a topic retired or a ticket given a topic
-meanwhile, cannot be accepted: the agent discards it.
+proposal that stopped applying since it was made, such as a topic retired or a ticket closed
+meanwhile, cannot be accepted: the agent discards it. A topic proposal is closed by itself when an
+agent gives the ticket a topic by hand.
+
+A ticket read with `GET /api/addon/tickets/{number}` or by its ticket reference carries its open
+`proposals`. The `content` of one is null when this version of the core does not know it: a stored
+proposal of another kind, or of a known kind with a content it cannot read. Agents can only discard
+it. Proposing something the core does not know is refused (422).
 
 ### Tickets
 

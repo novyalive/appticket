@@ -77,11 +77,96 @@ the host has with Compose, or Caddy of the Compose install
   marked `Secure`, so browsers keep them only over HTTPS (Chrome and Firefox also for
   `http://localhost`, which Safari may not).
 - It adds the browser's address on the right of `X-Forwarded-For`. That is the only header the
-  core reads from a proxy: it reads neither `Host` nor `X-Forwarded-Proto`, `X-Forwarded-Host` or
-  `Forwarded`, does not check `Origin`, and uses no WebSocket.
+  core reads from a proxy: it reads neither `X-Forwarded-Proto`, `X-Forwarded-Host` nor
+  `Forwarded`, and uses no WebSocket.
+- It passes on the browser's `Sec-Fetch-Site` and `Origin` as they are, as proxies do unless told
+  otherwise: the core [checks them](#requests-from-other-sites). It may name the core in `Host`,
+  as nginx does by default, once `HD_PUBLIC_URL` is set.
 - It accepts requests of up to 10 MiB, the size of an [import](importing.md). nginx and
   ingress-nginx accept 1 MiB unless told otherwise (`client_max_body_size`, the annotation
   `nginx.ingress.kubernetes.io/proxy-body-size`).
+
+### Headers for the browser
+
+Every answer of the core, errors and redirects included, tells the browser what it may do with it.
+The proxy passes these headers on as they are, and adds only the last one of the table:
+
+| Header | What it does |
+|---|---|
+| `X-Content-Type-Options: nosniff` | The browser takes each file for what the core says it is and does not guess. |
+| `Referrer-Policy: same-origin` | A site opened from the help desk, by a link or in the window of a remote session, is not told the address it was opened from. The help desk's own requests to itself keep it. |
+| `Content-Security-Policy`, on the pages | The agents' UI and the portal load scripts, styles, fonts and images from the installation alone and connect to it alone; nothing else loads, a script written inside a page does not run, and no form is sent anywhere by the browser itself. `frame-ancestors` in it names the sites that may show the page in a frame: none, unless [set otherwise](#showing-the-help-desk-inside-another-site). |
+| `Content-Security-Policy`, on everything else | In an answer of the API or a file opened by itself nothing runs and nothing loads, and no site shows it in a frame. |
+| `X-Frame-Options: DENY` | The same as `frame-ancestors 'none'`, for what does not know that. It cannot name a site, so the pages do not carry it once one is allowed. |
+| `Strict-Transport-Security` | **Not sent by the core**, which speaks plain HTTP and cannot know whether the whole host name is on HTTPS for good. It belongs to whatever ends TLS in front of the core: set it there, once HTTPS works. |
+
+A proxy that adds something to the help desk's pages, such as a script or a banner from another
+address, finds it stopped by the policy.
+
+### Requests from other sites
+
+A request that comes with a session, an agent's or a requester's, and changes something is taken
+only when it starts from the help desk's own pages. The core checks it on every route, signing out
+included, before it reads or changes anything, beside the browser's own rule for the session
+cookies (`SameSite=Lax`):
+
+| What the browser sends | The core |
+|---|---|
+| `Sec-Fetch-Site: same-origin`, or `none` (the person's own doing, which no page started) | takes the request |
+| any other `Sec-Fetch-Site`: `cross-site`, and `same-site`, another host of the same domain | refuses it |
+| no `Sec-Fetch-Site`, and an `Origin` that is the origin of `HD_PUBLIC_URL` | takes it |
+| no `Sec-Fetch-Site`, and any other `Origin`, `null` included | refuses it |
+| neither, as command-line clients do | takes it |
+
+What it refuses is answered 403 with the `code` `not_from_own_pages`, and the log has a warning with
+the two headers. The UI and the portal say so where the person asked for the change, but for the
+language a requester chooses, which the portal then speaks in that browser without keeping it for
+the next. Reads, among them the returns from an identity
+provider and opening a sign-in link, are not checked, nor are add-ons, which come with a token and
+no session.
+
+**Set `HD_PUBLIC_URL` to the address the help desk is opened at**, scheme and port included, such
+as `https://helpdesk.example.com`: in Compose it is a line of `.env`; in the chart it is
+`core.publicUrl`, or `https://` and `ingress.host` when that is empty and the Ingress is on.
+Only its scheme, host and port count here. Current browsers send `Sec-Fetch-Site` over HTTPS and
+to `localhost`, and work whatever the setting says, also at a second address or through a
+port-forward. Older ones (Safari before 16.4) send `Origin` alone, and with those the help desk
+can be read but not changed at an address other than that of `HD_PUBLIC_URL`. Without the setting,
+or when it is not an `https://` or `http://` address, which the core says in the log at start, the
+core compares `Origin` with the `Host` of the request: then the proxy must pass on the browser's
+`Host`.
+
+Over plain HTTP, but for `localhost`, browsers send no `Sec-Fetch-Site`; they do not keep the
+session cookies there either, so nobody is signed in and there is nothing to check.
+
+### Showing the help desk inside another site
+
+No other site shows the help desk in a frame. For one that is to, such as an intranet, name it in
+`HD_FRAME_ANCESTORS`, or in the chart:
+
+```yaml
+core:
+  frameAncestors:
+    - https://intranet.example.com
+```
+
+`HD_FRAME_ANCESTORS` separates several with commas. Each is an origin: `https://` or `http://`, the
+host name and, if it is not the usual one, the port, with no path and no `*`. The core does not
+start with anything else, and says which entry is wrong. When a frame is inside another frame, every
+site around the help desk must be named. The setting holds for the agents' UI and the portal alike.
+
+What works in the frame depends on where the site is, because the browser keeps the help desk's
+session cookies (`SameSite=Lax`) from the pages of other sites:
+
+- **On the same site as the help desk**, that is with the same scheme and the same registered
+  domain, such as `https://intranet.example.com` around `https://helpdesk.example.com`, agents sign
+  in with their password inside the frame and work there, and whoever is already signed in, in a
+  tab of the same browser, is signed in in the frame too. Signing in through the identity provider
+  does not start inside a frame: the core refuses it, and the frame shows the browser's own sign of
+  a page it may not show, without a reason. Sign in in a tab of the same browser, then reload the
+  page around the frame.
+- **On any other site**, the frame shows the sign-in page and nobody can sign in there, nor is
+  whoever is signed in elsewhere: link to the help desk instead.
 
 ### Trusted proxies
 
@@ -198,29 +283,69 @@ it whatever the default, and giving an agent the Administrator role, in the UI o
 `hd agent set-role`, gives it to them too. What belongs to the whole installation needs access to
 all customers, whatever the role allows: an agent with a list of customers has no administration
 (agents, roles, asset kinds, topics, add-ons, the state of the mail and of signing in, the record
-of remote sessions), does not add, import, offboard or bring back customers, and does not add,
-change or retire services. They see
+of remote sessions), does not add, import, offboard or bring back customers, does not register
+mail domains, and does not add, change or retire services. They give a requester of their customers
+a new address only at a mail domain registered on that customer, also when opening a ticket by hand
+or from the inbox, and pass to one the address of a requester who departed from another of their
+customers; an agent with access to all customers registers any other address. They see
 every service, but on a service's page only their customers among those that use it and their
 customers' assets among those it runs on, with a count made of their customers. Of an add-on's name
 list they see only the names their customers have, and they give a customer none of its names,
 which an agent with access to all customers does; they still type external references in systems no
 add-on lists. In the inbox they see, and sort towards their customers and their tickets, only the
-messages of a departed requester of their customers, or from an address or domain of their
-customers once offboarded, with nothing about the sender leading to another customer; the other
-messages wait for an agent with access to all customers. Of the Assistant's proposals on those
-messages they see only the ones that open a ticket for one of their customers, attach the message
-to one of their tickets or discard it. On a child ticket of their customer whose parent belongs to
-a customer outside their access, usually the help desk's own organization, they see the parent's
-number and title only, without opening it; on a parent they see only their customers' children,
-the announcements that reached their customers with only their customers' key requesters, and the
-messages received from their customers' requesters, such as answers to an announcement, not those
-of senders who are nobody's requester. Every agent sees on a child the announcements its
-customer's key requesters received, with those recipients only. Sending an announcement, resolving
-the children of a parent, and reading and writing internal notes on a parent need access to all
-customers.
+messages of a departed requester of their customers, or from an address or domain of their customers
+once offboarded, with nothing about the sender leading to another customer. When nobody knows the
+sender, as one at the domain of an offboarded customer, and the agent may register the address with
+none of the customers they open tickets for, the inbox does not offer to open a ticket, nor to
+accept a proposal that opens one, and says that only an agent with access to all customers can; they
+still attach or discard the message. The other messages wait for an agent with access to all
+customers. Of the Assistant's proposals on those messages they see only the ones that open a ticket
+for one of their customers, attach the message to one of their tickets or discard it. On a child
+ticket of their customer whose parent belongs to a customer outside their access, usually the help
+desk's own organization, they see the parent's number and title only, without opening it; on a
+parent they see only their customers' children, the announcements that reached their customers with
+only their customers' key requesters, and the messages received from their customers' requesters,
+such as answers to an announcement, not those of senders who are nobody's requester. Every agent
+sees on a child the announcements its customer's key requesters received, with those recipients
+only. Sending an announcement, resolving the children of a parent, and reading and writing internal
+notes on a parent need access to all customers.
 A ticket is assigned only to an agent with access to its customer: taking a customer away from an
 agent unassigns the tickets of that customer assigned to them that are not closed, as deactivating
 them does, and the UI says how many.
+
+### Reading the mail
+
+The core reads the new messages of the mailbox in `HD_IMAP_URL` every `HD_IMAP_POLL_SECONDS` (30
+by default; `core.mail.pollSeconds` in the chart), one at a time, and leaves them there as they are.
+How much of a message it takes is bounded:
+
+- `HD_MAIL_MAX_MESSAGE_BYTES` (`core.mail.maxMessageBytes` in the chart) is the largest message
+  read whole, attachments included, in bytes: 26214400, 25 MiB, by default. Of a larger one the core
+  reads only the headers. It joins its ticket, opens one or waits in the inbox as any other, and its
+  text says, in place of the body, that it was too large to read and how large it was; the message
+  itself is in the mailbox, for as long as the mailbox keeps it. The value is a positive number, at
+  most 268435456 (256 MiB): with any other the core does not start, and says so. A message is held
+  in memory while it is stored, so give the core more memory with a higher limit.
+- A message the mail server does not give whole, or gives without its size, is kept with its headers
+  in the same way, and its text says so; one whose headers it does not give either waits in the
+  inbox without them. When the server says that this is only for now (`[UNAVAILABLE]`), the core
+  asks for the message again at the next read.
+- Of the headers read alone, only whole ones within the first 256 KiB count.
+- The text kept of a message is at most 1 MiB. A longer one is cut there, and its last line says so.
+- The subject is kept up to 500 characters and the sender's name up to 200, a longer one cut with an
+  ellipsis as the last of them. A ticket opened from the message has the kept subject as its title.
+- Of the messages one refers to (its `References` header) the last 100 are read, with all of its
+  `In-Reply-To`: by these a reply finds its ticket.
+- A message that says it was written by a mail system (`Auto-Submitted` with any value but `no`, or
+  else `Precedence: auto_reply`, `bulk` or `junk`), such as an out-of-office reply, neither reopens
+  nor opens a ticket: it joins the one it answers, or waits in the inbox. So does the e-mail of a
+  device or a monitoring system that sends these headers.
+
+A mail server that stops answering is given up: after 30 seconds to connect and 30 more to agree on
+TLS, and then once it has said nothing for 60 seconds. A step, such as logging in or listing the new
+messages, has 10 minutes in all, and fetching a message also the time its size takes at 8 KiB a
+second, so that a slow server that keeps sending gets it through. The core tries again at the next read, and Administration's Mail
+tab shows at which step it stopped.
 
 ### Sessions
 
@@ -288,10 +413,13 @@ the portal says so to whoever asks for one. In the chart, `core.publicUrl` is `h
 A requester's session follows the agents' [limits](#sessions), with the same settings and
 warnings, apart from the agents': its cookie, `hd_portal_session`, goes to the portal's API
 (`/api/portal/`) only, and a person who is both an agent and a requester signs in to each
-separately; signing in again in the same browser ends the session it had. The portal speaks
-English or Italian, from the requester's browser at their first sign-in, then as they choose; the
-e-mail with the link is in the same language. Agents see on a requester's page when they last
-signed in to the portal.
+separately; signing in again in the same browser ends the session it had. Removing an address from
+a requester ends the sessions opened with it and voids the links sent to it, at once; a session
+opened through the [identity provider](#requesters-signing-in-through-an-identity-provider)
+configured, where their account is linked to them, goes on with another of their addresses. The
+portal speaks English or Italian, from the requester's browser at their first sign-in, then as they
+choose; the e-mail with the link is in the same language. Agents see on a requester's page when they
+last signed in to the portal.
 
 Signed in, a requester sees the tickets they are the requester of, never a parent ticket, and reads
 each one's conversation: the messages the help desk received on it and the replies it sent to one of
@@ -366,8 +494,9 @@ is read when a requester signs in, not at startup. The authorized group is looke
 token as the [agents'](#the-authorized-group) is: in a claim at the token's top level, a list of
 strings or a single string, the value compared exactly; the core's log line "the ID token does
 not put the person in the authorized group" says what the claim held. Sign-ins under way are limited
-per network address as for agents, counted apart from theirs. The e-mail link stays on the page,
-unless [switched off](#switching-the-e-mail-link-off), and still needs `HD_PUBLIC_URL`,
+per network address as for agents, counted apart from theirs: only a browser navigating to the
+sign-in takes a place, and one that starts again takes the place it had. The e-mail link stays on
+the page, unless [switched off](#switching-the-e-mail-link-off), and still needs `HD_PUBLIC_URL`,
 `HD_MAIL_FROM` and `HD_SMTP_URL`: without them it says that the help desk cannot send links.
 
 Administration's Mail tab shows, under "Signing in to the portal", whether the e-mail link is on
@@ -489,8 +618,16 @@ group's claim): signing in once shows those.
 Anyone can open the sign-in through the provider, so at most 20 sign-ins may be under way from
 one address at a time (the address is taken as for
 [failed sign-ins](kubernetes.md#failed-sign-ins), so set `core.signIn.trustedProxies` behind a
-proxy); beyond that the core answers 429 with `Retry-After` until one ends. A sign-in ends when the agent comes back from the provider, or
-after 10 minutes.
+proxy); beyond that the core answers 429 with `Retry-After` until one ends. A sign-in ends when the
+agent comes back from the provider signed in there, or after 10 minutes: one cancelled at the
+provider, or refused there, keeps its place until then. What counts against the limit:
+
+- A browser navigating to the sign-in. A request the browser marks as anything else, such as an
+  image, a script, a frame or a fetch of some page (`Sec-Fetch-Dest` other than `document`, or
+  `Sec-Fetch-Mode` other than `navigate`), starts no sign-in and takes no place: the core answers
+  403. A client that does not send these headers counts as a navigation.
+- One sign-in for each browser: one that starts again, known by the cookie of the sign-in it has
+  under way, takes the place it had, and the earlier sign-in can no longer be completed.
 
 How the provider's sign-in finds the agent:
 

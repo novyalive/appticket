@@ -902,7 +902,7 @@ mod tests {
             .unwrap()
             .number;
         let child = opened("Mail bounces").await;
-        crate::parents::attach(&db, child, outage).await.unwrap();
+        testing::attach(&db, child, outage).await.unwrap();
         assert!(worked_on(child).await, "attached to a parent by hand");
         assert!(worked_on(outage).await, "a child attached to it by hand");
         let split = open(&db, watchtower, &ticket_for(northgate, "Relay slow"))
@@ -1088,7 +1088,15 @@ mod tests {
         // Written directly: the code of today writes columns this schema does not have yet.
         let brightfield = testing::customer(&db, "Brightfield").await;
         let marco = testing::agent(&db, "marco@northgate.test").await;
-        let watchtower = addon(&db, "watchtower").await;
+        let watchtower = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO addons (id, name, url, event_secret, token_hash)
+             VALUES ($1, 'watchtower', 'http://127.0.0.1:9', 'x', 'x')",
+        )
+        .bind(watchtower)
+        .execute(&db)
+        .await
+        .unwrap();
         let ticket = |id: &'static str| {
             let db = db.clone();
             async move { testing::ticket(&db, brightfield, None, id).await }

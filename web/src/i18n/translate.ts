@@ -1,6 +1,6 @@
 // Turns a catalog and a locale into the functions components use.
 import { createElement, Fragment, type ReactNode } from 'react'
-import { Refused } from '../api/client'
+import { notFromOwnPages, Refused } from '../api/client'
 import type { Key, Plural, RichVars, Vars } from './catalog'
 import { formattingLocale, type Loaded, type Locale } from './locale'
 
@@ -73,6 +73,13 @@ export function createI18n({ locale, catalog }: Loaded, setLocale: (locale: Loca
     },
     formatTime: (iso) => dates.format(new Date(iso)),
     formatNumber: (n) => numbers.format(n),
-    errorText: (error) => (error instanceof Refused ? error.message : catalog['error.unreachable']),
+    errorText: (error) => {
+      if (!(error instanceof Refused)) return catalog['error.unreachable']
+      // Any change can be refused so.
+      if (notFromOwnPages(error)) return catalog['error.notFromOwnPages']
+      // Any screen that registers an address can be refused so: the customer's and the
+      // requester's pages, a new ticket and the inbox.
+      return error.code === 'address_outside_domains' ? catalog['error.addressOutsideDomains'] : error.message
+    },
   }
 }

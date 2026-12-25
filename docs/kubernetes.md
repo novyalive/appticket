@@ -300,7 +300,9 @@ The most common settings:
 | `core.publicUrl`, `core.oidc.*` | Signing in through an OpenID Connect identity provider (see [Signing in through an identity provider](deploy.md#signing-in-through-an-identity-provider)). |
 | `core.portalOidc.*` | Requesters signing in to the portal through an OpenID Connect identity provider for requesters (see [Requesters signing in through an identity provider](deploy.md#requesters-signing-in-through-an-identity-provider)). |
 | `core.mail.imap/smtp.existingSecret` | The mail Secrets above. |
+| `core.mail.maxMessageBytes` | The largest message read whole (see [Reading the mail](deploy.md#reading-the-mail)). |
 | `ingress.*` | Host, class, annotations and TLS (see [HTTPS](#https)). |
+| `core.frameAncestors` | The sites that may show the help desk in a frame, none by default (see [Showing the help desk inside another site](deploy.md#showing-the-help-desk-inside-another-site)). |
 | `core.signIn.*` | Failed sign-in limits, the limit per domain on links to the portal, and trusted proxies (see [Failed sign-ins](#failed-sign-ins)). |
 | `core.session.*` | How long an agent's session lasts without activity and at most (see [Sessions](deploy.md#sessions)). |
 | `dumps.*` | Scheduled database dumps to a volume (see [Backups](#backups)). |
@@ -462,6 +464,15 @@ To send plain HTTP to HTTPS with ingress-nginx, add the annotation
 the size of the requests it must accept, are in
 [Behind a reverse proxy](deploy.md#behind-a-reverse-proxy).
 
+The core sends the headers that tell a browser what a page may do: the type of a file is not
+guessed, other sites are not told the help desk's addresses, pages load from the installation
+alone, nothing runs in the API's answers, and no other site shows the help desk in a frame unless
+`core.frameAncestors` names it
+([Headers for the browser](deploy.md#headers-for-the-browser)). It does not send
+`Strict-Transport-Security`, which belongs to the ingress controller, since that is what ends TLS.
+ingress-nginx sends it by itself on hosts with TLS, for the subdomains too (`hsts` and
+`hsts-include-subdomains` in its ConfigMap); with another controller, look for its own setting.
+
 ### TLS to the database
 
 The core reaches a database on another host over TLS and verifies its certificate
@@ -491,8 +502,9 @@ directory once agents sign in through it. After `core.signIn.failures` failures
 (`HD_SIGN_IN_WINDOW_SECONDS`, default 900, that is 15 minutes), the next four attempts wait 1, 2,
 4 and 8 seconds before the password is checked, and attempts after those are refused without
 checking it until a window has passed since the last failure. The sign-in page then says to try
-again later. At most `failures` + 4 passwords are checked per account within a window: keep that
-below the directory's own lockout threshold.
+again later. An agent who changes their own password gives the current one within the same limits,
+and a wrong one counts as a failed sign-in. At most `failures` + 4 passwords are checked per
+account within a window: keep that below the directory's own lockout threshold.
 
 A sign-in counts under the address of the connection it comes on. Behind the chart's Ingress
 every connection comes from the ingress controller, which passes the browser's address on in

@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use lettre::message::{Mailbox, header::ContentType};
+use lettre::message::{
+    Mailbox,
+    header::{ContentType, HeaderName, HeaderValue},
+};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -391,6 +394,14 @@ fn build(queued: &Queued) -> anyhow::Result<Message> {
             .collect();
         builder = builder.references(chain.join(" "));
     }
+    // The core writes the e-mail with a sign-in link by itself, and says so (RFC 3834), so that
+    // other systems do not answer it. The tickets' messages are agents' words.
+    if queued.link_token_hash.is_some() {
+        builder = builder.raw_header(HeaderValue::new(
+            HeaderName::new_from_ascii_str("Auto-Submitted"),
+            "auto-generated".to_owned(),
+        ));
+    }
     builder
         .body(queued.body_text.clone())
         .context("building the message")
@@ -404,7 +415,7 @@ mod tests {
 
     #[test]
     fn plain_smtp_is_only_for_this_machine() {
-        assert!(transport("smtp://127.0.0.1:55025", None).is_ok());
+        assert!(transport("smtp://127.0.0.1:25025", None).is_ok());
         assert!(transport("smtp://mail.example.com", None).is_err());
         assert!(transport("smtp://u:p@mail.example.com?tls=required", None).is_ok());
         assert!(transport("smtps://u:p@mail.example.com", None).is_ok());
@@ -522,7 +533,7 @@ mod tests {
         .unwrap();
 
         let clock = crate::clock::Clock::system();
-        let working = transport("smtp://127.0.0.1:55025", None).unwrap();
+        let working = transport("smtp://127.0.0.1:25025", None).unwrap();
         assert_eq!(deliver_due(&db, &working, &clock, None).await.unwrap(), 1);
         assert_eq!(
             deliver_due(&db, &working, &clock, None).await.unwrap(),

@@ -10,6 +10,8 @@ export interface Messages {
   "theme.light": { plural: false; placeholders: never; tags: never }
   "theme.dark": { plural: false; placeholders: never; tags: never }
   "error.unreachable": { plural: false; placeholders: never; tags: never }
+  "error.addressOutsideDomains": { plural: false; placeholders: never; tags: never }
+  "error.notFromOwnPages": { plural: false; placeholders: never; tags: never }
   "error.loadFailed": { plural: false; placeholders: never; tags: never }
   "signIn.email": { plural: false; placeholders: never; tags: never }
   "signIn.password": { plural: false; placeholders: never; tags: never }
@@ -95,6 +97,7 @@ export interface Messages {
   "portal.ticket.notFound": { plural: false; placeholders: "number"; tags: never }
   "portal.ticket.notFoundOfCustomer": { plural: false; placeholders: "customer" | "number"; tags: never }
   "portal.message.message": { plural: false; placeholders: never; tags: never }
+  "portal.message.automatic": { plural: false; placeholders: never; tags: never }
   "portal.message.reply": { plural: false; placeholders: never; tags: never }
   "portal.message.you": { plural: false; placeholders: never; tags: never }
   "portal.message.helpDesk": { plural: false; placeholders: never; tags: never }
@@ -195,6 +198,7 @@ export interface Messages {
   "newTicket.topic": { plural: false; placeholders: never; tags: never }
   "newTicket.requester": { plural: false; placeholders: never; tags: never }
   "newTicket.requesterHint": { plural: false; placeholders: never; tags: never }
+  "newTicket.requesterHintLimited": { plural: false; placeholders: never; tags: never }
   "newTicket.holderHint": { plural: false; placeholders: never; tags: never }
   "newTicket.note": { plural: false; placeholders: never; tags: never }
   "newTicket.notePlaceholder": { plural: false; placeholders: never; tags: never }
@@ -254,6 +258,7 @@ export interface Messages {
   "entry.outgoing": { plural: false; placeholders: never; tags: never }
   "entry.incoming": { plural: false; placeholders: never; tags: never }
   "entry.writtenInPortal": { plural: false; placeholders: never; tags: never }
+  "entry.automatic": { plural: false; placeholders: never; tags: never }
   "entry.to": { plural: false; placeholders: "address"; tags: never }
   "entry.sent": { plural: false; placeholders: "time"; tags: never }
   "entry.notSent": { plural: false; placeholders: never; tags: never }
@@ -352,7 +357,12 @@ export interface Messages {
   "asset.linkIntoChoose": { plural: false; placeholders: never; tags: never }
   "asset.linkIntoNone": { plural: false; placeholders: "addon"; tags: never }
   "asset.confirmLinkInto": { plural: false; placeholders: "addon" | "asset" | "name" | "reference"; tags: never }
-  "asset.confirmLinkIntoHeld": { plural: false; placeholders: "addon" | "asset" | "holder" | "name" | "reference"; tags: never }
+  "asset.confirmLinkIntoServices": { plural: false; placeholders: "asset" | "name"; tags: never }
+  "asset.confirmLinkIntoAddons": { plural: false; placeholders: "addons" | "asset" | "name"; tags: never }
+  "asset.confirmLinkIntoProposals": { plural: false; placeholders: "asset" | "name"; tags: never }
+  "asset.confirmLinkIntoHolder": { plural: false; placeholders: "asset" | "holder" | "name"; tags: never }
+  "asset.confirmLinkIntoHolderStays": { plural: false; placeholders: "asset" | "holder" | "name" | "previous"; tags: never }
+  "asset.confirmLinkIntoForGood": { plural: false; placeholders: never; tags: never }
   "asset.noRemoteSessions": { plural: false; placeholders: never; tags: never }
   "asset.remoteSessionThrough": { plural: false; placeholders: "addon"; tags: never }
   "asset.remoteSessionFrom": { plural: false; placeholders: "number"; tags: "link" }
@@ -497,6 +507,7 @@ export interface Messages {
   "customer.requesters": { plural: false; placeholders: never; tags: never }
   "customer.domains": { plural: false; placeholders: never; tags: never }
   "customer.domainsHint": { plural: false; placeholders: never; tags: never }
+  "customer.domainsForAllCustomers": { plural: false; placeholders: never; tags: never }
   "customer.noDomains": { plural: false; placeholders: never; tags: never }
   "customer.domain": { plural: false; placeholders: never; tags: never }
   "customer.domainPlaceholder": { plural: false; placeholders: never; tags: never }
@@ -542,6 +553,7 @@ export interface Messages {
   "requester.addAddress": { plural: false; placeholders: never; tags: never }
   "requester.newAddress": { plural: false; placeholders: never; tags: never }
   "requester.removeAddress": { plural: false; placeholders: "address"; tags: never }
+  "requester.confirmRemoveAddress": { plural: false; placeholders: "address"; tags: never }
   "requester.tickets": { plural: false; placeholders: never; tags: never }
   "requester.noTickets": { plural: false; placeholders: never; tags: never }
   "requester.heldAssets": { plural: false; placeholders: never; tags: never }
@@ -645,6 +657,7 @@ export interface Messages {
   "assets.sameHardwareUuid": { plural: false; placeholders: never; tags: never }
   "assets.sameSerialNumber": { plural: false; placeholders: "serialNumber"; tags: never }
   "assets.sameName": { plural: false; placeholders: never; tags: never }
+  "assets.sameAsMatched": { plural: false; placeholders: "asset" | "same"; tags: never }
   "assets.hardwareUuidsDiffer": { plural: false; placeholders: "addon" | "asset" | "current" | "sent"; tags: never }
   "assets.acceptLink": { plural: false; placeholders: never; tags: never }
   "assets.acceptLinkNamed": { plural: false; placeholders: "name"; tags: never }
@@ -756,6 +769,12 @@ export interface Messages {
   "inbox.empty": { plural: false; placeholders: never; tags: never }
   "inbox.readOnly": { plural: false; placeholders: never; tags: never }
   "inbox.noSubject": { plural: false; placeholders: never; tags: never }
+  "inbox.automatic": { plural: false; placeholders: never; tags: never }
+  "inbox.answersClosed": { plural: false; placeholders: "ticket"; tags: never }
+  "inbox.showWhole": { plural: false; placeholders: never; tags: never }
+  "inbox.showPreview": { plural: false; placeholders: never; tags: never }
+  "inbox.loadingWhole": { plural: false; placeholders: never; tags: never }
+  "inbox.wholeText": { plural: false; placeholders: "sender"; tags: never }
   "inbox.goToTicket": { plural: false; placeholders: "number"; tags: never }
   "inbox.opened": { plural: false; placeholders: "number" | "subject"; tags: never }
   "inbox.attached": { plural: false; placeholders: "number"; tags: never }
@@ -763,6 +782,7 @@ export interface Messages {
   "inbox.confirmDiscard": { plural: false; placeholders: "sender"; tags: never }
   "inbox.notATicket": { plural: false; placeholders: never; tags: never }
   "inbox.open": { plural: false; placeholders: never; tags: never }
+  "inbox.cannotOpen": { plural: false; placeholders: never; tags: never }
   "inbox.attach": { plural: false; placeholders: never; tags: never }
   "inbox.discard": { plural: false; placeholders: never; tags: never }
   "inbox.customer": { plural: false; placeholders: never; tags: never }
@@ -785,6 +805,7 @@ export interface Messages {
   "proposals.services": { plural: false; placeholders: "services"; tags: never }
   "proposals.topic": { plural: false; placeholders: "topic"; tags: never }
   "proposals.someTopic": { plural: false; placeholders: never; tags: never }
+  "proposals.unknown": { plural: false; placeholders: never; tags: never }
   "proposals.reply": { plural: false; placeholders: never; tags: never }
   "proposals.replaceDraft": { plural: false; placeholders: "addon"; tags: never }
   "proposals.draftReady": { plural: false; placeholders: "addon"; tags: "strong" }
@@ -800,6 +821,7 @@ export interface Messages {
   "account.tooShort": { plural: true; placeholders: "count"; tags: never }
   "account.mismatch": { plural: false; placeholders: never; tags: never }
   "account.wrongCurrent": { plural: false; placeholders: never; tags: never }
+  "account.tooManyFailures": { plural: true; placeholders: "count"; tags: never }
   "account.changed": { plural: false; placeholders: never; tags: never }
   "account.submit": { plural: false; placeholders: never; tags: never }
   "account.noLocalPassword": { plural: false; placeholders: never; tags: never }

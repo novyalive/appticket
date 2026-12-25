@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -18,15 +18,21 @@ use crate::testing;
 
 mod addon_catalog;
 mod addon_display_names;
+mod addon_redirects;
 mod addon_state;
 mod asset_kind_icons;
 mod asset_list;
 mod asset_states;
 mod assets_within_access;
 mod assignees_within_access;
+mod automatic_messages;
+mod browser_headers;
+mod crossing_changes;
 mod customer_access;
 mod customers_narrowed;
+mod default_role;
 mod hardware_uuid;
+mod inbound_mail_limits;
 mod inbox_within_access;
 mod installation_wide;
 mod link_by_hand;
@@ -34,6 +40,8 @@ mod link_proposals_by_hardware_uuid;
 mod live_details;
 mod moves_within_access;
 mod name_lists;
+mod own_pages;
+mod own_password;
 mod parents_within_access;
 mod portal_identity_provider;
 mod portal_messages;
@@ -43,20 +51,24 @@ mod portal_sessions_end;
 mod portal_sign_in;
 mod portal_tickets;
 mod proposals_within_access;
+mod provider_sign_ins_under_way;
 mod references_within_access;
 mod remote_access;
 mod requesters_within_access;
 mod services_within_access;
 pub mod session_limits;
 mod ticket_actions_within_access;
+mod ticket_list_pages;
 mod ticket_references;
 mod ticket_topics;
+mod ticket_turns;
 mod tickets_following_closed_ones;
 mod tickets_of_an_asset;
 mod tickets_opened_on_an_asset;
 mod tickets_within_access;
 mod topic_proposals;
 mod topics;
+mod unknown_proposals;
 
 /// What the core logs on this thread while the guard [`Logs::capture`] returns is kept.
 #[derive(Clone, Default)]
@@ -107,6 +119,9 @@ async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client
         .unwrap();
     Client::new_with_token(db, &registered.token, api.agent)
 }
+
+/// The address of Ada, a requester of Brightfield.
+pub const ADA: &str = "ada@brightfield.test";
 
 /// A signed-in client of the API.
 pub struct Client {
@@ -231,6 +246,28 @@ impl Client {
         (status, json)
     }
 
+    /// What a call with `body` answers, which must be `expected`.
+    pub async fn does(&self, method: &str, uri: &str, body: Value, expected: StatusCode) -> Value {
+        let (status, answer) = self.call(method, uri, Some(body)).await;
+        assert_eq!(status, expected, "{method} {uri}: {answer}");
+        answer
+    }
+
+    /// The agent moves ticket `number` to `state`.
+    pub async fn moves(&self, number: i64, state: &str) {
+        let uri = format!("/api/tickets/{number}/state");
+        let body = serde_json::json!({ "state": state });
+        self.does("PUT", &uri, body, StatusCode::NO_CONTENT).await;
+    }
+
+    /// The requester writes on their ticket `number` in the portal.
+    pub async fn writes_in_the_portal(&self, number: i64) {
+        let uri = format!("/api/portal/tickets/{number}/messages");
+        let body = serde_json::json!({"body": "It still jams."});
+        let answer = self.does("POST", &uri, body, StatusCode::CREATED).await;
+        assert_eq!(answer["number"], number);
+    }
+
     /// As [`Client::call`], with the headers of the answer.
     pub async fn call_with_headers(
         &self,
@@ -238,7 +275,7 @@ impl Client {
         uri: &str,
         body: Option<Value>,
     ) -> (StatusCode, axum::http::HeaderMap, Value) {
-        self.send(method, uri, body, None).await
+        self.send(method, uri, body, &HeaderMap::new()).await
     }
 
     /// As [`Client::call`] without a body, with the request header `name: value`.
@@ -249,7 +286,9 @@ impl Client {
         name: &str,
         value: &str,
     ) -> (StatusCode, Value) {
-        let (status, _, json) = self.send(method, uri, None, Some((name, value))).await;
+        let mut headers = HeaderMap::new();
+        headers.insert(HeaderName::try_from(name).unwrap(), value.parse().unwrap());
+        let (status, _, json) = self.send(method, uri, None, &headers).await;
         (status, json)
     }
 
@@ -258,14 +297,14 @@ impl Client {
         method: &str,
         uri: &str,
         body: Option<Value>,
-        extra_header: Option<(&str, &str)>,
-    ) -> (StatusCode, axum::http::HeaderMap, Value) {
+        extra_headers: &HeaderMap,
+    ) -> (StatusCode, HeaderMap, Value) {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
             .header(header::COOKIE, &self.cookie)
             .extension(connection_from("192.0.2.1"));
-        if let Some((name, value)) = extra_header {
+        for (name, value) in extra_headers {
             request = request.header(name, value);
         }
         if let Some(token) = &self.bearer {
@@ -1405,6 +1444,65 @@ async fn agent_with(
 ) -> Client {
     let role = role_with(db, &format!("Role of {email}"), permissions).await;
     Client::with_access(db, email, role, access).await
+}
+
+/// Runs `one` and `other` at the same moment, one waiting for the other: the row that `take` locks
+/// by its `id`, which the first of them takes, is held until both wait for a lock, `one` before the
+/// other when `one_first`. Returns the answers of `one` and of `other`.
+async fn crossed(
+    db: &PgPool,
+    (take, id): (&'static str, Uuid),
+    one_first: bool,
+    one: impl Future<Output = (StatusCode, Value)>,
+    other: impl Future<Output = (StatusCode, Value)>,
+) -> ((StatusCode, Value), (StatusCode, Value)) {
+    let mut holder = db.begin().await.unwrap();
+    sqlx::query(take)
+        .bind(id)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let after_the_first = async |second: bool| {
+        if second {
+            assert!(testing::some_statement_waits_for_a_lock(db).await);
+        }
+    };
+    let one = async {
+        after_the_first(!one_first).await;
+        one.await
+    };
+    let other = async {
+        after_the_first(one_first).await;
+        other.await
+    };
+    let let_go = async {
+        assert!(testing::statements_wait_for_locks(db, 2).await);
+        holder.commit().await.unwrap();
+    };
+    let (one, other, ()) = tokio::join!(one, other, let_go);
+    (one, other)
+}
+
+/// The id of the ticket with that number.
+async fn ticket_id(db: &PgPool, number: i64) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM tickets WHERE number = $1")
+        .bind(number)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// How a limited agent is refused an address nobody has outside the mail domains registered on the
+/// customer, on every way of giving one: nothing in the answer depends on the address.
+fn address_refused() -> (StatusCode, Value) {
+    (
+        StatusCode::FORBIDDEN,
+        serde_json::json!({
+            "error": "Only an agent with access to all customers can register an address outside \
+                      the customer's mail domains.",
+            "code": "address_outside_domains",
+        }),
+    )
 }
 
 /// Every request that changes something needs a permission: an agent whose role has none is
@@ -3115,7 +3213,7 @@ async fn announcements_are_sent_and_listed_through_the_api(db: PgPool) {
     crate::key_requesters::mark(&db, ada, None).await.unwrap();
     let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
     let child = testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
-    crate::parents::attach(&db, child, outage).await.unwrap();
+    testing::attach(&db, child, outage).await.unwrap();
     let uri = format!("/api/tickets/{outage}/announcements");
     let body = Some(serde_json::json!({ "body": "Mail is down; we are on it." }));
 
