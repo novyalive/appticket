@@ -153,8 +153,8 @@ identity provider. Under what happened, the entry says what it was before and af
   deactivated and reactivated.
 - **How agents sign in**: password changed by the agent, reset by someone else, or removed; identity
   linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password.
-- **Roles**: added, renamed, with the permissions added and removed, made the default for new agents,
-  removed.
+- **Roles**: added; renamed; given other permissions, with those added and removed; made the default for
+  new agents; removed.
 - **Customer access**: an agent's, and the one new agents get.
 
 One request may leave two entries, such as a role renamed and given other permissions at once, or an
@@ -163,20 +163,21 @@ refused, leaves none.
 
 **An account no agent has** is shown as such, without what was typed: it may have been a password typed
 in the wrong field. The names of agents and roles are those of that moment, also when they have changed
-since. Customers have the name of today, as the record does not keep it; one that is no longer there is
-only said to be so.
+since; of a very long one, the entry has the beginning. Customers are shown by their current name, as the
+record does not keep it; one that is no longer there is only said to be so.
 Requesters' sign-ins to the portal are not in the record. Three cases leave no entry: a password typed
 while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
 sets out, because too many from its address are under way; and a return from the identity provider that
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in and nothing changes. Whoever controls the database itself is beyond what the
-product can hold back, so give that access to few people. Each entry also goes to the core's own log, with
-the message `security record`: a platform that collects the logs of the installation has a copy, which the
-retention time does not touch. A customer is there by its internal identifier. An `hd` command writes its
-entries' lines where it is run, on standard error: the copy of those may not be in the log that the
-platform collects, while the record has them all.
+written, nobody signs in, and changes to agents, roles, customer access and the retention time fail, those
+made from the command line as well. Whoever controls the database itself is beyond what the product can
+hold back, so give that access to few people. Each entry also goes to the core's own log, with the message
+`security record`: a platform that collects the logs of the installation has a copy, which the retention
+time does not touch. A customer is there by its internal identifier. An `hd` command writes its entries'
+lines where it is run, on standard error: the copy of those may not be in the log that the platform
+collects, while the record has them all.
 
 ### How long it is kept
 

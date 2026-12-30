@@ -311,12 +311,14 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   sign in is nobody known, and the entry concerns the account they tried, deactivated agents' too;
   an account that no agent has is recorded as unknown, without what was typed or what the identity
   provider said. No entry ever holds a password, a token or a secret.
+- An entry holds at most the first 255 characters of a name, an address or an issuer, and `…` when
+  there are more.
 - An entry is written together with what it tells of: when it cannot be written, there is no
-  sign-in, no sign-out and no change, and a change that is refused or fails has no entry. A failed
-  sign-in stays counted by the limits even then. What a sign-in, a sign-out or a change has
-  begun is done to its end, with its entry, also when whoever asked does not wait for the answer; a
-  core that stops waits a few seconds for what is left, and no longer. A failed sign-in is answered
-  the same way, and as quickly, whether or not the account exists.
+  sign-in, no sign-out and no change, from the command line either, and a change that is refused or
+  fails has no entry. A failed sign-in stays counted by the limits even then. What a sign-in, a
+  sign-out or a change has begun is done to its end, with its entry, also when whoever asked does
+  not wait for the answer; a core that stops waits a few seconds for what is left, and no longer. A
+  failed sign-in is answered the same way, and as quickly, whether or not the account exists.
 - Nobody changes an entry, and the record cannot be switched off. It is read in Administration by an
   agent whose role allows it and who has access to all customers. Only the Administrator role allows it
   until it is given to another one.

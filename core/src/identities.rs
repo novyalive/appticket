@@ -9,7 +9,7 @@ use crate::actor::Actor;
 use crate::agents;
 use crate::auth::{self, IdToken};
 use crate::security_record::{
-    self, AgentDetails, Concerned, Recording, SignInMethod, What, Written,
+    self, Concerned, NameAndEmail, Recording, SignInMethod, What, Written,
 };
 
 /// Who the identity provider says signed in.
@@ -182,7 +182,7 @@ async fn sign_in_transaction(
             .bind(agent)
             .fetch_one(&mut *tx)
             .await?;
-    let details = AgentDetails {
+    let details = NameAndEmail {
         name: provider_name(identity).unwrap_or(&name),
         email: email.as_deref().unwrap_or(&address),
     };
@@ -277,7 +277,7 @@ async fn first_sign_in(
         before: &before,
         after: &after,
     };
-    entries.push(agents::write_of(tx, recording, what, agent).await?);
+    entries.push(agents::write_entry_of_agent(tx, recording, what, agent).await?);
     Ok(Ok((agent, entries)))
 }
 

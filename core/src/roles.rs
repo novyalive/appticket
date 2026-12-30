@@ -607,34 +607,27 @@ mod tests {
     #[sqlx::test]
     async fn roles_are_guarded(db: PgPool) {
         let cli = Actor::command_line();
+        let cli = testing::recording(&cli);
         let roles = list(&db).await.unwrap();
         let (admin, default) = (roles[0].id, roles[1].id);
         assert!(matches!(
-            update(&db, testing::recording(&cli), admin, "Boss", &[]).await,
+            update(&db, cli, admin, "Boss", &[]).await,
+            Err(Error::Rule(_))
+        ));
+        assert!(matches!(remove(&db, cli, admin).await, Err(Error::Rule(_))));
+        assert!(matches!(
+            remove(&db, cli, default).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            remove(&db, testing::recording(&cli), admin).await,
-            Err(Error::Rule(_))
-        ));
-        assert!(matches!(
-            remove(&db, testing::recording(&cli), default).await,
-            Err(Error::Rule(_))
-        ));
-        assert!(matches!(
-            create(&db, testing::recording(&cli), " agent ", &[]).await,
+            create(&db, cli, " agent ", &[]).await,
             Err(Error::Rule(_))
         ));
 
-        let sorter = create(
-            &db,
-            testing::recording(&cli),
-            "Sorter",
-            &[Permission::SortInbox],
-        )
-        .await
-        .unwrap();
-        let rosa = testing::recording(&cli);
+        let sorter = create(&db, cli, "Sorter", &[Permission::SortInbox])
+            .await
+            .unwrap();
+        let rosa = cli;
         let rosa = crate::agents::add(&db, rosa, "rosa@helpdesk.test", "Rosa", None, None)
             .await
             .unwrap()
@@ -643,46 +636,30 @@ mod tests {
             rosa,
             role(&[Permission::ManageRoles, Permission::SortInbox]),
         );
+        let roles_manager = testing::recording(&roles_manager);
         // Nobody hands out what they do not hold.
         assert!(matches!(
-            create(
-                &db,
-                testing::recording(&roles_manager),
-                "Mail",
-                &[Permission::ViewMail]
-            )
-            .await,
+            create(&db, roles_manager, "Mail", &[Permission::ViewMail]).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            update(
-                &db,
-                testing::recording(&roles_manager),
-                default,
-                "Agent",
-                &[]
-            )
-            .await,
+            update(&db, roles_manager, default, "Agent", &[]).await,
             Err(Error::Forbidden(_))
         ));
         update(
             &db,
-            testing::recording(&roles_manager),
+            roles_manager,
             sorter,
             "Inbox",
             &[Permission::SortInbox],
         )
         .await
         .unwrap();
-        make_default(&db, testing::recording(&roles_manager), sorter)
-            .await
-            .unwrap();
+        make_default(&db, roles_manager, sorter).await.unwrap();
         let roles = list(&db).await.unwrap();
         assert!(roles.iter().any(|r| r.name == "Inbox" && r.default));
         assert_eq!(roles.iter().filter(|r| r.default).count(), 1);
-        remove(&db, testing::recording(&cli), default)
-            .await
-            .unwrap();
+        remove(&db, cli, default).await.unwrap();
     }
 
     /// Controlling assets remotely came with remote access: after the upgrade only the
