@@ -6,8 +6,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::actor::Actor;
+use crate::agents;
 use crate::auth::{self, IdToken};
-use crate::security_record::{self, Concerned, Recording, SignInMethod, What};
+use crate::security_record::{
+    self, AgentDetails, Concerned, Recording, SignInMethod, What, Written,
+};
 
 /// Who the identity provider says signed in.
 #[derive(Debug, Clone)]
@@ -109,8 +112,8 @@ fn usable_email(identity: &Identity) -> Option<String> {
     identity
         .email
         .as_deref()
-        .map(crate::agents::normalized_email)
-        .filter(|email| crate::agents::is_address(email))
+        .map(agents::normalized_email)
+        .filter(|email| agents::is_address(email))
 }
 
 /// The sign-in, or why it is refused.
@@ -154,35 +157,43 @@ async fn sign_in_transaction(
             .await?;
         linked = linked_agent(&mut tx, identity).await?;
     }
+    // Said in the log once all of it is committed: a sign-in refused after them undoes them.
+    let mut entries = Vec::new();
     let agent = match linked {
         Some((_, false)) => return Ok(Err(Refusal::Deactivated)),
         Some((agent, true)) => agent,
-        None => match first_sign_in(&mut tx, recording.by, identity, email.as_deref()).await? {
-            Ok(agent) => agent,
+        None => match first_sign_in(&mut tx, recording, identity, email.as_deref()).await? {
+            Ok((agent, written)) => {
+                entries = written;
+                agent
+            }
             Err(refusal) => return Ok(Err(refusal)),
         },
     };
     if let Some(email) = &email
-        && crate::agents::email_taken(&mut *tx, email, Some(agent)).await?
+        && agents::email_taken(&mut *tx, email, Some(agent)).await?
     {
         return Ok(Err(Refusal::EmailOfAnotherAgent));
     }
     // The name and the e-mail address follow the provider, the address verified or not; a
     // missing or blank one keeps what the agent has.
-    sqlx::query(
-        "UPDATE agents SET name = coalesce($2, name), email = coalesce($3, email) WHERE id = $1",
-    )
-    .bind(agent)
-    .bind(provider_name(identity))
-    .bind(&email)
-    .execute(&mut *tx)
-    .await?;
+    let (name, address): (String, String) =
+        sqlx::query_as("SELECT name, email FROM agents WHERE id = $1")
+            .bind(agent)
+            .fetch_one(&mut *tx)
+            .await?;
+    let details = AgentDetails {
+        name: provider_name(identity).unwrap_or(&name),
+        email: email.as_deref().unwrap_or(&address),
+    };
+    entries.extend(agents::change_details(&mut tx, recording, agent, details).await?);
     let method = SignInMethod::OpenidConnect;
     let id_token = identity.id_token.as_ref();
     let (token, entry) =
         auth::open_session(&mut tx, recording, agent, method, id_token, now).await?;
+    entries.push(entry);
     tx.commit().await?;
-    entry.log();
+    security_record::log(entries);
     Ok(Ok(token))
 }
 
@@ -205,13 +216,14 @@ async fn linked_agent(
 
 /// The agent an identity that is not linked yet signs in as: the agent with its address, linked
 /// when the provider verified it, or a new agent when the person is in the authorized group and
-/// nobody has the address.
+/// nobody has the address. Returns them with the entries of what it did, to log once `tx` is
+/// committed.
 async fn first_sign_in(
     tx: &mut Transaction<'_, Postgres>,
-    by: &Actor,
+    recording: Recording<'_>,
     identity: &Identity,
     email: Option<&str>,
-) -> anyhow::Result<Result<Uuid, Refusal>> {
+) -> anyhow::Result<Result<(Uuid, Vec<Written>), Refusal>> {
     let Some(email) = email else {
         return Ok(Err(Refusal::NoEmail));
     };
@@ -220,6 +232,7 @@ async fn first_sign_in(
             .bind(email)
             .fetch_optional(&mut **tx)
             .await?;
+    let mut entries = Vec::new();
     let agent = match agent {
         // Only an address the provider verified picks an existing agent.
         Some(_) if !identity.email_verified => return Ok(Err(Refusal::EmailNotVerified)),
@@ -241,18 +254,31 @@ async fn first_sign_in(
         }
         // Nobody has the address: only the authorized group makes agents.
         None if identity.authorized_group == AuthorizedGroup::Member => {
-            new_agent(tx, by, identity, email).await?
+            let (agent, entry) = new_agent(tx, recording, identity, email).await?;
+            entries.push(entry);
+            agent
         }
         None if identity.email_verified => return Ok(Err(Refusal::NotAnAgent)),
         None => return Ok(Err(Refusal::EmailNotVerified)),
     };
+    let (_, before) = agents::ways_to_sign_in(tx, agent)
+        .await
+        .map_err(crate::error::Error::into_anyhow)?;
     sqlx::query("INSERT INTO agent_identities (issuer, subject, agent_id) VALUES ($1, $2, $3)")
         .bind(&identity.issuer)
         .bind(&identity.subject)
         .bind(agent)
         .execute(&mut **tx)
         .await?;
-    Ok(Ok(agent))
+    let (_, after) = agents::ways_to_sign_in(tx, agent)
+        .await
+        .map_err(crate::error::Error::into_anyhow)?;
+    let what = What::AgentIdentityLinked {
+        before: &before,
+        after: &after,
+    };
+    entries.push(agents::write_of(tx, recording, what, agent).await?);
+    Ok(Ok((agent, entries)))
 }
 
 /// Makes the person an agent with the default role and no local password, named as the provider
@@ -260,15 +286,15 @@ async fn first_sign_in(
 /// enter, not what they may do: even the very first agent gets the default role.
 async fn new_agent(
     tx: &mut Transaction<'_, Postgres>,
-    by: &Actor,
+    recording: Recording<'_>,
     identity: &Identity,
     email: &str,
-) -> anyhow::Result<Uuid> {
-    let role = crate::agents::default_role(tx)
+) -> anyhow::Result<(Uuid, Written)> {
+    let role = agents::default_role(tx)
         .await
         .map_err(crate::error::Error::into_anyhow)?;
     let name = provider_name(identity).unwrap_or(email);
-    crate::agents::insert(tx, by, email, name, role, None)
+    agents::insert(tx, recording, email, name, role, None)
         .await
         .map_err(crate::error::Error::into_anyhow)
 }
@@ -328,10 +354,17 @@ pub(crate) mod tests {
     }
 
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
-        crate::agents::add(db, &Actor::command_line(), email, name, None, None)
-            .await
-            .unwrap()
-            .id
+        crate::agents::add(
+            db,
+            crate::testing::recording(&Actor::command_line()),
+            email,
+            name,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id
     }
 
     fn identity(subject: &str, email: &str, verified: bool, name: &str) -> Identity {

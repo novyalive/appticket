@@ -32,13 +32,15 @@ the one before may not run on the database they leave: going back then means res
 - Each agent can switch off the shortcuts that are a single key (**J**, **K**, **R**, **N** and **?**)
   in **Your account** ([the guide](guide/README.md#your-single-key-shortcuts)). They stay on for
   everyone until then.
-- The core keeps a [security record](guide/administration.md#security-record) of agents' sign-ins, failed
-  ones and sign-outs, which Administration shows. It starts empty: nothing from before the upgrade is in
-  it. The permission to read it (`security_record.view`) goes to no role there before; the Administrator
-  role allows it, as it allows every other. Each entry also goes to the core's log, at the level `info`
-  that `HD_LOG` has unless you set it. Its line `security record` takes the place of `signed in through
-  the identity provider`, and the one of a sign-in refused there keeps the reason but no longer says who
-  the identity provider named.
+- The core keeps a [security record](guide/administration.md#security-record) of agents' sign-ins,
+  failed ones and sign-outs, and of every change to agents, roles and customer access, also from the
+  command line, which Administration shows. It starts empty: nothing from before the upgrade is in it.
+  The permission to read it (`security_record.view`) goes to no role there before; the Administrator
+  role allows it, as it allows every other. Each entry also goes to the core's log, at the level
+  `info` that `HD_LOG` has unless you set it. Its line `security record` takes the place of `signed in
+  through the identity provider`, and the one of a sign-in refused there keeps the reason but no
+  longer says who the identity provider named. An `hd` command that changes agents or roles writes
+  such a line on standard error; what it prints on standard output is as before.
 - An entry of the security record is removed by itself after its retention time, 12 months. An agent with
   the Administrator role changes it in Administration, from 6 to 120 months
   ([the guide](guide/administration.md#how-long-it-is-kept)). If you must keep the entries for longer, set

@@ -224,7 +224,7 @@ pub struct ServiceDetail {
     pub runs_on: Vec<Asset>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct CustomerRef {
     pub id: Uuid,
     pub name: String,

@@ -1,16 +1,22 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, their sign-outs, and the changes of how long the record itself is kept. Nobody
-//! changes an entry, and only the core removes it, once its retention time has passed ([`retention`]).
+//! refused ones, their sign-outs, and the changes to agents, roles and customer access and of how long
+//! the record itself is kept. Nobody changes an entry, and only the core removes it, once its retention
+//! time has passed ([`retention`]).
 //!
-//! A sign-in and a sign-out are in one transaction with their entry: when it cannot be written, they
-//! do not happen either. So are the refusals that begin and the mark that they have their entry. A
+//! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
+//! written, they do not happen either. What a change changes is compared under the lock of the change,
+//! or by the statement that makes it, and one that changes nothing has no entry. So are in one
+//! transaction the refusals that begin and the mark that they have their entry. A
 //! failed sign-in with a password is counted before the password is checked, and its entry written
 //! after: a failure whose entry cannot be written stays counted, and is answered as an error. Whoever
 //! asks may go away in between, so the requests that write entries are carried to their end without
 //! them (`http::AppState::to_its_end`).
 //!
-//! An entry never holds a password, a token, or what was typed for an account that no agent has. Each
-//! goes to the core's own log too, once it is committed.
+//! An entry never holds a password, a token, or what was typed for an account that no agent has, and
+//! has a customer by its identifier only: entries never change, while a customer's name may have to.
+//! Each goes to the core's own log too, once it is committed.
+
+use std::collections::HashSet;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -20,9 +26,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::actor::{Actor, Who};
+use crate::catalog::CustomerRef;
 use crate::clock::Clock;
+use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::pages::{self, Before};
+use crate::roles::Permission;
 
 pub mod retention;
 
@@ -49,6 +58,76 @@ pub enum Kind {
     #[serde(rename = "agent.signed_out")]
     #[sqlx(rename = "agent.signed_out")]
     SignedOut,
+    /// An agent was added, by hand or at their first sign-in through the identity provider.
+    #[serde(rename = "agent.added")]
+    #[sqlx(rename = "agent.added")]
+    AgentAdded,
+    /// An agent's name or e-mail address changed, also at a sign-in through the identity provider,
+    /// which they then come from.
+    #[serde(rename = "agent.edited")]
+    #[sqlx(rename = "agent.edited")]
+    AgentEdited,
+    /// An agent was given another role.
+    #[serde(rename = "agent.role_changed")]
+    #[sqlx(rename = "agent.role_changed")]
+    AgentRoleChanged,
+    /// An agent's customer access changed, also with the Administrator role, which comes with access
+    /// to all customers.
+    #[serde(rename = "agent.customer_access_changed")]
+    #[sqlx(rename = "agent.customer_access_changed")]
+    AgentCustomerAccessChanged,
+    /// An agent changed their own password.
+    #[serde(rename = "agent.password_changed")]
+    #[sqlx(rename = "agent.password_changed")]
+    AgentPasswordChanged,
+    /// An agent was given a password by someone else, also as their first one.
+    #[serde(rename = "agent.password_reset")]
+    #[sqlx(rename = "agent.password_reset")]
+    AgentPasswordReset,
+    /// An agent's local password was removed.
+    #[serde(rename = "agent.password_removed")]
+    #[sqlx(rename = "agent.password_removed")]
+    AgentPasswordRemoved,
+    /// An identity of the identity provider was linked to an agent, at a sign-in through it.
+    #[serde(rename = "agent.identity_linked")]
+    #[sqlx(rename = "agent.identity_linked")]
+    AgentIdentityLinked,
+    /// An agent's identities were unlinked.
+    #[serde(rename = "agent.identity_unlinked")]
+    #[sqlx(rename = "agent.identity_unlinked")]
+    AgentIdentityUnlinked,
+    /// An agent was deactivated.
+    #[serde(rename = "agent.deactivated")]
+    #[sqlx(rename = "agent.deactivated")]
+    AgentDeactivated,
+    /// A deactivated agent was reactivated.
+    #[serde(rename = "agent.reactivated")]
+    #[sqlx(rename = "agent.reactivated")]
+    AgentReactivated,
+    /// A role was created.
+    #[serde(rename = "role.created")]
+    #[sqlx(rename = "role.created")]
+    RoleCreated,
+    /// A role was renamed.
+    #[serde(rename = "role.renamed")]
+    #[sqlx(rename = "role.renamed")]
+    RoleRenamed,
+    /// A role was given permissions, or lost some.
+    #[serde(rename = "role.permissions_changed")]
+    #[sqlx(rename = "role.permissions_changed")]
+    RolePermissionsChanged,
+    /// A role became the default for new agents, in the place of the one before.
+    #[serde(rename = "role.made_default")]
+    #[sqlx(rename = "role.made_default")]
+    RoleMadeDefault,
+    /// A role was removed.
+    #[serde(rename = "role.removed")]
+    #[sqlx(rename = "role.removed")]
+    RoleRemoved,
+    /// The customer access that new agents get changed.
+    #[serde(rename = "new_agents.customer_access_changed")]
+    #[sqlx(rename = "new_agents.customer_access_changed")]
+    NewAgentsCustomerAccessChanged,
     /// How long the entries of the record are kept changed: `before` and `after` say it in
     /// `retention_months`.
     #[serde(rename = "security_record.retention_changed")]
@@ -84,11 +163,103 @@ pub enum What<'a> {
     /// An attempt with a password, refused for the limits given, whose refusals begin with it.
     SignInRefused(&'a [RefusedFor]),
     SignedOut,
+    /// An agent added as the values say.
+    AgentAdded {
+        email: &'a str,
+        role: &'a NamedRole,
+        customer_access: &'a CustomerAccess,
+        has_local_password: bool,
+    },
+    AgentEdited {
+        before: AgentDetails<'a>,
+        after: AgentDetails<'a>,
+    },
+    AgentRoleChanged {
+        before: &'a NamedRole,
+        after: &'a NamedRole,
+    },
+    AgentCustomerAccessChanged {
+        before: &'a CustomerAccess,
+        after: &'a CustomerAccess,
+    },
+    AgentPasswordChanged,
+    AgentPasswordReset {
+        /// Whether the agent had a local password before.
+        had_one: bool,
+    },
+    AgentPasswordRemoved,
+    /// The identity providers, by issuer, whose identities the agent has linked. Not the provider's
+    /// identifier of the person, which tells more of them than an entry needs to.
+    AgentIdentityLinked {
+        before: &'a [String],
+        after: &'a [String],
+    },
+    AgentIdentityUnlinked {
+        before: &'a [String],
+    },
+    AgentDeactivated,
+    AgentReactivated,
+    /// A role created with the permissions.
+    RoleCreated(&'a [Permission]),
+    RoleRenamed {
+        before: &'a str,
+        after: &'a str,
+    },
+    RolePermissionsChanged {
+        before: &'a [Permission],
+        after: &'a [Permission],
+    },
+    RoleMadeDefault {
+        /// The role that was the default, if one was.
+        before: Option<&'a NamedRole>,
+        after: &'a NamedRole,
+    },
+    /// A role removed that had the permissions.
+    RoleRemoved(&'a [Permission]),
+    NewAgentsCustomerAccessChanged {
+        before: DefaultCustomerAccess,
+        after: DefaultCustomerAccess,
+    },
     /// The retention time of the record, in months, before and after.
     RetentionChanged {
         before: i32,
         after: i32,
     },
+}
+
+/// The name and the e-mail address of an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentDetails<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+}
+
+/// A role, with its name then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct NamedRole {
+    #[serde(rename = "role_id")]
+    pub id: Uuid,
+    #[serde(rename = "role_name")]
+    pub name: String,
+}
+
+/// A customer access as an entry holds it: the customers of a list by their identifiers.
+fn customer_access(access: &CustomerAccess) -> Value {
+    json!({"customer_access": match access {
+        CustomerAccess::All => json!({"kind": "all"}),
+        CustomerAccess::Only(customers) => json!({"kind": "list", "customer_ids": customers}),
+    }})
+}
+
+/// The customers that the values of an entry hold.
+fn customers_in(values: &Option<Value>) -> Vec<Uuid> {
+    values
+        .as_ref()
+        .and_then(|values| values.pointer("/customer_access/customer_ids")?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str()?.parse().ok())
+        .collect()
 }
 
 impl What<'_> {
@@ -98,6 +269,23 @@ impl What<'_> {
             What::SignInFailed(_) => Kind::SignInFailed,
             What::SignInRefused(_) => Kind::SignInRefused,
             What::SignedOut => Kind::SignedOut,
+            What::AgentAdded { .. } => Kind::AgentAdded,
+            What::AgentEdited { .. } => Kind::AgentEdited,
+            What::AgentRoleChanged { .. } => Kind::AgentRoleChanged,
+            What::AgentCustomerAccessChanged { .. } => Kind::AgentCustomerAccessChanged,
+            What::AgentPasswordChanged => Kind::AgentPasswordChanged,
+            What::AgentPasswordReset { .. } => Kind::AgentPasswordReset,
+            What::AgentPasswordRemoved => Kind::AgentPasswordRemoved,
+            What::AgentIdentityLinked { .. } => Kind::AgentIdentityLinked,
+            What::AgentIdentityUnlinked { .. } => Kind::AgentIdentityUnlinked,
+            What::AgentDeactivated => Kind::AgentDeactivated,
+            What::AgentReactivated => Kind::AgentReactivated,
+            What::RoleCreated(_) => Kind::RoleCreated,
+            What::RoleRenamed { .. } => Kind::RoleRenamed,
+            What::RolePermissionsChanged { .. } => Kind::RolePermissionsChanged,
+            What::RoleMadeDefault { .. } => Kind::RoleMadeDefault,
+            What::RoleRemoved(_) => Kind::RoleRemoved,
+            What::NewAgentsCustomerAccessChanged { .. } => Kind::NewAgentsCustomerAccessChanged,
             What::RetentionChanged { .. } => Kind::RetentionChanged,
         }
     }
@@ -106,7 +294,87 @@ impl What<'_> {
         match self {
             What::SignedIn(method) | What::SignInFailed(method) => Some(*method),
             What::SignInRefused(_) => Some(SignInMethod::Password),
-            What::SignedOut | What::RetentionChanged { .. } => None,
+            _ => None,
+        }
+    }
+
+    /// The values before and after, by name: none before what was not there, none after what no
+    /// longer is.
+    fn values(&self) -> (Option<Value>, Option<Value>) {
+        let both = |before, after| (Some(before), Some(after));
+        let password = |had, has| {
+            both(
+                json!({"has_local_password": had}),
+                json!({"has_local_password": has}),
+            )
+        };
+        let deactivated = |was, is| both(json!({"deactivated": was}), json!({"deactivated": is}));
+        let providers = |issuers: &[String]| json!({"identity_providers": issuers});
+        let permissions = |held: &[Permission]| json!({"permissions": held});
+        match *self {
+            What::SignedIn(_)
+            | What::SignInFailed(_)
+            | What::SignInRefused(_)
+            | What::SignedOut => (None, None),
+            What::AgentAdded {
+                email,
+                role,
+                customer_access: access,
+                has_local_password,
+            } => {
+                let mut added = customer_access(access);
+                added["email"] = json!(email);
+                added["role_id"] = json!(role.id);
+                added["role_name"] = json!(role.name);
+                added["has_local_password"] = json!(has_local_password);
+                (None, Some(added))
+            }
+            What::AgentEdited { before, after } => {
+                // Only what changed.
+                let (mut old, mut new) = (json!({}), json!({}));
+                for (value, before, after) in [
+                    ("name", before.name, after.name),
+                    ("email", before.email, after.email),
+                ] {
+                    if before != after {
+                        old[value] = json!(before);
+                        new[value] = json!(after);
+                    }
+                }
+                both(old, new)
+            }
+            What::AgentRoleChanged { before, after } => both(json!(before), json!(after)),
+            What::AgentCustomerAccessChanged { before, after } => {
+                both(customer_access(before), customer_access(after))
+            }
+            What::AgentPasswordChanged => password(true, true),
+            What::AgentPasswordReset { had_one } => password(had_one, true),
+            What::AgentPasswordRemoved => password(true, false),
+            What::AgentIdentityLinked { before, after } => {
+                both(providers(before), providers(after))
+            }
+            What::AgentIdentityUnlinked { before } => both(providers(before), providers(&[])),
+            What::AgentDeactivated => deactivated(false, true),
+            What::AgentReactivated => deactivated(true, false),
+            What::RoleCreated(held) => (None, Some(permissions(held))),
+            What::RoleRenamed { before, after } => {
+                both(json!({"name": before}), json!({"name": after}))
+            }
+            What::RolePermissionsChanged { before, after } => {
+                both(permissions(before), permissions(after))
+            }
+            What::RoleMadeDefault { before, after } => {
+                (before.map(|role| json!(role)), Some(json!(after)))
+            }
+            What::RoleRemoved(held) => (Some(permissions(held)), None),
+            What::NewAgentsCustomerAccessChanged { before, after } => both(
+                json!({"customer_access": before}),
+                json!({"customer_access": after}),
+            ),
+            What::RetentionChanged { before, after } => both(
+                json!({"retention_months": before}),
+                json!({"retention_months": after}),
+            ),
         }
     }
 
@@ -116,32 +384,25 @@ impl What<'_> {
             _ => None,
         }
     }
-
-    /// The values before and after a change, by name.
-    fn values(&self) -> Option<(Value, Value)> {
-        match self {
-            What::RetentionChanged { before, after } => {
-                let value = |months: &i32| json!({"retention_months": months});
-                Some((value(before), value(after)))
-            }
-            _ => None,
-        }
-    }
 }
 
-/// What an entry concerns: an account, or the record itself.
+/// What an entry concerns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Concerned {
-    /// An agent's account, deactivated or not.
+    /// An agent, deactivated or not.
     Agent { id: Uuid, name: String },
     /// An account no agent has. What was typed or claimed for it is not kept: it may be a password.
     Unknown,
+    /// A role, by the name it had before the change.
+    Role(NamedRole),
+    /// The agents to come, for what they get when nobody says otherwise.
+    NewAgents,
     /// The security record itself.
     SecurityRecord,
 }
 
 impl Concerned {
-    /// The account of the agent `id`.
+    /// The agent `id`, by the name they have now.
     pub async fn of_agent(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> sqlx::Result<Concerned> {
         let name = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
             .bind(id)
@@ -163,18 +424,14 @@ impl Concerned {
         })
     }
 
-    fn agent(&self) -> Option<(Uuid, &str)> {
+    /// What it is, with its identifier and its name when it has them.
+    fn stored(&self) -> (Concerns, Option<(Uuid, &str)>) {
         match self {
-            Concerned::Agent { id, name } => Some((*id, name)),
-            Concerned::Unknown | Concerned::SecurityRecord => None,
-        }
-    }
-
-    fn concerns(&self) -> Concerns {
-        match self {
-            Concerned::Agent { .. } => Concerns::Agent,
-            Concerned::Unknown => Concerns::UnknownAccount,
-            Concerned::SecurityRecord => Concerns::SecurityRecord,
+            Concerned::Agent { id, name } => (Concerns::Agent, Some((*id, name))),
+            Concerned::Unknown => (Concerns::UnknownAccount, None),
+            Concerned::Role(role) => (Concerns::Role, Some((role.id, &role.name))),
+            Concerned::NewAgents => (Concerns::NewAgents, None),
+            Concerned::SecurityRecord => (Concerns::SecurityRecord, None),
         }
     }
 }
@@ -201,6 +458,9 @@ pub enum Concerns {
     Agent,
     /// An account that no agent has.
     UnknownAccount,
+    Role,
+    /// The agents to come: what they get when nobody says otherwise.
+    NewAgents,
     /// The security record itself.
     SecurityRecord,
 }
@@ -221,22 +481,31 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent it concerns; null for an account that no agent has and for the record.
+    /// The agent or the role it concerns; null for an account that no agent has, for new agents and for
+    /// the record.
     pub concerns_id: Option<Uuid>,
-    /// The name, then, of what it concerns. An account that no agent has is only said to be
-    /// unknown, without what was typed for it; the record has no name.
+    /// The name, then, of what it concerns: the one before the change, when it is renamed. An account
+    /// that no agent has is only said to be unknown, without what was typed for it; new agents
+    /// and the record have no name.
     pub concerns_name: Option<String>,
-    /// How the sign-in was made or tried; null for what is no sign-in.
+    /// How the sign-in was made or tried; null for a sign-out and for a change.
     pub sign_in_method: Option<SignInMethod>,
     /// Which limits on failed sign-ins began to refuse attempts, the account's, the address's or
     /// both; null but for `agent.sign_in_refused`.
     pub refused_for: Option<Vec<RefusedFor>>,
-    /// The values before a change, by name; null for the entries of sign-ins and sign-outs.
+    /// The values before a change, by name, such as `role_name` or `permissions`: what the kind says
+    /// changed, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,
+    /// and when nothing was there before. A customer is there by its identifier only.
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub before: Option<Value>,
-    /// The values after a change, by name; null for the entries of sign-ins and sign-outs.
+    /// The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
+    /// and when nothing is there any more.
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub after: Option<Value>,
+    /// The customers in `before` and `after`, by the name they have now: the entry does not hold it.
+    /// One that is no longer there is left out.
+    #[sqlx(skip)]
+    pub customers: Vec<CustomerRef>,
 }
 
 /// The columns of [`SecurityRecordEntry`].
@@ -271,11 +540,17 @@ impl Written {
             concerns_name = entry.concerns_name,
             sign_in_method = entry.sign_in_method.map(text),
             refused_for = entry.refused_for.map(text),
-            before = entry.before.map(tracing::field::display),
-            after = entry.after.map(tracing::field::display),
+            // Without `customers`, whose names no line of the log has.
+            before = entry.before.map(|values| values.to_string()),
+            after = entry.after.map(|values| values.to_string()),
             "security record"
         );
     }
+}
+
+/// Says in the core's own log the entries of a transaction, now committed.
+pub fn log(entries: impl IntoIterator<Item = Written>) {
+    entries.into_iter().for_each(Written::log);
 }
 
 /// A value as the API writes it, for the log.
@@ -304,8 +579,8 @@ pub async fn write(
         Who::Core => ByWhom::Core,
         Who::Nobody => ByWhom::Nobody,
     };
-    let agent = concerned.agent();
-    let (before, after) = what.values().unzip();
+    let (concerns, concerned) = concerned.stored();
+    let (before, after) = what.values();
     sqlx::query_as(concat!(
         "INSERT INTO security_record
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
@@ -321,9 +596,9 @@ pub async fn write(
     .bind(by_whom)
     .bind(by.agent_id())
     .bind(by.address().map(|address| address.to_string()))
-    .bind(concerned.concerns())
-    .bind(agent.map(|(id, _)| id))
-    .bind(agent.map(|(_, name)| name))
+    .bind(concerns)
+    .bind(concerned.map(|(id, _)| id))
+    .bind(concerned.map(|(_, name)| name))
     .bind(what.sign_in_method())
     .bind(what.refused_for())
     .bind(before)
@@ -362,9 +637,39 @@ pub async fn list(db: &PgPool, before: Option<Before>) -> Result<SecurityRecordP
     .bind(PAGE as i64 + 1)
     .fetch_all(db)
     .await?;
-    let (entries, next) = pages::page(entries, PAGE, |last| Before {
+    let (mut entries, next) = pages::page(entries, PAGE, |last| Before {
         at: last.at,
         id: last.id,
     });
+    name_customers(db, &mut entries).await?;
     Ok(SecurityRecordPage { entries, next })
+}
+
+/// Gives each entry the customers its values hold, as they are called now.
+async fn name_customers(db: &PgPool, entries: &mut [SecurityRecordEntry]) -> Result<()> {
+    let held: Vec<HashSet<Uuid>> = entries
+        .iter()
+        .map(|entry| {
+            let (before, after) = (customers_in(&entry.before), customers_in(&entry.after));
+            before.into_iter().chain(after).collect()
+        })
+        .collect();
+    let all: Vec<Uuid> = held.iter().flatten().copied().collect();
+    if all.is_empty() {
+        return Ok(());
+    }
+    let customers: Vec<CustomerRef> = sqlx::query_as(
+        "SELECT id, name, is_help_desk FROM customers WHERE id = ANY($1) ORDER BY lower(name), id",
+    )
+    .bind(&all)
+    .fetch_all(db)
+    .await?;
+    for (entry, held) in entries.iter_mut().zip(held) {
+        entry.customers = customers
+            .iter()
+            .filter(|customer| held.contains(&customer.id))
+            .cloned()
+            .collect();
+    }
+    Ok(())
 }

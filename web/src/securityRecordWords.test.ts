@@ -1,18 +1,35 @@
-// How an entry of the security record reads: what happened and how, who did it and what it concerns.
+// How an entry of the security record reads: what happened and how, what changed from what to what, who
+// did it and what it concerns.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Catalog } from './i18n/catalog'
+import type { SecurityRecordEntry } from './api/client'
 import en from './i18n/locales/en.json'
+import itCatalog from './i18n/locales/it.json'
 import { createI18n, type I18n } from './i18n/translate'
 import { byWhomWords, concernsWords, detailWords, kindWords } from './securityRecordWords'
 
 let t: I18n['t']
+let tIt: I18n['t']
 beforeAll(() => {
   vi.stubGlobal('navigator', { languages: [], language: '' })
   t = createI18n({ locale: 'en', catalog: en as Catalog }, () => {}).t
+  tIt = createI18n({ locale: 'it', catalog: itCatalog as Catalog }, () => {}).t
 })
 afterAll(() => {
   vi.unstubAllGlobals()
 })
+
+/** An entry that says nothing more than its kind, but for what `said` gives it. */
+const entry = (kind: SecurityRecordEntry['kind'], said: object = {}): SecurityRecordEntry => ({
+  id: 'e', kind, at: '2026-01-05T09:00:00Z', by_whom: 'agent', by_agent_id: 'a', by_name: 'Ada',
+  address: null, concerns: 'agent', concerns_id: 'b', concerns_name: 'Bo', sign_in_method: null,
+  refused_for: null, before: null, after: null, customers: [], ...said,
+})
+
+const brightfield = { id: 'c-1', name: 'Brightfield', is_help_desk: false }
+const oakmont = { id: 'c-2', name: 'Oakmont', is_help_desk: false }
+const all = { customer_access: { kind: 'all' } }
+const list = (...ids: string[]) => ({ customer_access: { kind: 'list', customer_ids: ids } })
 
 describe('an entry of the security record', () => {
   it.each([
@@ -26,14 +43,15 @@ describe('an entry of the security record', () => {
     ['agent.signed_out', null, null, 'Signed out', null],
   ] as const)('%s, %s, %s', (kind, sign_in_method, refused_for, what, detail) => {
     expect(kindWords(t, { kind })).toBe(what)
-    expect(detailWords(t, { kind, sign_in_method, refused_for: refused_for && [...refused_for] })).toBe(detail)
+    const said = { sign_in_method, refused_for: refused_for && [...refused_for] }
+    expect(detailWords(t, entry(kind, said))).toEqual(detail ? [detail] : [])
   })
 
   it('says how long the record was kept before and after a change', () => {
     const kind = 'security_record.retention_changed'
     expect(kindWords(t, { kind })).toBe('Retention time changed')
-    expect(detailWords(t, { kind, before: { retention_months: 12 }, after: { retention_months: 6 } }))
-      .toBe('From 12 to 6 months')
+    expect(detailWords(t, entry(kind, { before: { retention_months: 12 }, after: { retention_months: 6 } })))
+      .toEqual(['From 12 to 6 months'])
     expect(concernsWords(t, { concerns: 'security_record', concerns_name: null })).toBe('The security record')
   })
 
@@ -46,5 +64,87 @@ describe('an entry of the security record', () => {
   it('names what it concerns, or says that no agent has the account', () => {
     expect(concernsWords(t, { concerns: 'agent', concerns_name: 'Ada' })).toBe('Ada')
     expect(concernsWords(t, { concerns: 'unknown_account', concerns_name: null })).toBe('An account no agent has')
+    expect(concernsWords(t, { concerns: 'role', concerns_name: 'Front desk' })).toBe('Front desk')
+    expect(concernsWords(t, { concerns: 'new_agents', concerns_name: null })).toBe('New agents')
+  })
+})
+
+describe('an entry of a change', () => {
+  it.each<[string, SecurityRecordEntry, string, string[]]>([
+    ['an agent added', entry('agent.added', {
+      after: { email: 'bo@example.com', role_id: 'r', role_name: 'Agent', ...all, has_local_password: true },
+    }), 'Agent added', ['E-mail: bo@example.com', 'Role: Agent', 'Customer access: all customers', 'With a local password']],
+    ['an agent added at a first sign-in', entry('agent.added', {
+      by_whom: 'core', by_name: null,
+      after: { email: 'vera@example.com', role_id: 'r', role_name: 'Agent', ...list(), has_local_password: false },
+    }), 'Agent added', ['E-mail: vera@example.com', 'Role: Agent', 'Customer access: no customer',
+      'Without a local password', 'At a sign-in through the identity provider']],
+    ['an agent edited', entry('agent.edited', {
+      before: { name: 'Bo', email: 'bo@example.com' }, after: { name: 'Bo Lund', email: 'lund@example.com' },
+    }), 'Agent edited', ['Name: from Bo to Bo Lund', 'E-mail: from bo@example.com to lund@example.com']],
+    ['another role', entry('agent.role_changed', {
+      before: { role_id: 'r', role_name: 'Agent' }, after: { role_id: 's', role_name: 'Administrator' },
+    }), 'Role of the agent changed', ['Role: from Agent to Administrator']],
+    ['a password changed', entry('agent.password_changed', {
+      before: { has_local_password: true }, after: { has_local_password: true },
+    }), 'Password changed', []],
+    ['a password reset', entry('agent.password_reset', {
+      before: { has_local_password: true }, after: { has_local_password: true },
+    }), 'Password reset', []],
+    ['a first password', entry('agent.password_reset', {
+      before: { has_local_password: false }, after: { has_local_password: true },
+    }), 'Password reset', ['They had no local password before']],
+    ['a password removed', entry('agent.password_removed', {
+      before: { has_local_password: true }, after: { has_local_password: false },
+    }), 'Local password removed', []],
+    ['an identity linked', entry('agent.identity_linked', {
+      by_whom: 'core', by_name: null,
+      before: { identity_providers: ['https://old.example.com'] },
+      after: { identity_providers: ['https://login.example.com', 'https://old.example.com'] },
+    }), 'Identity linked', ['Identity provider: https://login.example.com', 'At a sign-in through the identity provider']],
+    ['an identity unlinked', entry('agent.identity_unlinked', {
+      before: { identity_providers: ['https://login.example.com'] }, after: { identity_providers: [] },
+    }), 'Identity unlinked', ['Identity provider: https://login.example.com']],
+    ['an agent deactivated', entry('agent.deactivated', {
+      before: { deactivated: false }, after: { deactivated: true },
+    }), 'Agent deactivated', []],
+    ['an agent reactivated', entry('agent.reactivated', {
+      before: { deactivated: true }, after: { deactivated: false },
+    }), 'Agent reactivated', []],
+    ['a role created', entry('role.created', { after: { permissions: ['tickets.reply', 'inbox.triage'] } }),
+      'Role added', ['Permissions: Reply to requesters, Sort the inbox']],
+    ['a role that only reads', entry('role.created', { after: { permissions: [] } }), 'Role added', ['No permission']],
+    ['a role renamed', entry('role.renamed', { before: { name: 'Front desk' }, after: { name: 'Reception' } }),
+      'Role renamed', ['Name: from Front desk to Reception']],
+    ['permissions added and removed', entry('role.permissions_changed', {
+      before: { permissions: ['tickets.work', 'tickets.reply'] }, after: { permissions: ['tickets.work', 'roles.manage'] },
+    }), 'Permissions of the role changed', ['Added: Manage roles', 'Removed: Reply to requesters']],
+    ['the default role', entry('role.made_default', {
+      before: { role_id: 'r', role_name: 'Agent' }, after: { role_id: 's', role_name: 'Reception' },
+    }), 'Role made the default for new agents', ['Role: from Agent to Reception']],
+    ['a role removed', entry('role.removed', { before: { permissions: ['tickets.reply'] } }),
+      'Role removed', ['Permissions: Reply to requesters']],
+    ['customer access narrowed', entry('agent.customer_access_changed', {
+      before: all, after: list('c-1', 'c-2'), customers: [brightfield, oakmont],
+    }), 'Customer access changed', ['Customer access: from all customers to Brightfield, Oakmont']],
+    ['customers added and taken away', entry('agent.customer_access_changed', {
+      before: list('c-1', 'c-3', 'c-4'), after: list('c-1', 'c-2'), customers: [brightfield, oakmont],
+    }), 'Customer access changed', ['Added: Oakmont', 'Removed: 2 customers no longer there']],
+    ['a customer no longer there', entry('agent.customer_access_changed', {
+      before: all, after: list('c-1', 'c-3'), customers: [brightfield],
+    }), 'Customer access changed', ['Customer access: from all customers to Brightfield, a customer no longer there']],
+    ['the customer access of new agents', entry('new_agents.customer_access_changed', {
+      concerns: 'new_agents', concerns_id: null, concerns_name: null,
+      before: all, after: { customer_access: { kind: 'none' } },
+    }), 'Customer access of new agents changed', ['Customer access: from all customers to no customer']],
+  ])('%s', (_, changed, what, details) => {
+    expect(kindWords(t, changed)).toBe(what)
+    expect(detailWords(t, changed)).toEqual(details)
+  })
+
+  it('reads in Italian, with the permissions as the page of the roles names them', () => {
+    const changed = entry('role.permissions_changed', { before: { permissions: [] }, after: { permissions: ['roles.manage'] } })
+    expect(kindWords(tIt, changed)).toBe('Permessi del ruolo modificati')
+    expect(detailWords(tIt, changed)).toEqual(['Aggiunti: Gestire i ruoli'])
   })
 })

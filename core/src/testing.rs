@@ -308,7 +308,13 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> crate::err
 /// Deactivates the agent as `hd agent deactivate` does, which no agent makes; how many tickets lost them.
 pub async fn deactivate(db: &PgPool, agent: Uuid) -> crate::error::Result<u64> {
     let cli = crate::actor::Actor::command_line();
-    crate::agents::deactivate(db, &Clock::system(), &cli, agent).await
+    crate::agents::deactivate(db, recording(&cli), agent).await
+}
+
+/// What `by` does, recorded by the system's clock.
+pub fn recording(by: &crate::actor::Actor) -> crate::security_record::Recording<'_> {
+    static CLOCK: std::sync::LazyLock<Clock> = std::sync::LazyLock::new(Clock::system);
+    crate::security_record::Recording { by, clock: &CLOCK }
 }
 
 /// Lets a test change a ticket's state, priority, customer or assignee in the database itself, past the

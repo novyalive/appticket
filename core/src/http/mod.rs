@@ -397,6 +397,14 @@ impl AppState {
         }
     }
 
+    /// What `by` does, to be recorded by this core's clock.
+    pub(crate) fn recording<'a>(&'a self, by: &'a Actor) -> Recording<'a> {
+        Recording {
+            by,
+            clock: &self.clock,
+        }
+    }
+
     /// Does `work` to its end, also when whoever asked goes away before the answer: a request nobody
     /// waits for is dropped wherever it has got to. A core that stops gives it the short while it
     /// gives the work left after the answers.
@@ -1178,10 +1186,11 @@ async fn change_password(
     }
     let core = state.clone();
     let changed = state.to_its_end(async move {
+        let recording = core.recording(&actor);
         let check = async {
             crate::agents::change_own_password(
                 &core.db,
-                &actor,
+                recording,
                 &agent.token,
                 &change.current_password,
                 &change.new_password,
@@ -1190,10 +1199,6 @@ async fn change_password(
             // Not `into_anyhow`, which keeps a refusal's text only: which refusal it is decides the
             // answer below.
             .map_err(anyhow::Error::msg)
-        };
-        let recording = Recording {
-            by: &actor,
-            clock: &core.clock,
         };
         core.sign_in_limits
             .guard(&core.db, recording, &agent.email, address, check)

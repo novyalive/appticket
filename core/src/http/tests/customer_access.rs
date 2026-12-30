@@ -34,11 +34,18 @@ async fn set_access(api: &Client, agent: Uuid, access: Value) -> (StatusCode, Va
 }
 
 /// An agent with the default role, added as the command line adds one.
-async fn agent_named(db: &PgPool, email: &str, name: &str) -> Uuid {
-    crate::agents::add(db, &Actor::command_line(), email, name, None, None)
-        .await
-        .unwrap()
-        .id
+pub(super) async fn agent_named(db: &PgPool, email: &str, name: &str) -> Uuid {
+    crate::agents::add(
+        db,
+        testing::recording(&Actor::command_line()),
+        email,
+        name,
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .id
 }
 
 #[sqlx::test]
@@ -669,7 +676,7 @@ async fn with_the_default_none_a_new_agent_sees_no_customer_until_given_some(db:
 async fn a_new_administrator_has_access_to_all_customers_whatever_the_default(db: PgPool) {
     crate::agents::set_default_customer_access(
         &db,
-        &Actor::command_line(),
+        testing::recording(&Actor::command_line()),
         crate::customer_access::DefaultCustomerAccess::NoCustomer,
     )
     .await

@@ -16,7 +16,7 @@ use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
 use crate::security_record::retention::{self, SecurityRecordRemoval, SecurityRecordRetention};
-use crate::security_record::{self, Recording, SecurityRecordPage};
+use crate::security_record::{self, SecurityRecordPage};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -42,9 +42,10 @@ struct SecurityRecordQuery {
 }
 
 /// The security record: agents' sign-ins, the failed ones, the first refused by the limits on
-/// failed sign-ins, sign-outs, and the changes of how long the record is kept, the most recent first,
-/// 50 at a time. Nobody changes them, and each is removed once its retention time has passed. Needs the
-/// permission to read it (`security_record.view`) and access to all customers.
+/// failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
+/// and after, and those of how long the record is kept. The most recent first, 50 at a time. Nobody
+/// changes them, and each is removed once its retention time has passed. Needs the permission to read
+/// it (`security_record.view`) and access to all customers.
 #[utoipa::path(get, path = "/api/admin/security-record", tag = "admin",
     params(SecurityRecordQuery),
     responses((status = OK, body = SecurityRecordPage), (status = BAD_REQUEST, body = Problem),
@@ -114,10 +115,7 @@ async fn change_retention(
     agent.grant.require_administrator(retention::CHANGE)?;
     let core = state.clone();
     let changed = state.to_its_end(async move {
-        let recording = Recording {
-            by: &actor,
-            clock: &core.clock,
-        };
+        let recording = core.recording(&actor);
         retention::change(&core.db, recording, months, removes).await
     });
     changed.await??;
