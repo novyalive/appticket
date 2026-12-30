@@ -13,7 +13,8 @@ use sqlx::{PgExecutor, PgPool};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::{Account, Recording, What};
+use super::{Concerned, Recording, What};
+use crate::advisory_locks::{SECURITY_RECORD_REMOVAL, try_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
 
@@ -116,10 +117,14 @@ pub async fn change(
     crate::agents::lock_signed_in(&mut tx, agent)
         .await?
         .require_all(CHANGE)?;
-    // Counted before the settings are locked, which sign-ins read: a large record takes a while.
-    // The number does not depend on the time there is, and what passes since is of these instants.
-    let SecurityRecordRemoval { removes } =
-        removal(&mut *tx, months, recording.clock.now()).await?;
+    // Counted before the settings are locked, which sign-ins read: a large record takes a while. A
+    // change of the settings meanwhile does not change how many entries are older than `months`.
+    let now = recording.clock.now();
+    let counted = if months < current(&mut *tx).await?.months {
+        Some(removal(&mut *tx, months, now).await?)
+    } else {
+        None
+    };
     let before: i32 = sqlx::query_scalar(
         "SELECT security_record_retention_months FROM installation_settings FOR UPDATE",
     )
@@ -128,11 +133,16 @@ pub async fn change(
     if months == before {
         return Ok(());
     }
-    if months < before && confirmed.is_none_or(|confirmed| confirmed < removes) {
-        return Err(Error::RetentionNotConfirmed(RetentionNotConfirmed {
-            months,
-            removes,
-        }));
+    if months < before {
+        let SecurityRecordRemoval { removes } = match counted {
+            Some(counted) => counted,
+            // It was no shortening until the time was changed just now.
+            None => removal(&mut *tx, months, now).await?,
+        };
+        if confirmed.is_none_or(|confirmed| confirmed < removes) {
+            let refused = RetentionNotConfirmed { months, removes };
+            return Err(Error::RetentionNotConfirmed(refused));
+        }
     }
     sqlx::query("UPDATE installation_settings SET security_record_retention_months = $1")
         .bind(months)
@@ -142,7 +152,7 @@ pub async fn change(
         before,
         after: months,
     };
-    let entry = super::write(&mut *tx, recording, what, &Account::SecurityRecord).await?;
+    let entry = super::write(&mut *tx, recording, what, &Concerned::SecurityRecord).await?;
     tx.commit().await?;
     entry.log();
     Ok(())
@@ -158,7 +168,8 @@ pub async fn remove_past_every(db: PgPool, clock: Clock, every: Duration) {
 
 /// Removes the entries whose retention time has passed, the oldest first, a batch at a time: what was
 /// removed stays so when a later batch fails or the core stops, and the next call goes on from there.
-/// A failure is only logged. Several cores may do this at once.
+/// A failure is only logged. One core does this at a time: one that comes upon another's batch leaves
+/// the rest to it, and comes back at its next round.
 pub async fn remove_past(db: &PgPool, clock: &Clock) {
     let mut removed = 0;
     let failure = loop {
@@ -179,11 +190,15 @@ pub async fn remove_past(db: &PgPool, clock: &Clock) {
     }
 }
 
-/// Removes at most [`BATCH`] entries whose time has passed at `now`, and says how many. The settings
-/// are read under a share lock, for as long as this takes: a longer time being set at the same moment
-/// comes before all of these or after.
+/// Removes at most [`BATCH`] entries whose time has passed at `now`, and says how many: none also
+/// while another core is removing some. The settings are read under a share lock, for as long as this
+/// takes: a longer time being set at the same moment comes before all of these or after. With one core
+/// at a time that lock is free between two batches, for whoever waits to change the settings.
 async fn remove_batch(db: &PgPool, now: OffsetDateTime) -> sqlx::Result<u64> {
     let mut tx = db.begin().await?;
+    if !try_the_turn(&mut tx, SECURITY_RECORD_REMOVAL).await? {
+        return Ok(0);
+    }
     let months: i32 = sqlx::query_scalar(
         "SELECT security_record_retention_months FROM installation_settings FOR SHARE",
     )
@@ -193,7 +208,7 @@ async fn remove_batch(db: &PgPool, now: OffsetDateTime) -> sqlx::Result<u64> {
         "DELETE FROM security_record WHERE id = ANY(ARRAY(
              SELECT id FROM security_record
              WHERE security_record_retention_passed(at, $1, least($2, now()))
-             ORDER BY at LIMIT $3 FOR UPDATE SKIP LOCKED))",
+             ORDER BY at LIMIT $3))",
     )
     .bind(months)
     .bind(now)

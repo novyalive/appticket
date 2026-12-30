@@ -303,8 +303,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   unless changed, from 6 to 120. The months are the calendar's, by UTC: an entry's time passes on the
   same day and hour that many months later, or on the last day of a month that has no such day, so that
   one of 31 August kept for 6 months goes on 28 February, or on the 29th. The core removes the entries
-  within about a minute, the oldest first and a few hundred at a time; what stops it leaves the others
-  for later.
+  within about a minute, the oldest first, a few hundred at a time and one core at a time; what stops
+  it leaves the others for later.
 - Whatever writes to the database, it refuses to change an entry, or to delete one whose time has not
   passed. It judges by its own clock and by the retention time it holds, which it keeps within the
   limits. An entry goes once its time has passed by the core's clock and by the database's.
@@ -312,7 +312,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   changes it, in Administration. To shorten it they confirm how many entries that removes; when it
   removes more by then, or nothing was confirmed, nothing changes and they are told how many. A longer
   time takes no confirmation, and brings back nothing. The change has an entry, with the time before and
-  after; giving the time there is already changes nothing and has none.
+  after; setting the same retention time changes nothing and has no entry.
 - Each entry goes to the core's own log too.
 
 ## Tickets

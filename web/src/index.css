@@ -1732,9 +1732,9 @@ tr.addon-state p { margin: 0.2rem 0; }
 .figures-record { margin: 0.4rem 0 0; padding-left: 1.2rem; }
 /* The inbox time limit, and the retention time of the security record, where they are set: the sentence
    with its fields, then what is done. */
-.inbox-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; }
-.inbox-limit :is(input, select) { width: auto; height: 2.4rem; margin: 0.15rem; }
-.inbox-limit input { width: 5rem; }
+.setting-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; }
+.setting-form :is(input, select) { width: auto; height: 2.4rem; margin: 0.15rem; }
+.setting-form input { width: 5rem; }
 /* A server's name or an issuer has no space to break at. */
 .mail-cards .label-values dd { overflow-wrap: anywhere; }
 /* In a narrow window each label stands over its value, which leaves a long error the card's width. */

@@ -121,60 +121,60 @@ impl What<'_> {
     fn values(&self) -> Option<(Value, Value)> {
         match self {
             What::RetentionChanged { before, after } => {
-                let months = |months: &i32| json!({"retention_months": months});
-                Some((months(before), months(after)))
+                let value = |months: &i32| json!({"retention_months": months});
+                Some((value(before), value(after)))
             }
             _ => None,
         }
     }
 }
 
-/// What an entry concerns: whose account, or the record itself.
+/// What an entry concerns: an account, or the record itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Account {
-    /// An agent's, deactivated or not.
+pub enum Concerned {
+    /// An agent's account, deactivated or not.
     Agent { id: Uuid, name: String },
-    /// One no agent has. What was typed or claimed for it is not kept: it may be a password.
+    /// An account no agent has. What was typed or claimed for it is not kept: it may be a password.
     Unknown,
-    /// None: the security record itself.
+    /// The security record itself.
     SecurityRecord,
 }
 
-impl Account {
+impl Concerned {
     /// The account of the agent `id`.
-    pub async fn of_agent(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> sqlx::Result<Account> {
+    pub async fn of_agent(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> sqlx::Result<Concerned> {
         let name = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
             .bind(id)
             .fetch_one(db)
             .await?;
-        Ok(Account::Agent { id, name })
+        Ok(Concerned::Agent { id, name })
     }
 
     /// The account with the address `email`, trimmed and in lower case.
-    pub async fn with_email(db: impl sqlx::PgExecutor<'_>, email: &str) -> sqlx::Result<Account> {
+    pub async fn with_email(db: impl sqlx::PgExecutor<'_>, email: &str) -> sqlx::Result<Concerned> {
         let agent: Option<(Uuid, String)> =
             sqlx::query_as("SELECT id, name FROM agents WHERE email = $1")
                 .bind(email)
                 .fetch_optional(db)
                 .await?;
         Ok(match agent {
-            Some((id, name)) => Account::Agent { id, name },
-            None => Account::Unknown,
+            Some((id, name)) => Concerned::Agent { id, name },
+            None => Concerned::Unknown,
         })
     }
 
     fn agent(&self) -> Option<(Uuid, &str)> {
         match self {
-            Account::Agent { id, name } => Some((*id, name)),
-            Account::Unknown | Account::SecurityRecord => None,
+            Concerned::Agent { id, name } => Some((*id, name)),
+            Concerned::Unknown | Concerned::SecurityRecord => None,
         }
     }
 
     fn concerns(&self) -> Concerns {
         match self {
-            Account::Agent { .. } => Concerns::Agent,
-            Account::Unknown => Concerns::UnknownAccount,
-            Account::SecurityRecord => Concerns::SecurityRecord,
+            Concerned::Agent { .. } => Concerns::Agent,
+            Concerned::Unknown => Concerns::UnknownAccount,
+            Concerned::SecurityRecord => Concerns::SecurityRecord,
         }
     }
 }
@@ -290,13 +290,13 @@ pub struct Recording<'a> {
     pub clock: &'a Clock,
 }
 
-/// Writes the entry of `what`, done to `account`. `db` is the transaction of what it tells of, if
+/// Writes the entry of `what`, done to `concerned`. `db` is the transaction of what it tells of, if
 /// that changes anything.
 pub async fn write(
     db: impl sqlx::PgExecutor<'_>,
     Recording { by, clock }: Recording<'_>,
     what: What<'_>,
-    account: &Account,
+    concerned: &Concerned,
 ) -> sqlx::Result<Written> {
     let by_whom = match by.who() {
         Who::Agent(_) => ByWhom::Agent,
@@ -304,7 +304,7 @@ pub async fn write(
         Who::Core => ByWhom::Core,
         Who::Nobody => ByWhom::Nobody,
     };
-    let concerned = account.agent();
+    let agent = concerned.agent();
     let (before, after) = what.values().unzip();
     sqlx::query_as(concat!(
         "INSERT INTO security_record
@@ -321,9 +321,9 @@ pub async fn write(
     .bind(by_whom)
     .bind(by.agent_id())
     .bind(by.address().map(|address| address.to_string()))
-    .bind(account.concerns())
-    .bind(concerned.map(|(id, _)| id))
-    .bind(concerned.map(|(_, name)| name))
+    .bind(concerned.concerns())
+    .bind(agent.map(|(id, _)| id))
+    .bind(agent.map(|(_, name)| name))
     .bind(what.sign_in_method())
     .bind(what.refused_for())
     .bind(before)

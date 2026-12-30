@@ -42,8 +42,8 @@ describe('what a refusal says', () => {
     ['too_many_what_ifs', 'How other SLAs would have gone is being counted: try again in a moment.', "Si sta calcolando come sarebbero andati altri SLA: riprova tra poco."],
     ['what_if_too_long', 'How the SLA would have gone took too long to count: try again later, or save without it.', "Calcolare come sarebbe andato lo SLA richiede troppo tempo: riprova più tardi, o salva senza."],
     ['retention_not_confirmed',
-      'Nothing was changed: this time removes more entries than you confirmed. Save again to see how many.',
-      'Nulla è cambiato: questo tempo rimuove più voci di quante ne hai confermate. Salva di nuovo per vedere quante.'],
+      'Nothing was changed: meanwhile the retention time was changed, or more entries have grown older than the one you chose. Save again to see how many it removes.',
+      'Nulla è cambiato: nel frattempo il tempo di conservazione è stato cambiato, oppure altre voci hanno superato quello che hai scelto. Salva di nuovo per vedere quante ne rimuove.'],
     ['too_many_exports', 'Other exports are being made: try again in a minute.', 'Sono in corso altre esportazioni: riprova tra un minuto.'],
   ] as const)('%s in each language', (code, english, italian) => {
     expect(said(code)).toEqual([english, italian])

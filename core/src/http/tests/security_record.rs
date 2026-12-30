@@ -986,7 +986,7 @@ async fn the_record_is_read_in_pages_newest_first(db: PgPool) {
 /// The database keeps the record whatever writes to it: an entry is never changed, nor deleted before
 /// its time.
 #[sqlx::test]
-async fn the_database_neither_changes_nor_deletes_an_entry(db: PgPool) {
+async fn the_database_keeps_an_entry_as_written_until_its_time(db: PgPool) {
     let api = Client::new(&db).await;
     sign_in_from(&api.state, OFFICE, &[], ADA, "guess").await;
     let before = api.get(RECORD).await;

@@ -13,13 +13,15 @@ use sqlx::PgPool;
 use super::own_password::MARCO;
 use super::security_record::{OFFICE, entries, go_away_while_it_waits, refuse_entries};
 use super::ticket_turns::instant;
-use super::{Client, Logs, agent_with, sign_in_from};
+use super::{Client, Logs, addon, agent_with, sign_in_from};
 use crate::actor::Actor;
+use crate::addons::{TICKETS_READ, TICKETS_WRITE};
+use crate::advisory_locks::{SECURITY_RECORD_REMOVAL, take_the_turn};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::security_record::retention::remove_past;
-use crate::security_record::{self, Account, Recording, SignInMethod, What};
+use crate::security_record::{self, Concerned, Recording, SignInMethod, What};
 
 const RETENTION: &str = "/api/admin/security-record/retention";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -53,7 +55,7 @@ async fn many_failures(api: &Client, count: usize) {
         api.state.clock.advance(Duration::from_secs(1));
         let clock = &api.state.clock;
         let recording = Recording { by, clock };
-        security_record::write(&mut *tx, recording, what, &Account::Unknown)
+        security_record::write(&mut *tx, recording, what, &Concerned::Unknown)
             .await
             .unwrap()
             .log();
@@ -107,7 +109,7 @@ async fn an_entry_goes_once_its_retention_time_has_passed(db: PgPool) {
         assert_eq!(failures(&api).await, [json!(at)]);
 
         clock.advance((instant(&json!(passes)) - clock.now()).unsigned_abs());
-        clock.set_back(time::Duration::SECOND.unsigned_abs());
+        clock.set_back(Duration::from_secs(1));
         remove_past(&db, clock).await;
         assert_eq!(
             failures(&api).await,
@@ -174,17 +176,27 @@ async fn the_retention_time_stays_within_its_limits(db: PgPool) {
             "{months}"
         );
     }
-    for statement in [
-        "UPDATE installation_settings SET security_record_retention_months = 5",
-        "UPDATE installation_settings SET security_record_retention_months = 121",
-        "UPDATE installation_settings SET security_record_retention_months = NULL",
-        "DELETE FROM installation_settings",
-        "TRUNCATE installation_settings",
+    let limits = "installation_settings_security_record_retention";
+    let stays = "the installation's settings are changed, not removed";
+    for (statement, why) in [
+        (
+            "UPDATE installation_settings SET security_record_retention_months = 5",
+            limits,
+        ),
+        (
+            "UPDATE installation_settings SET security_record_retention_months = 121",
+            limits,
+        ),
+        (
+            "UPDATE installation_settings SET security_record_retention_months = NULL",
+            "null value in column \"security_record_retention_months\"",
+        ),
+        ("DELETE FROM installation_settings", stays),
+        ("TRUNCATE installation_settings", stays),
     ] {
-        assert!(
-            sqlx::query(statement).execute(&db).await.is_err(),
-            "{statement}"
-        );
+        let refused = sqlx::query(statement).execute(&db).await.unwrap_err();
+        let refused = refused.as_database_error().unwrap().message().to_owned();
+        assert!(refused.contains(why), "{statement}: {refused}");
     }
     assert_eq!(kept_for(&api).await, 12);
     for months in [120, 6] {
@@ -221,10 +233,16 @@ async fn who_reads_the_record_sees_its_time_and_only_an_administrator_changes_it
     let brightfield = crate::testing::customer(&db, "Brightfield").await;
     let limited = &CustomerAccess::Only(vec![brightfield]);
     let limited = agent_with(&db, "lena@northgate.test", &Permission::ALL, limited).await;
+    let scopes = [TICKETS_READ, TICKETS_WRITE];
+    let watchtower = addon(&db, &admin, "watchtower", &scopes).await;
+    crate::testing::requester(&db, brightfield, super::ADA).await;
+    let requester = Client::requester(&db, super::ADA).await;
     let nobody = Client::anonymous(admin.state.clone());
     for (agent, refused) in [
         (other, StatusCode::FORBIDDEN),
         (limited, StatusCode::FORBIDDEN),
+        (watchtower, StatusCode::UNAUTHORIZED),
+        (requester, StatusCode::UNAUTHORIZED),
         (nobody, StatusCode::UNAUTHORIZED),
     ] {
         for uri in [RETENTION.to_owned(), format!("{RETENTION}/6")] {
@@ -289,6 +307,29 @@ async fn shortening_is_confirmed_with_how_many_entries_it_removes(db: PgPool) {
     assert_eq!(failures(&api).await.len(), 4);
     remove_past(&db, clock).await;
     assert_eq!(failures(&api).await, [before[3]["at"].clone()]);
+}
+
+/// What was a longer time when it was asked for, and is a shorter one by the time it is set, is not set
+/// without its confirmation either.
+#[sqlx::test]
+async fn a_time_that_became_a_shortening_meanwhile_is_confirmed_too(db: PgPool) {
+    let api = administrator(&db, "2023-01-10T09:00:00Z").await;
+    fail_to_sign_in(&api).await;
+    api.state.clock.advance(600 * DAY);
+    let mut setting = db.begin().await.unwrap();
+    sqlx::query("UPDATE installation_settings SET security_record_retention_months = 24")
+        .execute(&mut *setting)
+        .await
+        .unwrap();
+    let ((status, body), ()) = tokio::join!(keep(&api, json!({"months": 18})), async {
+        assert!(crate::testing::some_statement_waits_for_a_lock(&db).await);
+        setting.commit().await.unwrap();
+    });
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "retention_not_confirmed");
+    let why = body["error"].as_str().unwrap();
+    assert!(why.contains("(1 at this moment)"), "{why}");
+    assert_eq!(kept_for(&api).await, 24);
 }
 
 /// A change has its entry, with the time before and after, in the record and in the core's log; a
@@ -398,10 +439,10 @@ async fn many_entries_go_in_batches_and_on_after_a_restart(db: PgPool) {
     assert!(logs.text().contains("entries=600"));
 }
 
-/// Several cores remove entries at the same moment without waiting for one another, and agents sign in
-/// meanwhile: what one is removing the others leave to it.
+/// One core removes entries at a time: another that comes meanwhile leaves them to it, without waiting,
+/// and removes what there is at its next round. Agents sign in meanwhile.
 #[sqlx::test]
-async fn several_cores_remove_entries_at_once(db: PgPool) {
+async fn one_core_removes_entries_at_a_time(db: PgPool) {
     let logs = Logs::default();
     let _capture = logs.capture();
     let api = administrator(&db, "2022-02-01T00:00:00Z").await;
@@ -411,6 +452,9 @@ async fn several_cores_remove_entries_at_once(db: PgPool) {
 
     // Another core, stopped halfway through a batch.
     let mut other = db.begin().await.unwrap();
+    take_the_turn(&mut other, SECURITY_RECORD_REMOVAL)
+        .await
+        .unwrap();
     sqlx::query("SELECT 1 FROM installation_settings FOR SHARE")
         .execute(&mut *other)
         .await
@@ -421,7 +465,7 @@ async fn several_cores_remove_entries_at_once(db: PgPool) {
         .unwrap();
     assert_eq!(removed.rows_affected(), 100);
     remove_past(&db, clock).await;
-    assert_eq!(would_remove(&api, 12).await, 100);
+    assert_eq!(would_remove(&api, 12).await, 700);
     let signed_in = sign_in_from(&api.state, OFFICE, &[], MARCO, "pw").await;
     assert_eq!(signed_in.status, StatusCode::NO_CONTENT);
     other.rollback().await.unwrap();
