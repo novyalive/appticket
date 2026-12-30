@@ -49,8 +49,9 @@ hosts.
 
 `hd addon set-url <name> <url>` changes the URL the core reaches the add-on at, checked as
 `hd addon add` checks it: the core sends the add-on's events and asks for its live details there
-from then on, and retries its undelivered events there at once. Those who manage add-ons can also
-change it on the Administration page, on the add-on's row.
+from then on, and retries its undelivered events there at once. The add-on's token and event secret
+stay as they are. An agent with the Administrator role can also change it on the Administration page,
+on the add-on's row; the permission to manage add-ons is not enough.
 
 `hd addon new-token <name>` issues the add-on a new token and a new event secret together,
 printed once in the lines `hd addon add` prints: the old token is refused from then on, and the

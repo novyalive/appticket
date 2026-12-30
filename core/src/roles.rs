@@ -52,8 +52,8 @@ pub enum Permission {
     /// Creating, changing and removing roles.
     #[serde(rename = "roles.manage")]
     ManageRoles,
-    /// Switching add-ons on and off, changing the URL the core reaches them at, seeing their
-    /// events.
+    /// Switching add-ons on and off, seeing their events, ordering them for live details. The URL
+    /// the core reaches one at is changed only by an Administrator.
     #[serde(rename = "addons.manage")]
     ManageAddons,
     /// Seeing the state of reading and sending mail, and of the identity provider.
@@ -180,6 +180,17 @@ impl Grant {
         }
     }
 
+    /// Fails unless this is the Administrator role, for what no permission allows.
+    pub fn require_administrator(&self, what: &str) -> Result<()> {
+        if self.administrator {
+            Ok(())
+        } else {
+            Err(Error::Forbidden(format!(
+                "only an Administrator can {what}"
+            )))
+        }
+    }
+
     /// Whether everything `other` allows, this allows too.
     pub fn covers(&self, other: &Grant) -> bool {
         self.administrator
@@ -191,9 +202,7 @@ impl Grant {
         if self.covers(other) {
             Ok(())
         } else if other.administrator {
-            Err(Error::Forbidden(format!(
-                "only an Administrator can {what}"
-            )))
+            self.require_administrator(what)
         } else {
             Err(Error::Forbidden(format!(
                 "you can only {what} with permissions your own role has"

@@ -235,7 +235,8 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
             }
         }
     }));
-    crate::addons::set_url(&db, "watchtower", &serve(addon).await)
+    let cli = crate::roles::Grant::command_line();
+    crate::addons::set_url(&db, &cli, "watchtower", &serve(addon).await)
         .await
         .unwrap();
     let inventory = addon_at(&db, "inventory", "http://127.0.0.1:9").await;
@@ -249,7 +250,7 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
             }))
         },
     );
-    crate::addons::set_url(&db, "inventory", &serve(inventory).await)
+    crate::addons::set_url(&db, &cli, "inventory", &serve(inventory).await)
         .await
         .unwrap();
     let brightfield = testing::customer(&db, "Brightfield").await;

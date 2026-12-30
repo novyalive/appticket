@@ -663,9 +663,11 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
         AddonCommand::Disable { name } => crate::addons::set_enabled(db, &name, false)
             .await
             .map_err(unknown(&name))?,
-        AddonCommand::SetUrl { name, url } => crate::addons::set_url(db, &name, &url)
-            .await
-            .map_err(unknown(&name))?,
+        AddonCommand::SetUrl { name, url } => {
+            crate::addons::set_url(db, &Grant::command_line(), &name, &url)
+                .await
+                .map_err(unknown(&name))?
+        }
         AddonCommand::NewToken { name } => {
             let issued = crate::addons::new_token(db, &name)
                 .await

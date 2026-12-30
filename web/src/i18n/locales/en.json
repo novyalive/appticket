@@ -273,7 +273,7 @@
   "permission.roles.manage": "Manage roles",
   "permissionHint.roles.manage": "Create, change and remove roles, and choose the default one; turn figures per agent on and off, which needs access to all customers.",
   "permission.addons.manage": "Manage add-ons",
-  "permissionHint.addons.manage": "Switch add-ons on and off, change the URL the core reaches them at, see how delivering events to them goes, and set the order of add-ons for live details.",
+  "permissionHint.addons.manage": "Switch add-ons on and off, see how delivering events to them goes, and set the order of add-ons for live details. Only an Administrator changes the URL the core reaches them at.",
   "permission.mail.view": "View the state of the mail and of signing in",
   "permissionHint.mail.view": "See whether reading and sending mail work, what waits in the outbox, and whether signing in through the identity provider works.",
   "permission.assets.remote_control": "Control assets remotely",

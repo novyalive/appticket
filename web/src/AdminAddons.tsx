@@ -1,5 +1,6 @@
-// The add-ons the help desk has registered: switching them on and off, changing the URL the core
-// reaches them at, how delivering events to them goes, and their order for live details.
+// The add-ons the help desk has registered: switching them on and off, the URL the core reaches
+// them at, which only an Administrator changes, how delivering events to them goes, and their order
+// for live details.
 // Registering one, and issuing it a new token, stay on the server's command line, where its
 // secrets are made.
 import { useId, useState, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode } from 'react'
@@ -13,6 +14,7 @@ import { deployHref } from './docs'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
 import { RowProblem } from './RowProblem'
+import { useSession } from './session'
 import { useAction, useLoad, type Action, type Loaded } from './useAction'
 import { useKeyboardPlace } from './useKeyboardPlace'
 import { WaitingButton } from './WaitingButton'
@@ -22,6 +24,7 @@ const loadOrder = () => liveDetailsOrder()
 
 export function AdminAddons({ onSignedOut }: { onSignedOut: () => void }) {
   const { t, rich } = useI18n()
+  const { agent } = useSession()
   const addons = useLoad(loadAddons, onSignedOut)
   const order = useLoad(loadOrder, onSignedOut)
   // One for the whole table, so that one change runs at a time.
@@ -95,7 +98,7 @@ export function AdminAddons({ onSignedOut }: { onSignedOut: () => void }) {
                   <AddonRows key={a.name} addon={a} busy={action.busy}
                     switching={action.busy && changed?.name === a.name && changed.bySwitch}
                     refusal={changed?.name === a.name ? action.error : null} list={list} onToggle={() => toggle(a)}
-                    url={{
+                    url={agent.administrator ? {
                       typed: editing?.name === a.name ? editing.url : null,
                       changeId: changeUrlId(a.name),
                       onOpen: () => {
@@ -105,7 +108,7 @@ export function AdminAddons({ onSignedOut }: { onSignedOut: () => void }) {
                       onType: (url) => setEditing({ name: a.name, url }),
                       onSave: saveUrl,
                       onCancel: (e) => closeUrl(a.name, e.currentTarget),
-                    }} />
+                    } : null} />
                 ))}
               </tbody>
             </table>
@@ -226,7 +229,8 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
   refusal: unknown
   list: (items: string[]) => ReactNode
   onToggle: () => void
-  url: UrlChange
+  /** Null for an agent who may read the URL but not change it. */
+  url: UrlChange | null
 }) {
   const { t, formatNumber } = useI18n()
   const shown = addonName(a.name, a.display_name)
@@ -237,12 +241,17 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
           <strong>{shown}</strong>
           {/* The name commands and configuration know it by, when it reads otherwise. */}
           {shown.toLowerCase() !== a.name && <> <code className="muted small">{a.name}</code></>}
-          {url.typed === null ? (
+          {url === null || url.typed === null ? (
             <div className="muted small">
-              <code>{a.url}</code>{' '}
-              <WaitingButton id={url.changeId} className="link" busy={busy} onClick={url.onOpen}>
-                {t('addons.changeUrl')}
-              </WaitingButton>
+              <code>{a.url}</code>
+              {url && (
+                <>
+                  {' '}
+                  <WaitingButton id={url.changeId} className="link" busy={busy} onClick={url.onOpen}>
+                    {t('addons.changeUrl')}
+                  </WaitingButton>
+                </>
+              )}
             </div>
           ) : (
             <form className="inline-form" onSubmit={url.onSave}>

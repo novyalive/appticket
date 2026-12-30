@@ -106,6 +106,9 @@ they are switched on and off, and the page shows how delivering events to them g
 system that no customer's external reference covers, and the conflicts they report. Until a conflict is
 gone the add-on does not import what it is about.
 
+Under each add-on is the URL the core reaches it at. Only an Administrator changes it, or the command
+line: the permission to manage add-ons is not enough.
+
 When two add-ons give the same measure of an asset, such as its memory, agents see that of the first in
 **Order for live details**.
 
