@@ -469,7 +469,8 @@ pub struct AddonUrl {
 }
 
 /// Changes the URL the core reaches an add-on at, for its events and live details; its
-/// undelivered events are retried there at once.
+/// undelivered events are retried there at once, and its token and event secret stay as they are.
+/// Only an Administrator does it: the permission to manage add-ons is not enough.
 #[utoipa::path(put, path = "/api/admin/addons/{name}/url", tag = "admin",
     params(("name" = String, Path, description = "The add-on's name")), request_body = AddonUrl,
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
@@ -482,8 +483,7 @@ async fn set_addon_url(
     Json(body): Json<AddonUrl>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
-    agent.grant.require(Permission::ManageAddons)?;
-    crate::addons::set_url(&state.db, &name, &body.url).await?;
+    crate::addons::set_url(&state.db, &agent.grant, &name, &body.url).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

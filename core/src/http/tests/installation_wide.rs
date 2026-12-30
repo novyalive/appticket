@@ -253,8 +253,9 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
 }
 
 /// The same role with access to all customers gets what it got before: an agent whose role allows
-/// everything, without being an Administrator, uses every installation-wide function, and a
-/// refusal still names the customer a domain is registered on.
+/// everything, without being an Administrator, uses every installation-wide function but changing
+/// the URL of an add-on, which only an Administrator does, and a refusal still names the customer a
+/// domain is registered on.
 #[sqlx::test]
 async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_function(db: PgPool) {
     let admin = Client::new(&db).await;
@@ -276,18 +277,20 @@ async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_func
 
     let addons = ines.get("/api/admin/addons").await;
     assert_eq!(addons[0]["name"], "watchtower", "{addons}");
-    for (uri, body) in [
+    for (uri, body, expected) in [
         (
             "/api/admin/addons/watchtower/url",
             json!({"url": "http://198.51.100.20:8080"}),
+            StatusCode::FORBIDDEN,
         ),
         (
             "/api/admin/addons/watchtower/enabled",
             json!({"enabled": false}),
+            StatusCode::NO_CONTENT,
         ),
     ] {
         let (status, json) = ines.call("PUT", uri, Some(body)).await;
-        assert_eq!(status, StatusCode::NO_CONTENT, "PUT {uri}: {json}");
+        assert_eq!(status, expected, "PUT {uri}: {json}");
     }
     ines.get("/api/admin/mail").await;
     ines.get("/api/admin/identity-provider").await;

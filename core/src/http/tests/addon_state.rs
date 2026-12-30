@@ -1,6 +1,6 @@
 //! An add-on's state, where those who manage add-ons see them: the names of its system no external
-//! reference covers, and the conflicts the add-on reports with its token; and its URL, which they
-//! change there.
+//! reference covers, and the conflicts the add-on reports with its token; and its URL, which an
+//! Administrator changes there.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -186,14 +186,19 @@ async fn reading_an_addon_s_state_needs_managing_addons(db: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
 }
 
-/// Those who manage add-ons change the URL the core reaches an add-on at; a URL the core cannot
-/// call and an unknown add-on are refused, and so is an agent whose role does not manage
-/// add-ons.
+/// An Administrator changes the URL the core reaches an add-on at, whose token and event secret stay
+/// as they are; a URL the core cannot call and an unknown add-on are refused.
 #[sqlx::test]
-async fn those_who_manage_addons_change_an_addon_s_url(db: PgPool) {
-    let managers = role_with(&db, "Add-ons", &[Permission::ManageAddons]).await;
-    let api = Client::with_role(&db, "ada@northgate.test", managers).await;
+async fn an_administrator_changes_an_addon_s_url(db: PgPool) {
+    let api = Client::new(&db).await;
     addon(&db, &api, "watchtower", &[]).await;
+    let secrets = || async {
+        sqlx::query_as::<_, (String, Vec<u8>)>("SELECT event_secret, token_hash FROM addons")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let before = secrets().await;
     let set = |url: &str| Some(json!({ "url": url }));
 
     let (status, json) = api
@@ -226,20 +231,80 @@ async fn those_who_manage_addons_change_an_addon_s_url(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
-
-    let customers_only = role_with(&db, "Customers", &[Permission::ManageCustomers]).await;
-    let agent = Client::with_role(&db, "carl@northgate.test", customers_only).await;
-    let (status, json) = agent
-        .call(
-            "PUT",
-            "/api/admin/addons/watchtower/url",
-            set("http://198.51.100.7:8091"),
-        )
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
     assert_eq!(
         state(&api, "watchtower").await["url"],
         "http://192.0.2.20:8091"
+    );
+    assert_eq!(secrets().await, before);
+}
+
+/// Managing add-ons does not cover changing an add-on's URL, only switching it on and off and the
+/// order for live details: refused, the URL stays, which those who manage add-ons still read. The
+/// role counts as it is at each request, and the command line changes the URL.
+#[sqlx::test]
+async fn managing_addons_does_not_change_an_addon_s_url(db: PgPool) {
+    use crate::cli::AddonCommand;
+    use crate::roles::Grant;
+
+    let managers = role_with(&db, "Add-ons", &[Permission::ManageAddons]).await;
+    let api = Client::with_role(&db, "ada@northgate.test", managers).await;
+    let administrator = Client::new(&db).await;
+    addon(&db, &api, "watchtower", &[]).await;
+    let given = state(&api, "watchtower").await["url"].clone();
+    async fn change(client: &Client) -> (StatusCode, Value) {
+        let body = Some(json!({"url": "http://192.0.2.20:8091"}));
+        client
+            .call("PUT", "/api/admin/addons/watchtower/url", body)
+            .await
+    }
+
+    let (status, json) = change(&api).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(
+        json["error"],
+        "Only an Administrator can change the URL of an add-on."
+    );
+    assert_eq!(state(&api, "watchtower").await["url"], given);
+    for (uri, body) in [
+        (
+            "/api/admin/addons/watchtower/enabled",
+            json!({"enabled": true}),
+        ),
+        (
+            "/api/admin/addons/live-details-order",
+            json!({"addons": ["watchtower"]}),
+        ),
+    ] {
+        let (status, json) = api.call("PUT", uri, Some(body)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{uri}: {json}");
+    }
+
+    let cli = Grant::command_line();
+    let role = |name| crate::roles::id_by_name(&db, name);
+    let administrators = role("Administrator").await.unwrap();
+    crate::agents::set_role(&db, &cli, api.agent, administrators)
+        .await
+        .unwrap();
+    crate::agents::set_role(&db, &cli, administrator.agent, managers)
+        .await
+        .unwrap();
+    let (status, json) = change(&administrator).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    let (status, json) = change(&api).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert_eq!(
+        state(&api, "watchtower").await["url"],
+        "http://192.0.2.20:8091"
+    );
+
+    let command = AddonCommand::SetUrl {
+        name: "watchtower".into(),
+        url: "http://192.0.2.21:8091".into(),
+    };
+    crate::cli::addon(&db, command).await.unwrap();
+    assert_eq!(
+        state(&api, "watchtower").await["url"],
+        "http://192.0.2.21:8091"
     );
 }
 

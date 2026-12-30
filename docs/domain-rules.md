@@ -89,6 +89,9 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   covers asset kinds and every detail of an asset, its holder included. Managing SLAs covers the
   SLAs, the installation's country and time zone, the standard values that go with them and the
   inbox time limit (see SLAs).
+- Managing add-ons covers switching them on and off, reading their state and setting their order for
+  live details. Only an Administrator changes the URL the core calls an add-on at, or the command
+  line; the add-on's token and event secret stay as they are.
 - Permissions apply to every customer of the agent's customer access.
 - The Administrator role exists exactly once and allows everything, including permissions later
   versions add; it is never changed or removed.

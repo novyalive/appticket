@@ -31,6 +31,11 @@ the one before may not run on the database they leave: going back then means res
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.
+- **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
+  (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
+  the URL, switches add-ons on and off and sets their order for live details as before. In Administration
+  those agents no longer have the control that changes it. A script that changes it takes an agent with
+  the Administrator role, or `hd addon set-url`.
 
 ## 0.14.0
 

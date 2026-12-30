@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, rule};
+use crate::roles::Grant;
 
 /// Event kinds the core records.
 pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED, TICKET_STATE_CHANGED];
@@ -217,8 +218,10 @@ async fn retry_undelivered(tx: &mut Transaction<'_, Postgres>, addon: Uuid) -> R
 }
 
 /// Changes where the core reaches an add-on, for its events and the reads of live details, from
-/// the next one on. Its undelivered events are retried there at once.
-pub async fn set_url(db: &PgPool, name: &str, url: &str) -> Result<()> {
+/// the next one on. Its undelivered events are retried there at once, and its token and event
+/// secret stay as they are. Only an Administrator does it, or the command line.
+pub async fn set_url(db: &PgPool, by: &Grant, name: &str, url: &str) -> Result<()> {
+    by.require_administrator("change the URL of an add-on")?;
     let url = addon_url(url)?;
     let mut tx = db.begin().await?;
     let id: Uuid = sqlx::query_scalar("UPDATE addons SET url = $2 WHERE name = $1 RETURNING id")
@@ -979,8 +982,9 @@ mod tests {
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
         assert_eq!(list(&db).await.unwrap()[0].failing, 1);
 
+        let cli = Grant::command_line();
         let (right, received) = fake_addon_taking_events().await;
-        set_url(&db, "watchtower", &format!("{right}/"))
+        set_url(&db, &cli, "watchtower", &format!("{right}/"))
             .await
             .unwrap();
         let shown = &list(&db).await.unwrap()[0];
@@ -1004,15 +1008,14 @@ mod tests {
         register(&db, "watchtower", "http://x.test", &[], &[])
             .await
             .unwrap();
+        let cli = Grant::command_line();
         for url in ["not a url", "ftp://x.test"] {
-            assert!(
-                matches!(set_url(&db, "watchtower", url).await, Err(Error::Rule(_))),
-                "{url}"
-            );
+            let set = set_url(&db, &cli, "watchtower", url).await;
+            assert!(matches!(set, Err(Error::Rule(_))), "{url}");
         }
         assert_eq!(list(&db).await.unwrap()[0].url, "http://x.test");
         assert!(matches!(
-            set_url(&db, "nobody", "http://y.test").await,
+            set_url(&db, &cli, "nobody", "http://y.test").await,
             Err(Error::NotFound(_))
         ));
         assert!(matches!(

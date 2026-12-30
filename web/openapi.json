@@ -1371,7 +1371,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Changes the URL the core reaches an add-on at, for its events and live details; its\nundelivered events are retried there at once.",
+        "summary": "Changes the URL the core reaches an add-on at, for its events and live details; its\nundelivered events are retried there at once, and its token and event secret stay as they are.\nOnly an Administrator does it: the permission to manage add-ons is not enough.",
         "operationId": "set_addon_url",
         "parameters": [
           {

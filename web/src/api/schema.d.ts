@@ -531,7 +531,8 @@ export interface paths {
         get?: never;
         /**
          * Changes the URL the core reaches an add-on at, for its events and live details; its
-         *     undelivered events are retried there at once.
+         *     undelivered events are retried there at once, and its token and event secret stay as they are.
+         *     Only an Administrator does it: the permission to manage add-ons is not enough.
          */
         put: operations["set_addon_url"];
         post?: never;

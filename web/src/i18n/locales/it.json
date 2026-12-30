@@ -275,7 +275,7 @@
   "permission.roles.manage": "Gestire i ruoli",
   "permissionHint.roles.manage": "Creare, modificare e rimuovere ruoli, e scegliere quello predefinito; attivare e disattivare le statistiche per operatore, per cui serve l'accesso a tutti i clienti.",
   "permission.addons.manage": "Gestire gli add-on",
-  "permissionHint.addons.manage": "Attivare e disattivare gli add-on, cambiare l'URL a cui il core li raggiunge, vedere come procede la consegna degli eventi e impostare l'ordine degli add-on per i dettagli in tempo reale.",
+  "permissionHint.addons.manage": "Attivare e disattivare gli add-on, vedere come procede la consegna degli eventi e impostare l'ordine degli add-on per i dettagli in tempo reale. Solo un Amministratore cambia l'URL a cui il core li raggiunge.",
   "permission.mail.view": "Vedere lo stato della posta e dell'accesso",
   "permissionHint.mail.view": "Vedere se la lettura e l'invio della posta funzionano, cosa aspetta nella posta in uscita e se l'accesso tramite il provider di identità funziona.",
   "permission.assets.remote_control": "Controllare gli asset da remoto",
