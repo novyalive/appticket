@@ -523,6 +523,13 @@ The full request and response shapes are in the core's OpenAPI specification
 `ticket.state_changed`, the read of live details (`live_details`) and the request for a link
 (`remote_access`) among its `webhooks`.
 
+The core answers at its own address and sends no add-on to another one: a call answered with a
+redirect, such as a proxy's from `http` to `https`, means that the URL the add-on has for the core is
+not the final one. The Rust SDK's HTTP client (`http_client`), which its `Client` uses and add-ons call
+their own systems with, follows no redirect: the call fails, with an error that says so. An add-on
+reports a redirect of its own system in the same way (`is_redirect`), without the address it names,
+which may hold a secret.
+
 ### Display name
 
 The name an add-on is registered with is an identifier, for commands, configuration and the API.

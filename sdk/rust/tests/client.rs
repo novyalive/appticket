@@ -349,6 +349,46 @@ async fn errors_carry_the_core_sentence() {
     assert!(unreachable.whoami().await.unwrap_err().is_transient());
 }
 
+/// No call follows a redirect: it ends as an error that says what to do, without the address the
+/// redirect names, and nothing reaches that address.
+#[tokio::test]
+async fn a_redirect_is_an_error_and_is_not_followed() {
+    use axum::http::{Uri, header::LOCATION};
+    use axum::response::IntoResponse;
+
+    let (target, posted) = fake_core().await;
+    for status in [301, 302, 303, 307, 308] {
+        let to = target.clone();
+        let app = Router::new().fallback(move |uri: Uri| async move {
+            let to = format!("{to}{}?ticket=s3cret", uri.path());
+            let body = format!("Moved to {to}");
+            let status = StatusCode::from_u16(status).unwrap();
+            (status, [(LOCATION, to)], body).into_response()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = Client::new(&url, TOKEN).unwrap();
+
+        let read = client.whoami().await.unwrap_err();
+        assert_eq!(
+            read.to_string(),
+            format!(
+                "the core answered {status}: a redirect, which the add-on does not follow: set \
+                 the core's URL to the address the core itself answers at"
+            )
+        );
+        assert_eq!(read.status(), Some(status));
+        assert!(!read.is_transient());
+        let written = client
+            .open_ticket(&NewTicket::new(CUSTOMER.parse().unwrap(), "Disk full"))
+            .await
+            .unwrap_err();
+        assert_eq!(written.status(), Some(status));
+    }
+    assert!(posted.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn proposals_are_posted_in_the_core_shape() {
     let (url, posted) = fake_core().await;
