@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::advisory_locks::{FIGURES_PER_AGENT, take_the_turn};
 use crate::clock::Clock;
 use crate::error::{Result, rule};
@@ -64,16 +65,17 @@ pub async fn record(db: &PgPool) -> Result<Vec<FiguresPerAgentRecordEntry>> {
     .await?)
 }
 
-/// Turns figures per agent on, which needs the acknowledgement, or off, and records that `agent` did
-/// it now. Where they are so already nothing changes and nothing is recorded: the record says who
-/// did turn them on, not who asked for it after. The caller checks the agent's role and access.
+/// Turns figures per agent on, which needs the acknowledgement, or off, and records that the agent
+/// who acts did it now. Where they are so already nothing changes and nothing is recorded: the record
+/// says who did turn them on, not who asked for it after. The caller checks the agent's role and access.
 pub async fn switch(
     db: &PgPool,
     clock: &Clock,
-    agent: Uuid,
+    by: &Actor,
     on: bool,
     acknowledged: bool,
 ) -> Result<()> {
+    let agent = by.require_agent(SWITCH)?;
     if on && !acknowledged {
         return rule(
             "turning figures per agent on needs acknowledged to be true: it says that you know \

@@ -501,9 +501,16 @@ async fn a_message_kept_by_its_headers_or_without_a_sender_is_marked_too(db: PgP
 async fn add_ons_hear_whether_a_message_is_automatic(db: PgPool) {
     use hd_addon_sdk::{Envelope, Event};
     let events = [crate::addons::MESSAGE_RECEIVED.into()];
-    crate::addons::register(&db, "assistant", "http://127.0.0.1:9", &events, &[])
-        .await
-        .unwrap();
+    crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "assistant",
+        "http://127.0.0.1:9",
+        &events,
+        &[],
+    )
+    .await
+    .unwrap();
     let mut desk = Desk::new(&db).await;
     let (number, first) = desk.ticket_of_ada().await;
     for answers in [Some(first.as_str()), None] {

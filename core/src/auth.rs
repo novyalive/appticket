@@ -611,7 +611,7 @@ pub(crate) mod tests {
     async fn a_local_password_opens_a_session_opened_with_it(db: PgPool) {
         crate::agents::add(
             &db,
-            &Grant::command_line(),
+            &crate::actor::Actor::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,
@@ -632,7 +632,7 @@ pub(crate) mod tests {
     async fn a_local_password_opens_no_session_once_local_sign_in_is_off(db: PgPool) {
         crate::agents::add(
             &db,
-            &Grant::command_line(),
+            &crate::actor::Actor::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,

@@ -17,6 +17,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::client_address::ClientAddress;
 use super::{ApiError, AppState};
+use crate::actor::Actor;
 use crate::identities::{self, Identity, Refusal};
 use crate::mail_status::Tracker;
 use crate::oidc::{AGENTS, Begin, BrowserError, CallbackQuery, Config, Provider, Side};
@@ -213,6 +214,7 @@ async fn begin(
         configured")))]
 async fn callback(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     jar: CookieJar,
     Query(query): Query<CallbackQuery>,
 ) -> Result<(CookieJar, Redirect), ApiError> {
@@ -226,7 +228,7 @@ async fn callback(
         (jar, Err(failed)) => return Ok((jar, failed)),
     };
     let now = state.session_limits.now();
-    match identities::sign_in(&state.db, &identity, now).await? {
+    match identities::sign_in(&state.db, &Actor::core_on_request(address), &identity, now).await? {
         Ok(signed_in) => {
             tracing::info!(side = AGENTS.name, agent = %signed_in.agent, "signed in through the identity provider");
             let cookie = super::session_cookie(crate::auth::SESSION_COOKIE, "/", signed_in.token);
@@ -275,9 +277,9 @@ pub(super) mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
+    use crate::actor::Actor;
     use crate::http::tests::session_limits::{assert_ends_with_the_browser, session_set_cookie};
     use crate::http::{AppState, router};
-    use crate::roles::Grant;
 
     use crate::oidc::keycloak::ISSUER;
 
@@ -570,7 +572,7 @@ pub(super) mod tests {
     }
 
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
-        crate::agents::add(db, &Grant::command_line(), email, name, None, None)
+        crate::agents::add(db, &Actor::command_line(), email, name, None, None)
             .await
             .unwrap()
             .id
@@ -661,7 +663,9 @@ pub(super) mod tests {
         let lena = agent(&db, "lena.marsh@example.com", "Lena").await;
         let before = sign_in_as(&state, "lena").await;
         let before = before.cookie("hd_session").expect("a session");
-        crate::local_sign_in::switch_off(&db, true).await.unwrap();
+        crate::local_sign_in::switch_off(&db, &Actor::command_line(), true)
+            .await
+            .unwrap();
 
         let token = before.trim_start_matches("hd_session=");
         let still = signed_in_agent(&state, token).await.unwrap();
@@ -1076,10 +1080,15 @@ pub(super) mod tests {
             authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
             id_token: Some(crate::auth::IdToken::new("lena-id-token".to_owned())),
         };
-        let signed_in = crate::identities::sign_in(&state.db, &lena, state.session_limits.now())
-            .await
-            .unwrap()
-            .unwrap();
+        let signed_in = crate::identities::sign_in(
+            &state.db,
+            &Actor::core(),
+            &lena,
+            state.session_limits.now(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         format!("hd_session={}", signed_in.token)
     }
 

@@ -7,14 +7,14 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 use super::connection_from;
+use crate::actor::Actor;
 use crate::http::{AppState, router};
-use crate::roles::Grant;
 
 /// Ada, an agent with a local password.
 async fn ada(db: &PgPool) {
     crate::agents::add(
         db,
-        &Grant::command_line(),
+        &Actor::command_line(),
         "ada@northgate.test",
         "Ada",
         None,
@@ -261,7 +261,7 @@ async fn ended_sessions_are_deleted_with_their_id_tokens(db: PgPool) {
     ada(&db).await;
     crate::agents::add(
         &db,
-        &Grant::command_line(),
+        &Actor::command_line(),
         "lena.marsh@example.com",
         "Lena Marsh",
         None,
@@ -279,10 +279,11 @@ async fn ended_sessions_are_deleted_with_their_id_tokens(db: PgPool) {
         authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
         id_token: Some(crate::auth::IdToken::new("lena-id-token".to_owned())),
     };
-    let through_provider = crate::identities::sign_in(&db, &lena, state.session_limits.now())
-        .await
-        .unwrap()
-        .unwrap();
+    let through_provider =
+        crate::identities::sign_in(&db, &Actor::core(), &lena, state.session_limits.now())
+            .await
+            .unwrap()
+            .unwrap();
     let ada = cookie_of(&sign_in(&state).await);
     let stored = async || -> (i64, i64) {
         sqlx::query_as("SELECT count(*), count(id_token) FROM agent_sessions")

@@ -11,8 +11,9 @@ use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::error::{Error, Result, rule};
-use crate::roles::Grant;
+use crate::roles::Permission;
 
 /// Event kinds the core records.
 pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED, TICKET_STATE_CHANGED];
@@ -125,14 +126,16 @@ fn read_the_same(one: &str, other: &str) -> bool {
 }
 
 /// Registers an add-on, unless its name is that of another or reads as the display name another
-/// one shows.
+/// one shows. Only the command line does it.
 pub async fn register(
     db: &PgPool,
+    by: &Actor,
     name: &str,
     url: &str,
     events: &[String],
     scopes: &[String],
 ) -> Result<Registered> {
+    by.grant().require_administrator("register an add-on")?;
     let url = addon_url(url)?;
     if let Some(kind) = events.iter().find(|k| !EVENT_KINDS.contains(&k.as_str())) {
         return rule(format!("unknown event kind {kind:?}"));
@@ -187,7 +190,8 @@ pub async fn register(
 }
 
 /// Switches an add-on on or off. While it is off its token is refused and its events wait.
-pub async fn set_enabled(db: &PgPool, name: &str, enabled: bool) -> Result<()> {
+pub async fn set_enabled(db: &PgPool, by: &Actor, name: &str, enabled: bool) -> Result<()> {
+    by.grant().require(Permission::ManageAddons)?;
     let changed = sqlx::query("UPDATE addons SET enabled = $2 WHERE name = $1")
         .bind(name)
         .bind(enabled)
@@ -220,8 +224,9 @@ async fn retry_undelivered(tx: &mut Transaction<'_, Postgres>, addon: Uuid) -> R
 /// Changes where the core reaches an add-on, for its events and the reads of live details, from
 /// the next one on. Its undelivered events are retried there at once, and its token and event
 /// secret stay as they are. Only an Administrator does it, or the command line.
-pub async fn set_url(db: &PgPool, by: &Grant, name: &str, url: &str) -> Result<()> {
-    by.require_administrator("change the URL of an add-on")?;
+pub async fn set_url(db: &PgPool, by: &Actor, name: &str, url: &str) -> Result<()> {
+    by.grant()
+        .require_administrator("change the URL of an add-on")?;
     let url = addon_url(url)?;
     let mut tx = db.begin().await?;
     let id: Uuid = sqlx::query_scalar("UPDATE addons SET url = $2 WHERE name = $1 RETURNING id")
@@ -326,8 +331,10 @@ pub async fn read_shown_name<'e>(db: impl sqlx::PgExecutor<'e>, name: &str) -> R
 
 /// Issues an add-on a new token and a new event secret, shown once: its old token is refused
 /// from then on, and its undelivered events, retried at once, go out signed with the new event
-/// secret, as do the core's reads of its live details.
-pub async fn new_token(db: &PgPool, name: &str) -> Result<Registered> {
+/// secret, as do the core's reads of its live details. Only the command line does it.
+pub async fn new_token(db: &PgPool, by: &Actor, name: &str) -> Result<Registered> {
+    by.grant()
+        .require_administrator("issue an add-on a new token")?;
     let mut tx = db.begin().await?;
     let token = random();
     let event_secret = random();
@@ -828,18 +835,33 @@ mod tests {
     async fn names_kinds_and_urls_are_checked(db: PgPool) {
         let kinds = vec![MESSAGE_RECEIVED.to_owned()];
         assert!(
-            register(&db, "Assistant", "http://127.0.0.1:1", &kinds, &[])
-                .await
-                .is_err()
-        );
-        assert!(
-            register(&db, "assistant", "ftp://x.test", &kinds, &[])
-                .await
-                .is_err()
+            register(
+                &db,
+                &Actor::command_line(),
+                "Assistant",
+                "http://127.0.0.1:1",
+                &kinds,
+                &[]
+            )
+            .await
+            .is_err()
         );
         assert!(
             register(
                 &db,
+                &Actor::command_line(),
+                "assistant",
+                "ftp://x.test",
+                &kinds,
+                &[]
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            register(
+                &db,
+                &Actor::command_line(),
                 "assistant",
                 "http://x.test",
                 &["ticket.eaten".into()],
@@ -848,13 +870,27 @@ mod tests {
             .await
             .is_err()
         );
-        register(&db, "assistant", "http://x.test/", &kinds, &[])
-            .await
-            .unwrap();
+        register(
+            &db,
+            &Actor::command_line(),
+            "assistant",
+            "http://x.test/",
+            &kinds,
+            &[],
+        )
+        .await
+        .unwrap();
         assert!(
-            register(&db, "assistant", "http://y.test", &kinds, &[])
-                .await
-                .is_err()
+            register(
+                &db,
+                &Actor::command_line(),
+                "assistant",
+                "http://y.test",
+                &kinds,
+                &[]
+            )
+            .await
+            .is_err()
         );
         assert_eq!(list(&db).await.unwrap()[0].url, "http://x.test");
     }
@@ -878,9 +914,16 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
 
-        let addon = register(&db, "assistant", &url, &[MESSAGE_RECEIVED.into()], &[])
-            .await
-            .unwrap();
+        let addon = register(
+            &db,
+            &Actor::command_line(),
+            "assistant",
+            &url,
+            &[MESSAGE_RECEIVED.into()],
+            &[],
+        )
+        .await
+        .unwrap();
         let mut tx = db.begin().await.unwrap();
         emit(
             &mut tx,
@@ -903,7 +946,9 @@ mod tests {
         assert_eq!(envelope["kind"], MESSAGE_RECEIVED);
         assert_eq!(envelope["data"]["subject"], "Printer jams");
 
-        set_enabled(&db, "assistant", false).await.unwrap();
+        set_enabled(&db, &Actor::command_line(), "assistant", false)
+            .await
+            .unwrap();
         assert!(
             caller(&db, &addon.token).await.unwrap().is_none(),
             "token refused while off"
@@ -915,7 +960,9 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
         assert_eq!(list(&db).await.unwrap()[0].pending, 1, "the event waits");
-        set_enabled(&db, "assistant", true).await.unwrap();
+        set_enabled(&db, &Actor::command_line(), "assistant", true)
+            .await
+            .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
         assert!(caller(&db, &addon.token).await.unwrap().is_some());
     }
@@ -971,9 +1018,16 @@ mod tests {
     #[sqlx::test]
     async fn after_its_url_changes_events_and_reads_go_to_the_new_url(db: PgPool) {
         let wrong = closed_url().await;
-        register(&db, "watchtower", &wrong, &[MESSAGE_RECEIVED.into()], &[])
-            .await
-            .unwrap();
+        register(
+            &db,
+            &Actor::command_line(),
+            "watchtower",
+            &wrong,
+            &[MESSAGE_RECEIVED.into()],
+            &[],
+        )
+        .await
+        .unwrap();
         let customer = crate::testing::customer(&db, "Brightfield").await;
         let asset =
             crate::testing::supplied_asset(&db, customer, "SRV-01", "watchtower", "host-1").await;
@@ -982,7 +1036,7 @@ mod tests {
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
         assert_eq!(list(&db).await.unwrap()[0].failing, 1);
 
-        let cli = Grant::command_line();
+        let cli = Actor::command_line();
         let (right, received) = fake_addon_taking_events().await;
         set_url(&db, &cli, "watchtower", &format!("{right}/"))
             .await
@@ -1005,10 +1059,17 @@ mod tests {
     /// The URL is checked as at registration, and an unknown add-on is refused.
     #[sqlx::test]
     async fn a_new_url_is_checked_and_the_addon_must_exist(db: PgPool) {
-        register(&db, "watchtower", "http://x.test", &[], &[])
-            .await
-            .unwrap();
-        let cli = Grant::command_line();
+        register(
+            &db,
+            &Actor::command_line(),
+            "watchtower",
+            "http://x.test",
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+        let cli = Actor::command_line();
         for url in ["not a url", "ftp://x.test"] {
             let set = set_url(&db, &cli, "watchtower", url).await;
             assert!(matches!(set, Err(Error::Rule(_))), "{url}");
@@ -1019,7 +1080,7 @@ mod tests {
             Err(Error::NotFound(_))
         ));
         assert!(matches!(
-            new_token(&db, "nobody").await,
+            new_token(&db, &Actor::command_line(), "nobody").await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1032,20 +1093,33 @@ mod tests {
         db: PgPool,
     ) {
         let (url, received) = fake_addon_taking_events().await;
-        let old = register(&db, "watchtower", &url, &[MESSAGE_RECEIVED.into()], &[])
-            .await
-            .unwrap();
+        let old = register(
+            &db,
+            &Actor::command_line(),
+            "watchtower",
+            &url,
+            &[MESSAGE_RECEIVED.into()],
+            &[],
+        )
+        .await
+        .unwrap();
         let customer = crate::testing::customer(&db, "Brightfield").await;
         let asset =
             crate::testing::supplied_asset(&db, customer, "SRV-01", "watchtower", "host-1").await;
-        set_enabled(&db, "watchtower", false).await.unwrap();
+        set_enabled(&db, &Actor::command_line(), "watchtower", false)
+            .await
+            .unwrap();
         emit_one(&db).await;
 
-        let new = new_token(&db, "watchtower").await.unwrap();
+        let new = new_token(&db, &Actor::command_line(), "watchtower")
+            .await
+            .unwrap();
         assert_eq!(new.id, old.id);
         assert_ne!(new.token, old.token);
         assert_ne!(new.event_secret, old.event_secret);
-        set_enabled(&db, "watchtower", true).await.unwrap();
+        set_enabled(&db, &Actor::command_line(), "watchtower", true)
+            .await
+            .unwrap();
         assert!(
             caller(&db, &old.token).await.unwrap().is_none(),
             "old token"
@@ -1079,9 +1153,16 @@ mod tests {
     #[sqlx::test]
     async fn a_new_token_retries_the_undelivered_events_at_once(db: PgPool) {
         let wrong = closed_url().await;
-        register(&db, "watchtower", &wrong, &[MESSAGE_RECEIVED.into()], &[])
-            .await
-            .unwrap();
+        register(
+            &db,
+            &Actor::command_line(),
+            "watchtower",
+            &wrong,
+            &[MESSAGE_RECEIVED.into()],
+            &[],
+        )
+        .await
+        .unwrap();
         emit_one(&db).await;
         let client = http_client().unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
@@ -1095,7 +1176,9 @@ mod tests {
             .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0, "its delay");
 
-        let new = new_token(&db, "watchtower").await.unwrap();
+        let new = new_token(&db, &Actor::command_line(), "watchtower")
+            .await
+            .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
         let (headers, body) = received.events.lock().unwrap().pop().unwrap();
         assert!(signed_with(&headers, &new.event_secret, &body));

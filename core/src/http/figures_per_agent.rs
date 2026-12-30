@@ -6,6 +6,7 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::figures_per_agent::{self, FiguresPerAgent, FiguresPerAgentRecordEntry};
@@ -48,14 +49,14 @@ pub struct SwitchFiguresPerAgent {
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn switch_figures_per_agent(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(SwitchFiguresPerAgent { on, acknowledged }): Json<SwitchFiguresPerAgent>,
 ) -> Result<StatusCode, ApiError> {
     agent
         .customer_access
         .require_all(figures_per_agent::SWITCH)?;
     agent.grant.require(Permission::ManageRoles)?;
-    figures_per_agent::switch(&state.db, &state.clock, agent.id, on, acknowledged).await?;
+    figures_per_agent::switch(&state.db, &state.clock, &actor, on, acknowledged).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

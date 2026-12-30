@@ -63,9 +63,16 @@ impl Team {
             },
         )
         .await;
-        crate::addons::register(&desk.db, "meshcentral", &stub.url, &[], &[])
-            .await
-            .unwrap();
+        crate::addons::register(
+            &desk.db,
+            &crate::actor::Actor::command_line(),
+            "meshcentral",
+            &stub.url,
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
         Team { desk, assistant }
     }
 

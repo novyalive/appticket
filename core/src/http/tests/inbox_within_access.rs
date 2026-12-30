@@ -517,10 +517,17 @@ async fn triage_proposal(db: &PgPool, addon: Uuid, message: Uuid, action: Value)
 async fn accepting_a_proposal_sorts_only_within_the_access(db: PgPool) {
     let desk = desk(&db).await;
     let ada_again = testing::inbox_message(&db, "ada@brightfield.test").await;
-    let assistant = crate::addons::register(&db, "assistant", "http://127.0.0.1:9", &[], &[])
-        .await
-        .unwrap()
-        .id;
+    let assistant = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "assistant",
+        "http://127.0.0.1:9",
+        &[],
+        &[],
+    )
+    .await
+    .unwrap()
+    .id;
     let mut proposals = Vec::new();
     for (message, action) in [
         (
@@ -565,10 +572,17 @@ async fn a_ticket_from_the_inbox_registers_a_new_address_only_at_the_customer_s_
     let desk = desk(&db).await;
     let from_new = testing::inbox_message(&db, "new@oakmont.test").await;
     crate::customers::offboard(&db, desk.oakmont).await.unwrap();
-    let assistant = crate::addons::register(&db, "assistant", "http://127.0.0.1:9", &[], &[])
-        .await
-        .unwrap()
-        .id;
+    let assistant = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "assistant",
+        "http://127.0.0.1:9",
+        &[],
+        &[],
+    )
+    .await
+    .unwrap()
+    .id;
     let proposal = triage_proposal(
         &db,
         assistant,

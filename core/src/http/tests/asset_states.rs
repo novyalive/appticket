@@ -132,7 +132,7 @@ async fn an_addon_that_does_not_offer_the_bulk_read_or_breaks_its_contract_gives
         supplied_asset(&db, brightfield, &format!("SRV-{addon}"), addon, "a-1").await;
         asked.push((addon, bulk_asked));
     }
-    crate::addons::set_enabled(&db, "backups", false)
+    crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "backups", false)
         .await
         .unwrap();
     // Watchtower is linked to inventory's server, and answers for it.
@@ -235,7 +235,7 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
             }
         }
     }));
-    let cli = crate::roles::Grant::command_line();
+    let cli = crate::actor::Actor::command_line();
     crate::addons::set_url(&db, &cli, "watchtower", &serve(addon).await)
         .await
         .unwrap();

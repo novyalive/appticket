@@ -222,9 +222,14 @@ mod tests {
         .await
         .unwrap();
         // Switched off, its latest list still shows.
-        crate::addons::set_enabled(&db, "watchtower", false)
-            .await
-            .unwrap();
+        crate::addons::set_enabled(
+            &db,
+            &crate::actor::Actor::command_line(),
+            "watchtower",
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             reported(&db).await,
             [

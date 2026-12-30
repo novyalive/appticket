@@ -70,9 +70,16 @@ async fn an_event_answered_with_a_redirect_is_not_delivered_and_is_retried(db: P
         }
     })
     .await;
-    crate::addons::register(&db, "watchtower", &url, &[TICKET_OPENED.into()], &[])
-        .await
-        .unwrap();
+    crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "watchtower",
+        &url,
+        &[TICKET_OPENED.into()],
+        &[],
+    )
+    .await
+    .unwrap();
     let brightfield = testing::customer(&db, "Brightfield").await;
     let (status, body) = api
         .call(

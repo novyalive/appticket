@@ -16,6 +16,7 @@ use crate::asset_kinds::AssetKindIcon;
 use crate::customer_access::CustomerAccess;
 use crate::testing;
 
+mod acting_agent;
 mod addon_catalog;
 mod addon_display_names;
 mod addon_redirects;
@@ -141,9 +142,16 @@ impl std::io::Write for Logs {
 /// A client calling with the token of a new add-on called `name` that has `scopes`.
 async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client {
     let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
-    let registered = crate::addons::register(db, name, "http://127.0.0.1:9", &[], &scopes)
-        .await
-        .unwrap();
+    let registered = crate::addons::register(
+        db,
+        &crate::actor::Actor::command_line(),
+        name,
+        "http://127.0.0.1:9",
+        &[],
+        &scopes,
+    )
+    .await
+    .unwrap();
     Client::new_with_token(db, &registered.token, api.agent)
 }
 
@@ -672,7 +680,9 @@ async fn with_local_sign_in_off_a_password_is_refused_the_same_way_for_every_acc
     let (_, options) = anonymous.call("GET", "/api/session/options", None).await;
     assert_eq!(options["local_sign_in"], true);
 
-    crate::local_sign_in::switch_off(&db, true).await.unwrap();
+    crate::local_sign_in::switch_off(&db, &crate::actor::Actor::command_line(), true)
+        .await
+        .unwrap();
     let (status, _) = api.call("GET", "/api/session", None).await;
     assert_eq!(
         status,
@@ -1097,6 +1107,7 @@ async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: P
         .unwrap();
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -1182,6 +1193,7 @@ async fn asset_kinds_are_managed_through_the_api(db: PgPool) {
     // Add-ons keep reading an asset's kind by its name.
     let addon = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &[],
@@ -1210,6 +1222,7 @@ async fn an_addon_calls_with_its_token_and_receives_messages(db: PgPool) {
     let api = Client::new(&db).await;
     let addon = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &[crate::addons::MESSAGE_RECEIVED.into()],
@@ -1282,6 +1295,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
     let api = Client::new(&db).await;
     let watchtower = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "watchtower",
         &url,
         &[crate::addons::TICKET_STATE_CHANGED.into()],
@@ -1291,6 +1305,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
     .unwrap();
     crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "assistant",
         &url,
         &[crate::addons::TICKET_OPENED.into()],
@@ -1376,6 +1391,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     let message = testing::inbox_message(&db, "ada@brightfield.test").await;
     let limited = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -1385,6 +1401,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     .unwrap();
     let assistant = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &[],
@@ -1429,6 +1446,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     );
     let full = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "full",
         "http://127.0.0.1:9",
         &[],
@@ -1529,7 +1547,7 @@ async fn before_the_upgrade(db: &PgPool, description: &str) -> sqlx::migrate::Mi
 }
 
 async fn role_with(db: &PgPool, name: &str, permissions: &[crate::roles::Permission]) -> Uuid {
-    crate::roles::create(db, &crate::roles::Grant::command_line(), name, permissions)
+    crate::roles::create(db, &crate::actor::Actor::command_line(), name, permissions)
         .await
         .unwrap()
 }
@@ -1612,9 +1630,16 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     let api = Client::with_role(&db, "rita@northgate.test", reader).await;
     let customer = testing::customer(&db, "Brightfield").await;
     let number = testing::ticket(&db, customer, None, "<one@brightfield.test>").await;
-    let addon = crate::addons::register(&db, "assistant", "http://127.0.0.1:1", &[], &[])
-        .await
-        .unwrap();
+    let addon = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "assistant",
+        "http://127.0.0.1:1",
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
     let proposal = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO proposals (id, addon_id, ticket_id, kind, content)
@@ -1728,7 +1753,7 @@ async fn a_role_allows_what_it_holds_and_changes_apply_at_once(db: PgPool) {
 
     crate::roles::update(
         &db,
-        &crate::roles::Grant::command_line(),
+        &crate::actor::Actor::command_line(),
         sorter,
         "Sorter",
         &[Permission::SortInbox, Permission::WorkTickets],
@@ -1829,7 +1854,7 @@ async fn administrators_manage_agents_through_the_api(db: PgPool) {
 #[sqlx::test]
 async fn a_linked_agents_name_and_email_are_not_edited_through_the_api(db: PgPool) {
     let admin = Client::new(&db).await;
-    let cli = crate::roles::Grant::command_line();
+    let cli = crate::actor::Actor::command_line();
     let bo = crate::agents::add(&db, &cli, "bo@example.com", "Bo", None, None)
         .await
         .unwrap()
@@ -1955,6 +1980,7 @@ async fn a_requester_with_several_addresses_through_the_api(db: PgPool) {
     // Add-ons find the requester's tickets by any of the addresses.
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2099,6 +2125,7 @@ async fn a_requester_s_page_through_the_api(db: PgPool) {
     // Internal notes and the other details stay with the agents: add-ons never see them.
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2429,6 +2456,7 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
 
     let directory = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -2448,6 +2476,7 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
 
     let blind = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "blind",
         "http://127.0.0.1:9",
         &[],
@@ -2723,6 +2752,7 @@ async fn add_ons_do_not_read_key_requesters(db: PgPool) {
     let n = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2763,6 +2793,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
         .unwrap();
     let watchtower = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -2772,6 +2803,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
     .unwrap();
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2880,6 +2912,7 @@ async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let watchtower = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -2892,6 +2925,7 @@ async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
     .unwrap();
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -3045,9 +3079,16 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-    let everything = crate::addons::register(&db, "watchtower", "http://127.0.0.1:9", &[], &scopes)
-        .await
-        .unwrap();
+    let everything = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "watchtower",
+        "http://127.0.0.1:9",
+        &[],
+        &scopes,
+    )
+    .await
+    .unwrap();
     let bot = Client::new_with_token(&db, &everything.token, api.agent);
 
     let spec = serde_json::to_value(super::openapi()).unwrap();
@@ -3347,6 +3388,7 @@ async fn announcements_are_sent_and_listed_through_the_api(db: PgPool) {
 
     let reader = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -3434,7 +3476,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     let admin = Client::new(&db)
         .await
         .in_state(with_identity_provider(&db, ISSUER));
-    let cli = crate::roles::Grant::command_line();
+    let cli = crate::actor::Actor::command_line();
     let lena = crate::agents::add(
         &db,
         &cli,
@@ -3464,11 +3506,16 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
         authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
         id_token: None,
     };
-    let through = crate::identities::sign_in(&db, &at_provider, crate::auth::tests::now())
-        .await
-        .unwrap()
-        .unwrap()
-        .token;
+    let through = crate::identities::sign_in(
+        &db,
+        &crate::actor::Actor::core(),
+        &at_provider,
+        crate::auth::tests::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .token;
     let lena_listed = || async {
         let agents = admin.get("/api/admin/agents").await;
         agents
@@ -3501,11 +3548,16 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     assert_eq!(lena_listed().await["has_linked_identity"], false);
 
     // Linked again at her next sign-in, by her verified address.
-    let through = crate::identities::sign_in(&db, &at_provider, crate::auth::tests::now())
-        .await
-        .unwrap()
-        .unwrap()
-        .token;
+    let through = crate::identities::sign_in(
+        &db,
+        &crate::actor::Actor::core(),
+        &at_provider,
+        crate::auth::tests::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .token;
     let (status, json) = admin
         .call(
             "DELETE",

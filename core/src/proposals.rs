@@ -865,9 +865,16 @@ mod tests {
     }
 
     async fn assistant(db: &PgPool) {
-        crate::addons::register(db, "assistant", "http://127.0.0.1:9", &[], &[])
-            .await
-            .unwrap();
+        crate::addons::register(
+            db,
+            &crate::actor::Actor::command_line(),
+            "assistant",
+            "http://127.0.0.1:9",
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
     }
 
     #[sqlx::test]

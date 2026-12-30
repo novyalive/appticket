@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
+mod actor;
 mod addon_tickets;
 mod addons;
 mod advisory_locks;
@@ -288,10 +289,11 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => None,
             };
-            local_sign_in::at_startup(&db, identity_provider.is_some())
+            let core = actor::Actor::core();
+            local_sign_in::at_startup(&db, &core, identity_provider.is_some())
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            email_link::at_startup(&db, portal_identity_provider.is_some())
+            email_link::at_startup(&db, &core, portal_identity_provider.is_some())
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             if let Some(dir) = &web_dir

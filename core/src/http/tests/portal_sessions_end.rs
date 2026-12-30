@@ -217,7 +217,9 @@ async fn sessions_opened_before_they_recorded_how_count_as_opened_with_a_link(db
 
     migrator.run(&db).await.unwrap();
     assert_eq!(session(&ada).await.0, StatusCode::OK);
-    crate::email_link::switch_off(&db, true).await.unwrap();
+    crate::email_link::switch_off(&db, &crate::actor::Actor::command_line(), true)
+        .await
+        .unwrap();
     assert_eq!(session(&ada).await, signed_out());
 }
 

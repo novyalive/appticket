@@ -8,6 +8,7 @@ use clap::Subcommand;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::agents;
 use crate::clock::Clock;
 use crate::roles::{self, Grant, Permission};
@@ -130,7 +131,7 @@ pub enum AgentCommand {
 /// given.
 pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Grant::command_line();
+    let cli = Actor::command_line();
     match command {
         AgentCommand::Add {
             email,
@@ -172,7 +173,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             let password = password.read()?;
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
             // No acting agent: whoever runs the server sets anyone's password.
-            let generated = agents::reset_password(db, &cli, None, agent, password.as_deref())
+            let generated = agents::reset_password(db, &cli, agent, password.as_deref())
                 .await
                 .map_err(fail)?;
             if let Some(generated) = generated {
@@ -181,7 +182,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
         }
         AgentCommand::Deactivate { email } => {
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
-            let unassigned = agents::deactivate(db, &Clock::system(), &cli, None, agent)
+            let unassigned = agents::deactivate(db, &Clock::system(), &cli, agent)
                 .await
                 .map_err(fail)?;
             println!("deactivated; {unassigned} ticket(s) lost their assignee");
@@ -340,6 +341,7 @@ pub async fn sign_in(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
+    let cli = Actor::command_line();
     let switch = match command {
         SignInCommand::Local { switch } => switch,
         SignInCommand::EmailLink { provider, switch } => {
@@ -353,12 +355,14 @@ pub async fn sign_in(
             writeln!(out, "local sign-in is {}", if on { "on" } else { "off" })?;
         }
         Some(LocalSignIn::On) => {
-            crate::local_sign_in::switch_on(db).await.map_err(fail)?;
+            crate::local_sign_in::switch_on(db, &cli)
+                .await
+                .map_err(fail)?;
             writeln!(out, "local sign-in is on")?;
         }
         Some(LocalSignIn::Off { provider }) => {
             let config = provider.config()?;
-            let ended = crate::local_sign_in::switch_off(db, config.is_some())
+            let ended = crate::local_sign_in::switch_off(db, &cli, config.is_some())
                 .await
                 .map_err(fail)?;
             let sessions = if ended == 1 { "session" } else { "sessions" };
@@ -380,6 +384,7 @@ async fn email_link(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
+    let cli = Actor::command_line();
     match switch {
         None => {
             let on = crate::email_link::switched_on(db).await.map_err(fail)?;
@@ -396,11 +401,11 @@ async fn email_link(
             }
         }
         Some(EmailLinkSwitch::On) => {
-            crate::email_link::switch_on(db).await.map_err(fail)?;
+            crate::email_link::switch_on(db, &cli).await.map_err(fail)?;
             writeln!(out, "the portal's e-mail link is on")?;
         }
         Some(EmailLinkSwitch::Off { provider }) => {
-            let ended = crate::email_link::switch_off(db, provider.config()?.is_some())
+            let ended = crate::email_link::switch_off(db, &cli, provider.config()?.is_some())
                 .await
                 .map_err(fail)?;
             let sessions = if ended == 1 { "session" } else { "sessions" };
@@ -497,7 +502,7 @@ fn parse_permissions(names: &[String]) -> anyhow::Result<Vec<Permission>> {
 
 pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Grant::command_line();
+    let cli = Actor::command_line();
     match command {
         RoleCommand::List => {
             for r in roles::list(db).await.map_err(fail)? {
@@ -622,6 +627,7 @@ fn print_credentials(credentials: &crate::addons::Registered) {
 
 pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
+    let cli = Actor::command_line();
     // The refusal of a name no add-on has, with the name and where the names are.
     let unknown = |name: &str| {
         let name = name.to_owned();
@@ -639,7 +645,7 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
             events,
             scopes,
         } => {
-            let added = crate::addons::register(db, &name, &url, &events, &scopes)
+            let added = crate::addons::register(db, &cli, &name, &url, &events, &scopes)
                 .await
                 .map_err(fail)?;
             print_credentials(&added);
@@ -657,19 +663,17 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
                 );
             }
         }
-        AddonCommand::Enable { name } => crate::addons::set_enabled(db, &name, true)
+        AddonCommand::Enable { name } => crate::addons::set_enabled(db, &cli, &name, true)
             .await
             .map_err(unknown(&name))?,
-        AddonCommand::Disable { name } => crate::addons::set_enabled(db, &name, false)
+        AddonCommand::Disable { name } => crate::addons::set_enabled(db, &cli, &name, false)
             .await
             .map_err(unknown(&name))?,
-        AddonCommand::SetUrl { name, url } => {
-            crate::addons::set_url(db, &Grant::command_line(), &name, &url)
-                .await
-                .map_err(unknown(&name))?
-        }
+        AddonCommand::SetUrl { name, url } => crate::addons::set_url(db, &cli, &name, &url)
+            .await
+            .map_err(unknown(&name))?,
         AddonCommand::NewToken { name } => {
-            let issued = crate::addons::new_token(db, &name)
+            let issued = crate::addons::new_token(db, &cli, &name)
                 .await
                 .map_err(unknown(&name))?;
             print_credentials(&issued);
