@@ -57,6 +57,9 @@ Another export waits up to 30 seconds for its turn, and is then asked to try aga
 that takes over three minutes to make, also because the database no longer answers, is given up. A
 download that takes nothing for 30 seconds, or lasts over five minutes, is broken off.
 
+Each file leaves an entry in the [security record](administration.md#security-record), with who made it,
+its period and its filters.
+
 ## The PDF
 
 **Export PDF** opens the browser's print dialog with every tab, for the period and the filters of the

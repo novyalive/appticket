@@ -1,5 +1,13 @@
 //! What a CSV file needs so that a spreadsheet opens it as it was meant.
 
+use crate::error::{Result, rule};
+use crate::security_record::Exported;
+
+/// The largest file made for agents to save, in bytes: over a hundred thousand tickets. It is made in
+/// memory, so that the connection to the database goes back before the agent's browser reads any of it,
+/// however slowly.
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
 /// What Excel tells a file in UTF-8 by: it puts it at the start of its own "CSV UTF-8" files.
 pub const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
@@ -33,6 +41,51 @@ fn splits(c: char) -> bool {
 /// Whether `c` is white space, or not seen at all.
 fn is_blank(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}')
+}
+
+/// A file for an agent to save.
+pub struct Saved {
+    /// Of letters, digits and `-_.` alone.
+    pub name: String,
+    pub content: Vec<u8>,
+    /// What it covered, for its entry in the security record.
+    pub covered: Exported,
+}
+
+/// A CSV file as it is written for agents to save: separated by semicolons, its columns named in the
+/// first row, and never larger than [`MAX_BYTES`].
+pub struct CsvFile(csv::Writer<Vec<u8>>);
+
+impl CsvFile {
+    pub fn new(columns: impl IntoIterator<Item = &'static str>) -> Result<CsvFile> {
+        let mut csv = csv::WriterBuilder::new()
+            .delimiter(b';')
+            .terminator(csv::Terminator::CRLF)
+            .from_writer(BYTE_ORDER_MARK.to_vec());
+        csv.write_record(columns)?;
+        Ok(CsvFile(csv))
+    }
+
+    /// Writes a row. A file that grows too large is refused: `or_else` says what makes it smaller,
+    /// beside a shorter period.
+    pub fn write(&mut self, cells: &[String], or_else: &str) -> Result<()> {
+        self.0.write_record(cells)?;
+        if self.0.get_ref().len() > MAX_BYTES {
+            return rule(format!(
+                "the file would be larger than {} MB, the most the help desk makes: choose a shorter \
+                 period, or {or_else}",
+                MAX_BYTES / (1024 * 1024)
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn content(self) -> Result<Vec<u8>> {
+        Ok(self
+            .0
+            .into_inner()
+            .map_err(csv::IntoInnerError::into_error)?)
+    }
 }
 
 #[cfg(test)]

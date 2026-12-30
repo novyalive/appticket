@@ -7,7 +7,7 @@ import italian from './i18n/locales/it.json'
 import { createI18n } from './i18n/translate'
 import { defaultStatisticsFilters, type StatisticsFilters } from './route'
 import {
-  ageSlot, beingTyped, bucketSlot, changeWords, dayWords, deadlinesChangeWords, filterWords, noneOverTime, overTimeWords, percentWords, periodProblem,
+  ageSlot, beingTyped, bucketSlot, changeWords, daysProblem, dayWords, deadlinesChangeWords, filterWords, noneOverTime, overTimeWords, percentWords, periodProblem,
   feminineChangeWords, hourWords, inboxChangeWords, inboxShare, inboxWords, noneOpened, noneStillOpen, periodWords, shareChangeWords, shareWords, stillOpenSlot,
 } from './statisticsWords'
 
@@ -282,6 +282,18 @@ describe('two days that make no period', () => {
     ['too far ahead', '2999-12-31', '3000-01-01', 'years'],
   ])('%s', (_, from, to, problem) => {
     expect(periodProblem({ from, to })).toBe(problem)
+  })
+
+  it.each([
+    ['none', '', '', null],
+    ['the first alone', '2026-03-02', '', null],
+    ['the last alone', '', '2026-03-02', null],
+    ['more than three years', '2020-01-01', '2026-03-02', null],
+    ['the last before the first', '2026-03-02', '2026-03-01', 'order'],
+    ['too long ago', '1999-12-31', '', 'years'],
+    ['too far ahead', '', '3000-01-01', 'years'],
+  ])('where either can be missing: %s', (_, from, to, problem) => {
+    expect(daysProblem({ from, to })).toBe(problem)
   })
 })
 

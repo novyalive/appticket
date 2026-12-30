@@ -125,8 +125,8 @@ deletes this record.
 
 ## Security record
 
-Who signed in to the help desk and who tried to, and who changed agents, roles, customer access or how
-long the record itself is kept, the most recent first. Reading it takes the permission to read the
+Who signed in to the help desk and who tried to, who changed agents, roles, customer access or how long
+the record itself is kept, and who exported data to a file, the most recent first. Reading it takes the permission to read the
 security record, which only the Administrator role has until you give it to another one: a role with that
 permission alone lets someone check without managing agents or roles. The record starts empty: nothing
 from before the upgrade that brings it is in it.
@@ -141,6 +141,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   signed in; the entry says whose account was tried.
 - **Retention time changed**: an Administrator changed how long the record is kept, from how many months
   to how many.
+- **Statistics exported** and **Security record exported**: an agent made a CSV file, for themselves or
+  for the customer. The entry says which days it covers and with which filters. It is there also when the
+  download was then broken off, and there is no file without it. A PDF, which the browser prints, has no
+  entry.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.
@@ -171,13 +175,48 @@ sets out, because too many from its address are under way; and a return from the
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in, and changes to agents, roles, customer access and the retention time fail, those
-made from the command line as well. Whoever controls the database itself is beyond what the product can
+written, nobody signs in, no file is exported, and changes to agents, roles, customer access and the
+retention time fail, those made from the command line as well. Whoever controls the database itself is beyond what the product can
 hold back, so give that access to few people. Each entry also goes to the core's own log, with the message
 `security record`: a platform that collects the logs of the installation has a copy, which the retention
 time does not touch. A customer is there by its internal identifier. An `hd` command writes its entries'
 lines where it is run, on standard error: the copy of those may not be in the log that the platform
 collects, while the record has them all.
+
+### Filter it
+
+Above the entries, choose what to look for. The filters work together:
+
+- **From** and **To**: the first and the last day, both included, by the clock of the help desk's time
+  zone. One alone is enough.
+- **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, or
+  nobody known, as for a failed sign-in.
+- **What it concerns**: an agent, a role, also one removed since, or something else, such as the accounts
+  no agent has.
+- **What happened**: one kind of entry.
+
+The list has the names agents and roles have now, and finds their entries under earlier names too. The
+address of the page keeps the filters, so you can save it or send it to someone who may read the record.
+**Reset filters** takes them all off.
+
+### Export it
+
+**Export CSV** makes a file of every entry that the filters give, also those the page does not show yet,
+the most recent first. It takes the same permission as reading the record.
+
+- Its columns and fixed words are those of the API in every language: `kind` is `agent.signed_in` where
+  the page says **Signed in**. Times are by the help desk's clock, with what it is ahead of UTC.
+- The columns `before` and `after` have the values of a change as `name: value`, and `after` has what an
+  export was asked for. Customers have the name they have as you make the file; one that is no longer
+  there has its internal identifier.
+- `id` tells each entry from the others, and is `entry` in its line in the core's own log.
+- An apostrophe stands before each `=`, `+`, `-` or `@` that would start a cell in a name or a value, so
+  that a spreadsheet reads a text and not a formula.
+
+A file has at most 32 MB, over a hundred thousand entries: beyond that, choose a shorter period or a
+filter. It waits for its turn, and is given up when it takes too long, as
+[that of the statistics](statistics.md#the-csv-file). The export then has an entry of its own, which the
+next file has and this one does not.
 
 ### How long it is kept
 

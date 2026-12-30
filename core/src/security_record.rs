@@ -1,7 +1,7 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, their sign-outs, and the changes to agents, roles and customer access and of how long
-//! the record itself is kept. Nobody changes an entry, and only the core removes it, once its retention
-//! time has passed ([`retention`]).
+//! refused ones, their sign-outs, the changes to agents, roles and customer access and of how long the
+//! record itself is kept, and the files that agents export. Nobody changes an entry, and only the core
+//! removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -10,7 +10,8 @@
 //! with a password is counted before the password is checked, and its entry written after: a failure
 //! whose entry cannot be written stays counted, and is answered as an error. Whoever asks may go away
 //! in between, so the requests that write entries are carried to their end without them
-//! (`http::AppState::to_its_end`).
+//! (`http::AppState::to_its_end`). An export changes nothing: its entry is written once the file is
+//! made and before any of it goes out, and without it the file does not (`http::exports::export`).
 //!
 //! An entry never holds a password, a token, or what was typed for an account that no agent has, and
 //! has a customer by its identifier only: entries never change, while a customer's name may have to.
@@ -18,7 +19,7 @@
 
 use std::collections::HashSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -32,12 +33,29 @@ use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::pages::{self, Before};
 use crate::roles::Permission;
+use crate::statistics::TicketsCovered;
 
+/// The columns of [`SecurityRecordEntry`].
+macro_rules! entry_columns {
+    () => {
+        "id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
+         concerns_name, sign_in_method, refused_for, before, after"
+    };
+}
+
+// After the macro above, which they use too.
+mod export;
+mod filters;
 pub mod retention;
+
+use export::RecordCovered;
+pub use export::file;
+pub use filters::{About, By, Filters, SecurityRecordChoices, choices};
+use filters::{entry_is_filtered, filtering};
 
 /// What an entry tells of. The names are part of the API: they start with what the entry is about,
 /// and are never given another meaning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[sqlx(type_name = "text")]
 pub enum Kind {
     /// An agent signed in.
@@ -133,6 +151,16 @@ pub enum Kind {
     #[serde(rename = "security_record.retention_changed")]
     #[sqlx(rename = "security_record.retention_changed")]
     RetentionChanged,
+    /// An agent exported entries of this record to a file: `after` says of which days, and with which
+    /// filters.
+    #[serde(rename = "security_record.exported")]
+    #[sqlx(rename = "security_record.exported")]
+    RecordExported,
+    /// An agent exported the tickets of the statistics to a file: `after` says of which days, with
+    /// which filters and in which hours.
+    #[serde(rename = "statistics.exported")]
+    #[sqlx(rename = "statistics.exported")]
+    StatisticsExported,
 }
 
 /// How an agent signs in.
@@ -225,6 +253,34 @@ pub enum What<'a> {
         before: i32,
         after: i32,
     },
+    Exported(&'a Exported),
+}
+
+/// What a file that an agent exported covers.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Exported {
+    Record(RecordCovered),
+    Statistics(TicketsCovered),
+}
+
+impl Exported {
+    /// What the entry of the export concerns.
+    pub fn concerned(&self) -> Concerned {
+        match self {
+            Exported::Record(_) => Concerned::SecurityRecord,
+            Exported::Statistics(_) => Concerned::Statistics,
+        }
+    }
+
+    /// It as its entry holds it: without what the file was not asked for with.
+    fn value(&self) -> Value {
+        let mut covered = json!(self);
+        if let Some(covered) = covered.as_object_mut() {
+            covered.retain(|_, asked| !asked.is_null());
+        }
+        covered
+    }
 }
 
 /// The name and the e-mail address of an agent.
@@ -253,11 +309,13 @@ fn customer_access(access: &CustomerAccess) -> Value {
 
 /// The customers that the values of an entry hold.
 fn customers_in(values: &Option<Value>) -> Vec<Uuid> {
-    values
-        .as_ref()
-        .and_then(|values| values.pointer("/customer_access/customer_ids")?.as_array())
-        .into_iter()
-        .flatten()
+    let Some(values) = values else {
+        return Vec::new();
+    };
+    let listed = values.pointer("/customer_access/customer_ids");
+    let listed = listed.and_then(Value::as_array).into_iter().flatten();
+    listed
+        .chain(values.get("customer_id"))
         .filter_map(|id| id.as_str()?.parse().ok())
         .collect()
 }
@@ -287,6 +345,8 @@ impl What<'_> {
             What::RoleRemoved(_) => Kind::RoleRemoved,
             What::NewAgentsCustomerAccessChanged { .. } => Kind::NewAgentsCustomerAccessChanged,
             What::RetentionChanged { .. } => Kind::RetentionChanged,
+            What::Exported(Exported::Record(_)) => Kind::RecordExported,
+            What::Exported(Exported::Statistics(_)) => Kind::StatisticsExported,
         }
     }
 
@@ -375,6 +435,7 @@ impl What<'_> {
                 json!({"retention_months": before}),
                 json!({"retention_months": after}),
             ),
+            What::Exported(exported) => (None, Some(exported.value())),
         }
     }
 
@@ -400,6 +461,8 @@ pub enum Concerned {
     NewAgents,
     /// The security record itself.
     SecurityRecord,
+    /// The statistics.
+    Statistics,
 }
 
 impl Concerned {
@@ -433,12 +496,13 @@ impl Concerned {
             Concerned::Role(role) => (Concerns::Role, Some((role.id, &role.name))),
             Concerned::NewAgents => (Concerns::NewAgents, None),
             Concerned::SecurityRecord => (Concerns::SecurityRecord, None),
+            Concerned::Statistics => (Concerns::Statistics, None),
         }
     }
 }
 
 /// Who an entry says did it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum ByWhom {
@@ -452,7 +516,7 @@ pub enum ByWhom {
 }
 
 /// What an entry concerns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum Concerns {
@@ -464,6 +528,8 @@ pub enum Concerns {
     NewAgents,
     /// The security record itself.
     SecurityRecord,
+    /// The statistics.
+    Statistics,
 }
 
 /// An entry of the security record.
@@ -482,15 +548,15 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent or the role it concerns; null for an account that no agent has, for new agents and for
-    /// the record.
+    /// The agent or the role it concerns; null for an account that no agent has, for new agents, for the
+    /// record and for the statistics.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
     /// address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
     /// the place of the rest. An account that no agent has is only said to be unknown, without what was
-    /// typed for it; new agents and the record have no name.
+    /// typed for it; new agents, the record and the statistics have no name.
     pub concerns_name: Option<String>,
-    /// How the sign-in was made or tried; null for a sign-out and for a change.
+    /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
     /// Which limits on failed sign-ins began to refuse attempts, the account's, the address's or
     /// both; null but for `agent.sign_in_refused`.
@@ -501,21 +567,13 @@ pub struct SecurityRecordEntry {
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub before: Option<Value>,
     /// The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
-    /// and when nothing is there any more.
+    /// and when nothing is there any more. Those of an export are what it was asked for with.
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub after: Option<Value>,
     /// The customers in `before` and `after`, by the name they have now: the entry does not hold it.
     /// One that is no longer there is left out.
     #[sqlx(skip)]
     pub customers: Vec<CustomerRef>,
-}
-
-/// The columns of [`SecurityRecordEntry`].
-macro_rules! entry_columns {
-    () => {
-        "id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
-         concerns_name, sign_in_method, refused_for, before, after"
-    };
 }
 
 /// An entry written in a transaction, to be said in the core's own log once that is committed.
@@ -650,23 +708,30 @@ pub struct SecurityRecordPage {
     pub next: Option<String>,
 }
 
-/// The entries of the record, the most recent first, [`PAGE`] at a time: those before `before`, the
-/// end of the page read last, when given.
-pub async fn list(db: &PgPool, before: Option<Before>) -> Result<SecurityRecordPage> {
+/// The entries of the record that `filters` leave, the most recent first, [`PAGE`] at a time: those
+/// before `before`, the end of the page read last, when given.
+pub async fn list(
+    db: &PgPool,
+    filters: &Filters,
+    before: Option<Before>,
+) -> Result<SecurityRecordPage> {
+    let bound = filters.bound(&mut *db.acquire().await?).await?;
     // One more than a page, to tell whether there are older ones.
-    let entries: Vec<SecurityRecordEntry> = sqlx::query_as(concat!(
+    let query = sqlx::query_as(concat!(
         "SELECT ",
         entry_columns!(),
         " FROM security_record
-         WHERE $1::timestamptz IS NULL OR (at, id) < ($1, $2::uuid)
-         ORDER BY at DESC, id DESC
-         LIMIT $3"
-    ))
-    .bind(before.map(|b| b.at))
-    .bind(before.map(|b| b.id))
-    .bind(PAGE as i64 + 1)
-    .fetch_all(db)
-    .await?;
+         WHERE ($8::timestamptz IS NULL OR (at, id) < ($8, $9::uuid)) AND ",
+        entry_is_filtered!(),
+        " ORDER BY at DESC, id DESC
+         LIMIT $10"
+    ));
+    let entries: Vec<SecurityRecordEntry> = filtering!(query, bound)
+        .bind(before.map(|b| b.at))
+        .bind(before.map(|b| b.id))
+        .bind(PAGE as i64 + 1)
+        .fetch_all(db)
+        .await?;
     let (mut entries, next) = pages::page(entries, PAGE, |last| Before {
         at: last.at,
         id: last.id,

@@ -863,11 +863,58 @@ export interface paths {
         /**
          * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
          *     failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-         *     and after, and those of how long the record is kept. The most recent first, 50 at a time. Nobody
-         *     changes them, and each is removed once its retention time has passed. Needs the permission to read
-         *     it (`security_record.view`) and access to all customers.
+         *     and after, those of how long the record is kept, and the files that agents exported. The most recent
+         *     first, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same
+         *     ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
+         *     permission to read it (`security_record.view`) and access to all customers.
          */
         get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security-record/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The agents and the roles that the security record can be filtered on, by name, for who reads it
+         *     without managing either. Needs what reading the record does.
+         */
+        get: operations["choices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security-record/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The entries of the security record that the filters leave, all of them, as a CSV file to go on with
+         *     in a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its
+         *     columns named in the first row with the words of the API. Its instants are in the installation's time
+         *     zone. In `before` and `after` the values are told as `name: value`, a customer by the name it has now,
+         *     or by its identifier once it is no longer there.
+         *     In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
+         *     The export has an entry in the record, with its period and its filters, which the file itself does not
+         *     have; when that cannot be written, there is no file. Needs what reading the record does.
+         */
+        get: operations["export_record"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2874,6 +2921,8 @@ export interface paths {
          *     In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
          *     Only tickets of customers within the agent's customer access are in it: a filter on another customer
          *     finds none, as one on a customer that does not exist.
+         *     Each file made has an entry in the security record, with its period and its filters; when that cannot
+         *     be written, there is no file.
          */
         get: operations["statistics_export"];
         put?: never;
@@ -4414,7 +4463,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "security_record";
+        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "security_record" | "statistics";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -5046,7 +5095,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -6054,6 +6103,22 @@ export interface components {
             name: string;
             permissions: components["schemas"]["Permission"][];
         };
+        SecurityRecordAgent: {
+            deactivated: boolean;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description The agents and the roles that the security record can be filtered on. */
+        SecurityRecordChoices: {
+            /** @description By the name they have now, deactivated ones included. */
+            agents: components["schemas"]["SecurityRecordAgent"][];
+            /**
+             * @description By the name they have now, and the removed ones whose removal is in the record by the last they
+             *     had.
+             */
+            roles: components["schemas"]["SecurityRecordRole"][];
+        };
         /** @description An entry of the security record. */
         SecurityRecordEntry: {
             /**
@@ -6063,7 +6128,7 @@ export interface components {
             address?: string | null;
             /**
              * @description The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
-             *     and when nothing is there any more.
+             *     and when nothing is there any more. Those of an export are what it was asked for with.
              */
             after?: {
                 [key: string]: unknown;
@@ -6089,15 +6154,15 @@ export interface components {
             concerns: components["schemas"]["Concerns"];
             /**
              * Format: uuid
-             * @description The agent or the role it concerns; null for an account that no agent has, for new agents and for
-             *     the record.
+             * @description The agent or the role it concerns; null for an account that no agent has, for new agents, for the
+             *     record and for the statistics.
              */
             concerns_id?: string | null;
             /**
              * @description The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
              *     address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
              *     the place of the rest. An account that no agent has is only said to be unknown, without what was
-             *     typed for it; new agents and the record have no name.
+             *     typed for it; new agents, the record and the statistics have no name.
              */
             concerns_name?: string | null;
             /**
@@ -6139,6 +6204,12 @@ export interface components {
              *     that has no such day.
              */
             months: number;
+        };
+        SecurityRecordRole: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            removed: boolean;
         };
         /** @description Sentences as an add-on sends them. */
         SentenceInput: components["schemas"]["BTreeMap"] | string;
@@ -9971,6 +10042,25 @@ export interface operations {
     list: {
         parameters: {
             query?: {
+                /**
+                 * @description The first day, `2026-11-27`, in the installation's time zone, within the years 2000 to 2999. With
+                 *     neither `from` nor `to`, the whole record.
+                 */
+                from?: string;
+                /** @description The last day, included. */
+                to?: string;
+                /**
+                 * @description Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,
+                 *     `command_line`, `core` or `nobody`.
+                 */
+                by?: string;
+                /**
+                 * @description Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has
+                 *     in an entry, such as `agent` for any agent or `unknown_account`.
+                 */
+                concerns?: string;
+                /** @description What an entry tells of. */
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported";
                 /** @description The `next` of the page read last, to read the 50 before it; left out for the most recent. */
                 before?: string;
             };
@@ -10006,6 +10096,138 @@ export interface operations {
             };
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts or is not within the years 2000 to 2999, or a time zone of the installation that the core does not know */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    choices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityRecordChoices"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_record: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The first day, `2026-11-27`, in the installation's time zone, within the years 2000 to 2999. With
+                 *     neither `from` nor `to`, the whole record.
+                 */
+                from?: string;
+                /** @description The last day, included. */
+                to?: string;
+                /**
+                 * @description Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,
+                 *     `command_line`, `core` or `nobody`.
+                 */
+                by?: string;
+                /**
+                 * @description Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has
+                 *     in an entry, such as `agent` for any agent or `unknown_account`.
+                 */
+                concerns?: string;
+                /** @description What an entry tells of. */
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported";
+                /** @description The language of the agent who asks: that of the topics' names. `en` when it is left out. */
+                language?: "en" | "it";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    /** @description `attachment`, with the name of the file, which says the period */
+                    "content-disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a file larger than the core makes, or one that takes it too long */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Other exports are being made, or read, and the turn of this one did not come in time */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

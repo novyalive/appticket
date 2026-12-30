@@ -43,9 +43,13 @@ pub(super) struct File {
 
 impl File {
     pub(super) async fn of(agent: &Client, query: &str) -> File {
-        let (status, headers, bytes) = agent.download(&format!("{EXPORT}?{query}")).await;
+        File::at(agent, &format!("{EXPORT}?{query}")).await
+    }
+
+    pub(super) async fn at(agent: &Client, uri: &str) -> File {
+        let (status, headers, bytes) = agent.download(uri).await;
         let text = String::from_utf8(bytes).unwrap();
-        assert_eq!(status, StatusCode::OK, "{query}: {text}");
+        assert_eq!(status, StatusCode::OK, "{uri}: {text}");
         let text = text.strip_prefix('\u{FEFF}').expect("a byte order mark");
         File {
             headers,
@@ -57,7 +61,7 @@ impl File {
         self.text.split("\r\n").next().unwrap()
     }
 
-    /// The cells of a column, those of each ticket in its order.
+    /// The cells of a column, those of each row in its order.
     pub(super) fn column(&self, name: &str) -> Vec<String> {
         let mut reader = csv::ReaderBuilder::new()
             .delimiter(b';')
@@ -68,8 +72,8 @@ impl File {
         rows.collect()
     }
 
-    /// For each ticket the cells of `names`, one after the other.
-    fn rows(&self, names: &[&str]) -> Vec<String> {
+    /// For each row the cells of `names`, one after the other.
+    pub(super) fn rows(&self, names: &[&str]) -> Vec<String> {
         let columns: Vec<_> = names.iter().map(|name| self.column(name)).collect();
         (0..columns[0].len())
             .map(|row| {

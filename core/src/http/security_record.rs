@@ -1,6 +1,6 @@
 //! The security record in Administration, for agents whose role allows reading it and who have
-//! access to all customers, and how long it is kept, which an Administrator changes. Nothing in the
-//! API changes or removes an entry.
+//! access to all customers, page by page or as a file, and how long it is kept, which an Administrator
+//! changes. Nothing in the API changes or removes an entry.
 
 use axum::{
     Json,
@@ -8,19 +8,29 @@ use axum::{
     http::StatusCode,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
+use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
+use super::exports::{Download, export};
+use super::statistics::{asked_language, day, given};
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
 use crate::security_record::retention::{self, SecurityRecordRemoval, SecurityRecordRetention};
-use crate::security_record::{self, SecurityRecordPage};
+use crate::security_record::{
+    self, About, By, Filters, Kind, SecurityRecordChoices, SecurityRecordPage,
+};
+use crate::statistics::Language;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list))
+        .routes(routes!(choices))
+        .routes(routes!(export_record))
         .routes(routes!(retention, change_retention))
         .routes(routes!(removal))
 }
@@ -34,6 +44,66 @@ fn require_reader(agent: &SignedIn) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// What the security record is filtered by, the same for the page and for the file. Every filter is
+/// optional; together they all apply.
+// Strings parsed by the handler, so that a bad value is refused with a Problem body.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct SecurityRecordFilter {
+    /// The first day, `2026-11-27`, in the installation's time zone, within the years 2000 to 2999. With
+    /// neither `from` nor `to`, the whole record.
+    #[param(format = Date)]
+    from: Option<String>,
+    /// The last day, included.
+    #[param(format = Date)]
+    to: Option<String>,
+    /// Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,
+    /// `command_line`, `core` or `nobody`.
+    by: Option<String>,
+    /// Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has
+    /// in an entry, such as `agent` for any agent or `unknown_account`.
+    concerns: Option<String>,
+    /// What an entry tells of.
+    #[param(inline, value_type = Option<Kind>)]
+    kind: Option<String>,
+}
+
+impl SecurityRecordFilter {
+    fn filters(&self) -> Result<Filters, ApiError> {
+        let id = |written: &str| Uuid::parse_str(written).ok();
+        let by = |written: &str| {
+            let agent = id(written).map(By::ThisAgent);
+            agent
+                .or_else(|| word(written).map(By::Any))
+                .ok_or("by must be an agent's id, or agent, command_line, core or nobody")
+        };
+        let about = |written: &str| {
+            let this = id(written).map(About::This);
+            this.or_else(|| word(written).map(About::Any)).ok_or(
+                "concerns must be the id of an agent or of a role, or a word for what an entry can \
+                 concern, such as agent, role or unknown_account",
+            )
+        };
+        let kind = |written: &str| {
+            word(written)
+                .ok_or("the kind must be one that an entry can have, such as agent.signed_in")
+        };
+        let bad = |why: &str| ApiError::BadRequest(why.into());
+        Ok(Filters {
+            from: given(&self.from).map(day).transpose()?,
+            to: given(&self.to).map(day).transpose()?,
+            by: given(&self.by).map(by).transpose().map_err(bad)?,
+            concerns: given(&self.concerns).map(about).transpose().map_err(bad)?,
+            kind: given(&self.kind).map(kind).transpose().map_err(bad)?,
+        })
+    }
+}
+
+/// The value that the API writes as `written`, if one is.
+fn word<T: DeserializeOwned>(written: &str) -> Option<T> {
+    serde_json::from_value(Value::String(written.to_owned())).ok()
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct SecurityRecordQuery {
@@ -43,21 +113,92 @@ struct SecurityRecordQuery {
 
 /// The security record: agents' sign-ins, the failed ones, the first refused by the limits on
 /// failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-/// and after, and those of how long the record is kept. The most recent first, 50 at a time. Nobody
-/// changes them, and each is removed once its retention time has passed. Needs the permission to read
-/// it (`security_record.view`) and access to all customers.
+/// and after, those of how long the record is kept, and the files that agents exported. The most recent
+/// first, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same
+/// ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
+/// permission to read it (`security_record.view`) and access to all customers.
 #[utoipa::path(get, path = "/api/admin/security-record", tag = "admin",
-    params(SecurityRecordQuery),
+    params(SecurityRecordFilter, SecurityRecordQuery),
     responses((status = OK, body = SecurityRecordPage), (status = BAD_REQUEST, body = Problem),
+        (status = CONFLICT, body = Problem,
+            description = "A period that ends before it starts or is not within the years 2000 to \
+                           2999, or a time zone of the installation that the core does not know"),
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn list(
     State(state): State<AppState>,
     agent: SignedIn,
+    Query(filter): Query<SecurityRecordFilter>,
     Query(query): Query<SecurityRecordQuery>,
 ) -> Result<Json<SecurityRecordPage>, ApiError> {
     require_reader(&agent)?;
+    let filters = filter.filters()?;
     let before = super::page_before(query.before.as_deref(), "the security record")?;
-    Ok(Json(security_record::list(&state.db, before).await?))
+    Ok(Json(
+        security_record::list(&state.db, &filters, before).await?,
+    ))
+}
+
+/// The agents and the roles that the security record can be filtered on, by name, for who reads it
+/// without managing either. Needs what reading the record does.
+#[utoipa::path(get, path = "/api/admin/security-record/choices", tag = "admin",
+    responses((status = OK, body = SecurityRecordChoices), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn choices(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<SecurityRecordChoices>, ApiError> {
+    require_reader(&agent)?;
+    Ok(Json(
+        security_record::choices(&mut *state.db.acquire().await?).await?,
+    ))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct SecurityRecordExport {
+    /// The language of the agent who asks: that of the topics' names. `en` when it is left out.
+    #[param(inline, value_type = Option<Language>)]
+    language: Option<String>,
+}
+
+/// The entries of the security record that the filters leave, all of them, as a CSV file to go on with
+/// in a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its
+/// columns named in the first row with the words of the API. Its instants are in the installation's time
+/// zone. In `before` and `after` the values are told as `name: value`, a customer by the name it has now,
+/// or by its identifier once it is no longer there.
+/// In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
+/// The export has an entry in the record, with its period and its filters, which the file itself does not
+/// have; when that cannot be written, there is no file. Needs what reading the record does.
+#[utoipa::path(get, path = "/api/admin/security-record/export", tag = "admin",
+    params(SecurityRecordFilter, SecurityRecordExport),
+    responses((status = OK, body = String, content_type = "text/csv",
+            description = "The file",
+            headers(("content-disposition" = String,
+                description = "`attachment`, with the name of the file, which says the period"))),
+        (status = SERVICE_UNAVAILABLE, body = Problem,
+            description = "Other exports are being made, or read, and the turn of this one did not \
+                           come in time",
+            headers(("Retry-After" = u64, description = "Seconds to wait before trying again"))),
+        (status = BAD_REQUEST, body = Problem),
+        (status = CONFLICT, body = Problem,
+            description = "A period that ends before it starts or is not within the years 2000 to \
+                           2999, a time zone of the installation that the core does not know, or a \
+                           file larger than the core makes, or one that takes it too long"),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn export_record(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Query(filter): Query<SecurityRecordFilter>,
+    Query(file): Query<SecurityRecordExport>,
+) -> Result<Download, ApiError> {
+    require_reader(&agent)?;
+    let (filters, language) = (filter.filters()?, asked_language(&file.language)?);
+    // Before a connection to the database, which it would keep from the others while it waits.
+    let turn = state.exports.turn().await?;
+    let (db, for_the_database) = (state.db.clone(), turn.for_the_database());
+    let making =
+        async move { security_record::file(&db, &filters, language, for_the_database).await };
+    export(state, turn, actor, making).await
 }
 
 /// How long the entries of the security record are kept before the core removes them. Needs what

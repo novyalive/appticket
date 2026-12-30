@@ -6,12 +6,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
+use axum::http::{HeaderName, header};
 use futures_util::stream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::timeout;
 
-use super::ApiError;
+use super::{ApiError, AppState};
+use crate::actor::Actor;
 use crate::error::Result;
+use crate::security_record::{self, What};
+use crate::spreadsheet::Saved;
 use crate::statistics::took_too_long;
 
 /// The bytes handed over at a time.
@@ -69,6 +73,50 @@ impl Exports {
             Err(_) => Err(ApiError::TooManyExports),
         }
     }
+}
+
+/// The answer that gives the agent the file.
+pub(super) type Download = ([(HeaderName, String); 4], Body);
+
+/// Answers with the CSV file that `making` ends with, once its entry is in the security record. When the
+/// entry cannot be written, no byte of the file goes out; a file that then does not reach the agent, or
+/// not whole, has its entry all the same.
+///
+/// It goes on by itself, for the turn to last as long as the read and the entry to be written: the
+/// database goes on with one whose agent has gone away, and the file nobody waits for is dropped with
+/// the turn.
+pub(super) async fn export(
+    state: AppState,
+    turn: Turn,
+    by: Actor,
+    making: impl Future<Output = Result<Saved>> + Send + 'static,
+) -> std::result::Result<Download, ApiError> {
+    let core = state.clone();
+    let made = state.to_its_end(async move {
+        let recorded = async {
+            let file = making.await?;
+            let (what, concerned) = (What::Exported(&file.covered), file.covered.concerned());
+            security_record::write(&core.db, core.recording(&by), what, &concerned)
+                .await?
+                .log();
+            Ok(file)
+        };
+        (turn.make(recorded).await, turn)
+    });
+    let (file, turn) = made.await?;
+    let file = file?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", file.name),
+            ),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+            (header::CONTENT_LENGTH, file.content.len().to_string()),
+        ],
+        turn.hand_over(file.content),
+    ))
 }
 
 /// An export's turn, which ends when this is dropped.

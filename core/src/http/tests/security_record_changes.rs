@@ -78,6 +78,13 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
         &["PUT /api/admin/security-record/retention"],
     ),
     (
+        "exports, which have their own entries",
+        &[
+            "GET /api/admin/security-record/export",
+            "GET /api/statistics/export",
+        ],
+    ),
+    (
         "whether statistics show figures per agent",
         &["PUT /api/figures-per-agent"],
     ),
@@ -229,6 +236,7 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
             "GET /api/admin/remote-sessions",
             "GET /api/admin/roles",
             "GET /api/admin/security-record",
+            "GET /api/admin/security-record/choices",
             "GET /api/admin/security-record/retention",
             "GET /api/admin/security-record/retention/{months}",
             "GET /api/agents",
@@ -273,7 +281,6 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
             "GET /api/slas",
             "GET /api/statistics/agents",
             "GET /api/statistics/customers",
-            "GET /api/statistics/export",
             "GET /api/statistics/overview",
             "GET /api/statistics/sla",
             "GET /api/statistics/team",

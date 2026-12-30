@@ -232,6 +232,8 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/mail",
             "GET /api/admin/remote-sessions",
             "GET /api/admin/security-record",
+            "GET /api/admin/security-record/choices",
+            "GET /api/admin/security-record/export",
             "GET /api/admin/security-record/retention",
             "GET /api/admin/security-record/retention/{months}",
             "GET /api/figures-per-agent/record",
