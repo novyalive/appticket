@@ -31,7 +31,8 @@ pub enum Permission {
     #[serde(rename = "inbox.triage")]
     SortInbox,
     /// Adding customers, correcting their details, offboarding them and bringing them back; their
-    /// domains, sites, external references and requesters.
+    /// SLA and own values in place of the standard ones, domains, sites, external references and
+    /// requesters.
     #[serde(rename = "customers.manage")]
     ManageCustomers,
     /// Adding, changing and retiring assets and services.
@@ -41,6 +42,10 @@ pub enum Permission {
     /// (ADR 0016).
     #[serde(rename = "topics.manage")]
     ManageTopics,
+    /// Making, renaming, editing and retiring SLAs, choosing the default one, and changing the
+    /// installation's country, time zone and standard values (ADR 0019).
+    #[serde(rename = "slas.manage")]
+    ManageSlas,
     /// Adding agents, giving them roles, resetting passwords, deactivating agents.
     #[serde(rename = "agents.manage")]
     ManageAgents,
@@ -58,10 +63,14 @@ pub enum Permission {
     /// (ADR 0014).
     #[serde(rename = "assets.remote_control")]
     ControlAssetsRemotely,
+    /// Seeing the figures per agent of the other agents, while the help desk has them on
+    /// (ADR 0021).
+    #[serde(rename = "agents.view_figures")]
+    ViewFiguresOfOtherAgents,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 14] = [
+    pub const ALL: [Permission; 16] = [
         Permission::WorkTickets,
         Permission::Reply,
         Permission::OpenTickets,
@@ -71,11 +80,13 @@ impl Permission {
         Permission::ManageCustomers,
         Permission::ManageCatalog,
         Permission::ManageTopics,
+        Permission::ManageSlas,
         Permission::ManageAgents,
         Permission::ManageRoles,
         Permission::ManageAddons,
         Permission::ViewMail,
         Permission::ControlAssetsRemotely,
+        Permission::ViewFiguresOfOtherAgents,
     ];
 
     /// The name stored in the database and used in the API.
@@ -90,11 +101,13 @@ impl Permission {
             Permission::ManageCustomers => "customers.manage",
             Permission::ManageCatalog => "catalog.manage",
             Permission::ManageTopics => "topics.manage",
+            Permission::ManageSlas => "slas.manage",
             Permission::ManageAgents => "agents.manage",
             Permission::ManageRoles => "roles.manage",
             Permission::ManageAddons => "addons.manage",
             Permission::ViewMail => "mail.view",
             Permission::ControlAssetsRemotely => "assets.remote_control",
+            Permission::ViewFiguresOfOtherAgents => "agents.view_figures",
         }
     }
 
@@ -114,11 +127,13 @@ impl Permission {
             Permission::ManageCustomers => "managing customers",
             Permission::ManageCatalog => "managing assets and services",
             Permission::ManageTopics => "managing topics",
+            Permission::ManageSlas => "managing SLAs",
             Permission::ManageAgents => "managing agents",
             Permission::ManageRoles => "managing roles",
             Permission::ManageAddons => "managing add-ons",
             Permission::ViewMail => "seeing the state of the mail",
             Permission::ControlAssetsRemotely => "controlling assets remotely",
+            Permission::ViewFiguresOfOtherAgents => "seeing the figures of other agents",
         }
     }
 }
@@ -129,6 +144,11 @@ pub struct Grant {
     /// The Administrator role: every permission, whatever `permissions` says.
     pub administrator: bool,
     pub permissions: Vec<Permission>,
+}
+
+/// The refusal of what `permission` allows, to an agent whose role does not have it.
+pub(crate) fn not_allowed(permission: Permission) -> Error {
+    Error::Forbidden(format!("your role does not allow {}", permission.doing()))
 }
 
 impl Grant {
@@ -156,10 +176,7 @@ impl Grant {
         if self.has(permission) {
             Ok(())
         } else {
-            Err(Error::Forbidden(format!(
-                "your role does not allow {}",
-                permission.doing()
-            )))
+            Err(not_allowed(permission))
         }
     }
 
@@ -474,11 +491,12 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn the_database_accepts_every_permission_and_seeds_two_roles(db: PgPool) {
+    async fn the_database_accepts_every_permission_and_seeds_three_roles(db: PgPool) {
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 2);
+        assert_eq!(roles.len(), 3);
         assert!(roles[0].administrator && !roles[0].default);
         assert!(roles[1].default && !roles[1].administrator);
+        assert!(!roles[2].default && !roles[2].administrator);
         let id = create(&db, &Grant::command_line(), "Everything", &Permission::ALL)
             .await
             .unwrap();
@@ -555,7 +573,15 @@ mod tests {
         // Without the permissions later versions add, which this schema does not know either.
         let before: Vec<String> = Permission::ALL
             .into_iter()
-            .filter(|p| ![Permission::ControlAssetsRemotely, Permission::ManageTopics].contains(p))
+            .filter(|p| {
+                ![
+                    Permission::ControlAssetsRemotely,
+                    Permission::ManageTopics,
+                    Permission::ManageSlas,
+                    Permission::ViewFiguresOfOtherAgents,
+                ]
+                .contains(p)
+            })
             .map(|p| p.as_str().to_owned())
             .collect();
         // Written directly: the code of today knows a permission this schema does not have yet.
@@ -569,7 +595,7 @@ mod tests {
 
         migrator.run(&db).await.unwrap();
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 3);
+        assert_eq!(roles.len(), 4);
         for role in roles {
             let grant = Grant {
                 administrator: role.administrator,
@@ -596,9 +622,17 @@ mod tests {
             .unwrap()
             .version;
         migrator.run_to(this - 1, &db).await.unwrap();
+        // Without the permissions later versions add, which this schema does not know either.
         let before: Vec<String> = Permission::ALL
             .into_iter()
-            .filter(|p| *p != Permission::ManageTopics)
+            .filter(|p| {
+                ![
+                    Permission::ManageTopics,
+                    Permission::ManageSlas,
+                    Permission::ViewFiguresOfOtherAgents,
+                ]
+                .contains(p)
+            })
             .map(|p| p.as_str().to_owned())
             .collect();
         // Written directly: the code of today knows a permission this schema does not have yet.
@@ -612,7 +646,7 @@ mod tests {
 
         migrator.run(&db).await.unwrap();
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 3);
+        assert_eq!(roles.len(), 4);
         for role in roles {
             let grant = Grant {
                 administrator: role.administrator,
@@ -632,5 +666,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Managing SLAs came with SLAs: after the upgrade only the Administrator, which allows every
+    /// permission, has it. The roles there before, the default one and one that held every
+    /// permission of then included, keep what they held and no more. No SLA exists, and the
+    /// installation's settings have the values they start with.
+    #[sqlx::test(migrations = false)]
+    async fn after_the_upgrade_only_the_administrator_manages_slas(db: PgPool) {
+        let migrator = sqlx::migrate!();
+        let this = migrator
+            .iter()
+            .find(|m| &*m.description == "slas")
+            .unwrap()
+            .version;
+        migrator.run_to(this - 1, &db).await.unwrap();
+        // Without the permission a later version adds, which this schema does not know either.
+        let before: Vec<String> = Permission::ALL
+            .into_iter()
+            .filter(|p| ![Permission::ManageSlas, Permission::ViewFiguresOfOtherAgents].contains(p))
+            .map(|p| p.as_str().to_owned())
+            .collect();
+        // Written directly: the code of today knows a permission this schema does not have yet.
+        sqlx::query(
+            "INSERT INTO roles (id, name, permissions) VALUES (gen_random_uuid(), 'Everything', $1)",
+        )
+        .bind(&before)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        migrator.run(&db).await.unwrap();
+        let roles = list(&db).await.unwrap();
+        assert_eq!(roles.len(), 4);
+        for role in roles {
+            let grant = Grant {
+                administrator: role.administrator,
+                permissions: role.permissions,
+            };
+            assert_eq!(
+                grant.has(Permission::ManageSlas),
+                role.administrator,
+                "{}",
+                role.name
+            );
+            if role.name == "Everything" {
+                assert_eq!(
+                    grant.permissions.len(),
+                    before.len(),
+                    "it keeps what it held"
+                );
+            }
+        }
+        assert_eq!(
+            crate::slas::list(&db, &crate::customer_access::CustomerAccess::All)
+                .await
+                .unwrap(),
+            []
+        );
+        assert_eq!(
+            crate::slas::settings(&db).await.unwrap(),
+            crate::slas::Settings {
+                country: crate::working_time::Country::Italy,
+                time_zone: "Europe/Rome".to_owned(),
+                deadlines_to_respect_percent: 90,
+                at_risk_below_percent: 25,
+            }
+        );
     }
 }

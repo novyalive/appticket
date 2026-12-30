@@ -27,11 +27,13 @@ mod drafts;
 mod email_link;
 mod error;
 mod external_references;
+mod figures_per_agent;
 mod http;
 mod http_client;
 mod identities;
 mod imap;
 mod import;
+mod inbox_time_limit;
 mod key_requesters;
 mod linked_addons;
 mod live_details;
@@ -54,12 +56,20 @@ mod secret;
 mod sentences;
 mod sign_in_limits;
 mod sites;
+mod slas;
+mod solution;
+mod spreadsheet;
+mod statistics;
 mod supplied_assets;
 #[cfg(test)]
 mod testing;
+mod ticket_deadlines;
+mod ticket_history;
 mod tickets;
 mod topics;
 mod triage;
+mod waiting;
+mod working_time;
 
 #[derive(Parser)]
 #[command(about = "Help desk core")]
@@ -85,8 +95,8 @@ enum Command {
         /// PEM file of extra certificate authorities to trust for the mail servers.
         #[arg(long, env = "HD_MAIL_CA_FILE")]
         mail_ca_file: Option<std::path::PathBuf>,
-        /// The help desk's own address, which replies are sent from. Without it agents cannot
-        /// reply.
+        /// The help desk's own address, which replies are sent from. Without it the help
+        /// desk sends no mail: agents cannot reply, and resolve tickets with an internal note.
         #[arg(long, env = "HD_MAIL_FROM")]
         mail_from: Option<String>,
         /// The display name that goes with HD_MAIL_FROM.
@@ -296,7 +306,9 @@ async fn main() -> anyhow::Result<()> {
                 .map(|address| outbound::Sender::new(&address, &mail_from_name))
                 .transpose()?;
             if sender.is_none() {
-                tracing::warn!("HD_MAIL_FROM is not set: agents cannot reply");
+                tracing::warn!(
+                    "HD_MAIL_FROM is not set: the help desk sends no mail, so agents cannot reply, and resolve tickets with an internal note"
+                );
             }
             let smtp_url = smtp_url.read()?;
             let portal_links =
@@ -318,6 +330,7 @@ async fn main() -> anyhow::Result<()> {
                         config,
                         Duration::from_secs(imap_poll_seconds.max(1)),
                         tracker,
+                        clock::Clock::system(),
                     ));
                 }
                 None => tracing::warn!("HD_IMAP_URL is not set: no mail will be read"),
@@ -371,6 +384,8 @@ async fn main() -> anyhow::Result<()> {
                 asset_states: asset_states::Cache::default(),
                 portal_links,
                 after_answer: tokio_util::task::TaskTracker::new(),
+                exports: Default::default(),
+                what_ifs: Default::default(),
             };
             http::serve(state, listen, web_dir, frame_ancestors).await
         }

@@ -128,12 +128,16 @@ mod tests {
 
         tickets::reply(
             &db,
+            &crate::clock::Clock::system(),
             &testing::sender(),
             n,
-            marco,
-            "Buongiorno Ada, grazie",
+            &tickets::Reply {
+                author: marco,
+                body: "Buongiorno Ada, grazie",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -145,7 +149,7 @@ mod tests {
             get(&db, n, sara).await.unwrap().is_some(),
             "another agent's draft stays"
         );
-        tickets::add_note(&db, n, sara, "PSU replaced")
+        tickets::add_note(&db, &crate::clock::Clock::system(), n, sara, "PSU replaced")
             .await
             .unwrap();
         assert!(get(&db, n, sara).await.unwrap().is_none());

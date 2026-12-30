@@ -3,6 +3,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result};
 use crate::outbound::Sender;
@@ -144,12 +145,14 @@ pub async fn requester(db: &PgPool, customer: Uuid, email: &str) -> Uuid {
 /// A message received on the ticket from `from`.
 pub async fn message_from(db: &PgPool, number: i64, from: &str) {
     sqlx::query(
-        "INSERT INTO messages (id, ticket_id, direction, from_address, subject, body_text)
-         SELECT $1, id, 'inbound', $3, 'Printer jams', 'Still jams.' FROM tickets WHERE number = $2",
+        "INSERT INTO messages (id, ticket_id, direction, from_address, subject, body_text, created_at)
+         SELECT $1, id, 'inbound', $3, 'Printer jams', 'Still jams.', $4
+         FROM tickets WHERE number = $2",
     )
     .bind(Uuid::new_v4())
     .bind(number)
     .bind(from)
+    .bind(Clock::system().now())
     .execute(db)
     .await
     .unwrap();
@@ -172,24 +175,51 @@ pub async fn agent(db: &PgPool, email: &str) -> Uuid {
 
 /// A ticket with one received message; returns its number.
 pub async fn ticket(db: &PgPool, customer: Uuid, requester: Option<Uuid>, message_id: &str) -> i64 {
+    let insert = "INSERT INTO tickets (id, origin, customer_id, requester_id, title, created_at,
+                                       turn_since)
+                  VALUES ($1, 'mail', $2, $3, 'Printer jams', $4, $4) RETURNING number";
+    ticket_by(db, insert, customer, requester, message_id).await
+}
+
+/// [`ticket`] in a database of before tickets had an origin (migration 0074), for the tests of the
+/// upgrades from before.
+pub async fn ticket_without_origin(
+    db: &PgPool,
+    customer: Uuid,
+    requester: Option<Uuid>,
+    message_id: &str,
+) -> i64 {
+    let insert = "INSERT INTO tickets (id, customer_id, requester_id, title, created_at)
+                  VALUES ($1, $2, $3, 'Printer jams', $4) RETURNING number";
+    ticket_by(db, insert, customer, requester, message_id).await
+}
+
+async fn ticket_by(
+    db: &PgPool,
+    insert: &'static str,
+    customer: Uuid,
+    requester: Option<Uuid>,
+    message_id: &str,
+) -> i64 {
     let id = Uuid::new_v4();
-    let number: i64 = sqlx::query_scalar(
-        "INSERT INTO tickets (id, customer_id, requester_id, title) VALUES ($1, $2, $3, 'Printer jams')
-         RETURNING number",
-    )
-    .bind(id)
-    .bind(customer)
-    .bind(requester)
-    .fetch_one(db)
-    .await
-    .unwrap();
+    let at = Clock::system().now();
+    let number: i64 = sqlx::query_scalar(insert)
+        .bind(id)
+        .bind(customer)
+        .bind(requester)
+        .bind(at)
+        .fetch_one(db)
+        .await
+        .unwrap();
     sqlx::query(
-        "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, from_address, subject, body_text)
-         VALUES ($1, $2, 'inbound', $3, 'someone@brightfield.test', 'Printer jams', 'It jams.')",
+        "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, from_address, subject,
+                               body_text, created_at)
+         VALUES ($1, $2, 'inbound', $3, 'someone@brightfield.test', 'Printer jams', 'It jams.', $4)",
     )
     .bind(Uuid::new_v4())
     .bind(id)
     .bind(message_id)
+    .bind(at)
     .execute(db)
     .await
     .unwrap();
@@ -206,11 +236,12 @@ pub async fn attach(db: &PgPool, child: i64, parent: i64) -> crate::error::Resul
 pub async fn inbox_message(db: &PgPool, from: &str) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO messages (id, direction, from_address, subject, body_text)
-         VALUES ($1, 'inbound', $2, 'Question', 'Hello.')",
+        "INSERT INTO messages (id, direction, from_address, subject, body_text, created_at)
+         VALUES ($1, 'inbound', $2, 'Question', 'Hello.', $3)",
     )
     .bind(id)
     .bind(from)
+    .bind(Clock::system().now())
     .execute(db)
     .await
     .unwrap();
@@ -229,13 +260,10 @@ pub async fn state(db: &PgPool, number: i64) -> String {
         .unwrap()
 }
 
-/// Moves the ticket to `state` as the agent desk@northgate.test, added the first time.
-pub async fn set_state(
-    db: &PgPool,
-    number: i64,
-    state: crate::tickets::TicketState,
-) -> crate::error::Result<()> {
-    let agent: Uuid = sqlx::query_scalar(
+/// The agent desk@northgate.test, an Administrator, added the first time: who changes a ticket where
+/// a test does not say who.
+pub async fn desk(db: &PgPool) -> Uuid {
+    sqlx::query_scalar(
         "INSERT INTO agents (id, email, name, password_hash, role_id)
          VALUES ($1, 'desk@northgate.test', 'desk', 'x',
                  (SELECT id FROM roles WHERE is_administrator))
@@ -245,8 +273,50 @@ pub async fn set_state(
     .bind(Uuid::new_v4())
     .fetch_one(db)
     .await
-    .unwrap();
-    crate::tickets::set_state(db, number, state, agent).await
+    .unwrap()
+}
+
+/// Moves the ticket to `state` as [`desk`], to Waiting for the customer, and to Resolved or Closed as
+/// before a solution was asked for.
+pub async fn set_state(
+    db: &PgPool,
+    number: i64,
+    state: crate::tickets::TicketState,
+) -> crate::error::Result<()> {
+    use crate::waiting::{NewState, WaitingReason};
+    let waiting = state == crate::tickets::TicketState::Waiting;
+    let to = NewState::asked(state, waiting.then_some(WaitingReason::Customer), None)?;
+    crate::tickets::set_state_as_before(db, &Clock::system(), number, to, desk(db).await).await
+}
+
+/// Assigns the ticket to `agent`, or to nobody, as [`desk`].
+pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> crate::error::Result<()> {
+    let from = sqlx::query_scalar("SELECT assignee_id FROM tickets WHERE number = $1")
+        .bind(number)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let assigning = crate::tickets::Assigning {
+        from,
+        to: agent,
+        by: desk(db).await,
+    };
+    crate::tickets::assign(db, &Clock::system(), number, assigning).await
+}
+
+/// Deactivates the agent as `hd agent deactivate` does, which no agent makes; how many tickets lost them.
+pub async fn deactivate(db: &PgPool, agent: Uuid) -> crate::error::Result<u64> {
+    let cli = crate::roles::Grant::command_line();
+    crate::agents::deactivate(db, &Clock::system(), &cli, None, agent).await
+}
+
+/// Lets a test change a ticket's state, priority, customer or assignee in the database itself, past the
+/// core and so without its history, which the database otherwise refuses (migrations 0076 and 0089).
+pub async fn let_tickets_change_past_the_core(db: &PgPool) {
+    sqlx::query("ALTER TABLE tickets DISABLE TRIGGER tickets_changes_are_in_their_history")
+        .execute(db)
+        .await
+        .unwrap();
 }
 
 /// The data of every `ticket.state_changed` event recorded, oldest first and, within one

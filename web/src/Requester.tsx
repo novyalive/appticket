@@ -16,16 +16,19 @@ import {
   type RequesterDetail,
 } from './api/client'
 import { HeldAssets } from './Assets'
+import { Card } from './Card'
 import { useI18n } from './i18n/context'
-import { requesterLabel } from './people'
+import { breakAfterAt, requesterLabel } from './people'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { customerHref, customersHref } from './route'
 import { useSession } from './session'
+import { Tag } from './Tag'
 import { TicketTable } from './Tickets'
 import { RequesterMoveWarnings } from './MoveWarnings'
 import { useMovePreview } from './movePreview'
 import { useAction, useLoad } from './useAction'
+import { useKeyboardPlace } from './useKeyboardPlace'
 
 interface PageProps {
   id: string
@@ -34,7 +37,11 @@ interface PageProps {
   onSignedOut: () => void
 }
 
-/** A requester's page: their addresses, details and tickets. */
+/**
+ * A requester's page: who they are, their addresses and when they last signed in to the portal,
+ * and the assets they hold; their leaving and what puts a wrong record right (merging, moving);
+ * then their tickets.
+ */
 export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
   const { t, formatTime } = useI18n()
   const { can } = useSession()
@@ -66,36 +73,48 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
   // An offboarded customer's requesters stay as they were.
   const readOnly = r.customer.offboarded || !can('customers.manage')
   return (
-    <div className="page">
-      <PageHead back={{ href: customerHref(r.customer.id), label: t('requester.back', { customer: r.customer.name }) }}
+    <div className="page requester-page">
+      <PageHead back={{ href: customerHref(r.customer.id, 'sites-and-requesters'), label: t('requester.back', { customer: r.customer.name }) }}
         title={requesterLabel(t, r.name, r.addresses[0])} line={(r.departed_at || r.customer.offboarded) ? <>
-          {r.departed_at && (
-            <span className="marker departed">{t('requester.departedOn', { date: formatTime(r.departed_at) })}</span>
-          )}
-          {r.customer.offboarded && <span className="marker offboarded">{t('marker.offboarded')}</span>}
+          {r.departed_at && <Tag tone="ended">{t('requester.departedOn', { date: formatTime(r.departed_at) })}</Tag>}
+          {r.customer.offboarded && <Tag tone="ended">{t('marker.offboarded')}</Tag>}
         </> : null} />
       {r.departed_at && <p className="notice">{t('requester.departedNotice')}</p>}
       <Problem error={requester.error} />
-      <Details requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
-      <Addresses requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
-      <section className="panel" aria-labelledby={`${id}-assets`}>
-        <h2 id={`${id}-assets`}>{t('requester.heldAssets')}</h2>
-        <HeldAssets assets={r.held_assets} />
-      </section>
-      {!readOnly && <Departure requester={r} onChanged={changed} onSignedOut={onSignedOut} />}
-      {/* A departed requester does not remain from a merge: they come back first, or are merged into another. */}
-      {!readOnly && !r.departed_at && <Merge requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />}
-      {!r.customer.offboarded && can('tickets.move') && (
-        <MoveRequester requester={r} onChanged={changedWithTickets}
-          onSignedOut={onSignedOut} />
-      )}
-      <section className="panel" aria-labelledby={`${id}-tickets`}>
-        <h2 id={`${id}-tickets`}>{t('requester.tickets')}</h2>
+      <div className="card-columns">
+        <Details requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
+        <div>
+          <Addresses requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
+          <Card title={t('requester.portal')}>
+            {r.portal_signed_in_at
+              ? <p>{t('requester.portalSignedIn', { date: formatTime(r.portal_signed_in_at) })}</p>
+              : <p className="muted">{t('requester.portalNever')}</p>}
+          </Card>
+        </div>
+      </div>
+      <Card title={t('requester.heldAssets')}>
+        <HeldAssets assets={r.held_assets}
+          settable={can('catalog.manage') && !r.departed_at && !r.customer.offboarded} />
+      </Card>
+      {/* Side by side as they come, since which of them there are depends on the agent and the requester. */}
+      <div className="card-columns">
+        {!readOnly && <Departure requester={r} onChanged={changed} onSignedOut={onSignedOut} />}
+        {/* A departed requester does not remain from a merge: they come back first, or are merged into another. */}
+        {!readOnly && !r.departed_at && <Merge requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />}
+        {!r.customer.offboarded && can('tickets.move') && (
+          <MoveRequester requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />
+        )}
+      </div>
+      {/* Last: there can be many, and they come after the rest, which they would push down. */}
+      <Card title={t('requester.tickets')}>
         <Problem error={tickets.error} />
-        {tickets.data?.length === 0 && <p className="empty">{t('requester.noTickets')}</p>}
+        {tickets.data?.length === 0 && <p className="empty">
+          {r.departed_at || r.customer.offboarded ? t('requester.noTickets')
+            : t('requester.noTicketsYet', { tickets: t('desk.tickets') })}
+        </p>}
         {/* Every ticket here is theirs: no line under each title repeats who. */}
-        {tickets.data && tickets.data.length > 0 && <TicketTable tickets={tickets.data} withRequester={false} />}
-      </section>
+        {tickets.data && tickets.data.length > 0 && <TicketTable tickets={tickets.data} />}
+      </Card>
     </div>
   )
 }
@@ -117,12 +136,11 @@ interface Draft {
 }
 
 function Details({ requester: r, readOnly, onChanged, onSignedOut }: PartProps) {
-  const { t, formatTime } = useI18n()
+  const { t } = useI18n()
   const action = useAction(onSignedOut)
   const [draft, setDraft] = useState<Draft | null>(null)
   // The customer's sites, to choose from while editing.
   const [customer, setCustomer] = useState<CustomerDetail | null>(null)
-  const id = useId()
 
   function edit() {
     action.clear()
@@ -159,8 +177,7 @@ function Details({ requester: r, readOnly, onChanged, onSignedOut }: PartProps) 
   const activeSites = customer?.sites.filter((s) => !s.retired_at) ?? []
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('requester.details')}</h2>
+    <Card title={t('requester.details')}>
       {draft === null ? (
         <>
           <dl className="label-values requester-facts">
@@ -175,14 +192,6 @@ function Details({ requester: r, readOnly, onChanged, onSignedOut }: PartProps) 
             </div>
             <div><dt>{t('requester.jobTitle')}</dt><dd>{r.job_title ?? <span className="muted">—</span>}</dd></div>
             <div><dt>{t('requester.site')}</dt><dd>{r.site?.name ?? <span className="muted">—</span>}</dd></div>
-            <div>
-              <dt>{t('requester.portal')}</dt>
-              <dd>
-                {r.portal_signed_in_at
-                  ? t('requester.portalSignedIn', { date: formatTime(r.portal_signed_in_at) })
-                  : <span className="muted">{t('requester.portalNever')}</span>}
-              </dd>
-            </div>
             <div>
               <dt>{t('requester.notes')}</dt>
               <dd className="notes">{r.notes || <span className="muted">—</span>}</dd>
@@ -240,7 +249,7 @@ function Details({ requester: r, readOnly, onChanged, onSignedOut }: PartProps) 
         </form>
       )}
       <Problem error={action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -248,7 +257,9 @@ function Addresses({ requester: r, readOnly, onChanged, onSignedOut }: PartProps
   const { t } = useI18n()
   const action = useAction(onSignedOut)
   const [address, setAddress] = useState('')
+  const placeKeyboard = useKeyboardPlace()
   const id = useId()
+  const crossId = (a: string) => `${id}-remove-${a}`
 
   function add(event: FormEvent) {
     event.preventDefault()
@@ -260,41 +271,53 @@ function Addresses({ requester: r, readOnly, onChanged, onSignedOut }: PartProps
     })
   }
 
-  function remove(a: string) {
+  function remove(a: string, cross: Element) {
     if (!window.confirm(t('requester.confirmRemoveAddress', { address: a }))) return
-    void action.run(() => removeRequesterAddress(r.id, a)).then(async (ok) => { if (ok) await onChanged() })
+    void action.run(() => removeRequesterAddress(r.id, a)).then(async (ok) => {
+      if (!ok) return
+      await onChanged()
+      // The cross goes with its pill: the keyboard goes on to the next one, to the one before when
+      // it was the last, or to the new address when no other can be removed.
+      const place = r.addresses.indexOf(a)
+      const others = [r.addresses[place + 1], r.addresses[place - 1]].filter((other) => other !== undefined)
+      placeKeyboard(cross, ...others.map(crossId), `${id}-new`)
+    })
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('requester.addresses')}</h2>
+    <Card title={t('requester.addresses')}>
       <p className="hint">{t('requester.addressesHint')}</p>
-      {r.addresses.length === 0 && <p className="empty">{t('requester.noAddresses')}</p>}
-      <ul className="chips">
-        {r.addresses.map((a) => (
-          <li key={a}>
-            {a}
-            {/* A requester keeps at least one address. */}
-            {!readOnly && r.addresses.length > 1 && (
-              <button type="button" className="link danger" disabled={action.busy}
-                aria-label={t('requester.removeAddress', { address: a })} onClick={() => remove(a)}>
-                {t('action.remove')}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+      {r.addresses.length === 0 ? (
+        <p className="empty">{t('requester.noAddresses')}</p>
+      ) : (
+        // Each address a pill; its cross, named for screen readers and under the pointer, removes it.
+        <ul className="chips cross-pills">
+          {r.addresses.map((a) => (
+            <li key={a}>
+              <span>{breakAfterAt(a)}</span>
+              {/* A requester keeps at least one address. */}
+              {!readOnly && r.addresses.length > 1 && (
+                <button type="button" id={crossId(a)} disabled={action.busy}
+                  aria-label={t('requester.removeAddress', { address: a })} title={t('requester.removeAddress', { address: a })}
+                  onClick={(e) => remove(a, e.currentTarget)}>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {!readOnly && (
         <form className="inline-form" onSubmit={add}>
           <label>
             {t('requester.newAddress')}
-            <input type="email" required value={address} onChange={(e) => setAddress(e.target.value)} />
+            <input id={`${id}-new`} type="email" required value={address} onChange={(e) => setAddress(e.target.value)} />
           </label>
           <button type="submit" disabled={action.busy || !address.trim()}>{t('requester.addAddress')}</button>
         </form>
       )}
       <Problem error={action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -302,7 +325,6 @@ function Addresses({ requester: r, readOnly, onChanged, onSignedOut }: PartProps
 function Merge({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 'readOnly'>) {
   const { t } = useI18n()
   const action = useAction(onSignedOut)
-  const id = useId()
   const customerId = r.customer.id
   const loadCustomer = useCallback(() => getCustomer(customerId), [customerId])
   const customer = useLoad(loadCustomer, onSignedOut)
@@ -333,8 +355,7 @@ function Merge({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 'readOn
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('requester.merge')}</h2>
+    <Card title={t('requester.merge')}>
       <p className="hint">{t('requester.mergeHint', { customer: r.customer.name })}</p>
       {customer.data && candidates.length === 0 && (
         <p className="empty">{t('requester.noneToMerge', { customer: r.customer.name })}</p>
@@ -353,7 +374,7 @@ function Merge({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 'readOn
       )}
       {merged !== null && <p className="done" role="status">{t('requester.merged', { other: merged })}</p>}
       <Problem error={customer.error ?? action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -369,7 +390,7 @@ function MoveRequester({ requester: r, onChanged, onSignedOut }: Omit<PartProps,
   const [moved, setMoved] = useState<Moved | null>(null)
   const target = customers.data?.find((c) => c.id === customerId)
   const plan = preview.data
-  // No panel without another customer to move to, as for an agent whose customer access holds this
+  // No card without another customer to move to, as for an agent whose customer access holds this
   // customer alone; it stays after a move, to say what the move did.
   if (customers.data && moved === null && !customers.data.some((c) => c.id !== r.customer.id)) return null
 
@@ -386,8 +407,7 @@ function MoveRequester({ requester: r, onChanged, onSignedOut }: Omit<PartProps,
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('requester.move')}</h2>
+    <Card title={t('requester.move')}>
       <p className="hint">{t('requester.moveHint')}</p>
       <form className="move" onSubmit={move}>
         <label htmlFor={`${id}-customer`}>{t('requester.moveTo')}</label>
@@ -416,7 +436,7 @@ function MoveRequester({ requester: r, onChanged, onSignedOut }: Omit<PartProps,
         </p>
       )}
       <Problem error={customers.error ?? preview.error ?? action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -424,7 +444,6 @@ function MoveRequester({ requester: r, onChanged, onSignedOut }: Omit<PartProps,
 function Departure({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 'readOnly'>) {
   const { t } = useI18n()
   const action = useAction(onSignedOut)
-  const id = useId()
   const name = requesterLabel(t, r.name, r.addresses[0])
 
   function depart() {
@@ -446,8 +465,7 @@ function Departure({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 're
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('requester.departure')}</h2>
+    <Card title={t('requester.departure')}>
       {r.departed_at ? (
         <div className="danger-row">
           <p className="hint">
@@ -466,6 +484,6 @@ function Departure({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 're
         </div>
       )}
       <Problem error={action.error} />
-    </section>
+    </Card>
   )
 }

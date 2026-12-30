@@ -1,9 +1,9 @@
 // The asset list: the assets of every customer within the agent's customer access, grouped by their
 // asset state, worst first, so that what needs the agent is on top (ADR 0015). The core gives the
 // whole list the filters pick, with each asset's state and what each of its add-ons says of it in
-// their reads of all their assets at once; the list groups, counts and pages it here. A customer's
-// page shows the same list, of its assets alone, naming the open problems of those with a problem
-// or a warning.
+// their reads of all their assets at once; the list groups, counts and pages it here
+// (assetGroups.ts). A customer's page shows the same list, of its assets alone, naming the open
+// problems of those with a problem or a warning.
 import {
   useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject,
 } from 'react'
@@ -22,19 +22,25 @@ import {
   type OwnRefresh,
   Unauthorized,
 } from './api/client'
-import { addonName, displayNameOn, inLanguage } from './addon'
+import { addonName, displayNameOn } from './addon'
+import { assetGroups, groupAssets, groupsShown, type AssetGroup, type GroupedAssets } from './assetGroups'
 import { WhereItIs } from './Assets'
-import { AssetStateWord } from './AssetStateWord'
+import { AddonAnswer, AssetStateWord } from './AssetStateWord'
+import { Card } from './Card'
+import { CompactSelect } from './CompactSelect'
+import { CountBox } from './CountBox'
+import { CustomerOptions } from './FilterOptions'
 import { useI18n } from './i18n/context'
 import { KindIcon } from './KindIcon'
 import { LiveProblems } from './LiveDetails'
+import { LoadingOver } from './LoadingOver'
+import { useStatesAlone } from './narrow'
 import { RemoteAccessProblem } from './RemoteAccess'
 import { PageHead } from './PageHead'
 import { requesterLabel } from './people'
 import { Problem } from './Problem'
 import { addonsOf, offersByView } from './remoteViews'
 import {
-  assetGroups,
   assetHref,
   assetsHref,
   customerHref,
@@ -45,7 +51,6 @@ import {
   requesterHref,
   ticketsHref,
   type AssetFilters,
-  type AssetGroup,
 } from './route'
 import { useSession } from './session'
 import { useLoad, type Loaded } from './useAction'
@@ -68,20 +73,6 @@ const searchDelay = 300
  */
 const namedAtMost = 20
 const readsAtOnce = 4
-
-/** The group an asset is in: its asset state, with the assets without one among the fine. */
-const groupOf = (a: AssetWithState): AssetGroup =>
-  a.state === 'problem' || a.state === 'warning' || a.state === 'no_answer' ? a.state : 'fine'
-
-/**
- * The assets in their groups, each in the core's order (by name). The numbers on top and the
- * groups below both count these, so that they always agree.
- */
-function grouped(assets: AssetWithState[]): Record<AssetGroup, AssetWithState[]> {
-  const groups: Record<AssetGroup, AssetWithState[]> = { problem: [], warning: [], no_answer: [], fine: [] }
-  for (const a of assets) groups[groupOf(a)].push(a)
-  return groups
-}
 
 /** What the core is asked for: the group is picked here, among the assets it gives. */
 const queryOf = (f: AssetFilters): AssetQuery => ({
@@ -129,7 +120,7 @@ export interface AssetListHandle {
 export function CustomerAssetList({ customer, above, ref, onSignedOut }: {
   /** The customer, as its page read it last. */
   customer: CustomerDetail
-  /** What the panel shows above the numbers, from the assets listed (null while they load). */
+  /** What the card shows above the count boxes, from the assets listed (null while they load). */
   above: (assets: AssetWithState[] | null) => ReactNode
   ref: Ref<AssetListHandle>
   onSignedOut: () => void
@@ -152,8 +143,9 @@ function CountLine({ assets }: { assets: AssetWithState[] }) {
 }
 
 /**
- * The numbers on top, the filters and the assets in their groups, asked again every minute. `above`
- * draws what comes above the numbers from the assets listed, null while they load.
+ * The count boxes, the filters and the assets in their groups, asked again every minute. `above`
+ * draws what comes above the boxes from the assets listed, null while they load. In the Assets
+ * section the assets are a card; a customer's page holds the whole list in one of its own.
  */
 function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = null, handle }: {
   filters: AssetFilters
@@ -169,9 +161,10 @@ function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = nu
 }) {
   const { t } = useI18n()
   const { can } = useSession()
-  // The core is asked again only when what it is asked changes, not when a number picks a group. On
-  // a customer's page, also whenever the page reads the customer again (the whole customer, not only
-  // its id), as a site retired or a requester departed changes where its assets are and who holds them.
+  // The core is asked again only when what it is asked changes, not when a count box picks a
+  // group. On a customer's page, also whenever the page reads the customer again (the whole
+  // customer, not only its id), as a site retired or a requester departed changes where its assets
+  // are and who holds them.
   const { q, customer, site, kind, addon, retired } = filters
   // Whether the latest read of the list was the UI's own, on its timer: the reads of live details
   // its answer sets off are the UI's own too, not the agent's activity (ADR 0013).
@@ -188,15 +181,17 @@ function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = nu
   const { reload } = assets
   useImperativeHandle(handle, () => ({ reload: () => reload() }), [reload])
   // While the list for other filters loads, which may take seconds on a slow add-on, the last one
-  // stays, so that the numbers and the search box do not jump, and the list says it is loading.
-  // When that load fails, the last list is not shown under filters it was not asked for.
+  // stays, so that the count boxes and the search field do not jump, and the list says it is
+  // loading. When that load fails, the last list is not shown under filters it was not asked for.
   const [last, setLast] = useState<AssetWithState[] | null>(null)
   if (assets.data && assets.data !== last) setLast(assets.data)
   const loading = assets.data === null && assets.error === null
   const listed = assets.data ?? (assets.error === null ? last : null)
   // On a customer's page, of the assets listed: while the list for other filters loads, the last
-  // one's names stay with it, without asking again.
-  const liveOf = useProblemNames(pageCustomer !== null ? listed : null, ownLatest, onSignedOut)
+  // one's names stay with it, without asking again. A window too narrow for the column that shows
+  // them asks for none.
+  const statesAlone = useStatesAlone()
+  const liveOf = useProblemNames(pageCustomer !== null && !statesAlone ? listed : null, ownLatest, onSignedOut)
   // The customers, for the filter and to tell which are offboarded, whose assets' add-ons the core
   // does not ask: whether each is offboarded, by id, null until they are known. On a customer's page,
   // only that customer, as the page read it, which follows its offboarding or bringing back there;
@@ -219,38 +214,48 @@ function AssetStates({ filters, onFilters, onSignedOut, above, pageCustomer = nu
     await assets.reload(ownRefresh)
   }, refreshMs)
   const opener = useRemoteAccess(onSignedOut)
-  const groups = useMemo(() => listed && grouped(listed), [listed])
+  const groups = useMemo(() => listed && groupAssets(listed), [listed])
   // The last group's page: back to the first 50 whenever the list is asked for something else.
   const [paging, setPaging] = useState({ query, shown: page })
   if (paging.query !== query) setPaging({ query, shown: page })
   const narrowed = query !== assetsHref(defaultAssetFilters)
+  // On the page of a customer without assets: an offboarded one gets no more, else the form under the list adds them.
+  const noneOf = (customer: { offboarded_at?: string | null }) => {
+    if (customer.offboarded_at) return t('assetList.customerNone')
+    return can('catalog.manage') ? t('assetList.customerEmptyAdd', { action: t('assets.add') }) : t('assetList.customerEmpty')
+  }
 
-  // A group picked by its number may have no assets, or come to have none at a refresh.
-  const pickedEmpty = groups !== null && filters.group !== '' && groups[filters.group].length === 0
+  const groupsInTable = groups ? groupsShown(groups, filters.group) : []
+
+  const list = (
+    <>
+      <Problem error={assets.error} />
+      <RemoteAccessProblem opener={opener} />
+      <LoadingOver table={groupsInTable.length > 0} words={loading ? t('assetList.loading') : ''} />
+      {listed?.length === 0 && (
+        <p className="empty">
+          {narrowed ? t('assetList.noMatch') : pageCustomer ? noneOf(pageCustomer) : t('assetList.empty')}
+        </p>
+      )}
+      {/* A group picked by its box may have no assets, or come to have none at a refresh. */}
+      {listed && listed.length > 0 && groupsInTable.length === 0 && filters.group && (
+        <p className="empty">{t('assetList.groupEmpty', { group: t(groupLabels[filters.group]) })}</p>
+      )}
+      {groups && groupsInTable.length > 0 && (
+        <AssetTable groups={groups} inTable={groupsInTable} shown={paging.shown} busy={loading} offboarded={offboarded}
+          namesCustomer={!pageCustomer} liveOf={liveOf} remote={can('assets.remote_control') ? opener : null}
+          onMore={() => setPaging({ query, shown: paging.shown + page })} />
+      )}
+    </>
+  )
 
   return (
     <div className="asset-list">
       {above(listed)}
-      <Problem error={assets.error} />
-      {groups && <Tally groups={groups} picked={filters.group} onPick={(group) => onFilters({ group })} />}
+      {groups && <GroupBoxes groups={groups} picked={filters.group} onPick={(group) => onFilters({ group })} />}
       <AssetFilterBar filters={filters} pageCustomer={pageCustomer} listed={listed} customers={customers}
         onFilters={onFilters} onSignedOut={onSignedOut} />
-      <RemoteAccessProblem opener={opener} />
-      {/* Always in the page, so that screen readers hear its words when they come. */}
-      <p className="muted loading-line" role="status">{loading ? t('assetList.loading') : ''}</p>
-      {listed?.length === 0 && (
-        <p className="empty">
-          {narrowed ? t('assetList.noMatch') : pageCustomer ? t('assetList.customerEmpty') : t('assetList.empty')}
-        </p>
-      )}
-      {listed && listed.length > 0 && pickedEmpty && filters.group && (
-        <p className="empty">{t('assetList.groupEmpty', { group: t(groupLabels[filters.group]) })}</p>
-      )}
-      {groups && listed && listed.length > 0 && !pickedEmpty && (
-        <AssetTable groups={groups} only={filters.group} shown={paging.shown} busy={loading} offboarded={offboarded}
-          namesCustomer={!pageCustomer} liveOf={liveOf} remote={can('assets.remote_control') ? opener : null}
-          onMore={() => setPaging({ query, shown: paging.shown + page })} />
-      )}
+      {pageCustomer ? list : <Card>{list}</Card>}
     </div>
   )
 }
@@ -273,7 +278,7 @@ function useProblemNames(
 ): ReadonlyMap<string, AssetLiveDetails[]> {
   const asked = useMemo(() => {
     if (!list) return []
-    const { problem, warning } = grouped(list)
+    const { problem, warning } = groupAssets(list)
     return [...problem, ...warning].slice(0, namedAtMost).map((a) => a.id)
   }, [list])
   const [live, setLive] = useState<ReadonlyMap<string, AssetLiveDetails[]>>(() => new Map())
@@ -318,7 +323,7 @@ function useProblemNames(
   return useMemo(() => new Map([...live].filter(([id]) => asked.includes(id))), [live, asked])
 }
 
-/** Each group's words, as its number on top and its heading in the table say them. */
+/** Each group's words, as its count box and its heading in the table say them. */
 const groupLabels = {
   problem: 'assetList.group.problem',
   warning: 'assetList.group.warning',
@@ -326,48 +331,37 @@ const groupLabels = {
   fine: 'assetList.group.fine',
 } as const
 
-/** The shape each group's words carry: its asset state's, and ok's for the last group. */
-const groupShape = (group: AssetGroup) => (group === 'fine' ? 'state-ok' : `state-${group}`)
+/** What the count of a group with assets asks for: attention now, or soon; the others need none. */
+const groupTones = { problem: 'danger', warning: 'warn', no_answer: undefined, fine: undefined } as const
 
 /**
- * A number's classes: its state's, whose colour it takes, only while its group has assets with a
- * problem or a warning; a group without assets asks for no attention, and is muted.
+ * The four count boxes on top: how many of the assets listed are in each group. Pressing one shows
+ * that group alone, pressing it again all of them; the boxes keep counting every group.
  */
-const tallyClass = (group: AssetGroup, count: number) =>
-  count === 0 ? `tally-${group} none`
-    : group === 'problem' || group === 'warning' ? `tally-${group} state-${group}`
-      : `tally-${group}`
-
-/**
- * The four numbers on top: how many assets are in each group. Pressing one shows that group alone,
- * pressing it again all of them; the numbers keep counting every group.
- */
-function Tally({ groups, picked, onPick }: {
-  groups: Record<AssetGroup, AssetWithState[]>
+function GroupBoxes({ groups, picked, onPick }: {
+  groups: GroupedAssets
   picked: AssetGroup | ''
   onPick: (group: AssetGroup | '') => void
 }) {
   const { t, formatNumber } = useI18n()
   return (
-    <div className="tally" role="group" aria-label={t('assetList.tally')}>
+    <div className="count-boxes" role="group" aria-label={t('assetList.groups')}>
       {assetGroups.map((group) => (
-        <button key={group} type="button" className={tallyClass(group, groups[group].length)}
-          aria-pressed={picked === group} onClick={() => onPick(picked === group ? '' : group)}>
-          <span className="tally-number">{formatNumber(groups[group].length)}</span>
-          <span className={`asset-state ${groupShape(group)}`}>{t(groupLabels[group])}</span>
-        </button>
+        <CountBox key={group} label={t(groupLabels[group])} value={formatNumber(groups[group].length)}
+          tone={groupTones[group]} empty={groups[group].length === 0}
+          pressed={picked === group} onPress={() => onPick(picked === group ? '' : group)} />
       ))}
     </div>
   )
 }
 
 /**
- * The assets as rows, in their groups worst first, each group under its heading with its count; a
- * group without assets is left out. The last group shows 50 rows, then 50 more at each click.
+ * The assets as rows, in the groups `inTable`, each under its heading with its count. The last
+ * group shows 50 rows, then 50 more at each click.
  */
-function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, liveOf, remote, onMore }: {
-  groups: Record<AssetGroup, AssetWithState[]>
-  only: AssetGroup | ''
+function AssetTable({ groups, inTable, shown, busy, offboarded, namesCustomer, liveOf, remote, onMore }: {
+  groups: GroupedAssets
+  inTable: AssetGroup[]
   shown: number
   /** The list for other filters is loading: these rows are the last ones. */
   busy: boolean
@@ -384,7 +378,8 @@ function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, live
   const { t } = useI18n()
   const columns = remote ? 7 : 6
   return (
-    // In a narrow window the table scrolls on its own, under the numbers and filters.
+    // The table scrolls on its own where it is wider than the window, under the boxes and filters; in
+    // a narrow one it keeps the asset and its state alone (index.css), the rest being on its page.
     <div className="table-scroll" aria-busy={busy}>
       <table className="asset-table">
         <thead>
@@ -398,7 +393,7 @@ function AssetTable({ groups, only, shown, busy, offboarded, namesCustomer, live
             {remote && <th>{t('asset.remoteAccess')}</th>}
           </tr>
         </thead>
-        {assetGroups.filter((group) => (!only || only === group) && groups[group].length > 0).map((group) => {
+        {inTable.map((group) => {
           const rows = group === 'fine' ? groups[group].slice(0, shown) : groups[group]
           const left = groups[group].length - rows.length
           return (
@@ -447,7 +442,7 @@ function AssetRow({ asset: a, offboarded, namesCustomer, live, remote }: {
   const { t, formatNumber } = useI18n()
   const addons = addonsOf(a)
   return (
-    // The row of an asset with a problem or a warning has a bar in its colour on its left (index.css).
+    // The row of an asset with a problem or a warning has an edge in its colour on its left (index.css).
     <tr className={a.state ? `state-${a.state}` : undefined}>
       <td>
         <div className="asset-name">
@@ -505,7 +500,7 @@ function AddonLines({ asset: a, addons, offboarded, live }: {
   /** The asset's live details, by add-on; null when they are not read. */
   live: AssetLiveDetails[] | null
 }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   if (addons.length === 0) return <span className="muted">{t('asset.enteredHere')}</span>
   if (a.retired_at) return <span className="muted">{t('assetList.retiredNotAsked')}</span>
   if (a.state_by_addon.length === 0 && offboarded !== false) {
@@ -515,21 +510,11 @@ function AddonLines({ asset: a, addons, offboarded, live }: {
     <ul className="addon-lines">
       {addons.map((addon) => {
         const entry = a.state_by_addon.find((e) => e.addon === addon)
-        const summary = entry?.summary ? inLanguage(entry.summary, locale) : null
         const details = live?.find((d) => d.addon === addon)?.details
         return (
           <li key={addon}>
             <strong>{addonName(addon, displayNameOn(a, addon))}</strong>{' '}
-            {!entry ? (
-              <span className="muted">{t('assetList.addonNoState')}</span>
-            ) : entry.state === 'no_answer' ? (
-              <span className="asset-state state-no_answer">{t('assetList.addonNoAnswer')}</span>
-            ) : (
-              <span className={`asset-state addon-says state-${entry.state}`}>
-                <span className="visually-hidden">{t(`assetState.${entry.state}`)}: </span>
-                {summary ?? t(`assetState.${entry.state}`)}
-              </span>
-            )}
+            <AddonAnswer entry={entry} />
             {details && <LiveProblems details={details} brief />}
           </li>
         )
@@ -607,7 +592,8 @@ function AssetFilterBar({ filters, pageCustomer, listed, customers, onFilters, o
   const displayNames = new Map((listed ?? []).flatMap((a) =>
     addonsOf(a).map((addon) => [addon, displayNameOn(a, addon)] as const)))
 
-  // The search box keeps what is typed; the address follows once typing pauses.
+  // The search field keeps what is typed; the address follows once typing pauses.
+  const searchField = useRef<HTMLInputElement>(null)
   const [text, setText] = useState(filters.q)
   const [shownQ, setShownQ] = useState(filters.q)
   if (filters.q !== shownQ) {
@@ -623,10 +609,6 @@ function AssetFilterBar({ filters, pageCustomer, listed, customers, onFilters, o
     timer.current = setTimeout(() => onFilters({ q: value.trim() }), searchDelay)
   }
 
-  // Offboarded customers keep their assets, so they can be picked too, apart from the others.
-  const active = customers.data?.filter((c) => !c.offboarded_at) ?? []
-  const offboarded = customers.data?.filter((c) => c.offboarded_at) ?? []
-  const knownCustomer = !filters.customer || customers.data?.some((c) => c.id === filters.customer)
   const activeSites = sites?.filter((s) => !s.retired_at) ?? []
   const retiredSites = sites?.filter((s) => s.retired_at) ?? []
   const knownSite = !filters.site || sites?.some((s) => s.id === filters.site)
@@ -634,66 +616,44 @@ function AssetFilterBar({ filters, pageCustomer, listed, customers, onFilters, o
   const isDefault = assetsHref(filters) === assetsHref(defaultAssetFilters)
 
   return (
-    <form className="filters" role="search" aria-label={t('assetList.filters')}
+    <form className="filter-row" role="search" aria-label={t('assetList.filters')}
       onSubmit={(e) => {
         e.preventDefault()
         clearTimeout(timer.current)
         onFilters({ q: text.trim() })
       }}>
-      <label className="search">
-        {t('filters.search')}
-        <input type="search" value={text} placeholder={t('assetList.searchPlaceholder')}
-          onChange={(e) => search(e.target.value)} />
-      </label>
+      <input ref={searchField} type="search" aria-label={t('filters.search')} value={text}
+        placeholder={t('assetList.searchPlaceholder')} onChange={(e) => search(e.target.value)} />
       {!pageCustomer && (
-        <label>
-          {t('filters.customer')}
-          <select value={filters.customer} onChange={(e) => onFilters({ customer: e.target.value, site: '' })}>
-            <option value="">{t('filters.allCustomers')}</option>
-            {active.map((c) => (
-              <option key={c.id} value={c.id}>{c.is_help_desk ? t('customer.helpDesk', { name: c.name }) : c.name}</option>
-            ))}
-            {offboarded.length > 0 && (
-              <optgroup label={t('filters.offboarded')}>
-                {offboarded.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </optgroup>
-            )}
-            {!knownCustomer && customers.data && <option value={filters.customer}>{filters.customer}</option>}
-          </select>
-        </label>
+        <CompactSelect label={t('filters.customer')} value={filters.customer}
+          onChange={(customer) => onFilters({ customer, site: '' })}>
+          <option value="">{t('assetList.allCustomers')}</option>
+          <CustomerOptions list={customers.data} chosen={filters.customer} unknown={filters.customer} />
+        </CompactSelect>
       )}
       {(pageCustomer || filters.customer || filters.site) && (
-        <label>
-          {t('filters.site')}
-          <select value={filters.site} onChange={(e) => onFilters({ site: e.target.value })}>
-            <option value="">{t('filters.allSites')}</option>
-            {activeSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            {retiredSites.length > 0 && (
-              <optgroup label={t('filters.retiredSites')}>
-                {retiredSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </optgroup>
-            )}
-            {!knownSite && sites && <option value={filters.site}>{filters.site}</option>}
-          </select>
-        </label>
+        <CompactSelect label={t('filters.site')} value={filters.site} onChange={(site) => onFilters({ site })}>
+          <option value="">{t('assetList.allSites')}</option>
+          {activeSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          {retiredSites.length > 0 && (
+            <optgroup label={t('filters.retiredSites')}>
+              {retiredSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </optgroup>
+          )}
+          {!knownSite && sites && <option value={filters.site}>{filters.site}</option>}
+        </CompactSelect>
       )}
-      <label>
-        {t('assets.kind')}
-        <select value={filters.kind} onChange={(e) => onFilters({ kind: e.target.value })}>
-          <option value="">{t('assetList.allKinds')}</option>
-          {kinds.data?.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-          {!knownKind && kinds.data && <option value={filters.kind}>{filters.kind}</option>}
-        </select>
-      </label>
-      <label>
-        {t('assetList.addon')}
-        <select value={filters.addon} onChange={(e) => onFilters({ addon: e.target.value })}>
-          <option value="">{t('assetList.allAddons')}</option>
-          {addons.map((addon) => (
-            <option key={addon} value={addon}>{addonName(addon, displayNames.get(addon) ?? null)}</option>
-          ))}
-        </select>
-      </label>
+      <CompactSelect label={t('assets.kind')} value={filters.kind} onChange={(kind) => onFilters({ kind })}>
+        <option value="">{t('assetList.allKinds')}</option>
+        {kinds.data?.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+        {!knownKind && kinds.data && <option value={filters.kind}>{filters.kind}</option>}
+      </CompactSelect>
+      <CompactSelect label={t('assetList.addon')} value={filters.addon} onChange={(addon) => onFilters({ addon })}>
+        <option value="">{t('assetList.allAddons')}</option>
+        {addons.map((addon) => (
+          <option key={addon} value={addon}>{addonName(addon, displayNames.get(addon) ?? null)}</option>
+        ))}
+      </CompactSelect>
       <label className="check">
         <input type="checkbox" checked={filters.retired}
           onChange={(e) => onFilters({ retired: e.target.checked })} />
@@ -704,6 +664,8 @@ function AssetFilterBar({ filters, pageCustomer, listed, customers, onFilters, o
           clearTimeout(timer.current)
           setText('')
           onFilters(defaultAssetFilters)
+          // The button goes with the filters: the keyboard stays among them.
+          searchField.current?.focus()
         }}>{t('filters.reset')}</button>
       )}
       {/* What the filters could not load, under them. */}

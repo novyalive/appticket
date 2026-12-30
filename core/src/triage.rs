@@ -4,11 +4,13 @@
 use std::collections::HashSet;
 
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
-use crate::tickets::FollowedTicket;
+use crate::tickets::{FollowedTicket, Opener, Opening, Priority};
 
 /// The SQL expression for the customer an inbound message `m` is attributed to, for certain: its
 /// sender's address belongs to a departed requester or to a requester of an offboarded customer,
@@ -18,7 +20,9 @@ use crate::tickets::FollowedTicket;
 /// requester or a customer brought back takes their messages back to those agents. Its aliases
 /// start with `sender_` so that they shadow none of the query it is put into; `sender_row` is a
 /// single empty row for the left joins to start from, so that a sender nobody knows still gives
-/// a row, with null. Expands to a literal, to put into `concat!`.
+/// a row, with null. The domain is taken from the address in a query of its own, once for the message
+/// rather than once for each domain it is compared with, which over a full inbox takes seconds.
+/// Expands to a literal, to put into `concat!`.
 macro_rules! attributed_customer {
     () => {
         "(SELECT CASE WHEN (sender_requester.departed_at IS NOT NULL
@@ -35,12 +39,27 @@ macro_rules! attributed_customer {
           LEFT JOIN customers sender_requester_customer
                  ON sender_requester_customer.id = sender_requester.customer_id
           LEFT JOIN customer_domains sender_domain
-                 ON sender_domain.domain = substring(m.from_address FROM '@([^@]+)$')
+                 ON sender_domain.domain = (SELECT substring(m.from_address FROM '@([^@]+)$'))
           LEFT JOIN customers sender_domain_customer
                  ON sender_domain_customer.id = sender_domain.customer_id)"
     };
 }
 pub(crate) use attributed_customer;
+
+/// The SQL condition that the message `m` waits in the inbox and is shown there to an agent whose
+/// narrowing is `$1`: what the inbox lists, and what is counted as waiting there. Expands to a literal,
+/// to put into `concat!`.
+macro_rules! shown_in_the_inbox {
+    () => {
+        concat!(
+            "m.direction = 'inbound' AND m.ticket_id IS NULL AND m.discarded_at IS NULL
+             AND ($1::uuid[] IS NULL OR ",
+            $crate::triage::attributed_customer!(),
+            " = ANY($1))"
+        )
+    };
+}
+pub(crate) use shown_in_the_inbox;
 
 /// The closed ticket an inbox message answers, which a ticket opened from the message follows.
 #[derive(sqlx::FromRow)]
@@ -83,9 +102,13 @@ pub async fn answered_closed(
 
 /// A message waiting in the inbox: sender's address and name, and subject.
 struct Waiting {
+    id: Uuid,
+    arrived_at: OffsetDateTime,
     from: String,
     from_name: Option<String>,
     subject: String,
+    /// The customer it is attributed to, if any.
+    attributed: Option<Uuid>,
 }
 
 /// Fails as not found unless the message is shown to an agent with `access`: one with access to
@@ -117,9 +140,16 @@ pub async fn require_within(db: &PgPool, message: Uuid, access: &CustomerAccess)
     require_shown(attributed.ok_or(Error::NotFound("message"))?, access)
 }
 
-/// An inbound message as locked: sender's address and name, subject, whether it still waits in the
-/// inbox, and the customer it is attributed to.
-type LockedMessage = (String, Option<String>, String, bool, Option<Uuid>);
+/// An inbound message as locked: when it arrived, sender's address and name, subject, whether it still
+/// waits in the inbox, and the customer it is attributed to.
+type LockedMessage = (
+    OffsetDateTime,
+    String,
+    Option<String>,
+    String,
+    bool,
+    Option<Uuid>,
+);
 
 /// Locks the message for an agent with `access`: one not shown to them is not found, before
 /// whether it still waits, which it must.
@@ -138,7 +168,7 @@ async fn lock_waiting(
     access: &CustomerAccess,
 ) -> Result<Waiting> {
     let row: Option<LockedMessage> = sqlx::query_as(concat!(
-        "SELECT m.from_address, m.from_name, m.subject,
+        "SELECT m.created_at, m.from_address, m.from_name, m.subject,
                 m.ticket_id IS NULL AND m.discarded_at IS NULL, ",
         attributed_customer!(),
         " FROM messages m WHERE m.id = $1 AND m.direction = 'inbound' FOR UPDATE OF m"
@@ -146,7 +176,7 @@ async fn lock_waiting(
     .bind(message)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some((from, from_name, subject, waiting, attributed)) = row else {
+    let Some((arrived_at, from, from_name, subject, waiting, attributed)) = row else {
         return Err(Error::NotFound("message"));
     };
     require_shown(attributed, access)?;
@@ -154,10 +184,57 @@ async fn lock_waiting(
         return rule("the message is no longer in the inbox");
     }
     Ok(Waiting {
+        id: message,
+        arrived_at,
         from,
         from_name: from_name.filter(|n| !n.trim().is_empty()),
         subject,
+        attributed,
     })
+}
+
+/// What sorting a message does with it, naming the ticket it is on from then on.
+enum Sorted {
+    Opened(Uuid),
+    Attached(Uuid),
+    Discarded,
+}
+
+/// Takes a message locked by [`lock_waiting`] out of the inbox, sorted `at` that instant, or as it
+/// arrived when the clock of the replica that received it runs ahead. Every way out of the inbox
+/// goes through here, so that when and how is always kept; the database refuses one that does not.
+///
+/// Kept with it is what tells whether that was within the inbox time limit, and to whom the inbox showed
+/// it: a limit that cannot be counted keeps no message from being sorted, which is then without one.
+/// Whoever sorts it onto a ticket has taken that customer before the ticket.
+async fn leave_inbox(
+    tx: &mut Transaction<'_, Postgres>,
+    message: &Waiting,
+    sorted: Sorted,
+    at: OffsetDateTime,
+) -> sqlx::Result<()> {
+    let (how, ticket) = match sorted {
+        Sorted::Opened(ticket) => ("opened", Some(ticket)),
+        Sorted::Attached(ticket) => ("attached", Some(ticket)),
+        Sorted::Discarded => ("discarded", None),
+    };
+    let limit = crate::inbox_time_limit::counted(tx).await?;
+    sqlx::query(
+        "UPDATE messages
+         SET ticket_id = $2, sorted_as = $3, sorted_at = greatest($4, created_at),
+             discarded_at = CASE WHEN $3 = 'discarded' THEN greatest($4, created_at) END,
+             to_be_sorted_by = $5, sorted_for_customer_id = $6
+         WHERE id = $1",
+    )
+    .bind(message.id)
+    .bind(ticket)
+    .bind(how)
+    .bind(at)
+    .bind(limit.and_then(|limit| limit.due_at(message.arrived_at)))
+    .bind(message.attributed)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Of `senders`, those of messages waiting in the inbox, the ones from whose messages only an
@@ -192,19 +269,23 @@ pub async fn senders_needing_all_customers(
 /// `customer` is. Returns the new ticket's number.
 pub async fn open_ticket(
     db: &PgPool,
+    clock: &Clock,
     message: Uuid,
     customer: Uuid,
     access: &CustomerAccess,
 ) -> Result<i64> {
     let mut tx = db.begin().await?;
+    let waiting = lock_waiting(&mut tx, message, access).await?;
     let Waiting {
         from,
         from_name,
         subject,
-    } = lock_waiting(&mut tx, message, access).await?;
+        ..
+    } = &waiting;
     access.require_customer(customer, "customer")?;
 
-    crate::customers::share_for_ticket(&mut tx, customer).await?;
+    let attributed = waiting.attributed;
+    crate::customers::share_for_ticket_from_message(&mut tx, customer, attributed).await?;
 
     let requester = if from.contains('@') {
         // A known requester learns their name from the message when it was not known yet.
@@ -212,7 +293,7 @@ pub async fn open_ticket(
             crate::requesters::find_or_create(
                 &mut tx,
                 customer,
-                &from,
+                from,
                 from_name.as_deref(),
                 access,
             )
@@ -235,23 +316,23 @@ pub async fn open_ticket(
     } else {
         subject.trim()
     };
-    let number: i64 = sqlx::query_scalar(
-        "INSERT INTO tickets (id, customer_id, requester_id, title, follows_id)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING number",
+    let at = clock.now();
+    let number = crate::tickets::insert_opened(
+        &mut tx,
+        Opening {
+            id: ticket,
+            opener: Opener::Mail,
+            customer,
+            requester,
+            title,
+            priority: Priority::Normal,
+            topic: None,
+            follows,
+            at,
+        },
     )
-    .bind(ticket)
-    .bind(customer)
-    .bind(requester)
-    .bind(title)
-    .bind(follows)
-    .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("UPDATE messages SET ticket_id = $2 WHERE id = $1")
-        .bind(message)
-        .bind(ticket)
-        .execute(&mut *tx)
-        .await?;
+    leave_inbox(&mut tx, &waiting, Sorted::Opened(ticket), at).await?;
     crate::tickets::emit_opened(&mut tx, number).await?;
     tx.commit().await?;
     Ok(number)
@@ -262,13 +343,22 @@ pub async fn open_ticket(
 /// Their `access` holds both the message and the ticket's customer, or neither is found.
 pub async fn attach(
     db: &PgPool,
+    clock: &Clock,
     message: Uuid,
     number: i64,
     agent: Uuid,
     access: &CustomerAccess,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
-    lock_waiting(&mut tx, message, access).await?;
+    let waiting = lock_waiting(&mut tx, message, access).await?;
+    // The message sorted refers to the customer it was attributed to, taken before the agent and the
+    // ticket (`advisory_locks`, "The order of locks").
+    if let Some(attributed) = waiting.attributed {
+        crate::customers::lock_to_refer_to(&mut tx, &[attributed]).await?;
+    }
+    // Their access as it is now, which a change of it under way is waited for.
+    let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
+    require_shown(waiting.attributed, &access)?;
     let ticket: Option<(Uuid, String, Uuid)> =
         sqlx::query_as("SELECT id, state, customer_id FROM tickets WHERE number = $1 FOR UPDATE")
             .bind(number)
@@ -281,24 +371,23 @@ pub async fn attach(
     if state == "closed" {
         return rule("the ticket is closed; open a new ticket instead");
     }
-    sqlx::query("UPDATE messages SET ticket_id = $2 WHERE id = $1")
-        .bind(message)
-        .bind(ticket)
-        .execute(&mut *tx)
-        .await?;
-    crate::tickets::reopen(&mut tx, ticket, message, Some(agent)).await?;
+    leave_inbox(&mut tx, &waiting, Sorted::Attached(ticket), clock.now()).await?;
+    let at = crate::ticket_history::instant_on(&mut tx, ticket, clock).await?;
+    crate::tickets::reopen(&mut tx, ticket, message, Some(agent), at).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Discards the message, as an agent with `access`, which holds it or it is not found.
-pub async fn discard(db: &PgPool, message: Uuid, access: &CustomerAccess) -> Result<()> {
+pub async fn discard(
+    db: &PgPool,
+    clock: &Clock,
+    message: Uuid,
+    access: &CustomerAccess,
+) -> Result<()> {
     let mut tx = db.begin().await?;
-    lock_waiting(&mut tx, message, access).await?;
-    sqlx::query("UPDATE messages SET discarded_at = now() WHERE id = $1")
-        .bind(message)
-        .execute(&mut *tx)
-        .await?;
+    let waiting = lock_waiting(&mut tx, message, access).await?;
+    leave_inbox(&mut tx, &waiting, Sorted::Discarded, clock.now()).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -313,7 +402,9 @@ mod tests {
     async fn opening_a_ticket_registers_the_sender_with_the_customer(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let m = testing::inbox_message(&db, "new.person@mail.test").await;
-        let n = open_ticket(&db, m, c, &CustomerAccess::All).await.unwrap();
+        let n = open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All)
+            .await
+            .unwrap();
         let (customer, email): (Uuid, String) = sqlx::query_as(
             "SELECT t.customer_id, a.address FROM tickets t
              JOIN requester_addresses a ON a.requester_id = t.requester_id
@@ -326,7 +417,7 @@ mod tests {
         assert_eq!((customer, email.as_str()), (c, "new.person@mail.test"));
         // The message has left the inbox.
         assert!(matches!(
-            discard(&db, m, &CustomerAccess::All).await,
+            discard(&db, &Clock::system(), m, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }
@@ -343,7 +434,9 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let n = open_ticket(&db, m, c, &CustomerAccess::All).await.unwrap();
+        let n = open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All)
+            .await
+            .unwrap();
         let ticket = crate::tickets::detail_without_remote_sessions(&db, n)
             .await
             .unwrap();
@@ -357,11 +450,11 @@ mod tests {
         testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            open_ticket(&db, m, harbor, &CustomerAccess::All).await,
+            open_ticket(&db, &Clock::system(), m, harbor, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
         assert!(
-            open_ticket(&db, m, brightfield, &CustomerAccess::All)
+            open_ticket(&db, &Clock::system(), m, brightfield, &CustomerAccess::All)
                 .await
                 .is_ok()
         );
@@ -377,13 +470,14 @@ mod tests {
         crate::requesters::depart(&db, ada).await.unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
 
-        let Err(Error::Rule(why)) = open_ticket(&db, m, brightfield, &CustomerAccess::All).await
+        let Err(Error::Rule(why)) =
+            open_ticket(&db, &Clock::system(), m, brightfield, &CustomerAccess::All).await
         else {
             panic!("a ticket opened for a departed requester");
         };
         assert!(why.contains("departed"), "{why}");
 
-        let n = open_ticket(&db, m, harbor, &CustomerAccess::All)
+        let n = open_ticket(&db, &Clock::system(), m, harbor, &CustomerAccess::All)
             .await
             .unwrap();
         let requester = crate::tickets::detail_without_remote_sessions(&db, n)
@@ -400,7 +494,9 @@ mod tests {
     async fn an_unreadable_sender_gets_a_ticket_without_requester(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let m = testing::inbox_message(&db, "(unreadable)").await;
-        let n = open_ticket(&db, m, c, &CustomerAccess::All).await.unwrap();
+        let n = open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All)
+            .await
+            .unwrap();
         let requester: Option<Uuid> =
             sqlx::query_scalar("SELECT requester_id FROM tickets WHERE number = $1")
                 .bind(n)
@@ -420,7 +516,7 @@ mod tests {
             .unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            open_ticket(&db, m, c, &CustomerAccess::All).await,
+            open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }
@@ -428,36 +524,27 @@ mod tests {
     #[sqlx::test]
     async fn attaching_reopens_a_resolved_ticket_but_not_a_closed_one(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
+        let marco = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
-        sqlx::query("UPDATE tickets SET state = 'resolved' WHERE number = $1")
-            .bind(n)
-            .execute(&db)
+        testing::set_state(&db, n, crate::tickets::TicketState::Resolved)
             .await
             .unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
-        attach(
-            &db,
-            m,
-            n,
-            testing::agent(&db, "marco@northgate.test").await,
-            &CustomerAccess::All,
-        )
-        .await
-        .unwrap();
+        attach(&db, &Clock::system(), m, n, marco, &CustomerAccess::All)
+            .await
+            .unwrap();
         assert_eq!(state(&db, n).await, "open");
 
-        sqlx::query("UPDATE tickets SET state = 'closed' WHERE number = $1")
-            .bind(n)
-            .execute(&db)
+        testing::set_state(&db, n, crate::tickets::TicketState::Closed)
             .await
             .unwrap();
         let m2 = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            attach(&db, m2, n, Uuid::new_v4(), &CustomerAccess::All).await,
+            attach(&db, &Clock::system(), m2, n, marco, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            attach(&db, m2, 9999, Uuid::new_v4(), &CustomerAccess::All).await,
+            attach(&db, &Clock::system(), m2, 9999, marco, &CustomerAccess::All).await,
             Err(Error::NotFound(_))
         ));
     }
@@ -470,7 +557,7 @@ mod tests {
         let marco = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
         let first = testing::inbox_message(&db, "ada@brightfield.test").await;
-        attach(&db, first, n, marco, &CustomerAccess::All)
+        attach(&db, &Clock::system(), first, n, marco, &CustomerAccess::All)
             .await
             .unwrap();
         assert_eq!(
@@ -478,15 +565,23 @@ mod tests {
             Vec::<serde_json::Value>::new()
         );
 
+        testing::let_tickets_change_past_the_core(&db).await;
         sqlx::query("UPDATE tickets SET state = 'resolved' WHERE number = $1")
             .bind(n)
             .execute(&db)
             .await
             .unwrap();
         let second = testing::inbox_message(&db, "ada@brightfield.test").await;
-        attach(&db, second, n, marco, &CustomerAccess::All)
-            .await
-            .unwrap();
+        attach(
+            &db,
+            &Clock::system(),
+            second,
+            n,
+            marco,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             testing::state_changes(&db).await,
             [
@@ -500,7 +595,9 @@ mod tests {
     #[sqlx::test]
     async fn a_discarded_message_leaves_the_inbox(db: PgPool) {
         let m = testing::inbox_message(&db, "someone@elsewhere.test").await;
-        discard(&db, m, &CustomerAccess::All).await.unwrap();
+        discard(&db, &Clock::system(), m, &CustomerAccess::All)
+            .await
+            .unwrap();
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM messages WHERE ticket_id IS NULL AND discarded_at IS NULL",
         )

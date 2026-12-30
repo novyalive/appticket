@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::tickets::{Priority, TicketState};
@@ -52,15 +53,52 @@ pub enum Triage {
     Discard,
 }
 
-impl Content {
-    fn kind(&self) -> &'static str {
+/// What a proposal is about, as it is stored and said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[schema(as = ProposalKind)]
+pub enum Kind {
+    Triage,
+    Priority,
+    Topic,
+    Assets,
+    Services,
+    Reply,
+}
+
+impl Kind {
+    /// Every kind, in the order they are told: the message first, then what its ticket is.
+    pub const ALL: [Kind; 6] = [
+        Kind::Triage,
+        Kind::Priority,
+        Kind::Topic,
+        Kind::Assets,
+        Kind::Services,
+        Kind::Reply,
+    ];
+
+    pub fn as_str(self) -> &'static str {
         match self {
-            Content::Triage(_) => "triage",
-            Content::Priority { .. } => "priority",
-            Content::Assets { .. } => "assets",
-            Content::Services { .. } => "services",
-            Content::Reply { .. } => "reply",
-            Content::Topic { .. } => "topic",
+            Kind::Triage => "triage",
+            Kind::Priority => "priority",
+            Kind::Topic => "topic",
+            Kind::Assets => "assets",
+            Kind::Services => "services",
+            Kind::Reply => "reply",
+        }
+    }
+}
+
+impl Content {
+    fn kind(&self) -> Kind {
+        match self {
+            Content::Triage(_) => Kind::Triage,
+            Content::Priority { .. } => Kind::Priority,
+            Content::Assets { .. } => Kind::Assets,
+            Content::Services { .. } => Kind::Services,
+            Content::Reply { .. } => Kind::Reply,
+            Content::Topic { .. } => Kind::Topic,
         }
     }
 }
@@ -407,7 +445,7 @@ async fn views(db: &PgPool, rows: Vec<(Row, Option<Content>)>) -> Result<Vec<Pro
 /// names none. An assets proposal names assets of the ticket's customer when it is made, but one
 /// made before the ticket moved to another customer names assets of the customer it came from.
 /// What a proposal not known here names cannot be told, and its rationale may tell it: only access
-/// to all customers holds it.
+/// to all customers holds it. [`proposal_names_only_within`] says the same in SQL.
 async fn names_only_within(
     db: &PgPool,
     content: Option<&Content>,
@@ -447,6 +485,76 @@ async fn names_only_within(
         ) => true,
     })
 }
+
+/// The regular expression of an id as jsonb writes it, with its quotes.
+macro_rules! id_in_json {
+    () => {
+        "\"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\""
+    };
+}
+
+/// The SQL condition that `$list`, a jsonb value, is a list of ids and of nothing else.
+macro_rules! is_list_of_ids {
+    ($list:literal) => {
+        concat!(
+            "(",
+            $list,
+            ")::text ~* '^\\[(",
+            $crate::proposals::id_in_json!(),
+            "(, ",
+            $crate::proposals::id_in_json!(),
+            ")*)?\\]$'"
+        )
+    };
+}
+
+/// The SQL condition that the proposal `p` names nothing outside the customers of `$access`, for
+/// counting many at once: what [`names_only_within`] says of one. It holds for no content this
+/// version cannot read, nor for a kind it does not name: a new kind is added here too. The first
+/// asset answers for all: a proposal names assets of the one customer its ticket had, and an asset
+/// never changes customer. What a content names is compared as jsonb writes it, type and all, before
+/// it is cast, so that one that cannot be read never fails the query. The tickets and the assets are
+/// asked for so that the database can look each up by its key where those in the access are too many
+/// to keep at hand. Expands to a literal, to put into `concat!`.
+macro_rules! proposal_names_only_within {
+    ($access:literal) => {
+        concat!(
+            "(p.content ->> 'kind' = p.kind AND CASE p.kind
+             WHEN 'triage' THEN CASE p.content ->> 'action'
+                 WHEN 'discard' THEN true
+                 WHEN 'open_ticket' THEN p.content ->> 'customer_id' = ANY (",
+            $access,
+            "::text[])
+                 WHEN 'attach' THEN CASE
+                     WHEN (p.content -> 'ticket_number')::text ~ '^[0-9]{1,18}$' THEN EXISTS (
+                         SELECT 1 FROM tickets named
+                         WHERE named.number = (p.content ->> 'ticket_number')::bigint
+                           AND named.customer_id = ANY (",
+            $access,
+            ")) END
+                 END
+             WHEN 'assets' THEN CASE
+                 WHEN ",
+            $crate::proposals::is_list_of_ids!("p.content -> 'asset_ids'"),
+            " THEN EXISTS (
+                     SELECT 1 FROM assets named
+                     WHERE named.id = (p.content -> 'asset_ids' ->> 0)::uuid
+                       AND named.customer_id = ANY (",
+            $access,
+            ")) END
+             WHEN 'services' THEN ",
+            $crate::proposals::is_list_of_ids!("p.content -> 'service_ids'"),
+            "
+             WHEN 'priority' THEN p.content ->> 'priority' IN ('low', 'normal', 'high', 'urgent')
+             WHEN 'topic' THEN (p.content -> 'topic_id')::text ~* '^",
+            $crate::proposals::id_in_json!(),
+            "$'
+             WHEN 'reply' THEN jsonb_typeof(p.content -> 'body') = 'string'
+             ELSE false END)"
+        )
+    };
+}
+pub(crate) use {id_in_json, is_list_of_ids, proposal_names_only_within};
 
 /// Of the open proposals `rows`, on tickets or messages shown to an agent with `access`, those
 /// shown to them, each with its content when it is known here.
@@ -564,6 +672,7 @@ type StoredProposal = (
 /// agent, `access`.
 pub async fn accept(
     db: &PgPool,
+    clock: &Clock,
     id: Uuid,
     agent: Uuid,
     access: &CustomerAccess,
@@ -590,17 +699,18 @@ pub async fn accept(
     match (content, message, number) {
         (Content::Triage(triage), Some(message), _) => match triage {
             Triage::OpenTicket { customer_id } => {
-                accepted.ticket_number =
-                    Some(crate::triage::open_ticket(db, message, customer_id, access).await?);
+                accepted.ticket_number = Some(
+                    crate::triage::open_ticket(db, clock, message, customer_id, access).await?,
+                );
             }
             Triage::Attach { ticket_number } => {
-                crate::triage::attach(db, message, ticket_number, agent, access).await?;
+                crate::triage::attach(db, clock, message, ticket_number, agent, access).await?;
                 accepted.ticket_number = Some(ticket_number);
             }
-            Triage::Discard => crate::triage::discard(db, message, access).await?,
+            Triage::Discard => crate::triage::discard(db, clock, message, access).await?,
         },
         (Content::Priority { priority }, _, Some(number)) => {
-            crate::tickets::set_priority(db, number, priority).await?;
+            crate::tickets::set_priority(db, clock, number, priority, agent).await?;
             accepted.ticket_number = Some(number);
         }
         (Content::Assets { asset_ids }, _, Some(number)) => {
@@ -791,7 +901,7 @@ mod tests {
         .unwrap();
         assert!(
             matches!(
-                accept(&db, first, agent, &CustomerAccess::All).await,
+                accept(&db, &Clock::system(), first, agent, &CustomerAccess::All).await,
                 Err(Error::Rule(_))
             ),
             "superseded"
@@ -803,7 +913,7 @@ mod tests {
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].1.customer_name.as_deref(), Some("Brightfield"));
 
-        let done = accept(&db, second, agent, &CustomerAccess::All)
+        let done = accept(&db, &Clock::system(), second, agent, &CustomerAccess::All)
             .await
             .unwrap();
         let number = done.ticket_number.unwrap();
@@ -882,7 +992,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(views[0].services[0].name, "Hosted mail");
-        accept(&db, services, agent, &CustomerAccess::All)
+        accept(&db, &Clock::system(), services, agent, &CustomerAccess::All)
             .await
             .unwrap();
         assert_eq!(
@@ -905,7 +1015,7 @@ mod tests {
         )
         .await
         .unwrap();
-        accept(&db, reply, agent, &CustomerAccess::All)
+        accept(&db, &Clock::system(), reply, agent, &CustomerAccess::All)
             .await
             .unwrap();
         let draft = crate::drafts::get(&db, n, agent).await.unwrap().unwrap();
@@ -1010,13 +1120,13 @@ mod tests {
             3
         );
 
-        accept(&db, assets, agent, &CustomerAccess::All)
+        accept(&db, &Clock::system(), assets, agent, &CustomerAccess::All)
             .await
             .unwrap();
-        accept(&db, priority, agent, &CustomerAccess::All)
+        accept(&db, &Clock::system(), priority, agent, &CustomerAccess::All)
             .await
             .unwrap();
-        let drafted = accept(&db, reply, agent, &CustomerAccess::All)
+        let drafted = accept(&db, &Clock::system(), reply, agent, &CustomerAccess::All)
             .await
             .unwrap();
         assert_eq!(drafted.reply_body.as_deref(), Some("Please restart."));

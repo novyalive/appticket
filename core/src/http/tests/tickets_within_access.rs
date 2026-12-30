@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::statistics_export::File;
 use super::{Client, numbers, role_with};
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::testing::{self, Answer, addon_at, fake_addon, live_details_answer, supplied_asset};
@@ -86,6 +88,50 @@ async fn the_ticket_list_its_filters_and_its_search_cover_only_the_customers_wit
     db: PgPool,
 ) {
     let t = two_customers(&db).await;
+    // A deadline of each, past due and open, for the statistics.
+    sqlx::query(
+        "INSERT INTO ticket_deadlines (ticket_id, kind, started_at, working_seconds, at_all_hours,
+                                       due_at)
+         SELECT id, 'solution', now() - interval '2 hours', 3600, true, now() - interval '1 hour'
+         FROM tickets",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    // An asset of each, at the site of its requester.
+    let kind = testing::asset_kind(&db, "Printer").await;
+    sqlx::query(
+        "WITH made AS (
+             INSERT INTO assets (id, customer_id, kind_id, name, site_id)
+             SELECT gen_random_uuid(), r.customer_id, $1, 'PRN-1', r.site_id
+             FROM tickets t JOIN requesters r ON r.id = t.requester_id
+             RETURNING id, customer_id
+         )
+         INSERT INTO ticket_assets (ticket_id, customer_id, asset_id)
+         SELECT t.id, t.customer_id, made.id FROM tickets t JOIN made USING (customer_id)",
+    )
+    .bind(kind)
+    .execute(&db)
+    .await
+    .unwrap();
+    // And a first response.
+    sqlx::query(
+        "INSERT INTO messages (id, ticket_id, direction, author_id, from_address, to_address, subject,
+                               body_text, created_at)
+         SELECT gen_random_uuid(), t.id, 'outbound', a.id, 'helpdesk@helpdesk.test',
+                r.address, 'Jams', 'Restart it.', t.created_at
+         FROM tickets t JOIN requester_addresses r USING (requester_id)
+         CROSS JOIN (SELECT id FROM agents LIMIT 1) a",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    // Each agent may read their own figures.
+    let turned_on_by = t.all_customers_agent.agent;
+    crate::figures_per_agent::switch(&db, &Clock::system(), turned_on_by, true, true)
+        .await
+        .unwrap();
+    testing::let_tickets_change_past_the_core(&db).await;
     for agent in [&t.limited_agent, &t.all_customers_agent] {
         sqlx::query("UPDATE tickets SET assignee_id = $1")
             .bind(agent.agent)
@@ -116,6 +162,58 @@ async fn the_ticket_list_its_filters_and_its_search_cover_only_the_customers_wit
                 "{filter}"
             );
         }
+        // The statistics count what the list holds, today being when the tickets were opened.
+        // Those of one agent tell no deadlines and no times.
+        let of_agent = format!("agent={}", agent.agent);
+        for (filter, tickets) in [
+            (String::new(), &found),
+            (format!("customer={}", t.oakmont), &found_of_oakmont),
+            (of_agent.clone(), &found),
+        ] {
+            let overview = agent
+                .get(&format!("/api/statistics/overview?{filter}"))
+                .await;
+            assert_eq!(overview["opened"]["value"], tickets.len(), "{filter}");
+            assert_eq!(overview["open_now"]["tickets"], tickets.len(), "{filter}");
+            let sla = agent.get(&format!("/api/statistics/sla?{filter}")).await;
+            let times = agent.get(&format!("/api/statistics/times?{filter}")).await;
+            if filter == of_agent {
+                for figure in ["missed", "by_customer", "now", "missed_deadlines"] {
+                    assert_eq!(sla[figure], Value::Null, "{figure}");
+                }
+                assert_eq!(times["first_response"], Value::Null);
+            } else {
+                assert_eq!(sla["missed"]["value"], tickets.len(), "{filter}");
+                for list in ["/by_customer", "/now/tickets", "/missed_deadlines"] {
+                    let listed = sla.pointer(list).and_then(Value::as_array).unwrap();
+                    assert_eq!(listed.len(), tickets.len(), "{list} {filter}");
+                }
+                assert_eq!(sla["now"]["of"], tickets.len(), "{filter}");
+                assert_eq!(
+                    times["first_response"]["tickets"],
+                    tickets.len(),
+                    "{filter}"
+                );
+            }
+            let customers = agent
+                .get(&format!("/api/statistics/customers?{filter}"))
+                .await;
+            for list in ["/by_customer", "/requesters/requesters", "/assets/assets"] {
+                let listed = customers.pointer(list).and_then(Value::as_array).unwrap();
+                assert_eq!(listed.len(), tickets.len(), "{list} {filter}");
+            }
+            let team = agent.get(&format!("/api/statistics/team?{filter}")).await;
+            assert_eq!(team["open_now"]["tickets"], tickets.len(), "{filter}");
+            let own = &team["by_agent"]["agents"][0];
+            assert_eq!(own["open_now"], tickets.len(), "{filter}");
+            let file = File::of(agent, &filter).await;
+            let mut listed = file.column("number");
+            listed.sort_by_key(|number| number.parse::<i64>().unwrap());
+            let mut expected = tickets.clone();
+            expected.sort_unstable();
+            let expected: Vec<_> = expected.iter().map(i64::to_string).collect();
+            assert_eq!(listed, expected, "{filter}");
+        }
         for filter in ["state=open", "assignee=me", "q=Printer"] {
             assert_eq!(
                 numbers(&agent.get(&format!("/api/tickets?{filter}")).await),
@@ -142,8 +240,8 @@ async fn the_limit_of_the_list_is_made_of_tickets_within_the_access(db: PgPool) 
     let t = two_customers(&db).await;
     for (customer, updated) in [(t.brightfield, "1 day"), (t.oakmont, "1 minute")] {
         sqlx::query(
-            "INSERT INTO tickets (id, customer_id, title, updated_at)
-             SELECT gen_random_uuid(), $1, 'Disk full', now() - $2::interval
+            "INSERT INTO tickets (id, origin, customer_id, title, updated_at)
+             SELECT gen_random_uuid(), 'agent', $1, 'Disk full', now() - $2::interval
              FROM generate_series(1, 250)",
         )
         .bind(customer)

@@ -1,9 +1,10 @@
 //! What belongs to the whole installation needs access to all customers, whatever the role allows
 //! (ADR 0012): add-ons and their conflicts, the state of the mail and of signing in, the record of
-//! remote sessions, imports, asset kinds, topics, creating, changing and retiring services,
-//! creating, offboarding and bringing back customers, registering their mail domains, and sending
-//! announcements from a parent ticket and resolving its children. Managing agents and roles, which
-//! need it too, are walked in `customer_access`.
+//! remote sessions, imports, asset kinds, topics, SLAs, the settings that go with them and the
+//! inbox time limit, turning figures per agent on and off and the record of it, creating, changing
+//! and retiring services, creating, offboarding and bringing back customers, registering their mail
+//! domains, and sending announcements from a parent ticket and resolving its children. Managing
+//! agents and roles, which need it too, are walked in `customer_access`.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -29,6 +30,10 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             Some("manage asset kinds")
         }
         ("POST" | "PUT", path) if path.starts_with("/api/topics") => Some("manage topics"),
+        ("POST" | "PUT", path) if path.starts_with("/api/slas") => Some("manage SLAs"),
+        ("PUT", "/api/sla-settings" | "/api/inbox-time-limit") => Some("manage SLAs"),
+        ("PUT", "/api/figures-per-agent") => Some("turn figures per agent on or off"),
+        ("GET", "/api/figures-per-agent/record") => Some("read the record of figures per agent"),
         // Exact paths: linking a service to a customer or an asset is not installation-wide.
         ("POST", "/api/services") => Some("add services"),
         ("PUT", "/api/services/{id}") => Some("change services"),
@@ -55,11 +60,15 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 5] {
+async fn installation(admin: &Client) -> [Value; 9] {
     [
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
         admin.get("/api/topics").await,
+        admin.get("/api/slas").await,
+        admin.get("/api/sla-settings").await,
+        admin.get("/api/inbox-time-limit").await,
+        admin.get("/api/figures-per-agent/record").await,
         admin.get("/api/services").await,
         admin.get("/api/customers/all").await,
     ]
@@ -71,7 +80,8 @@ async fn installation(admin: &Client) -> [Value; 5] {
 /// The operations walked are those `refusal` names, pinned by the list at the end. Only a new
 /// endpoint under `/api/admin/` fails here by itself, when `refusal` does not name it and it is not
 /// of agents, roles or permissions; a new installation-wide operation elsewhere, such as of asset
-/// kinds, topics, services, imports or customers, is to be added to `refusal` and to the list.
+/// kinds, topics, SLAs, services, imports or customers, is to be added to `refusal` and to the
+/// list.
 #[sqlx::test]
 async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPool) {
     let admin = Client::new(&db).await;
@@ -104,6 +114,18 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let mail_topic = created["id"].as_str().unwrap().to_owned();
+    let (status, created) = admin
+        .call(
+            "POST",
+            "/api/slas",
+            Some(json!({
+                "name": "Standard",
+                "content": {"coverage": [], "national_holidays_closed": true},
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let standard_sla = created["id"].as_str().unwrap().to_owned();
     let brightfield_ticket = testing::ticket(&db, brightfield, None, "<a@brightfield.test>").await;
     let lena = agent_with(
         &db,
@@ -143,6 +165,8 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
                         laptop.to_string()
                     } else if path.starts_with("/api/topics") {
                         mail_topic.clone()
+                    } else if path.starts_with("/api/slas") {
+                        standard_sla.clone()
                     } else if path.starts_with("/api/services") {
                         mail.to_string()
                     } else {
@@ -191,6 +215,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/identity-provider",
             "GET /api/admin/mail",
             "GET /api/admin/remote-sessions",
+            "GET /api/figures-per-agent/record",
             "POST /api/asset-kinds",
             "POST /api/customers/all",
             "POST /api/customers/{id}/bring-back",
@@ -200,6 +225,11 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "POST /api/imports/preview",
             "POST /api/services",
             "POST /api/services/{id}/retire",
+            "POST /api/slas",
+            "POST /api/slas/{id}/default",
+            "POST /api/slas/{id}/retire",
+            "POST /api/slas/{id}/versions",
+            "POST /api/slas/{id}/what-if",
             "POST /api/tickets/{number}/announcements",
             "POST /api/tickets/{number}/resolve-children",
             "POST /api/topics",
@@ -209,7 +239,11 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
             "PUT /api/asset-kinds/{id}",
+            "PUT /api/figures-per-agent",
+            "PUT /api/inbox-time-limit",
             "PUT /api/services/{id}",
+            "PUT /api/sla-settings",
+            "PUT /api/slas/{id}/name",
             "PUT /api/topics/{id}/names",
             "PUT /api/topics/{id}/parent",
             "PUT /api/topics/{id}/seen-by-requesters",
@@ -298,6 +332,63 @@ async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_func
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+
+    let (status, created) = ines
+        .call(
+            "POST",
+            "/api/slas",
+            Some(json!({
+                "name": "Standard",
+                "content": {"coverage": [], "national_holidays_closed": true},
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, json) = ines
+        .call(
+            "PUT",
+            &format!("/api/slas/{}/name", created["id"].as_str().unwrap()),
+            Some(json!({"name": "Office hours"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let (status, json) = ines
+        .call(
+            "PUT",
+            "/api/sla-settings",
+            Some(json!({
+                "country": "IT",
+                "time_zone": "Europe/Rome",
+                "deadlines_to_respect_percent": 95,
+                "at_risk_below_percent": 20,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+
+    let limit = json!({"limit": null});
+    ines.does(
+        "PUT",
+        "/api/inbox-time-limit",
+        limit,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+
+    for figures in [
+        json!({"on": true, "acknowledged": true}),
+        json!({"on": false}),
+    ] {
+        ines.does(
+            "PUT",
+            "/api/figures-per-agent",
+            figures,
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    }
+    let record = ines.get("/api/figures-per-agent/record").await;
+    assert_eq!(record.as_array().unwrap().len(), 2, "{record}");
 
     let (status, created) = ines
         .call(

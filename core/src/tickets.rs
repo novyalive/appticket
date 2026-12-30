@@ -4,15 +4,25 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgQueryResult;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
 use crate::requesters::SiteRef;
+use crate::roles::Permission;
+use crate::slas::TicketSla;
+use crate::solution::{self, OutgoingMail, Written};
+use crate::ticket_deadlines::{self, Kind, TicketDeadline};
+use crate::ticket_history::{self, Changer, NewAssignee, NewValue};
+use crate::waiting::{
+    AgreedDateReached, NewState, Waiting, WaitingReason, WaitingRefused, agreed_date_as_written,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
@@ -20,12 +30,25 @@ use crate::requesters::SiteRef;
 pub enum TicketState {
     /// Someone has to act on it.
     Open,
-    /// The help desk awaits the requester.
+    /// The help desk cannot go on with it for now, for a stated waiting reason.
     Waiting,
     /// An agent considers the work done; a reply from the requester reopens it.
     Resolved,
     /// Finished for good.
     Closed,
+}
+
+/// How a ticket came to be, set as it is opened and never changed: from `mail`, a message received
+/// by e-mail opened it, by itself or with an agent who opened it from the inbox; from the
+/// `portal`, a requester opened it there; from an `addon`; or opened by an `agent` by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum TicketOrigin {
+    Mail,
+    Portal,
+    Addon,
+    Agent,
 }
 
 /// How soon a ticket needs attention.
@@ -39,18 +62,42 @@ pub enum Priority {
     Urgent,
 }
 
-pub async fn set_priority(db: &PgPool, number: i64, priority: Priority) -> Result<()> {
+/// The agent `agent` gives the ticket the priority `priority`. When it is another one, the ticket takes
+/// its SLA, if it has one, as it reads now, and its times start again
+/// (`ticket_deadlines::start_again`).
+pub async fn set_priority(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    priority: Priority,
+    agent: Uuid,
+) -> Result<()> {
     let mut tx = db.begin().await?;
-    let (ticket_id, state) = lock(&mut tx, number).await?;
+    let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
+    let (ticket_id, state) = lock_within(&mut tx, number, &access).await?;
     not_closed(state)?;
+    let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+    let to = NewValue::Priority(priority);
+    let by = Changer::Agent(agent);
+    let changed = ticket_history::record(&mut tx, &[ticket_id], to, by, at).await?;
+    // In the one statement that writes the ticket (`advisory_locks`, "The order of locks").
     sqlx::query(
-        "UPDATE tickets SET priority = $2, updated_at = now(), worked_on_by_agent = true
-         WHERE id = $1",
+        "UPDATE tickets t
+         SET priority = $2, updated_at = now(), worked_on_by_agent = true,
+             sla_version_id = CASE WHEN t.priority = $2 THEN t.sla_version_id ELSE (
+                 SELECT v.id FROM sla_versions held
+                 JOIN sla_versions v ON v.sla_id = held.sla_id
+                 WHERE held.id = t.sla_version_id
+                 ORDER BY v.number DESC LIMIT 1) END
+         WHERE t.id = $1",
     )
     .bind(ticket_id)
     .bind(priority)
     .execute(&mut *tx)
     .await?;
+    for (ticket, at) in changed {
+        ticket_deadlines::start_again(&mut tx, ticket, at).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -176,6 +223,44 @@ pub async fn emit_opened(tx: &mut Transaction<'_, Postgres>, number: i64) -> Res
     .await
 }
 
+/// The SQL condition that the message `$message` (its alias in the query), if it is on a ticket, is a
+/// reply an agent sent on it: all that agents send there but announcements (see [`send`]). Expands to
+/// a literal, to put into `concat!`.
+macro_rules! is_a_reply {
+    ($message:literal) => {
+        concat!(
+            $message,
+            ".direction = 'outbound' AND ",
+            $message,
+            ".announcement_id IS NULL"
+        )
+    };
+}
+pub(crate) use is_a_reply;
+
+/// The SQL condition that the message `m`, on a ticket within an agent's access, is shown to them.
+/// `$narrowing` is the narrowing to that access and `$parent` whether the ticket is a parent, which
+/// receives the answers of key requesters of every customer the failure affects. A limited agent
+/// sees there only the messages of requesters of their customers: a sender who is nobody's
+/// requester is never guessed, as in the inbox, and is for agents with access to all customers.
+/// Expands to a literal, to put into `concat!`.
+macro_rules! message_shown {
+    ($narrowing:literal, $parent:literal) => {
+        concat!(
+            "(",
+            $narrowing,
+            "::uuid[] IS NULL OR m.direction = 'outbound' OR NOT ",
+            $parent,
+            " OR EXISTS (SELECT 1 FROM requester_addresses ra
+                         JOIN requesters r ON r.id = ra.requester_id
+                         WHERE ra.address = m.from_address AND r.customer_id = ANY(",
+            $narrowing,
+            ")))"
+        )
+    };
+}
+pub(crate) use message_shown;
+
 /// Fails as the ticket not found unless it exists and its customer is within `access`: for an
 /// agent, a ticket of a customer outside their access does not exist. Checked before anything is
 /// read or done on the ticket for them. Nothing is read for access to all customers, so that what
@@ -233,6 +318,9 @@ pub(crate) async fn lock_of_requester(
     Ok(())
 }
 
+/// The refusal of a change to a ticket that is no longer as it was read before it was locked.
+const JUST_CHANGED: &str = "the ticket has just changed; reload and try again";
+
 pub(crate) fn not_closed(state: TicketState) -> Result<()> {
     if state == TicketState::Closed {
         return rule("the ticket is closed; a closed ticket cannot change");
@@ -264,43 +352,95 @@ pub enum NoteAuthor {
 pub(crate) const NOTE_ON_A_PARENT: &str = "write internal notes on a parent ticket";
 
 /// Adds an internal note by an agent, closed tickets included, and clears their draft there.
-pub async fn add_note(db: &PgPool, number: i64, author: Uuid, body: &str) -> Result<Uuid> {
-    write_note(db, number, NoteAuthor::Agent(author), body).await
+pub async fn add_note(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    author: Uuid,
+    body: &str,
+) -> Result<Uuid> {
+    write_note(db, clock, number, NoteAuthor::Agent(author), body, None).await
 }
 
-/// Adds an internal note to any ticket, closed ones too; an agent's draft there is cleared.
+/// Resolves a ticket with nobody to reply to, or any where the help desk sends no `mail`, with its
+/// solution written in the internal note `body`: both or neither. A ticket whose requester can be
+/// replied to is refused, as its solution is a reply, and so is a closed one. One that is resolved
+/// already only gets the note.
+pub async fn resolve_with_note(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    author: Uuid,
+    body: &str,
+    mail: OutgoingMail,
+) -> Result<Uuid> {
+    write_note(
+        db,
+        clock,
+        number,
+        NoteAuthor::Agent(author),
+        body,
+        Some(mail),
+    )
+    .await
+}
+
+/// Adds an internal note to any ticket, closed ones too; an agent's draft there is cleared. An agent's
+/// is also the solution the ticket is resolved with (see [`resolve_with_note`]) when
+/// `resolving_where` says whether the help desk sends mail; with `None` the state stays as it is.
 pub(crate) async fn write_note(
     db: &PgPool,
+    clock: &Clock,
     number: i64,
     author: NoteAuthor,
     body: &str,
+    resolving_where: Option<OutgoingMail>,
 ) -> Result<Uuid> {
     let body = body.trim();
-    if body.is_empty() {
+    if body.is_empty() && resolving_where.is_none() {
         return rule("a note cannot be empty");
     }
     let mut tx = db.begin().await?;
-    let ticket_id = match author {
+    let (ticket_id, state) = match author {
         NoteAuthor::Agent(agent) => {
             let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
-            let (ticket_id, _) = lock_within(&mut tx, number, &access).await?;
+            let locked = lock_within(&mut tx, number, &access).await?;
             if crate::parents::is_parent(&mut *tx, number).await? {
                 access.require_all(NOTE_ON_A_PARENT)?;
             }
-            ticket_id
+            locked
         }
-        NoteAuthor::Addon(_) => lock(&mut tx, number).await?.0,
+        NoteAuthor::Addon(_) => lock(&mut tx, number).await?,
     };
+    let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
     // Written before the note, which then finds nothing left to record on the ticket.
-    sqlx::query(
-        "UPDATE tickets SET updated_at = now(), worked_on_by_agent = worked_on_by_agent OR $2
-         WHERE id = $1",
-    )
-    .bind(ticket_id)
-    .bind(matches!(author, NoteAuthor::Agent(_)))
-    .execute(&mut *tx)
-    .await?;
-    let id = insert_note(&mut tx, ticket_id, author, body).await?;
+    match (author, resolving_where) {
+        (NoteAuthor::Agent(agent), Some(mail)) => {
+            not_closed(state)?;
+            let (to, by) = (NewState::Resolved, Changer::Agent(agent));
+            let written = if body.is_empty() {
+                Written::Nothing(mail)
+            } else {
+                Written::Note(mail)
+            };
+            change_state(&mut tx, ticket_id, to, by, written, at).await?;
+            if body.is_empty() {
+                return rule("a note cannot be empty");
+            }
+        }
+        _ => {
+            sqlx::query(
+                "UPDATE tickets SET updated_at = now(),
+                        worked_on_by_agent = worked_on_by_agent OR $2
+                 WHERE id = $1",
+            )
+            .bind(ticket_id)
+            .bind(matches!(author, NoteAuthor::Agent(_)))
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    let id = insert_note(&mut tx, ticket_id, author, body, at).await?;
     if let NoteAuthor::Agent(agent) = author {
         crate::drafts::clear(&mut tx, ticket_id, agent).await?;
     }
@@ -308,12 +448,14 @@ pub(crate) async fn write_note(
     Ok(id)
 }
 
-/// Writes the note `body`, already trimmed and not empty, on the ticket.
+/// Writes the note `body`, already trimmed and not empty, on the ticket at the instant `at`, that of
+/// its opening or a later one (`ticket_history::instant_on`).
 pub(crate) async fn insert_note(
     tx: &mut Transaction<'_, Postgres>,
     ticket: Uuid,
     author: NoteAuthor,
     body: &str,
+    at: OffsetDateTime,
 ) -> Result<Uuid> {
     let (agent, addon) = match author {
         NoteAuthor::Agent(agent) => (Some(agent), None),
@@ -321,37 +463,90 @@ pub(crate) async fn insert_note(
     };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO notes (id, ticket_id, author_id, addon_id, body) VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO notes (id, ticket_id, author_id, addon_id, body, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(id)
     .bind(ticket)
     .bind(agent)
     .bind(addon)
     .bind(body)
+    .bind(at)
     .execute(&mut **tx)
     .await?;
     Ok(id)
 }
 
-/// The agent `agent` moves the ticket to `state`.
-pub async fn set_state(db: &PgPool, number: i64, state: TicketState, agent: Uuid) -> Result<()> {
-    let mut tx = db.begin().await?;
-    let (ticket_id, current) = lock(&mut tx, number).await?;
-    not_closed(current)?;
-    change_state(&mut tx, ticket_id, state, StateChanger::Agent(agent)).await?;
-    tx.commit().await?;
-    Ok(())
+/// The agent `agent` moves the ticket to `state` or, on a waiting ticket put in Waiting again,
+/// changes what it waits for. An intervention is not agreed for a day that is past by the
+/// installation's time zone; today is not past. Nothing is written with the change, so a ticket is
+/// not resolved here: [`reply`] and [`resolve_with_note`] do.
+pub async fn set_state(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    state: NewState,
+    agent: Uuid,
+    mail: OutgoingMail,
+) -> Result<()> {
+    let written = Written::Nothing(mail);
+    move_by_hand(db, clock, number, state, agent, false, written).await
 }
 
-/// What changed a ticket's state.
-#[derive(Debug, Clone, Copy)]
-pub enum StateChanger {
-    /// An agent.
-    Agent(Uuid),
-    /// A received message that joined the ticket.
-    Message(Uuid),
-    /// An add-on, resolving a ticket it opened.
-    Addon(Uuid),
+/// As [`set_state`], but a ticket that waits no longer stays as it is, and the change is refused: a
+/// message that reopened it meanwhile is not undone with it.
+pub async fn set_state_if_waiting(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    state: NewState,
+    agent: Uuid,
+    mail: OutgoingMail,
+) -> Result<()> {
+    let written = Written::Nothing(mail);
+    move_by_hand(db, clock, number, state, agent, true, written).await
+}
+
+/// As [`set_state`], as it was before the solution was asked for.
+#[cfg(test)]
+pub async fn set_state_as_before(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    state: NewState,
+    agent: Uuid,
+) -> Result<()> {
+    let written = Written::AsBefore;
+    move_by_hand(db, clock, number, state, agent, false, written).await
+}
+
+async fn move_by_hand(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    state: NewState,
+    agent: Uuid,
+    only_if_waiting: bool,
+    written: Written,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
+    let (ticket_id, current) = lock_within(&mut tx, number, &access).await?;
+    // A closed ticket waits no longer either, and is refused as any other that does not.
+    if only_if_waiting && current != TicketState::Waiting {
+        return Err(WaitingRefused::NotWaiting.into());
+    }
+    not_closed(current)?;
+    if let NewState::Waiting(Waiting::AgreedIntervention(date)) = state
+        && date < crate::slas::today(&mut *tx, clock.now()).await?
+    {
+        return Err(WaitingRefused::PastDate.into());
+    }
+    let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+    let by = Changer::Agent(agent);
+    change_state(&mut tx, ticket_id, state, by, written, at).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The data of `ticket.state_changed`.
@@ -363,6 +558,18 @@ pub struct TicketStateChanged {
     /// The state the ticket is in now; never the old one.
     pub new_state: TicketState,
     pub changed_by: StateChangedBy,
+    /// Why the ticket waits, when `new_state` is `waiting`; left out with any other. More reasons
+    /// may come.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_reason: Option<WaitingReason>,
+    /// The day the intervention the ticket waits for is agreed for, as year, month and day, with
+    /// the reason `agreed_intervention`; left out with any other.
+    #[serde(
+        serialize_with = "agreed_date_as_written",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub agreed_date: Option<Date>,
     /// Your ticket reference, when you opened the ticket with one; never sent to other
     /// add-ons. The core adds it as it delivers the event and does not keep it in the event.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -384,59 +591,86 @@ pub enum StateChangedBy {
     Addon { addon: String },
 }
 
-/// Moves the ticket to `to`, which counts as an update; when its state changes, records
-/// `ticket.state_changed` in the same transaction, for the add-ons registered for that event, and
-/// the turn it is counts from now (`turn_since`). Every change of a ticket's state goes through
-/// here or [`reopen`]. The caller checks that the move is allowed.
+/// Moves the ticket to `to`, which counts as an update, with its waiting reason, which a ticket has
+/// only while it waits. When its state changes, records it in the same transaction, in the ticket's
+/// history and as `ticket.state_changed` for the add-ons registered for that event, and the turn it
+/// is counts from then (`turn_since`). A waiting ticket that gets another reason or date changes in
+/// that alone: its history records it, but the ticket waits since when it did and no add-on is told.
+/// The ticket's deadlines follow its state (`ticket_deadlines::follow`). `at` is the instant of the
+/// change (`ticket_history::instant_on`), and `written` what is written on the ticket with it: the
+/// change is refused where `solution::judge` says so. Every change of a ticket's state goes through
+/// here or [`reopen`]. The caller checks that the ticket is not closed and who may ask for the change.
 pub(crate) async fn change_state(
     tx: &mut Transaction<'_, Postgres>,
     ticket: Uuid,
-    to: TicketState,
-    by: StateChanger,
-) -> Result<()> {
-    move_state(tx, ticket, by, None, |_| to).await
+    to: NewState,
+    by: Changer,
+    written: Written,
+    at: OffsetDateTime,
+) -> Result<Found> {
+    move_state(tx, ticket, by, at, None, written, |_| to).await
+}
+
+/// The ticket as a change of its state found it.
+pub(crate) struct Found {
+    from: TicketState,
+    /// Whether it has a requester with an address to reply to.
+    reachable: bool,
 }
 
 /// Reopens a waiting or resolved ticket, as `message` joining it does; an open one stays open,
 /// and the help desk owes the next step on it since the message was received, if it did not
 /// already since later. The change is the message's own, or of the agent who attached it from
-/// the inbox (`attached_by`). Counts as an update either way. The caller checks that the ticket
-/// is not closed.
+/// the inbox (`attached_by`), made at `at`. Counts as an update either way. The caller checks that
+/// the ticket is not closed.
 pub(crate) async fn reopen(
     tx: &mut Transaction<'_, Postgres>,
     ticket: Uuid,
     message: Uuid,
     attached_by: Option<Uuid>,
+    at: OffsetDateTime,
 ) -> Result<()> {
-    let by = attached_by.map_or(StateChanger::Message(message), StateChanger::Agent);
-    move_state(tx, ticket, by, Some(message), |from| match from {
-        TicketState::Waiting | TicketState::Resolved => TicketState::Open,
-        other => other,
-    })
-    .await
+    let by = attached_by.map_or(Changer::Message(message), Changer::Agent);
+    let to = |from| match from {
+        TicketState::Closed => NewState::Closed,
+        TicketState::Open | TicketState::Waiting | TicketState::Resolved => NewState::Open,
+    };
+    move_state(tx, ticket, by, at, Some(message), Written::Unasked, to).await?;
+    Ok(())
 }
 
 async fn move_state(
     tx: &mut Transaction<'_, Postgres>,
     ticket: Uuid,
-    by: StateChanger,
+    by: Changer,
+    at: OffsetDateTime,
     joined: Option<Uuid>,
-    to: impl FnOnce(TicketState) -> TicketState,
-) -> Result<()> {
-    let (number, from): (i64, TicketState) =
-        sqlx::query_as("SELECT number, state FROM tickets WHERE id = $1 FOR UPDATE")
-            .bind(ticket)
-            .fetch_one(&mut **tx)
-            .await?;
-    let to = to(from);
+    written: Written,
+    to: impl FnOnce(TicketState) -> NewState,
+) -> Result<Found> {
+    let (number, from, reachable): (i64, TicketState, bool) = sqlx::query_as(
+        "SELECT number, state,
+                EXISTS (SELECT 1 FROM requester_addresses a
+                        WHERE a.requester_id = tickets.requester_id)
+         FROM tickets WHERE id = $1 FOR UPDATE",
+    )
+    .bind(ticket)
+    .fetch_one(&mut **tx)
+    .await?;
+    let new = to(from);
+    solution::judge(by, from, new.state(), written, reachable)?;
+    let found = Found { from, reachable };
+    ticket_history::record(tx, &[ticket], NewValue::State(new), by, at).await?;
+    let to = new.state();
     // In the one statement that writes the ticket (`advisory_locks`, "The order of locks"). A
-    // change of state starts the turn now; a message joining a ticket that stays open starts it
-    // when the message was received, which for one attached from the inbox is earlier than now.
+    // change of state starts the turn at its instant; a message joining a ticket that stays open
+    // starts it when the message was received, which for one attached from the inbox is earlier.
     sqlx::query(
-        "UPDATE tickets SET state = $2, updated_at = now(),
+        "UPDATE tickets SET state = $2, waiting_reason = $6, agreed_date = $7,
+                updated_at = now(),
                 worked_on_by_agent = worked_on_by_agent OR $3,
                 turn_since = CASE
-                    WHEN state <> $2 THEN now()
+                    WHEN state <> $2 THEN $5
                     WHEN state = 'open' THEN greatest(
                         turn_since, (SELECT m.created_at FROM messages m WHERE m.id = $4))
                     ELSE turn_since
@@ -445,15 +679,23 @@ async fn move_state(
     )
     .bind(ticket)
     .bind(to)
-    .bind(matches!(by, StateChanger::Agent(_)))
+    .bind(matches!(by, Changer::Agent(_)))
     .bind(joined)
+    .bind(at)
+    .bind(new.waiting().map(Waiting::reason))
+    .bind(new.waiting().and_then(Waiting::agreed_date))
     .execute(&mut **tx)
     .await?;
     if from == to {
-        return Ok(());
+        return Ok(found);
+    }
+    ticket_deadlines::follow(tx, ticket, from, to, at).await?;
+    if to == TicketState::Resolved && matches!(written, Written::Note(_)) {
+        // Nobody is left to reply to, or no mail to reply by.
+        ticket_deadlines::end_all(tx, ticket, at).await?;
     }
     let changed_by = match by {
-        StateChanger::Agent(id) => {
+        Changer::Agent(id) => {
             let name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
                 .bind(id)
                 .fetch_one(&mut **tx)
@@ -462,8 +704,8 @@ async fn move_state(
                 agent: Party { id, name },
             }
         }
-        StateChanger::Message(message_id) => StateChangedBy::Message { message_id },
-        StateChanger::Addon(id) => StateChangedBy::Addon {
+        Changer::Message(message_id) => StateChangedBy::Message { message_id },
+        Changer::Addon(id) => StateChangedBy::Addon {
             addon: sqlx::query_scalar("SELECT name FROM addons WHERE id = $1")
                 .bind(id)
                 .fetch_one(&mut **tx)
@@ -475,6 +717,8 @@ async fn move_state(
         old_state: from,
         new_state: to,
         changed_by,
+        waiting_reason: new.waiting().map(Waiting::reason),
+        agreed_date: new.waiting().and_then(Waiting::agreed_date),
         reference: None,
     };
     crate::addons::emit(
@@ -482,21 +726,39 @@ async fn move_state(
         crate::addons::TICKET_STATE_CHANGED,
         serde_json::to_value(data)?,
     )
-    .await
+    .await?;
+    Ok(found)
 }
 
-/// Makes `agent` the ticket's assignee, or leaves it unassigned when `None`. The assignee must be
-/// active and have access to the ticket's customer; the refusal names no customer, and tells the
-/// caller only what the choice of assignee lists anyway.
-pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> Result<()> {
+/// A change of a ticket's assignee that an agent asks for.
+#[derive(Debug, Clone, Copy)]
+pub struct Assigning {
+    /// Who the ticket was assigned to when `by` was found allowed to make the change.
+    pub from: Option<Uuid>,
+    pub to: Option<Uuid>,
+    /// The agent who makes the change.
+    pub by: Uuid,
+}
+
+/// Makes `to` the ticket's assignee, or leaves it to nobody when `None`. The assignee must be active
+/// and have access to the ticket's customer; the refusal names no customer, and tells the caller only
+/// what the choice of assignee lists anyway. A ticket that has `to` already is left as it is, and one
+/// whose assignee is no longer `from` is refused: whether the agent may change it depends on that.
+pub async fn assign(db: &PgPool, clock: &Clock, number: i64, assigning: Assigning) -> Result<()> {
+    let Assigning {
+        from,
+        to: agent,
+        by,
+    } = assigning;
     let mut tx = db.begin().await?;
-    // The assignee is locked before the ticket, as narrowing their customer access and
-    // deactivating them lock them before their tickets: a change of theirs under way is waited
-    // for and then read, and one that comes later finds the ticket assigned and unassigns it.
-    if let Some(agent) = agent {
-        lock_agents(&mut tx, &[agent]).await?;
-    }
-    let (ticket_id, state) = lock(&mut tx, number).await?;
+    // The assignees and who makes the change are locked before the ticket, as narrowing their customer
+    // access and deactivating them lock them before their tickets: a change of theirs under way is
+    // waited for and then read, and one that comes later finds the ticket assigned and unassigns it.
+    // The one the ticket had is among them, as its history refers to them.
+    let agents: Vec<Uuid> = [from, agent, Some(by)].into_iter().flatten().collect();
+    lock_agents(&mut tx, &agents).await?;
+    let access = crate::agents::lock_signed_in(&mut tx, by).await?;
+    let (ticket_id, state) = lock_within(&mut tx, number, &access).await?;
     not_closed(state)?;
     if let Some(agent) = agent {
         let assignee: Option<(bool, bool)> = sqlx::query_as(concat!(
@@ -522,6 +784,19 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> Result<()>
             Some((true, true)) => {}
         }
     }
+    let now: Option<Uuid> = sqlx::query_scalar("SELECT assignee_id FROM tickets WHERE id = $1")
+        .bind(ticket_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if now == agent {
+        return Ok(());
+    }
+    if now != from {
+        return rule(JUST_CHANGED);
+    }
+    let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+    let to = NewAssignee::Asked { to: agent, by };
+    ticket_history::record_assignee(&mut tx, &[ticket_id], to, at).await?;
     sqlx::query("UPDATE tickets SET assignee_id = $2, updated_at = now() WHERE id = $1")
         .bind(ticket_id)
         .bind(agent)
@@ -531,6 +806,16 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> Result<()>
     Ok(())
 }
 
+/// What an agent replies on a ticket.
+pub struct Reply<'a> {
+    pub author: Uuid,
+    pub body: &'a str,
+    /// The state the ticket goes to; when that is Waiting, for the customer.
+    pub then: TicketState,
+    /// Whether the author's role lets them work tickets, which resolving or closing one needs.
+    pub works: bool,
+}
+
 /// Queues a reply on the ticket and moves the ticket to `then`. It is sent by the outbox and
 /// threads with the conversation, so that the answer comes back here.
 ///
@@ -538,19 +823,24 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> Result<()>
 /// ticket; on a ticket they have not written on, `to` is the address the agent picked (see
 /// [`crate::requesters::Recipient`]). On a ticket without a requester it goes to every key
 /// requester of the ticket's customer, each at their contact address in a message of their own,
-/// and the ticket stays without a requester; with none, the reply is refused. Returns the queued
-/// messages.
+/// and the ticket stays without a requester; with none, the reply is refused. A reply that resolves
+/// its ticket is its solution. Returns the queued messages.
 pub async fn reply(
     db: &PgPool,
+    clock: &Clock,
     sender: &Sender,
     number: i64,
-    author: Uuid,
-    body: &str,
+    reply: &Reply<'_>,
     to: Option<&str>,
-    then: TicketState,
 ) -> Result<Vec<Uuid>> {
+    let &Reply {
+        author,
+        body,
+        then,
+        works,
+    } = reply;
     let body = body.trim();
-    if body.is_empty() {
+    if body.is_empty() && then != TicketState::Resolved {
         return rule("a reply cannot be empty");
     }
     let mut tx = db.begin().await?;
@@ -576,13 +866,33 @@ pub async fn reply(
     let access = crate::agents::lock_signed_in(&mut tx, author).await?;
     let (ticket_id, state) = lock_within(&mut tx, number, &access).await?;
     not_closed(state)?;
+    // A reply on a resolved ticket can leave it so whoever writes it.
+    if state != then && matches!(then, TicketState::Resolved | TicketState::Closed) && !works {
+        return Err(crate::roles::not_allowed(Permission::WorkTickets));
+    }
+    // Without a requester the solution is kept as an internal note too (see `settle`).
+    if requester.is_none()
+        && then == TicketState::Resolved
+        && state != TicketState::Resolved
+        && crate::parents::is_parent(&mut *tx, number).await?
+    {
+        access.require_all(NOTE_ON_A_PARENT)?;
+    }
+    if body.is_empty() {
+        // The change of state is refused for what is missing, unless the ticket is resolved already.
+        let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+        let (to, by) = (NewState::Resolved, Changer::Agent(author));
+        let nothing = Written::Nothing(OutgoingMail::Configured);
+        change_state(&mut tx, ticket_id, to, by, nothing, at).await?;
+        return rule("a reply cannot be empty");
+    }
     let now: (Uuid, Option<Uuid>) =
         sqlx::query_as("SELECT customer_id, requester_id FROM tickets WHERE id = $1")
             .bind(ticket_id)
             .fetch_one(&mut *tx)
             .await?;
     if now != (customer, requester) {
-        return rule("the ticket has just changed; reload and try again");
+        return rule(JUST_CHANGED);
     }
     let recipients = match keys {
         Some(keys) => keys.into_iter().map(|key| key.contact_address).collect(),
@@ -593,32 +903,132 @@ pub async fn reply(
             vec![recipient.choose(to)?]
         }
     };
-    let queued = send(&mut tx, sender, ticket_id, author, body, &recipients, then).await?;
+    let reply = Reply {
+        author,
+        body,
+        then,
+        works,
+    };
+    let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+    let queued = send(&mut tx, sender, ticket_id, &reply, &recipients, at).await?;
     tx.commit().await?;
     Ok(queued)
 }
 
-/// Queues `body` on the ticket to each of `recipients`, in a message of their own threaded with
-/// the conversation, moves the ticket to `then` and clears the author's draft there. Returns the
-/// queued messages. The author is locked by the caller, before the ticket.
+/// Queues `reply` on the ticket, trimmed already, to each of `recipients`, in a message of their
+/// own threaded with the conversation, ends its first response deadline, moves the ticket to its
+/// state and clears the author's draft there, all at the instant `at`
+/// (`ticket_history::instant_on`). Every message an agent sends on a ticket goes through here, but
+/// for announcements, which are no replies. Returns the queued messages. The author is locked by the
+/// caller, before the ticket.
 pub(crate) async fn send(
     tx: &mut Transaction<'_, Postgres>,
     sender: &Sender,
     ticket: Uuid,
-    author: Uuid,
-    body: &str,
+    reply: &Reply<'_>,
     recipients: &[String],
-    then: TicketState,
+    at: OffsetDateTime,
 ) -> Result<Vec<Uuid>> {
+    let &Reply { author, body, .. } = reply;
     // Moved before the messages, which then find nothing left to record on the ticket.
-    change_state(tx, ticket, then, StateChanger::Agent(author)).await?;
-    let outgoing = Outgoing::on(tx, ticket, author, body).await?;
+    settle(tx, ticket, reply, Written::Reply, at).await?;
+    let outgoing = Outgoing::on(tx, ticket, author, body, at).await?;
     let mut queued = Vec::new();
     for to in recipients {
         queued.push(outgoing.queue(tx, sender, to).await?);
     }
     crate::drafts::clear(tx, ticket, author).await?;
     Ok(queued)
+}
+
+/// Does to the ticket what `reply` does besides being sent. Written as a reply, it ends the first
+/// response deadline; and the ticket moves to the reply's state. One that is resolved with a note, or
+/// with nobody to reply to, keeps the solution as an internal note, also when key requesters are
+/// written to.
+pub(crate) async fn settle(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: Uuid,
+    reply: &Reply<'_>,
+    written: Written,
+    at: OffsetDateTime,
+) -> Result<()> {
+    if written == Written::Reply {
+        // Before the ticket moves, which would end it as never replied to when the reply closes it.
+        ticket_deadlines::end(tx, ticket, Kind::FirstResponse, at).await?;
+    }
+    let (to, by) = (
+        NewState::after_a_reply(reply.then),
+        Changer::Agent(reply.author),
+    );
+    let found = change_state(tx, ticket, to, by, written, at).await?;
+    let resolved = to == NewState::Resolved && found.from != TicketState::Resolved;
+    if resolved && (matches!(written, Written::Note(_)) || !found.reachable) {
+        insert_note(tx, ticket, NoteAuthor::Agent(reply.author), reply.body, at).await?;
+    }
+    Ok(())
+}
+
+/// Keeps on the ticket the reply `reply`, which its requester got at `to` on another ticket of theirs,
+/// in the message `sent_with`: a message of the ticket, with its own subject, that is never sent and
+/// that no answer comes back to. The address is refused as [`Outgoing::queue`] refuses it.
+pub(crate) async fn keep_sent_elsewhere(
+    tx: &mut Transaction<'_, Postgres>,
+    sender: &Sender,
+    ticket: Uuid,
+    reply: &Reply<'_>,
+    to: &str,
+    sent_with: Uuid,
+    at: OffsetDateTime,
+) -> Result<()> {
+    let subject = subject_on(tx, ticket).await?;
+    let kept = sqlx::query(
+        "INSERT INTO messages (id, ticket_id, direction, from_address, from_name, to_address,
+                               author_id, subject, body_text, sent_with, created_at)
+         VALUES ($1, $2, 'outbound', $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(ticket)
+    .bind(&sender.address)
+    .bind(&sender.name)
+    .bind(to)
+    .bind(reply.author)
+    .bind(subject)
+    .bind(reply.body)
+    .bind(sent_with)
+    .bind(at)
+    .execute(&mut **tx)
+    .await;
+    addressed(kept, to)
+}
+
+/// The subject of a reply on the ticket.
+async fn subject_on(tx: &mut Transaction<'_, Postgres>, ticket: Uuid) -> sqlx::Result<String> {
+    let (title, number): (String, i64) =
+        sqlx::query_as("SELECT title, number FROM tickets WHERE id = $1")
+            .bind(ticket)
+            .fetch_one(&mut **tx)
+            .await?;
+    Ok(reply_subject(&title, number))
+}
+
+/// How a message to `to` was written: the database refuses a recipient who just stopped being the
+/// ticket's requester or a key requester, which is a change the agent reloads for.
+fn addressed(written: sqlx::Result<PgQueryResult>, to: &str) -> Result<()> {
+    match written {
+        // The check_violation the trigger raises on messages, and no other.
+        Err(sqlx::Error::Database(e))
+            if e.code().as_deref() == Some("23514")
+                && e.message()
+                    .contains("a message goes to the ticket's requester or to a key requester") =>
+        {
+            rule(format!(
+                "the address {to} no longer belongs to the ticket's requester or a key \
+                 requester of its customer; reload and try again"
+            ))
+        }
+        Err(e) => Err(e.into()),
+        Ok(_) => Ok(()),
+    }
 }
 
 /// A message an agent sends on a ticket, before it has a recipient: it threads with the
@@ -633,6 +1043,9 @@ pub(crate) struct Outgoing<'a> {
     in_reply_to: Option<String>,
     references: Vec<String>,
     announcement: Option<Uuid>,
+    /// Its instant, the same for every recipient: the portal tells by it the copies of one message
+    /// from two messages.
+    at: OffsetDateTime,
 }
 
 impl<'a> Outgoing<'a> {
@@ -644,6 +1057,7 @@ impl<'a> Outgoing<'a> {
         body: &'a str,
         subject: String,
         announcement: Uuid,
+        at: OffsetDateTime,
     ) -> Outgoing<'a> {
         Outgoing {
             ticket,
@@ -653,6 +1067,7 @@ impl<'a> Outgoing<'a> {
             in_reply_to: None,
             references: Vec::new(),
             announcement: Some(announcement),
+            at,
         }
     }
 
@@ -661,12 +1076,9 @@ impl<'a> Outgoing<'a> {
         ticket: Uuid,
         author: Uuid,
         body: &'a str,
+        at: OffsetDateTime,
     ) -> Result<Outgoing<'a>> {
-        let (title, number): (String, i64) =
-            sqlx::query_as("SELECT title, number FROM tickets WHERE id = $1")
-                .bind(ticket)
-                .fetch_one(&mut **tx)
-                .await?;
+        let subject = subject_on(tx, ticket).await?;
         // The conversation so far, newest last; announcements sent from the ticket are not part of
         // it. Automatic messages are taken only while there is room, so that however many there
         // are, what people wrote is there.
@@ -696,10 +1108,11 @@ impl<'a> Outgoing<'a> {
             ticket,
             author,
             body,
-            subject: reply_subject(&title, number),
+            subject,
             in_reply_to,
             references: messages.into_iter().map(|m| m.rfc_message_id).collect(),
             announcement: None,
+            at,
         })
     }
 
@@ -717,8 +1130,8 @@ impl<'a> Outgoing<'a> {
         let queued = sqlx::query(
             "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to,
                                    \"references\", from_address, from_name, to_address, author_id,
-                                   subject, body_text, announcement_id)
-             VALUES ($1, $2, 'outbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                                   subject, body_text, announcement_id, created_at)
+             VALUES ($1, $2, 'outbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(id)
         .bind(self.ticket)
@@ -732,24 +1145,11 @@ impl<'a> Outgoing<'a> {
         .bind(&self.subject)
         .bind(self.body)
         .bind(self.announcement)
+        .bind(self.at)
         .execute(&mut **tx)
         .await;
-        match queued {
-            // The check_violation the trigger raises on messages, and no other.
-            Err(sqlx::Error::Database(e))
-                if e.code().as_deref() == Some("23514")
-                    && e.message().contains(
-                        "a message goes to the ticket's requester or to a key requester",
-                    ) =>
-            {
-                rule(format!(
-                    "the address {to} no longer belongs to the ticket's requester or a key \
-                     requester of its customer; reload and try again"
-                ))
-            }
-            Err(e) => Err(e.into()),
-            Ok(_) => Ok(id),
-        }
+        addressed(queued, to)?;
+        Ok(id)
     }
 }
 
@@ -775,6 +1175,11 @@ pub struct NewTicket {
     /// none. Opening tickets is enough to give it here.
     #[serde(default)]
     pub topic_id: Option<Uuid>,
+    /// How soon it needs attention, from its opening: its deadlines are of this priority. Omit it,
+    /// or give null, for normal; another one needs the permission to work tickets, as changing it
+    /// afterwards does.
+    #[serde(default)]
+    pub priority: Option<Priority>,
 }
 
 /// Opens a ticket by hand, for example after a phone call (docs/domain-rules.md, "Incoming
@@ -789,6 +1194,7 @@ pub struct NewTicket {
 /// that does not exist is not found. Returns the ticket's number.
 pub async fn open(
     db: &PgPool,
+    clock: &Clock,
     new: &NewTicket,
     author: Uuid,
     access: &CustomerAccess,
@@ -815,7 +1221,22 @@ pub async fn open(
     // After the requester (`advisory_locks`, "The order of locks").
     crate::catalog::ensure_assets_fit(&mut tx, &new.asset_ids, customer).await?;
     let id = Uuid::new_v4();
-    let opened = insert_opened(&mut tx, id, customer, requester, title, new.topic_id, None).await;
+    let at = clock.now();
+    let opened = insert_opened(
+        &mut tx,
+        Opening {
+            id,
+            opener: Opener::Agent,
+            customer,
+            requester,
+            title,
+            priority: new.priority.unwrap_or(Priority::Normal),
+            topic: new.topic_id,
+            follows: None,
+            at,
+        },
+    )
+    .await;
     let number = match opened {
         Ok(number) => number,
         Err(e) => return topic_refused(db, tx, e, new.topic_id).await,
@@ -823,40 +1244,94 @@ pub async fn open(
     crate::catalog::link_on_opening(&mut tx, id, customer, &new.asset_ids).await?;
     emit_opened(&mut tx, number).await?;
     if let Some(note) = new.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        insert_note(&mut tx, id, NoteAuthor::Agent(author), note).await?;
+        insert_note(&mut tx, id, NoteAuthor::Agent(author), note, at).await?;
     }
     tx.commit().await?;
     Ok(number)
 }
 
-/// Writes the ticket `id` being opened by hand or in the portal, of `customer` and `requester`,
-/// titled `title`, with the topic `topic`, once its customer, requester and assets are locked;
-/// returns its number. It follows the closed ticket `follows` when a message written on that one
-/// opens it. The database refuses the topic as it does when the topic is set afterwards, with the
-/// error given back for the caller to put into words; it locks the topic last, after the assets,
-/// keeping the order of locks (`advisory_locks`).
+/// What opens a ticket, which gives the ticket its origin.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Opener<'a> {
+    /// A message received by e-mail, by itself or by an agent who sorts it from the inbox.
+    Mail,
+    /// A requester, in the portal.
+    Portal,
+    /// The add-on `id`, with the ticket reference it gave, if any.
+    Addon {
+        id: Uuid,
+        reference: Option<&'a str>,
+    },
+    /// An agent, by hand.
+    Agent,
+}
+
+/// A ticket being opened.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Opening<'a> {
+    pub id: Uuid,
+    pub opener: Opener<'a>,
+    pub customer: Uuid,
+    pub requester: Option<Uuid>,
+    pub title: &'a str,
+    pub priority: Priority,
+    pub topic: Option<Uuid>,
+    /// The closed ticket it follows, when a message written on that one opens it.
+    pub follows: Option<Uuid>,
+    /// When it is opened, by the core's clock: the same instant as what is written on it in the
+    /// transaction that opens it. By that `ticket_reply_address` (migration 0061) knows the message
+    /// that opened a ticket in the portal, whose address replies go to.
+    pub at: OffsetDateTime,
+}
+
+/// Writes a ticket being opened, whatever opens it, once its customer, requester and assets are
+/// locked; returns its number. The database refuses the topic as it does when the topic is set
+/// afterwards, with the error given back for the caller to put into words; it locks the topic
+/// last, after the assets, keeping the order of locks (`advisory_locks`). When it last changed is of
+/// the database's clock, but never before its opening, which is of the core's.
+///
+/// Unless an add-on opens it, the ticket takes the SLA its customer has, as it reads now, with the
+/// deadlines that gives it (`ticket_deadlines`). The SLA is read as the ticket is written, in one
+/// statement and without a lock on the SLAs: a version never changes, so that whatever is done to
+/// them at the same moment comes before the ticket or after it, and nothing that opens a ticket, a
+/// received message above all, waits for it.
 pub(crate) async fn insert_opened(
     tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    customer: Uuid,
-    requester: Option<Uuid>,
-    title: &str,
-    topic: Option<Uuid>,
-    follows: Option<Uuid>,
+    ticket: Opening<'_>,
 ) -> sqlx::Result<i64> {
-    sqlx::query_scalar(
-        "INSERT INTO tickets (id, customer_id, requester_id, title, topic_id, follows_id)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING number",
-    )
-    .bind(id)
-    .bind(customer)
-    .bind(requester)
-    .bind(title)
-    .bind(topic)
-    .bind(follows)
+    let (origin, addon, reference) = match ticket.opener {
+        Opener::Mail => (TicketOrigin::Mail, None, None),
+        Opener::Portal => (TicketOrigin::Portal, None, None),
+        Opener::Addon { id, reference } => (TicketOrigin::Addon, Some(id), reference),
+        Opener::Agent => (TicketOrigin::Agent, None, None),
+    };
+    let (number, sla_version): (i64, Option<Uuid>) = sqlx::query_as(concat!(
+        "INSERT INTO tickets (id, origin, customer_id, requester_id, title, priority, topic_id,
+                              follows_id, opened_by_addon_id, addon_reference,
+                              created_at, turn_since, updated_at, sla_version_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, greatest(now(), $11),
+                 ",
+        crate::customers::sla_version_taken!("$3", "$2"),
+        ")
+         RETURNING number, sla_version_id",
+    ))
+    .bind(ticket.id)
+    .bind(origin)
+    .bind(ticket.customer)
+    .bind(ticket.requester)
+    .bind(ticket.title)
+    .bind(ticket.priority)
+    .bind(ticket.topic)
+    .bind(ticket.follows)
+    .bind(addon)
+    .bind(reference)
+    .bind(ticket.at)
     .fetch_one(&mut **tx)
-    .await
+    .await?;
+    if sla_version.is_some() {
+        ticket_deadlines::start(tx, ticket.id, &Kind::ALL, ticket.at).await?;
+    }
+    Ok(number)
 }
 
 /// What happens to the ticket's requester when the ticket moves to another customer.
@@ -884,18 +1359,23 @@ pub struct Moved {
 /// leaves this ticket. Links that do not fit the new customer are removed, and so is the assignee
 /// of a ticket that is not closed when they have no access to the new customer. A ticket whose
 /// customer is outside `access`, the mover's, is not found, as it is read in the transaction: it
-/// may have moved since the agent's request was checked.
+/// may have moved since the agent's request was checked. Nor is the ticket or the new customer
+/// when the mover lost the customer meanwhile. The move is in the history of every ticket
+/// that moves, made by `mover`. Each takes the new customer's SLA, or none, and its times start again
+/// (`ticket_deadlines::start_again`).
 pub async fn move_to_customer(
     db: &PgPool,
+    clock: &Clock,
     number: i64,
     customer: Uuid,
     requester: RequesterMove,
+    mover: Uuid,
     access: &CustomerAccess,
 ) -> Result<Moved> {
     let mut tx = db.begin().await?;
     // Read before any lock, as the ticket is among the last taken (`advisory_locks`, "The order of
     // locks"): after the customers, requester, key requester and assets a requester who moves
-    // along takes ([`crate::requesters::lock_for_move`]), and after the assignees.
+    // along takes ([`crate::requesters::lock_for_move`]), and after the assignees and the mover.
     let (ticket_id, state, current, requester_id): (Uuid, TicketState, Uuid, Option<Uuid>) =
         sqlx::query_as(
             "SELECT id, state, customer_id, requester_id FROM tickets WHERE number = $1",
@@ -914,9 +1394,16 @@ pub async fn move_to_customer(
     match moving {
         // Locks the requester's tickets and their assignees too.
         Some(moving) => {
-            crate::requesters::lock_for_move(&mut tx, moving, customer, access, "ticket").await?;
+            crate::requesters::lock_for_move(&mut tx, moving, customer, mover, access, "ticket")
+                .await?;
         }
-        None => lock_assignees(&mut tx, &[ticket_id]).await?,
+        None => {
+            // The ticket and its history refer to them, which would take them after the ticket.
+            crate::customers::lock_to_refer_to(&mut tx, &[current, customer]).await?;
+            let access = lock_mover_and_assignees(&mut tx, mover, &[ticket_id]).await?;
+            access.require_customer(current, "ticket")?;
+            access.require_customer(customer, "customer")?;
+        }
     }
     let (_, state) = lock(&mut tx, number).await?;
     let now: (Uuid, Option<Uuid>) =
@@ -928,22 +1415,31 @@ pub async fn move_to_customer(
     access.require_customer(now.0, "ticket")?;
     not_closed(state)?;
     if now != (current, requester_id) {
-        return rule("the ticket has just changed; reload and try again");
+        return rule(JUST_CHANGED);
     }
+    hold_assignees(&mut tx, &[ticket_id]).await?;
     let moved = match moving {
-        Some(moving) => crate::requesters::move_requester(&mut tx, moving, customer).await?,
+        Some(moving) => {
+            crate::requesters::move_requester(&mut tx, clock, moving, customer, mover).await?
+        }
         None => {
             ensure_ticket_may_move_to(&mut tx, ticket_id, customer).await?;
             let unlinked = crate::catalog::unlink_for_move(&mut tx, &[ticket_id], customer).await?;
-            sqlx::query(
-                "UPDATE tickets SET customer_id = $2, requester_id = NULL, updated_at = now()
-                 WHERE id = $1",
-            )
+            let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+            let (to, by) = (NewValue::Customer(customer), Changer::Agent(mover));
+            ticket_history::record(&mut tx, &[ticket_id], to, by, at).await?;
+            sqlx::query(concat!(
+                "UPDATE tickets t SET customer_id = $2, requester_id = NULL, updated_at = now(),
+                        sla_version_id = ",
+                crate::customers::sla_version_taken!("$2", "t.origin"),
+                " WHERE t.id = $1"
+            ))
             .bind(ticket_id)
             .bind(customer)
             .execute(&mut *tx)
             .await?;
-            unassign_without_access(&mut tx, &[ticket_id]).await?;
+            ticket_deadlines::start_again(&mut tx, ticket_id, at).await?;
+            unassign_without_access(&mut tx, &[ticket_id], mover, at).await?;
             Moved { moved: 1, unlinked }
         }
     };
@@ -954,27 +1450,31 @@ pub async fn move_to_customer(
 
 /// Takes the assignee off those of `tickets`, just moved to another customer, that are not closed
 /// and whose assignee has no access to their customer now: a ticket is assigned only to an agent
-/// with access to its customer, while a closed ticket never changes.
+/// with access to its customer, while a closed ticket never changes. The history says it after the
+/// move, which `mover` makes at `at`. The assignees are locked ([`hold_assignees`]), so that the access
+/// read here is never one that a narrowing under way is about to change.
 pub(crate) async fn unassign_without_access(
     tx: &mut Transaction<'_, Postgres>,
     tickets: &[Uuid],
+    mover: Uuid,
+    at: OffsetDateTime,
 ) -> Result<()> {
-    // The callers locked the assignees before the tickets; an assignee given to one of the tickets
-    // since is locked now, so that the access read below is never one that a narrowing under way
-    // is about to change. Waiting for that narrowing while it waits for one of these tickets is a
-    // deadlock that the database ends by failing one of the two, which leaves no assignee
-    // without access either.
-    lock_assignees(tx, tickets).await?;
-    sqlx::query(concat!(
-        "UPDATE tickets t SET assignee_id = NULL
+    let losing: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT t.id FROM tickets t
          WHERE t.id = ANY($1) AND t.state <> 'closed' AND t.assignee_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = t.assignee_id AND ",
         crate::customer_access::agent_has_ticket_customer!(),
         ")"
     ))
     .bind(tickets)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
+    let lost = NewAssignee::TicketMoved { by: mover };
+    ticket_history::record_assignee(tx, &losing, lost, at).await?;
+    sqlx::query("UPDATE tickets SET assignee_id = NULL WHERE id = ANY($1)")
+        .bind(&losing)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -990,20 +1490,50 @@ pub(crate) async fn lock_agents(tx: &mut Transaction<'_, Postgres>, agents: &[Uu
     Ok(())
 }
 
-/// Locks, as [`lock_agents`] does, the assignees of those of `tickets` that are not closed, which
-/// a move to another customer may unassign.
-pub(crate) async fn lock_assignees(
-    tx: &mut Transaction<'_, Postgres>,
-    tickets: &[Uuid],
-) -> Result<()> {
-    let assignees: Vec<Uuid> = sqlx::query_scalar(
+/// The assignees of those of `tickets` that are not closed, whom a move to another customer may
+/// take off them.
+async fn assignees(tx: &mut Transaction<'_, Postgres>, tickets: &[Uuid]) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
         "SELECT DISTINCT assignee_id FROM tickets
          WHERE id = ANY($1) AND state <> 'closed' AND assignee_id IS NOT NULL",
     )
     .bind(tickets)
     .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// Locks, before `tickets`, the agent `mover` who moves them to another customer and their
+/// [`assignees`], all in the one order of agents; the mover's access as it is now, for the caller to
+/// check both customers against.
+pub(crate) async fn lock_mover_and_assignees(
+    tx: &mut Transaction<'_, Postgres>,
+    mover: Uuid,
+    tickets: &[Uuid],
+) -> Result<CustomerAccess> {
+    let mut agents = assignees(tx, tickets).await?;
+    agents.push(mover);
+    lock_agents(tx, &agents).await?;
+    crate::agents::lock_signed_in(tx, mover).await
+}
+
+/// Holds the [`assignees`] of `tickets`, just locked, that [`lock_mover_and_assignees`] locked before
+/// them, and any given to one of them since. That one is not waited for, as whoever holds them may be
+/// waiting for one of these tickets: the move is refused, before it writes anything.
+pub(crate) async fn hold_assignees(
+    tx: &mut Transaction<'_, Postgres>,
+    tickets: &[Uuid],
+) -> Result<()> {
+    let assignees = assignees(tx, tickets).await?;
+    let held: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM agents WHERE id = ANY($1) ORDER BY id FOR SHARE SKIP LOCKED",
+    )
+    .bind(&assignees)
+    .fetch_all(&mut **tx)
     .await?;
-    lock_agents(tx, &assignees).await
+    if held.len() < assignees.len() {
+        return rule(JUST_CHANGED);
+    }
+    Ok(())
 }
 
 /// Guards a ticket moving alone: `customer` must exist and not be offboarded, and the ticket must
@@ -1073,6 +1603,44 @@ pub(crate) fn ticket_subject(title: &str, number: i64) -> String {
     format!("{bare} [#{number}]")
 }
 
+/// A ticket as agents read it: with everything written on it, and what only they are given.
+#[derive(Serialize, ToSchema)]
+pub struct AgentTicket {
+    #[serde(flatten)]
+    detail: TicketDetail,
+    /// How the ticket came to be.
+    origin: TicketOrigin,
+    /// What a waiting ticket waits for; none in any other state.
+    waiting_reason: Option<WaitingReason>,
+    /// The day the intervention the ticket waits for is agreed for, as year, month and day; none
+    /// with any other reason.
+    #[serde(serialize_with = "agreed_date_as_written")]
+    #[schema(value_type = Option<String>, format = Date)]
+    agreed_date: Option<Date>,
+    /// Whether that day has come, by the installation's time zone: `today`, or `passed` from the day
+    /// after it; null for a later day, and while the core does not know the time zone.
+    agreed_date_reached: Option<AgreedDateReached>,
+    /// Since when it is the turn the state says, as the ticket list gives it. On an open ticket,
+    /// since when the help desk owes the next step: the last of its opening, its return to Open
+    /// and the last message received on it, an automatic one that joined it by itself aside; an
+    /// agent's reply does not change it. On a waiting ticket, since when it waits; on a resolved
+    /// or closed one, when it was resolved or closed.
+    #[serde(with = "time::serde::rfc3339")]
+    turn_since: OffsetDateTime,
+    /// The sites the ticket is at, as the ticket list gives them: those of the assets it links,
+    /// else its requester's; a closed ticket stays at the sites it was at when it was closed. By
+    /// name.
+    sites: Vec<SiteRef>,
+    /// The SLA the ticket took, as the ticket list gives it.
+    sla: Option<TicketSla>,
+    /// The ticket's deadlines, as the ticket list gives them.
+    deadlines: Vec<TicketDeadline>,
+    /// Whether the help desk sends mail, the same for every ticket: whether it has an address to send
+    /// from. False, no reply can be sent, and every ticket is resolved with an internal note. True also
+    /// while the mail server does not answer, or is not set, and replies wait to be sent.
+    can_send_mail: bool,
+}
+
 /// A ticket with everything written on it.
 #[derive(Serialize, ToSchema)]
 pub struct TicketDetail {
@@ -1091,6 +1659,14 @@ pub struct TicketDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_requesters: Option<Vec<crate::key_requesters::KeyRequester>>,
     pub assignee: Option<Party>,
+    // Given to agents only, by `AgentTicket`, as what the ticket waits for is, which is read with
+    // its state.
+    #[serde(skip)]
+    origin: TicketOrigin,
+    #[serde(skip)]
+    waiting_reason: Option<WaitingReason>,
+    #[serde(skip)]
+    agreed_date: Option<Date>,
     /// The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent
     /// or a message opened.
     pub opened_by_addon: Option<String>,
@@ -1127,6 +1703,9 @@ pub struct TicketDetail {
     pub proposals: Vec<crate::proposals::ProposalView>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    // Read with the state it goes with, and given to agents only, by `AgentTicket`.
+    #[serde(skip)]
+    turn_since: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
     /// Messages, notes, announcements and remote sessions opened from the ticket, oldest first.
@@ -1151,9 +1730,9 @@ macro_rules! title_within_access {
 pub(crate) use title_within_access;
 
 /// The closed ticket a ticket follows, or that a message waiting in the inbox answers, or a ticket
-/// that follows a closed one. An agent without access to its customer, such as when it was moved
-/// since or is another customer's, sees its number only, and cannot open it.
-#[derive(Serialize, ToSchema, sqlx::FromRow)]
+/// that follows a closed one, or the one a reply was sent on. An agent without access to its customer,
+/// such as when it was moved since or is another customer's, sees its number only, and cannot open it.
+#[derive(Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct FollowedTicket {
     pub number: i64,
     /// Empty when the ticket's customer is outside the agent's customer access.
@@ -1244,6 +1823,10 @@ pub struct MessageEntry {
     pub last_error: Option<String>,
     /// The outbox stopped trying: the message will not be sent.
     pub gave_up: bool,
+    /// The other ticket it was sent on, for the solution given to several children of one parent
+    /// whose requester is the same person, who got it once.
+    #[sqlx(json(nullable))]
+    pub sent_on_ticket: Option<FollowedTicket>,
     /// The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail.
     pub written_in_portal: bool,
     /// A mail system wrote it by itself, such as an out-of-office reply. One that joined the ticket
@@ -1273,15 +1856,33 @@ pub async fn detail_without_remote_sessions(db: &PgPool, number: i64) -> Result<
 }
 
 /// The ticket as an agent with `access` sees it, the ticket's customer being within it: its
-/// parent, children and announcements are narrowed to the access. Its remote sessions read as
-/// they are at `now`.
+/// parent, children and announcements are narrowed to the access. Its remote sessions and its
+/// deadlines read as they are at `now`, and `mail` is whether the help desk sends any.
 pub async fn detail_within(
     db: &PgPool,
     number: i64,
     access: &CustomerAccess,
     now: OffsetDateTime,
-) -> Result<TicketDetail> {
-    detail_of(db, number, access, Some(now)).await
+    mail: OutgoingMail,
+) -> Result<AgentTicket> {
+    let detail = detail_of(db, number, access, Some(now)).await?;
+    let id = [detail.id];
+    let sites = sites(db, &id).await?.remove(&detail.id);
+    let sla = crate::slas::of_tickets(db, &id).await?.remove(&detail.id);
+    let deadlines = ticket_deadlines::of_tickets(db, &id, now).await?;
+    let today = crate::slas::today_if_known(db, now).await?;
+    Ok(AgentTicket {
+        origin: detail.origin,
+        waiting_reason: detail.waiting_reason,
+        agreed_date: detail.agreed_date,
+        agreed_date_reached: AgreedDateReached::on(detail.agreed_date, today),
+        turn_since: detail.turn_since,
+        sites: sites.unwrap_or_default(),
+        sla,
+        deadlines: deadlines.into_values().flatten().collect(),
+        can_send_mail: mail == OutgoingMail::Configured,
+        detail,
+    })
 }
 
 /// The ticket as an agent with `access` sees it, with its remote sessions as they are at
@@ -1309,12 +1910,16 @@ async fn detail_of(
         requester_departed: Option<bool>,
         assignee_id: Option<Uuid>,
         assignee_name: Option<String>,
+        origin: TicketOrigin,
+        waiting_reason: Option<WaitingReason>,
+        agreed_date: Option<Date>,
         opened_by_addon: Option<String>,
         opened_by_addon_display_name: Option<String>,
         worked_on_by_agent: bool,
         follows_number: Option<i64>,
         follows_title: Option<String>,
         created_at: OffsetDateTime,
+        turn_since: OffsetDateTime,
         updated_at: OffsetDateTime,
     }
     // The ticket followed is judged by the customer it has now, which may since have moved out of
@@ -1326,12 +1931,14 @@ async fn detail_of(
                 r.name AS requester_name,
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
                 r.departed_at IS NOT NULL AS requester_departed,
-                a.id AS assignee_id, a.name AS assignee_name, ad.name AS opened_by_addon,
-                ad.display_name AS opened_by_addon_display_name, t.worked_on_by_agent,
+                a.id AS assignee_id, a.name AS assignee_name, t.origin,
+                t.waiting_reason, t.agreed_date,
+                ad.name AS opened_by_addon, ad.display_name AS opened_by_addon_display_name,
+                t.worked_on_by_agent,
                 f.number AS follows_number, ",
         title_within_access!("f"),
         " AS follows_title,
-                t.created_at, t.updated_at
+                t.created_at, t.turn_since, t.updated_at
          FROM tickets t
          JOIN customers c ON c.id = t.customer_id
          LEFT JOIN requesters r ON r.id = t.requester_id
@@ -1360,24 +1967,24 @@ async fn detail_of(
     .await?;
 
     let is_parent = crate::parents::is_parent(db, number).await?;
-    // A parent receives the answers of key requesters of every customer the failure affects. A
-    // limited agent sees there only the messages of requesters of their customers: a sender who is
-    // nobody's requester is never guessed, as in the inbox, and is for agents with access to all
-    // customers.
-    let messages: Vec<MessageEntry> = sqlx::query_as(
+    let messages: Vec<MessageEntry> = sqlx::query_as(concat!(
         "SELECT m.id, m.direction, m.from_address, m.from_name, m.to_address,
-                a.name AS author_name, m.subject, m.body_text, m.created_at, m.sent_at, m.last_error,
-                message_gave_up(m, $2) AS gave_up, m.written_in_portal, m.automatic
+                a.name AS author_name, m.subject, m.body_text, m.created_at,
+                coalesce(m.sent_at, s.sent_at) AS sent_at,
+                coalesce(m.last_error, s.last_error) AS last_error,
+                message_gave_up(m, $3) OR coalesce(message_gave_up(s, $3), false) AS gave_up,
+                CASE WHEN o.id IS NOT NULL THEN jsonb_build_object('number', o.number, 'title', ",
+        title_within_access!("o"),
+        ") END AS sent_on_ticket, m.written_in_portal, m.automatic
          FROM messages m LEFT JOIN agents a ON a.id = m.author_id
+         LEFT JOIN messages s ON s.id = m.sent_with LEFT JOIN tickets o ON o.id = s.ticket_id
          WHERE m.ticket_id = $1 AND m.announcement_id IS NULL
-           AND ($3::uuid[] IS NULL OR m.direction = 'outbound' OR NOT $4
-                OR EXISTS (SELECT 1 FROM requester_addresses ra
-                           JOIN requesters r ON r.id = ra.requester_id
-                           WHERE ra.address = m.from_address AND r.customer_id = ANY($3)))",
-    )
+           AND ",
+        message_shown!("$2", "$4")
+    ))
     .bind(row.id)
-    .bind(crate::outbound::MAX_ATTEMPTS)
     .bind(access.narrowing())
+    .bind(crate::outbound::MAX_ATTEMPTS)
     .bind(is_parent)
     .fetch_all(db)
     .await?;
@@ -1464,6 +2071,9 @@ async fn detail_of(
             id,
             name: row.assignee_name.unwrap_or_default(),
         }),
+        origin: row.origin,
+        waiting_reason: row.waiting_reason,
+        agreed_date: row.agreed_date,
         opened_by_addon: row.opened_by_addon,
         opened_by_addon_display_name: row.opened_by_addon_display_name,
         worked_on_by_agent: row.worked_on_by_agent,
@@ -1479,6 +2089,7 @@ async fn detail_of(
         followed_by,
         proposals,
         created_at: row.created_at,
+        turn_since: row.turn_since,
         updated_at: row.updated_at,
         timeline: timeline.into_iter().map(|(_, entry)| entry).collect(),
     })
@@ -1501,12 +2112,16 @@ mod tests {
 
         reply(
             &db,
+            &Clock::system(),
             &sender(),
             n,
-            a,
-            "Please restart it.",
+            &Reply {
+                author: a,
+                body: "Please restart it.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -1545,39 +2160,74 @@ mod tests {
         let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
         let by = |agent: Uuid, name: &str| serde_json::json!({"kind": "agent", "agent": {"id": agent, "name": name}});
 
-        set_state(&db, n, TicketState::Waiting, marco)
-            .await
-            .unwrap();
-        set_state(&db, n, TicketState::Waiting, lena).await.unwrap();
-        reply(
+        let waiting = NewState::Waiting(Waiting::Customer);
+        set_state(
             &db,
-            &sender(),
+            &Clock::system(),
             n,
+            waiting,
+            marco,
+            OutgoingMail::Configured,
+        )
+        .await
+        .unwrap();
+        set_state(
+            &db,
+            &Clock::system(),
+            n,
+            waiting,
             lena,
-            "Fixed.",
-            None,
-            TicketState::Resolved,
+            OutgoingMail::Configured,
         )
         .await
         .unwrap();
         reply(
             &db,
+            &Clock::system(),
             &sender(),
             n,
-            lena,
-            "Anything else?",
+            &Reply {
+                author: lena,
+                body: "Fixed.",
+                then: TicketState::Resolved,
+                works: true,
+            },
             None,
-            TicketState::Resolved,
         )
         .await
         .unwrap();
-        set_state(&db, n, TicketState::Closed, marco).await.unwrap();
+        reply(
+            &db,
+            &Clock::system(),
+            &sender(),
+            n,
+            &Reply {
+                author: lena,
+                body: "Anything else?",
+                then: TicketState::Resolved,
+                works: true,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        set_state(
+            &db,
+            &Clock::system(),
+            n,
+            NewState::Closed,
+            marco,
+            OutgoingMail::Configured,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(
             testing::state_changes(&db).await,
             [
                 serde_json::json!({"ticket_number": n, "old_state": "open",
-                    "new_state": "waiting", "changed_by": by(marco, "marco")}),
+                    "new_state": "waiting", "waiting_reason": "customer",
+                    "changed_by": by(marco, "marco")}),
                 serde_json::json!({"ticket_number": n, "old_state": "waiting",
                     "new_state": "resolved", "changed_by": by(lena, "lena")}),
                 serde_json::json!({"ticket_number": n, "old_state": "resolved",
@@ -1587,7 +2237,8 @@ mod tests {
     }
 
     /// The database keeps `ticket.state_changed` to real changes, also when the code is bypassed:
-    /// two different states, never from closed, and who changed it: an add-on only resolves.
+    /// two different states, never from closed, and who changed it: an add-on only resolves, and the
+    /// product changes none.
     #[sqlx::test]
     async fn the_database_records_only_real_changes_of_state(db: PgPool) {
         let insert = |data: serde_json::Value| {
@@ -1605,6 +2256,7 @@ mod tests {
         let agent = serde_json::json!({"kind": "agent",
             "agent": {"id": Uuid::new_v4(), "name": "marco"}});
         let addon = serde_json::json!({"kind": "addon", "addon": "watchtower"});
+        let product = serde_json::json!({"kind": "product"});
         let change = |old: &str, new: &str, by: &serde_json::Value| {
             serde_json::json!({"ticket_number": 7, "old_state": old, "new_state": new,
                 "changed_by": by})
@@ -1620,6 +2272,8 @@ mod tests {
             change("open", "waiting", &addon),
             change("resolved", "closed", &addon),
             change("open", "resolved", &serde_json::json!({"kind": "addon"})),
+            // No ticket changes state by itself.
+            change("waiting", "open", &product),
         ];
         for data in refused {
             assert!(insert(data.clone()).await.is_err(), "{data}");
@@ -1657,8 +2311,20 @@ mod tests {
         crate::key_requesters::mark(&db, ivo, None).await.unwrap();
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
-        let Err(Error::Rule(why)) =
-            reply(&db, &sender(), n, a, "Hello", None, TicketState::Waiting).await
+        let Err(Error::Rule(why)) = reply(
+            &db,
+            &Clock::system(),
+            &sender(),
+            n,
+            &Reply {
+                author: a,
+                body: "Hello",
+                then: TicketState::Waiting,
+                works: true,
+            },
+            None,
+        )
+        .await
         else {
             panic!("a reply to nobody");
         };
@@ -1690,12 +2356,16 @@ mod tests {
 
         let Err(Error::Rule(_)) = reply(
             &db,
+            &Clock::system(),
             &sender(),
             n,
-            a,
-            "Hello",
+            &Reply {
+                author: a,
+                body: "Hello",
+                then: TicketState::Waiting,
+                works: true,
+            },
             Some("ada@brightfield.test"),
-            TicketState::Waiting,
         )
         .await
         else {
@@ -1703,12 +2373,16 @@ mod tests {
         };
         reply(
             &db,
+            &Clock::system(),
             &sender(),
             n,
-            a,
-            "We are on it.",
+            &Reply {
+                author: a,
+                body: "We are on it.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -1734,9 +2408,25 @@ mod tests {
             testing::set_state(&db, n, TicketState::Open).await,
             Err(Error::Rule(_))
         ));
-        assert!(matches!(assign(&db, n, Some(a)).await, Err(Error::Rule(_))));
         assert!(matches!(
-            reply(&db, &sender(), n, a, "Hi", None, TicketState::Waiting).await,
+            testing::assign(&db, n, Some(a)).await,
+            Err(Error::Rule(_))
+        ));
+        assert!(matches!(
+            reply(
+                &db,
+                &Clock::system(),
+                &sender(),
+                n,
+                &Reply {
+                    author: a,
+                    body: "Hi",
+                    then: TicketState::Waiting,
+                    works: true,
+                },
+                None
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert_eq!(state(&db, n).await, "closed");
@@ -1748,19 +2438,25 @@ mod tests {
         let r = testing::requester(&db, c, "ada@brightfield.test").await;
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
-        add_note(&db, n, a, "Probably the fuser.").await.unwrap();
+        add_note(&db, &Clock::system(), n, a, "Probably the fuser.")
+            .await
+            .unwrap();
         reply(
             &db,
+            &Clock::system(),
             &sender(),
             n,
-            a,
-            "We will look at it.",
+            &Reply {
+                author: a,
+                body: "We will look at it.",
+                then: TicketState::Open,
+                works: true,
+            },
             None,
-            TicketState::Open,
         )
         .await
         .unwrap();
-        assign(&db, n, Some(a)).await.unwrap();
+        testing::assign(&db, n, Some(a)).await.unwrap();
 
         let ticket = detail_without_remote_sessions(&db, n).await.unwrap();
         let kinds: Vec<&str> = ticket
@@ -1800,9 +2496,11 @@ mod tests {
 
         let moved = move_to_customer(
             &db,
+            &Clock::system(),
             first,
             harbor,
             RequesterMove::Move,
+            testing::desk(&db).await,
             &CustomerAccess::All,
         )
         .await
@@ -1842,9 +2540,11 @@ mod tests {
         assert_eq!(
             move_to_customer(
                 &db,
+                &Clock::system(),
                 first,
                 harbor,
                 RequesterMove::Remove,
+                testing::desk(&db).await,
                 &CustomerAccess::All
             )
             .await
@@ -1866,9 +2566,11 @@ mod tests {
         assert!(matches!(
             move_to_customer(
                 &db,
+                &Clock::system(),
                 first,
                 harbor,
                 RequesterMove::Remove,
+                testing::desk(&db).await,
                 &CustomerAccess::All
             )
             .await,
@@ -1890,6 +2592,7 @@ mod tests {
             note: note.map(str::to_owned),
             asset_ids: vec![],
             topic_id: None,
+            priority: None,
         }
     }
 
@@ -1906,7 +2609,9 @@ mod tests {
             Some("Ada@Brightfield.test"),
             Some("Called at 9."),
         );
-        let n = open(&db, &called, a, &CustomerAccess::All).await.unwrap();
+        let n = open(&db, &Clock::system(), &called, a, &CustomerAccess::All)
+            .await
+            .unwrap();
         let ticket = detail_without_remote_sessions(&db, n).await.unwrap();
         assert_eq!(
             ticket.requester.map(|r| r.email).as_deref(),
@@ -1918,7 +2623,7 @@ mod tests {
         assert!(!ticket.customer.is_help_desk);
 
         let certificate = by_hand(brightfield, "Renew the certificate", None, None);
-        let planned = open(&db, &certificate, a, &CustomerAccess::All)
+        let planned = open(&db, &Clock::system(), &certificate, a, &CustomerAccess::All)
             .await
             .unwrap();
         assert!(
@@ -1930,12 +2635,12 @@ mod tests {
         );
         let ivo = by_hand(brightfield, "x", Some("ivo@harbor.test"), None);
         assert!(matches!(
-            open(&db, &ivo, a, &CustomerAccess::All).await,
+            open(&db, &Clock::system(), &ivo, a, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
         let untitled = by_hand(brightfield, "  ", None, None);
         assert!(matches!(
-            open(&db, &untitled, a, &CustomerAccess::All).await,
+            open(&db, &Clock::system(), &untitled, a, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }
@@ -1954,7 +2659,14 @@ mod tests {
             Some("ada@brightfield.test"),
             None,
         );
-        let Err(Error::Rule(why)) = open(&db, &for_brightfield, a, &CustomerAccess::All).await
+        let Err(Error::Rule(why)) = open(
+            &db,
+            &Clock::system(),
+            &for_brightfield,
+            a,
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("a ticket opened for a departed requester");
         };
@@ -1966,7 +2678,7 @@ mod tests {
             Some("ada@brightfield.test"),
             None,
         );
-        let n = open(&db, &for_harbor, a, &CustomerAccess::All)
+        let n = open(&db, &Clock::system(), &for_harbor, a, &CustomerAccess::All)
             .await
             .unwrap();
         let requester = detail_without_remote_sessions(&db, n)
@@ -1996,7 +2708,7 @@ mod tests {
         let other = db.clone();
         let opening = tokio::spawn(async move {
             let call = by_hand(brightfield, "Phone: VPN down", None, None);
-            open(&other, &call, a, &CustomerAccess::All).await
+            open(&other, &Clock::system(), &call, a, &CustomerAccess::All).await
         });
         assert!(testing::some_statement_waits_for_a_lock(&db).await);
         assert!(!opening.is_finished());
@@ -2013,7 +2725,7 @@ mod tests {
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
         assert!(matches!(
-            add_note(&db, n, a, "   ").await,
+            add_note(&db, &Clock::system(), n, a, "   ").await,
             Err(Error::Rule(_))
         ));
     }
@@ -2030,9 +2742,15 @@ mod tests {
 
         let mut tx = db.begin().await.unwrap();
         let (ticket, _) = lock(&mut tx, n).await.unwrap();
-        let outgoing = Outgoing::on(&mut tx, ticket, a, "We are on it.")
-            .await
-            .unwrap();
+        let outgoing = Outgoing::on(
+            &mut tx,
+            ticket,
+            a,
+            "We are on it.",
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .unwrap();
         crate::key_requesters::unmark(&db, lena).await.unwrap();
         let Err(Error::Rule(why)) = outgoing
             .queue(&mut tx, &sender(), "lena@brightfield.test")
@@ -2260,6 +2978,7 @@ mod tests {
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let n = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        testing::let_tickets_change_past_the_core(&db).await;
         let set_state_raw = |state: &'static str| {
             let db = db.clone();
             async move {
@@ -2316,9 +3035,16 @@ mod tests {
         }
         let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
 
-        crate::requesters::move_to_customer(&db, ada, harbor, &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::move_to_customer(
+            &db,
+            &Clock::system(),
+            ada,
+            harbor,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         for n in [by_requester, by_asset, open] {
             assert_eq!(at(&db, n).await, Vec::<String>::new(), "ticket {n}");
         }
@@ -2367,6 +3093,7 @@ mod tests {
         );
         assert_eq!(at(&db, closed).await, ["Head office"]);
 
+        testing::let_tickets_change_past_the_core(&db).await;
         sqlx::query("UPDATE tickets SET customer_id = $2, requester_id = NULL WHERE number = $1")
             .bind(closed)
             .bind(harbor)
@@ -2393,6 +3120,7 @@ mod tests {
         put_at(&db, ada, Some(head)).await;
         let n = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
 
+        testing::let_tickets_change_past_the_core(&db).await;
         let mut closing = db.begin().await.unwrap();
         sqlx::query("UPDATE tickets SET state = 'closed' WHERE number = $1")
             .bind(n)
@@ -2401,7 +3129,15 @@ mod tests {
             .unwrap();
         let other = db.clone();
         let moving = tokio::spawn(async move {
-            crate::requesters::move_to_customer(&other, ada, harbor, &CustomerAccess::All).await
+            crate::requesters::move_to_customer(
+                &other,
+                &Clock::system(),
+                ada,
+                harbor,
+                testing::desk(&other).await,
+                &CustomerAccess::All,
+            )
+            .await
         });
         assert!(
             testing::some_statement_waits_for_a_lock(&db).await,
@@ -2482,7 +3218,8 @@ mod tests {
         .await
         .unwrap();
         // Written directly: the code of today writes columns this schema does not have yet.
-        let by_asset = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
+        let by_asset =
+            testing::ticket_without_origin(&db, c, Some(ada), "a1@brightfield.test").await;
         sqlx::query(
             "INSERT INTO ticket_assets (ticket_id, customer_id, asset_id)
              SELECT id, customer_id, $2 FROM tickets WHERE number = $1",
@@ -2492,8 +3229,9 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let by_requester = testing::ticket(&db, c, Some(ada), "a2@brightfield.test").await;
-        let open = testing::ticket(&db, c, Some(ada), "a3@brightfield.test").await;
+        let by_requester =
+            testing::ticket_without_origin(&db, c, Some(ada), "a2@brightfield.test").await;
+        let open = testing::ticket_without_origin(&db, c, Some(ada), "a3@brightfield.test").await;
         sqlx::query("UPDATE tickets SET state = 'closed' WHERE number = ANY($1)")
             .bind([by_asset, by_requester])
             .execute(&db)
@@ -2551,12 +3289,9 @@ mod tests {
         .execute(db)
         .await
         .unwrap();
-        sqlx::query("UPDATE tickets SET assignee_id = $2 WHERE number = ANY($1)")
-            .bind(assigned)
-            .bind(bo)
-            .execute(db)
-            .await
-            .unwrap();
+        for &number in assigned {
+            testing::assign(db, number, Some(bo)).await.unwrap();
+        }
         let mut narrowing = db.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
             .bind(bo)
@@ -2580,7 +3315,7 @@ mod tests {
         let (bo, narrowing) = narrowing_bo(&db, &[c], &[]).await;
         let assigning = tokio::spawn({
             let db = db.clone();
-            async move { assign(&db, n, Some(bo)).await }
+            async move { testing::assign(&db, n, Some(bo)).await }
         });
         assert!(testing::some_statement_waits_for_a_lock(&db).await);
         narrowing.commit().await.unwrap();
@@ -2599,7 +3334,16 @@ mod tests {
         let moving = tokio::spawn({
             let db = db.clone();
             async move {
-                move_to_customer(&db, n, harbor, RequesterMove::Remove, &CustomerAccess::All).await
+                move_to_customer(
+                    &db,
+                    &Clock::system(),
+                    n,
+                    harbor,
+                    RequesterMove::Remove,
+                    testing::desk(&db).await,
+                    &CustomerAccess::All,
+                )
+                .await
             }
         });
         assert!(testing::some_statement_waits_for_a_lock(&db).await);
@@ -2665,7 +3409,8 @@ mod tests {
             "a retired topic as a new value"
         );
         let opened = sqlx::query(
-            "INSERT INTO tickets (id, customer_id, title, topic_id) VALUES ($1, $2, 'Fax down', $3)",
+            "INSERT INTO tickets (id, origin, customer_id, title, topic_id)
+             VALUES ($1, 'agent', $2, 'Fax down', $3)",
         )
         .bind(Uuid::new_v4())
         .bind(c)
@@ -2679,6 +3424,7 @@ mod tests {
             "a ticket opened with a retired topic"
         );
         set(holding, Some(fax)).await.expect("its own topic again");
+        testing::let_tickets_change_past_the_core(&db).await;
         sqlx::query("UPDATE tickets SET priority = 'high' WHERE number = $1")
             .bind(holding)
             .execute(&db)

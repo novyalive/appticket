@@ -128,7 +128,9 @@ portal, is announced by its first message's `message.received`, with its `ticket
 
 A ticket moved from one state to another (`open`, `waiting`, `resolved`, `closed`), recorded in
 the same transaction as the change. A move that leaves the state as it was sends nothing, and a
-closed ticket never moves again.
+closed ticket never moves again. A ticket is closed only once resolved, so an agent who finishes
+with one that is open or waiting sends you two changes, first to `resolved` and then to `closed`; by a
+core older than this rule, one closed from another state sends `closed` alone.
 
 ```json
 { "ticket_number": 42, "old_state": "waiting", "new_state": "open",
@@ -140,6 +142,8 @@ closed ticket never moves again.
 | `ticket_number` | The ticket. |
 | `old_state`, `new_state` | The state it left and the state it is in now; never the same. |
 | `changed_by` | Who or what changed it, by `kind`. |
+| `waiting_reason` | Why the ticket waits, when `new_state` is `waiting`: `customer`, `third_party` (a supplier or another third party) or `agreed_intervention`, one agreed for a date. Left out with any other state, by a core older than this field, and in the changes recorded before the core was upgraded. More reasons may come: skip one you do not know. |
+| `agreed_date` | With the reason `agreed_intervention`, the day it is agreed for, by the help desk's time zone, as year, month and day: `2027-06-29`. Left out otherwise. |
 | `reference` | Your ticket reference, when you opened the ticket with one (see [Tickets](#tickets)); left out otherwise, and never sent to other add-ons. |
 
 | `kind` | When | Other fields |
@@ -147,6 +151,9 @@ closed ticket never moves again.
 | `agent` | An agent moved the ticket by hand, with a reply (to the state they picked), by attaching an inbox message to it (which reopens a waiting or resolved ticket), or by resolving the children of a parent ticket (one event per child that changed). | `agent`: the agent's `id` and `name`. |
 | `message` | A received message joined the ticket and reopened it. Its sender is not always the ticket's requester: a key requester's answer, for one, joins the ticket too. | `message_id`: the message, which `message.received` announces too. |
 | `addon` | An add-on resolved a ticket it opened, with `POST /api/addon/tickets/{number}/resolve`; `new_state` is then `resolved`. | `addon`: the add-on's name, as in `opened_by_addon`. |
+
+A waiting ticket whose reason or date alone changes sends nothing, as its state is the same: the
+reason you were told can be another by the time you act.
 
 More kinds may come: skip a `kind` you do not know. Receiving the event needs no scope; reading
 the ticket afterwards needs `tickets:read`. A ticket being opened is no change of state: it is
@@ -156,8 +163,8 @@ announced by `ticket.opened` or `message.received`.
 
 Whenever agents look at an asset, the core asks the add-on the asset comes from (its source) and
 each add-on linked to it for the asset's live details, each with its own reference for it: on the
-asset's page; on a ticket, for all its assets in one read, those shown in full and the compact rows
-that name their open problems; and on a customer's page, to name the open problems of the first 20
+asset's page; on a ticket, for all its assets in one read, whose first open problems and measures
+show beside the conversation; and on a customer's page, to name the open problems of the first 20
 assets listed with a problem or a warning, under the page's filters, those with a problem first, at
 most 4 assets at a time. Each of these pages asks again every minute while it is open:
 
@@ -327,10 +334,12 @@ answering. The add-on answers 200 with:
 
 The answer lists at most 10,000 assets and weighs at most 4 MiB. The core asks each switched-on
 add-on that is the source of, or is linked to, an asset an agent's list, count or single asset
-read is about to show, waits for it at most 5 seconds and keeps what it answered, or that it did
-not, 30 seconds in its memory, shared by every agent; it never stores it. Meanwhile it asks the
-add-on no more, and agents asking while a read is under way wait for that one. Each replica of
-the core keeps its own.
+read is about to show, or an asset of a ticket the agents' ticket list is about to show (each row
+says whether one of the ticket's assets has a problem), waits for it at most 5 seconds and keeps
+what it answered, or that it did not, 30 seconds in its memory, shared by every agent; it never
+stores it. Meanwhile it asks the add-on no more: one read in 30 seconds, and every request that
+arrives while that read is under way, of the ticket list as of the list of assets, waits for it,
+at most 5 seconds. Each replica of the core keeps its own.
 
 What agents see of each of the add-on's assets in the list:
 
@@ -466,7 +475,7 @@ sentence saying which scope is missing.
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
 | `GET /api/addon/topics` | `directory:read` | The topics agents can give a ticket, at every level of the list, each followed by the topics under it, with its `path` in each language of the agents' UI (`{"en": "Account › Unlock", "it": "Account › Sblocco"}`); retired ones are left out. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages (each with `automatic`, as in [`message.received`](#messagereceived)), links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages (each with `automatic`, as in [`message.received`](#messagereceived), and with `sent_on_ticket`, the number and title of the other ticket a reply was sent on, when the children of a parent were resolved together and the requester of several got the message once: nothing more was sent for this one), links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
 | `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
 | `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
@@ -900,6 +909,10 @@ add-on in `changed_by`. Resolving a ticket already resolved changes nothing and 
 (204 again). A ticket an agent opened, one a message opened and one another add-on opened are
 refused (409), and so is a closed one; a ticket that does not exist is not found (404). As for an
 agent's resolution, a message that joins the ticket reopens it.
+
+An agent resolves a ticket only with its solution written, a reply or an internal note, and closes
+only a resolved one; nothing of this is asked of an add-on, which resolves without a text. Add a note
+when the ticket should say why. Once your add-on has resolved a ticket, an agent can close it.
 
 The core does not refuse a ticket an agent has worked on: whether to resolve it then is the
 add-on's rule ([ADR 0010](../docs/adr/0010-monitoring-add-ons-open-tickets-by-explicit-rules.md):

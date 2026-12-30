@@ -347,8 +347,9 @@ async fn opened_tickets(
     ))
 }
 
-/// A ticket as an add-on reads it: as agents do, without internal notes, announcements and the
-/// customer's key requesters, and with the add-on's own ticket reference.
+/// A ticket as an add-on reads it: as agents do, without internal notes, announcements, the
+/// customer's key requesters, how it came to be, since when it is the ticket's turn, the sites it is
+/// at, its SLA and its deadlines, and with the add-on's own ticket reference.
 #[derive(Serialize, ToSchema)]
 pub struct AddonTicket {
     #[serde(flatten)]
@@ -548,7 +549,7 @@ async fn open_ticket(
     Json(new): Json<addon_tickets::NewTicket>,
 ) -> Result<(StatusCode, Json<AddonTicketOpened>), ApiError> {
     caller.require(TICKETS_WRITE)?;
-    let opened = addon_tickets::open(&state.db, caller.id, &new).await?;
+    let opened = addon_tickets::open(&state.db, &state.clock, caller.id, &new).await?;
     let status = if opened.created {
         StatusCode::CREATED
     } else {
@@ -581,7 +582,7 @@ async fn add_note(
     Json(note): Json<AddonNote>,
 ) -> Result<StatusCode, ApiError> {
     caller.require(TICKETS_WRITE)?;
-    addon_tickets::add_note(&state.db, caller.id, number, &note.body).await?;
+    addon_tickets::add_note(&state.db, &state.clock, caller.id, number, &note.body).await?;
     Ok(StatusCode::CREATED)
 }
 
@@ -600,6 +601,6 @@ async fn resolve_ticket(
     Path(number): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     caller.require(TICKETS_WRITE)?;
-    addon_tickets::resolve(&state.db, caller.id, number).await?;
+    addon_tickets::resolve(&state.db, &state.clock, caller.id, number).await?;
     Ok(StatusCode::NO_CONTENT)
 }

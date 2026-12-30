@@ -2,7 +2,7 @@
 //! exactly one requester, and a reply goes to the address the requester last wrote from on the
 //! ticket. Rules are in docs/domain-rules.md ("People").
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -10,8 +10,11 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::ticket_history::{Changer, NewValue};
+use crate::tickets::TicketState;
 
 /// Fails as the requester not found unless they exist and their customer is within `access`: for
 /// an agent, a requester of a customer outside their access does not exist. Checked before
@@ -536,6 +539,55 @@ pub struct RequesterCustomer {
     pub offboarded: bool,
 }
 
+/// A requester as found by a text in their name or addresses.
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct FoundRequester {
+    pub id: Uuid,
+    pub name: Option<String>,
+    /// The first registered of their addresses the text is in, else the first of all; none for a
+    /// departed requester whose addresses passed to others.
+    pub address: Option<String>,
+    pub customer_name: String,
+    pub customer_offboarded: bool,
+    /// Whether they left their customer.
+    pub departed: bool,
+}
+
+/// The most requesters [`find`] gives: who looks for one writes more of the name rather than
+/// reading on.
+const MOST_FOUND: i64 = 20;
+
+/// The longest text [`find`] is asked for, in characters, which is what the UI's field holds.
+pub const LONGEST_SEARCHED: usize = 200;
+
+/// The requesters of the customers within `access` whose name or one of whose addresses contains
+/// `text`, those who have not departed first, by name or else by address.
+// The condition asks for the addresses by itself, rather than the one the row shows, so that the
+// address to show is looked for only on the requesters found.
+pub async fn find(db: &PgPool, text: &str, access: &CustomerAccess) -> Result<Vec<FoundRequester>> {
+    Ok(sqlx::query_as(
+        "SELECT r.id, r.name, a.address, c.name AS customer_name,
+                c.offboarded_at IS NOT NULL AS customer_offboarded,
+                r.departed_at IS NOT NULL AS departed
+         FROM requesters r
+         JOIN customers c ON c.id = r.customer_id
+         LEFT JOIN LATERAL (
+             SELECT ra.address FROM requester_addresses ra WHERE ra.requester_id = r.id
+             ORDER BY ra.address ILIKE $2 DESC, ra.created_at, ra.address LIMIT 1) a ON true
+         WHERE ($1::uuid[] IS NULL OR r.customer_id = ANY($1))
+           AND (r.name ILIKE $2
+                OR EXISTS (SELECT 1 FROM requester_addresses ra
+                           WHERE ra.requester_id = r.id AND ra.address ILIKE $2))
+         ORDER BY departed, lower(coalesce(r.name, a.address)), r.id
+         LIMIT $3",
+    )
+    .bind(access.narrowing())
+    .bind(crate::catalog::containing(text))
+    .bind(MOST_FOUND)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Everything a requester's page shows but their tickets.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RequesterDetail {
@@ -790,16 +842,18 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
 /// the rule for moving tickets, all their tickets move with them, closed ones included, and the
 /// links that do not fit the new customer are removed. They leave their site, and the assets they
 /// hold lose their holder. An offboarded customer's requesters do not move. A requester whose
-/// customer is outside `access`, the mover's, is not found ([`lock_for_move`]).
+/// customer is outside `access`, that of the agent `mover`, is not found ([`lock_for_move`]).
 pub async fn move_to_customer(
     db: &PgPool,
+    clock: &Clock,
     id: Uuid,
     customer: Uuid,
+    mover: Uuid,
     access: &CustomerAccess,
 ) -> Result<crate::tickets::Moved> {
     let mut tx = db.begin().await?;
-    lock_for_move(&mut tx, id, customer, access, "requester").await?;
-    let moved = move_requester(&mut tx, id, customer).await?;
+    lock_for_move(&mut tx, id, customer, mover, access, "requester").await?;
+    let moved = move_requester(&mut tx, clock, id, customer, mover).await?;
     tx.commit().await?;
     Ok(moved)
 }
@@ -809,8 +863,9 @@ pub async fn move_to_customer(
 /// row as a key requester, if any, then the assets they hold, before any ticket, as linking an
 /// asset to a ticket takes them. The assets are locked only against changes (`FOR NO KEY UPDATE`),
 /// which still lets what is written meanwhile refer to them. Then the assignees of their tickets
-/// that are not closed, against changes of their customer access
-/// ([`crate::tickets::lock_assignees`]), and last all their tickets, by number.
+/// that are not closed, against changes of their customer access, with the agent `mover`, who must
+/// still have access to both customers ([`crate::tickets::lock_mover_and_assignees`]), and last all
+/// their tickets, by number.
 /// The requester's customer, read here and again once the requester is locked, must be within
 /// `access`, the mover's, or `what` is not found before any refusal: the requester, or the ticket
 /// moved with them. Returns the requester's customer.
@@ -818,6 +873,7 @@ pub(crate) async fn lock_for_move(
     tx: &mut Transaction<'_, Postgres>,
     requester: Uuid,
     customer: Uuid,
+    mover: Uuid,
     access: &CustomerAccess,
     what: &'static str,
 ) -> Result<Uuid> {
@@ -858,13 +914,17 @@ pub(crate) async fn lock_for_move(
         .bind(requester)
         .execute(&mut **tx)
         .await?;
-    // The assignees of their tickets, which the move may unassign, before any ticket too.
+    // The assignees of their tickets, which the move may unassign, and the mover, whom the history
+    // of the tickets names, before any ticket too.
     let tickets: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM tickets WHERE requester_id = $1")
         .bind(requester)
         .fetch_all(&mut **tx)
         .await?;
-    crate::tickets::lock_assignees(tx, &tickets).await?;
+    let access = crate::tickets::lock_mover_and_assignees(tx, mover, &tickets).await?;
+    access.require_customer(current, what)?;
+    access.require_customer(customer, "customer")?;
     crate::tickets::lock_of_requester(tx, requester).await?;
+    crate::tickets::hold_assignees(tx, &tickets).await?;
     Ok(current)
 }
 
@@ -872,13 +932,17 @@ pub(crate) async fn lock_for_move(
 /// closed ones included; links that do not fit the new customer are removed. Their site is one of
 /// the old customer's, so they leave it, they stop being a key requester, the assets they hold
 /// stay with the old customer without a holder, and their portal sessions end. Their tickets that
-/// are not closed lose an assignee who has no access to the new customer. Called with
-/// [`lock_for_move`] held. A parent ticket stays with the help desk's own organization, so a
-/// requester of one does not move.
+/// are not closed lose an assignee who has no access to the new customer. The move is in the
+/// history of each of them, made by `mover`. Each takes the SLA of the new customer, or none, and the
+/// times of those that are not closed start again (`ticket_deadlines::start_again`). Called with
+/// [`lock_for_move`] held. A parent ticket stays with the help desk's own organization, so a requester
+/// of one does not move.
 pub(crate) async fn move_requester(
     tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
     requester: Uuid,
     customer: Uuid,
+    mover: Uuid,
 ) -> Result<crate::tickets::Moved> {
     let tickets: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM tickets WHERE requester_id = $1")
         .bind(requester)
@@ -896,17 +960,33 @@ pub(crate) async fn move_requester(
     crate::key_requesters::unmark_in(tx, requester).await?;
     crate::catalog::pass_held(tx, requester, None).await?;
     crate::portal::end_sessions(&mut **tx, requester).await?;
+    let (to, by) = (NewValue::Customer(customer), Changer::Agent(mover));
+    let at = clock.now();
+    let moved = crate::ticket_history::record(tx, &tickets, to, by, at).await?;
     // The foreign key cascades the new customer to every ticket of the requester.
     sqlx::query("UPDATE requesters SET customer_id = $2, site_id = NULL WHERE id = $1")
         .bind(requester)
         .bind(customer)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("UPDATE tickets SET updated_at = now() WHERE requester_id = $1")
-        .bind(requester)
-        .execute(&mut **tx)
-        .await?;
-    crate::tickets::unassign_without_access(tx, &tickets).await?;
+    let states: HashMap<Uuid, TicketState> = sqlx::query_as(concat!(
+        "UPDATE tickets t SET updated_at = now(), sla_version_id = ",
+        crate::customers::sla_version_taken!("$2", "t.origin"),
+        " WHERE t.requester_id = $1 RETURNING t.id, t.state"
+    ))
+    .bind(requester)
+    .bind(customer)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    for (ticket, at) in moved {
+        // Of the closed ones, which can be many, no time starts.
+        if states.get(&ticket) != Some(&TicketState::Closed) {
+            crate::ticket_deadlines::start_again(tx, ticket, at).await?;
+        }
+    }
+    crate::tickets::unassign_without_access(tx, &tickets, mover, at).await?;
     Ok(crate::tickets::Moved {
         moved: tickets.len() as i64,
         unlinked,
@@ -1274,12 +1354,16 @@ mod tests {
         testing::message_from(&db, n, "ada@home.test").await;
         tickets::reply(
             &db,
+            &Clock::system(),
             &testing::sender(),
             n,
-            agent,
-            "Hi.",
+            &tickets::Reply {
+                author: agent,
+                body: "Hi.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -1301,12 +1385,16 @@ mod tests {
         assert!(matches!(
             tickets::reply(
                 &db,
+                &Clock::system(),
                 &testing::sender(),
                 n,
-                agent,
-                "Hi.",
-                None,
-                TicketState::Waiting
+                &tickets::Reply {
+                    author: agent,
+                    body: "Hi.",
+                    then: TicketState::Waiting,
+                    works: true,
+                },
+                None
             )
             .await,
             Err(Error::Rule(_))
@@ -1494,8 +1582,16 @@ mod tests {
             .execute(&mut *holder)
             .await
             .unwrap();
-        let moving =
-            tickets::move_to_customer(&db, hers, harbor, RequesterMove::Move, &CustomerAccess::All);
+        let clock = Clock::system();
+        let moving = tickets::move_to_customer(
+            &db,
+            &clock,
+            hers,
+            harbor,
+            RequesterMove::Move,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        );
         let linking = async {
             assert!(testing::some_statement_waits_for_a_lock(&db).await);
             crate::catalog::link_asset(&db, hers, pc, true).await
@@ -1532,14 +1628,29 @@ mod tests {
         let preview = move_preview(&db, ada, harbor).await.unwrap();
         let names: Vec<String> = preview.held_assets.into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["PC-0042", "Phone 12"]);
-        move_to_customer(&db, ada, harbor, &CustomerAccess::All)
-            .await
-            .unwrap();
+        move_to_customer(
+            &db,
+            &Clock::system(),
+            ada,
+            harbor,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert!(held(&db, ada).await.is_empty());
 
-        tickets::move_to_customer(&db, n, harbor, RequesterMove::Move, &CustomerAccess::All)
-            .await
-            .unwrap();
+        tickets::move_to_customer(
+            &db,
+            &Clock::system(),
+            n,
+            harbor,
+            RequesterMove::Move,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert!(held(&db, lena).await.is_empty());
         let assets = crate::catalog::assets_of(&db, brightfield).await.unwrap();
         assert_eq!(assets.len(), 3, "the assets stay with their customer");
@@ -1579,9 +1690,16 @@ mod tests {
         testing::ticket(&db, brightfield, Some(ada), "b@brightfield.test").await;
         depart(&db, ada).await.unwrap();
 
-        let moved =
-            tickets::move_to_customer(&db, n, harbor, RequesterMove::Move, &CustomerAccess::All)
-                .await;
+        let moved = tickets::move_to_customer(
+            &db,
+            &Clock::system(),
+            n,
+            harbor,
+            RequesterMove::Move,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await;
         assert!(moved.is_ok(), "{moved:?}");
         let seen = detail(&db, ada).await.unwrap();
         assert_eq!(seen.customer.id, harbor);
@@ -1609,9 +1727,17 @@ mod tests {
         .unwrap();
         let n = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
 
-        tickets::move_to_customer(&db, n, harbor, RequesterMove::Move, &CustomerAccess::All)
-            .await
-            .unwrap();
+        tickets::move_to_customer(
+            &db,
+            &Clock::system(),
+            n,
+            harbor,
+            RequesterMove::Move,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let seen = detail(&db, ada).await.unwrap();
         assert_eq!(seen.customer.id, harbor);
         assert!(seen.site.is_none(), "a site of the old customer");
@@ -1874,9 +2000,16 @@ mod tests {
             .unwrap();
         let other = testing::ticket(&db, brightfield, None, "o1@brightfield.test").await;
 
-        let moved = move_to_customer(&db, ada, harbor, &CustomerAccess::All)
-            .await
-            .unwrap();
+        let moved = move_to_customer(
+            &db,
+            &Clock::system(),
+            ada,
+            harbor,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!((moved.moved, moved.unlinked), (2, 1));
         for n in [open, closed] {
             assert_eq!(
@@ -1971,9 +2104,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             names(vec!["Backup"])
         );
-        let moved = move_to_customer(&db, ada, harbor, &CustomerAccess::All)
-            .await
-            .unwrap();
+        let moved = move_to_customer(
+            &db,
+            &Clock::system(),
+            ada,
+            harbor,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             moved.unlinked, 4,
             "both laptop links, the printer and backup"
@@ -1993,18 +2133,32 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            move_to_customer(&db, ada, harbor, &CustomerAccess::All)
-                .await
-                .unwrap()
-                .moved,
+            move_to_customer(
+                &db,
+                &Clock::system(),
+                ada,
+                harbor,
+                testing::desk(&db).await,
+                &CustomerAccess::All
+            )
+            .await
+            .unwrap()
+            .moved,
             0
         );
         assert_eq!(detail(&db, ada).await.unwrap().customer.id, harbor);
         assert_eq!(
-            move_to_customer(&db, lena, harbor, &CustomerAccess::All)
-                .await
-                .unwrap()
-                .moved,
+            move_to_customer(
+                &db,
+                &Clock::system(),
+                lena,
+                harbor,
+                testing::desk(&db).await,
+                &CustomerAccess::All
+            )
+            .await
+            .unwrap()
+            .moved,
             1
         );
         let ticket = crate::tickets::detail_without_remote_sessions(&db, n)
@@ -2035,7 +2189,16 @@ mod tests {
         let refused = |requester: Uuid, customer: Uuid| {
             let db = db.clone();
             async move {
-                match move_to_customer(&db, requester, customer, &CustomerAccess::All).await {
+                match move_to_customer(
+                    &db,
+                    &Clock::system(),
+                    requester,
+                    customer,
+                    testing::desk(&db).await,
+                    &CustomerAccess::All,
+                )
+                .await
+                {
                     Err(Error::Rule(why)) => why,
                     other => panic!("move accepted: {other:?}"),
                 }
@@ -2044,7 +2207,15 @@ mod tests {
         assert!(refused(ada, brightfield).await.contains("already"));
         assert!(refused(ada, gone).await.contains("offboarded"));
         assert!(matches!(
-            move_to_customer(&db, ada, Uuid::new_v4(), &CustomerAccess::All).await,
+            move_to_customer(
+                &db,
+                &Clock::system(),
+                ada,
+                Uuid::new_v4(),
+                testing::desk(&db).await,
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::NotFound(_))
         ));
 
@@ -2057,9 +2228,11 @@ mod tests {
         assert!(refused(marco, harbor).await.contains("parent"));
         let Err(Error::Rule(why)) = tickets::move_to_customer(
             &db,
+            &Clock::system(),
             report,
             harbor,
             RequesterMove::Move,
+            testing::desk(&db).await,
             &CustomerAccess::All,
         )
         .await
@@ -2073,9 +2246,16 @@ mod tests {
         let hers = testing::ticket(&db, brightfield, Some(ada), "a1@brightfield.test").await;
         crate::customers::offboard(&db, brightfield).await.unwrap();
         assert!(refused(ada, harbor).await.contains("offboarded"));
-        let Err(Error::Rule(why)) =
-            tickets::move_to_customer(&db, hers, harbor, RequesterMove::Move, &CustomerAccess::All)
-                .await
+        let Err(Error::Rule(why)) = tickets::move_to_customer(
+            &db,
+            &Clock::system(),
+            hers,
+            harbor,
+            RequesterMove::Move,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("an offboarded customer's requester moved with their ticket");
         };
@@ -2087,6 +2267,7 @@ mod tests {
     /// the help desk's own organization, also when its requester moves.
     #[sqlx::test]
     async fn the_database_keeps_the_moving_rules(db: PgPool) {
+        testing::let_tickets_change_past_the_core(&db).await;
         let northgate = testing::customer(&db, "Northgate Studio").await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
@@ -2402,8 +2583,8 @@ Prefers phone calls."
             .unwrap();
 
         assert!(
-            run("INSERT INTO tickets (id, customer_id, requester_id, title)
-                 SELECT gen_random_uuid(), customer_id, $1, 'x' FROM tickets WHERE id = $2")
+            run("INSERT INTO tickets (id, origin, customer_id, requester_id, title)
+                 SELECT gen_random_uuid(), 'agent', customer_id, $1, 'x' FROM tickets WHERE id = $2")
             .await
             .is_err(),
             "a ticket opened for a departed requester"

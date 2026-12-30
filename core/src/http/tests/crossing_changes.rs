@@ -14,6 +14,7 @@ use crate::testing;
 
 const HOLD_TICKET: &str = "SELECT 1 FROM tickets WHERE id = $1 FOR UPDATE";
 const HOLD_CUSTOMER: &str = "SELECT 1 FROM customers WHERE id = $1 FOR UPDATE";
+const HOLD_REQUESTER: &str = "SELECT 1 FROM requesters WHERE id = $1 FOR UPDATE";
 const HOLD_AGENT: &str = "SELECT 1 FROM agents WHERE id = $1 FOR UPDATE";
 const HOLD_ROLE: &str = "SELECT 1 FROM roles WHERE id = $1 FOR UPDATE";
 
@@ -27,10 +28,17 @@ enum Work {
     ResolveChildren,
     Announce,
     Priority,
-    State,
+    /// Resolves the ticket with its solution.
+    Resolve,
     Topic,
     LinkAsset,
     LinkService,
+    /// Moves the ticket to another customer without its requester.
+    MoveAlone,
+    /// Moves the ticket's requester to another customer, with their tickets.
+    MoveRequester,
+    /// Attaches a message of the inbox to the ticket.
+    AttachMessage,
 }
 use Work::*;
 
@@ -42,6 +50,10 @@ struct Tickets {
     topic: Uuid,
     asset: Uuid,
     service: Uuid,
+    /// A message waiting in the inbox.
+    message: Uuid,
+    /// Another customer, to move to.
+    elsewhere: Uuid,
 }
 
 impl Tickets {
@@ -78,6 +90,8 @@ impl Tickets {
             topic,
             asset: testing::asset(db, customer, "Laptop", "PC-0042").await,
             service,
+            message: testing::inbox_message(db, &format!("ben@office{n}.test")).await,
+            elsewhere: testing::customer(db, &format!("Branch {n}")).await,
         };
         if matches!(work, Detach | ResolveChildren | Announce) {
             assert_eq!(tickets.done(api, Attach).await.0, StatusCode::NO_CONTENT);
@@ -129,10 +143,10 @@ impl Tickets {
                 format!("{child}/priority"),
                 Some(json!({"priority": "high"})),
             ),
-            State => (
-                "PUT",
-                format!("{child}/state"),
-                Some(json!({"state": "resolved"})),
+            Resolve => (
+                "POST",
+                format!("{child}/replies"),
+                Some(json!({"body": "It is mended.", "then": "resolved"})),
             ),
             Topic => (
                 "PUT",
@@ -141,6 +155,16 @@ impl Tickets {
             ),
             LinkAsset => ("PUT", format!("{child}/assets/{}", self.asset), None),
             LinkService => ("PUT", format!("{child}/services/{}", self.service), None),
+            MoveAlone | MoveRequester => {
+                let requester = if work == MoveAlone { "remove" } else { "move" };
+                let to = json!({"customer_id": self.elsewhere, "requester": requester});
+                ("PUT", format!("{child}/customer"), Some(to))
+            }
+            AttachMessage => {
+                let uri = format!("/api/inbox/{}/attach", self.message);
+                let to = json!({"ticket_number": child});
+                return agent.call("POST", &uri, Some(to)).await;
+            }
         };
         agent
             .call(method, &format!("/api/tickets/{path}"), body)
@@ -153,7 +177,7 @@ impl Tickets {
         sqlx::query_scalar(
             "SELECT jsonb_agg(jsonb_build_array(
                  (SELECT number FROM tickets p WHERE p.id = t.parent_id), t.state, t.priority,
-                 t.topic_id, t.worked_on_by_agent,
+                 t.customer_id, t.topic_id, t.worked_on_by_agent,
                  (SELECT count(*) FROM notes WHERE ticket_id = t.id),
                  (SELECT count(*) FROM messages WHERE ticket_id = t.id),
                  (SELECT count(*) FROM announcements WHERE ticket_id = t.id),
@@ -189,12 +213,17 @@ async fn the_agent_who_works_changes(db: PgPool, work: Work, narrowed: (StatusCo
         let lena = agent_with(
             &db,
             &format!("lena{n}@northgate.test"),
-            &[Permission::WorkTickets, Permission::Reply],
+            &[
+                Permission::WorkTickets,
+                Permission::Reply,
+                Permission::MoveTickets,
+                Permission::SortInbox,
+            ],
             &CustomerAccess::All,
         )
         .await;
         let number = tickets.last(work);
-        crate::tickets::assign(&db, number, Some(lena.agent))
+        testing::assign(&db, number, Some(lena.agent))
             .await
             .unwrap();
         let before = tickets.written(&db).await;
@@ -317,6 +346,223 @@ async fn sending_an_announcement_and_a_change_of_its_author_wait_in_turn(db: PgP
     the_agent_who_works_changes(db, Announce, (StatusCode::FORBIDDEN, refused)).await;
 }
 
+#[sqlx::test]
+async fn resolving_a_ticket_and_a_change_of_the_agent_who_does_wait_in_turn(db: PgPool) {
+    the_agent_who_works_changes(db, Resolve, NO_TICKET).await;
+}
+
+#[sqlx::test]
+async fn changing_the_priority_and_a_change_of_the_agent_who_does_wait_in_turn(db: PgPool) {
+    the_agent_who_works_changes(db, Priority, NO_TICKET).await;
+}
+
+#[sqlx::test]
+async fn attaching_a_message_and_a_change_of_the_agent_who_does_wait_in_turn(db: PgPool) {
+    let refused = (StatusCode::NOT_FOUND, "Message not found.");
+    the_agent_who_works_changes(db, AttachMessage, refused).await;
+}
+
+#[sqlx::test]
+async fn moving_a_ticket_alone_and_a_change_of_the_agent_who_does_wait_in_turn(db: PgPool) {
+    the_agent_who_works_changes(db, MoveAlone, NO_TICKET).await;
+}
+
+#[sqlx::test]
+async fn moving_a_requester_and_a_change_of_the_agent_who_does_wait_in_turn(db: PgPool) {
+    the_agent_who_works_changes(db, MoveRequester, NO_TICKET).await;
+}
+
+/// An agent who loses, while they wait to do `work`, only the customer `work` reaches beyond the
+/// ticket's own, the one moved to or the sender's of the message attached, is told that `missing`,
+/// and nothing changes.
+async fn the_other_customer_is_lost_meanwhile(db: PgPool, work: Work, missing: &str) {
+    let admin = Client::new(&db).await;
+    testing::asset_kind(&db, "Laptop").await;
+    let own = testing::help_desk(&db).await;
+    let customer = testing::customer(&db, "Office 0").await;
+    let tickets = Tickets::for_work(&admin, work, (own, customer), 0).await;
+    // The message waiting in the inbox is from a departed requester of the other customer's.
+    let ben = testing::requester(&db, tickets.elsewhere, "ben@office0.test").await;
+    sqlx::query("UPDATE requesters SET departed_at = now() WHERE id = $1")
+        .bind(ben)
+        .execute(&db)
+        .await
+        .unwrap();
+    let lena = agent_with(
+        &db,
+        "lena@northgate.test",
+        &[Permission::MoveTickets, Permission::SortInbox],
+        &CustomerAccess::Only([customer, tickets.elsewhere].into()),
+    )
+    .await;
+    let before = tickets.written(&db).await;
+    let narrow = format!("/api/admin/agents/{}/customer-access", lena.agent);
+    let list = json!({"kind": "list", "customer_ids": [customer]});
+    let (narrowed, worked) = crossed(
+        &db,
+        (HOLD_AGENT, lena.agent),
+        true,
+        admin.call("PUT", &narrow, Some(list)),
+        tickets.done(&lena, work),
+    )
+    .await;
+    assert!(narrowed.0.is_success(), "{}", narrowed.1);
+    assert_eq!(
+        (worked.0, worked.1["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some(missing))
+    );
+    assert_eq!(tickets.written(&db).await, before);
+}
+
+#[sqlx::test]
+async fn a_ticket_does_not_move_to_a_customer_the_agent_lost_meanwhile(db: PgPool) {
+    the_other_customer_is_lost_meanwhile(db, MoveAlone, "Customer not found.").await;
+}
+
+#[sqlx::test]
+async fn a_requester_does_not_move_to_a_customer_the_agent_lost_meanwhile(db: PgPool) {
+    the_other_customer_is_lost_meanwhile(db, MoveRequester, "Customer not found.").await;
+}
+
+#[sqlx::test]
+async fn a_message_of_a_customer_the_agent_lost_meanwhile_is_not_attached(db: PgPool) {
+    the_other_customer_is_lost_meanwhile(db, AttachMessage, "Message not found.").await;
+}
+
+/// A ticket moved alone crosses the move of its requester, from the same customer to the same one,
+/// which takes both customers and then the ticket: whichever is first is done, and the other is
+/// done after it or told that the ticket is there already.
+#[sqlx::test]
+async fn a_ticket_moved_alone_and_its_requester_moved_wait_in_turn(db: PgPool) {
+    let admin = Client::new(&db).await;
+    testing::asset_kind(&db, "Laptop").await;
+    let own = testing::help_desk(&db).await;
+    for (n, alone_first) in [true, false].into_iter().enumerate() {
+        let customer = testing::customer(&db, &format!("Office {n}")).await;
+        let tickets = Tickets::for_work(&admin, MoveAlone, (own, customer), n).await;
+        let ticket = admin.get(&format!("/api/tickets/{}", tickets.child)).await;
+        let uri = format!(
+            "/api/requesters/{}/move",
+            ticket["requester"]["id"].as_str().unwrap()
+        );
+        let to = json!({"customer_id": tickets.elsewhere});
+        let (alone, moved) = crossed(
+            &db,
+            (HOLD_TICKET, ticket_id(&db, tickets.child).await),
+            alone_first,
+            tickets.done(&admin, MoveAlone),
+            admin.call("POST", &uri, Some(to)),
+        )
+        .await;
+        assert_eq!(moved.0, StatusCode::OK, "{}", moved.1);
+        let expected = if alone_first {
+            StatusCode::OK
+        } else {
+            StatusCode::CONFLICT
+        };
+        assert_eq!(alone.0, expected, "{}", alone.1);
+        let ticket = admin.get(&format!("/api/tickets/{}", tickets.child)).await;
+        assert_eq!(ticket["customer"]["id"], json!(tickets.elsewhere));
+    }
+}
+
+/// Two customers by the order of their ids: at the first Ada, who has departed, and Ivo, with a ticket;
+/// and a message of Ada's waiting in the inbox, which is attributed to that customer.
+struct Departed {
+    from: Uuid,
+    to: Uuid,
+    ada: Uuid,
+    ivo: Uuid,
+    ivo_s: i64,
+    message: Uuid,
+}
+
+impl Departed {
+    async fn new(db: &PgPool, n: usize) -> Departed {
+        let ([from, to], _) = two_customers(db, n).await;
+        let address = format!("ada@office{n}.test");
+        let ada = testing::requester(db, from, &address).await;
+        crate::requesters::depart(db, ada).await.unwrap();
+        let ivo = testing::requester(db, from, &format!("ivo@office{n}.test")).await;
+        Departed {
+            from,
+            to,
+            ada,
+            ivo,
+            ivo_s: testing::ticket(db, from, Some(ivo), &format!("<one@office{n}.test>")).await,
+            message: testing::inbox_message(db, &address).await,
+        }
+    }
+
+    /// Ivo moves to the other customer.
+    async fn ivo_moves(&self, api: &Client) -> (StatusCode, Value) {
+        let to = json!({"customer_id": self.to});
+        let uri = format!("/api/requesters/{}/move", self.ivo);
+        api.call("POST", &uri, Some(to)).await
+    }
+
+    /// The message is on the ticket `number`, sorted for the customer it was attributed to.
+    async fn is_sorted(&self, db: &PgPool, number: i64) {
+        let sorted: (Option<Uuid>, Option<Uuid>) =
+            sqlx::query_as("SELECT ticket_id, sorted_for_customer_id FROM messages WHERE id = $1")
+                .bind(self.message)
+                .fetch_one(db)
+                .await
+                .unwrap();
+        let ticket = ticket_id(db, number).await;
+        assert_eq!(sorted, (Some(ticket), Some(self.from)));
+    }
+}
+
+/// A message attributed to a customer is attached to a ticket as the ticket's requester moves away from
+/// that customer: both are done.
+#[sqlx::test]
+async fn attaching_a_message_and_a_move_from_its_customer_are_both_done(db: PgPool) {
+    let api = Client::new(&db).await;
+    for (n, attached_first) in [true, false].into_iter().enumerate() {
+        let desk = Departed::new(&db, n).await;
+        let uri = format!("/api/inbox/{}/attach", desk.message);
+        let onto = json!({"ticket_number": desk.ivo_s});
+        let (attached, moved) = crossed(
+            &db,
+            (HOLD_TICKET, ticket_id(&db, desk.ivo_s).await),
+            attached_first,
+            api.call("POST", &uri, Some(onto)),
+            desk.ivo_moves(&api),
+        )
+        .await;
+        assert!(attached.0.is_success(), "{attached_first}: {}", attached.1);
+        assert!(moved.0.is_success(), "{attached_first}: {}", moved.1);
+        desk.is_sorted(&db, desk.ivo_s).await;
+    }
+}
+
+/// A ticket of one customer is opened from a message attributed to another one, as a requester moves
+/// between the two: both are done.
+#[sqlx::test]
+async fn opening_a_ticket_from_a_message_and_a_move_from_its_customer_are_both_done(db: PgPool) {
+    let api = Client::new(&db).await;
+    for (n, opened_first) in [true, false].into_iter().enumerate() {
+        let desk = Departed::new(&db, n).await;
+        let uri = format!("/api/inbox/{}/ticket", desk.message);
+        let of = json!({"customer_id": desk.to});
+        // Each has taken what it takes of the customers when it waits for the requester.
+        let held = if opened_first { desk.ada } else { desk.ivo };
+        let (opened, moved) = crossed(
+            &db,
+            (HOLD_REQUESTER, held),
+            opened_first,
+            api.call("POST", &uri, Some(of)),
+            desk.ivo_moves(&api),
+        )
+        .await;
+        assert!(opened.0.is_success(), "{opened_first}: {}", opened.1);
+        assert!(moved.0.is_success(), "{opened_first}: {}", moved.1);
+        desk.is_sorted(&db, opened.1["number"].as_i64().unwrap())
+            .await;
+    }
+}
+
 /// Whatever an agent does on a ticket assigned to another one crosses the deactivation of that one:
 /// both are done, and the ticket has no assignee.
 #[sqlx::test]
@@ -333,10 +579,13 @@ async fn work_on_a_ticket_and_the_deactivation_of_its_assignee_are_both_done(db:
         ResolveChildren,
         Announce,
         Priority,
-        State,
+        Resolve,
         Topic,
         LinkAsset,
         LinkService,
+        MoveAlone,
+        MoveRequester,
+        AttachMessage,
     ]
     .into_iter()
     .flat_map(|work| [(work, true), (work, false)])
@@ -346,9 +595,7 @@ async fn work_on_a_ticket_and_the_deactivation_of_its_assignee_are_both_done(db:
         let tickets = Tickets::for_work(&admin, work, (own, customer), n).await;
         let ivo = testing::agent(&db, &format!("ivo{n}@northgate.test")).await;
         let number = tickets.last(work);
-        crate::tickets::assign(&db, number, Some(ivo))
-            .await
-            .unwrap();
+        testing::assign(&db, number, Some(ivo)).await.unwrap();
         let before = tickets.written(&db).await;
 
         let deactivate = format!("/api/admin/agents/{ivo}/deactivate");
@@ -386,7 +633,7 @@ async fn a_first_draft_waits_for_no_change_of_its_agent_while_it_holds_the_ticke
     let child = testing::ticket(&db, brightfield, None, "<one@brightfield.test>").await;
     let work = [Permission::WorkTickets];
     let lena = agent_with(&db, "lena@northgate.test", &work, &CustomerAccess::All).await;
-    crate::tickets::assign(&db, parent, Some(lena.agent))
+    testing::assign(&db, parent, Some(lena.agent))
         .await
         .unwrap();
     // Held as by another draft being written on it, which lets hers refer to it.
@@ -717,9 +964,7 @@ async fn merging_a_requester_and_deactivating_the_assignee_of_their_tickets_are_
     let second = testing::ticket(&db, brightfield, Some(twin), "<two@brightfield.test>").await;
     let ivo = testing::agent(&db, "ivo@northgate.test").await;
     for number in [first, second] {
-        crate::tickets::assign(&db, number, Some(ivo))
-            .await
-            .unwrap();
+        testing::assign(&db, number, Some(ivo)).await.unwrap();
     }
     // Given a topic, which the database keeps an index of, the first ticket is the last one it
     // comes across.

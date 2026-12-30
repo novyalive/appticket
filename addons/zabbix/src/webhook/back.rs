@@ -284,6 +284,8 @@ mod tests {
             old_state: TicketState::Open,
             new_state,
             changed_by: by,
+            waiting_reason: None,
+            agreed_date: None,
             reference: reference.map(str::to_owned),
         }
     }

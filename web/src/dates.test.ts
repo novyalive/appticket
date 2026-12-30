@@ -1,6 +1,6 @@
 // How lists say in short when something happened, in English and in Italian.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { shortTime } from './dates'
+import { dayIn, shortTime } from './dates'
 
 // A browser that names no language, so that each language formats in its default variant (en-GB
 // for English) whatever the machine running the tests speaks.
@@ -28,5 +28,20 @@ describe('an instant in short', () => {
   ])('%s reads %s and %s', (_, at, en, italian) => {
     expect(shortTime(at, now, 'en')).toBe(en)
     expect(shortTime(at, now, 'it')).toBe(italian)
+  })
+})
+
+describe('the day it is where the help desk is, for a date field', () => {
+  it.each([
+    ['Europe/Rome', '2026-12-08T23:30:00Z', '2026-12-09'],
+    ['America/Los_Angeles', '2026-12-08T23:30:00Z', '2026-12-08'],
+    ['America/Los_Angeles', '2026-12-08T07:30:00Z', '2026-12-07'],
+    ['Pacific/Auckland', '2026-12-31T12:00:00Z', '2027-01-01'],
+  ])('in %s at %s is %s', (timeZone, at, day) => {
+    expect(dayIn(timeZone, Date.parse(at))).toBe(day)
+  })
+
+  it('is not known in a time zone the browser does not know', () => {
+    expect(dayIn('Europe/Atlantis', now)).toBe(undefined)
   })
 })

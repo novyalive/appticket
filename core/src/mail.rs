@@ -8,11 +8,13 @@
 
 use mail_parser::{Message, MessageParser};
 use sqlx::{Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::requesters::Recognised;
-use crate::tickets::TicketState;
+use crate::tickets::{Opener, Opening, Priority, TicketState};
 
 /// The most text kept of a message, in bytes, the line saying that it was cut included.
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
@@ -209,9 +211,10 @@ pub enum Routed {
     Inbox,
 }
 
-/// Stores `incoming` and routes it, inside `tx`.
+/// Stores `incoming`, received now by `clock`, and routes it, inside `tx`.
 pub async fn route(
     tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
     incoming: &Incoming,
 ) -> anyhow::Result<Routed> {
     if let Some(id) = &incoming.rfc_message_id {
@@ -225,10 +228,11 @@ pub async fn route(
         }
     }
 
+    let at = clock.now();
     // 1. Everything from a departed requester or an offboarded customer waits in the inbox,
     //    replies included.
     if waits_in_the_inbox(tx, &incoming.from_address).await? {
-        insert_message(tx, incoming, None).await?;
+        insert_message(tx, incoming, None, at).await?;
         return Ok(Routed::Inbox);
     }
 
@@ -243,13 +247,14 @@ pub async fn route(
     let mut follows = None;
     match answered(tx, &thread).await? {
         Some(Answered::Open(ticket_id)) => {
-            let message = insert_message(tx, incoming, Some(ticket_id)).await?;
+            let at = crate::ticket_history::instant_on(tx, ticket_id, clock).await?;
+            let message = insert_message(tx, incoming, Some(ticket_id), at).await?;
             // An automatic one changes nothing on the ticket, not even when it last changed.
             if incoming.automatic {
                 return Ok(Routed::Reply { ticket_id });
             }
             // A reply reopens a waiting or resolved ticket, and always counts as an update.
-            crate::tickets::reopen(tx, ticket_id, message, None)
+            crate::tickets::reopen(tx, ticket_id, message, None, at)
                 .await
                 .map_err(crate::error::Error::into_anyhow)?;
             return Ok(Routed::Reply { ticket_id });
@@ -260,7 +265,7 @@ pub async fn route(
 
     // 3. An automatic message opens no ticket and registers no requester.
     if incoming.automatic {
-        insert_message(tx, incoming, None).await?;
+        insert_message(tx, incoming, None, at).await?;
         return Ok(Routed::Inbox);
     }
 
@@ -268,7 +273,7 @@ pub async fn route(
     let Some((requester_id, customer_id)) =
         identify_sender(tx, &incoming.from_address, incoming.from_name.as_deref()).await?
     else {
-        insert_message(tx, incoming, None).await?;
+        insert_message(tx, incoming, None, at).await?;
         return Ok(Routed::Inbox);
     };
 
@@ -280,18 +285,22 @@ pub async fn route(
     } else {
         incoming.subject.as_str()
     };
-    sqlx::query(
-        "INSERT INTO tickets (id, customer_id, requester_id, title, follows_id)
-         VALUES ($1, $2, $3, $4, $5)",
+    crate::tickets::insert_opened(
+        tx,
+        Opening {
+            id: ticket_id,
+            opener: Opener::Mail,
+            customer: customer_id,
+            requester: Some(requester_id),
+            title,
+            priority: Priority::Normal,
+            topic: None,
+            follows,
+            at,
+        },
     )
-    .bind(ticket_id)
-    .bind(customer_id)
-    .bind(requester_id)
-    .bind(title)
-    .bind(follows)
-    .execute(&mut **tx)
     .await?;
-    insert_message(tx, incoming, Some(ticket_id)).await?;
+    insert_message(tx, incoming, Some(ticket_id), at).await?;
     Ok(Routed::NewTicket { ticket_id })
 }
 
@@ -402,6 +411,7 @@ async fn insert_message(
     tx: &mut Transaction<'_, Postgres>,
     incoming: &Incoming,
     ticket_id: Option<Uuid>,
+    at: OffsetDateTime,
 ) -> anyhow::Result<Uuid> {
     let id = Uuid::new_v4();
     // `in_reply_to` holds one id: the others go with the references, so that a message sorted from
@@ -413,8 +423,9 @@ async fn insert_message(
         .collect();
     sqlx::query(
         "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to, \"references\",
-                               from_address, from_name, subject, body_text, automatic, raw)
-         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                               from_address, from_name, subject, body_text, automatic, raw,
+                               created_at)
+         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(ticket_id)
@@ -427,6 +438,7 @@ async fn insert_message(
     .bind(&incoming.body_text)
     .bind(incoming.automatic)
     .bind(&incoming.raw)
+    .bind(at)
     .execute(&mut **tx)
     .await?;
     let ticket_number: Option<i64> = match ticket_id {
@@ -490,14 +502,20 @@ pub(crate) async fn emit_received(
 
 /// Routes one fetched message. A message that cannot be parsed or routed is parked in the inbox
 /// as it is, so that one bad message never stops the ones after it.
-pub async fn store(tx: &mut Transaction<'_, Postgres>, uid: i64, raw: &[u8]) -> anyhow::Result<()> {
-    route_or_park(tx, uid, Incoming::parse(raw), raw, "").await
+pub async fn store(
+    tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
+    uid: i64,
+    raw: &[u8],
+) -> anyhow::Result<()> {
+    route_or_park(tx, clock, uid, Incoming::parse(raw), raw, "").await
 }
 
 /// Routes, or parks, a message of which at most the `headers` were fetched, as [`store`] does the
 /// others: its text says why in place of the body.
 pub async fn store_headers(
     tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
     uid: i64,
     headers: &[u8],
     why: HeadersOnly,
@@ -507,13 +525,14 @@ pub async fn store_headers(
         body_text: notice.clone(),
         ..incoming
     });
-    route_or_park(tx, uid, incoming, headers, &notice).await
+    route_or_park(tx, clock, uid, incoming, headers, &notice).await
 }
 
 /// Routes `incoming`, or parks what was fetched of it, `raw`, with the text `parked_text`: when
 /// it has no usable sender, `None`, or cannot be routed.
 async fn route_or_park(
     tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
     uid: i64,
     incoming: Option<Incoming>,
     raw: &[u8],
@@ -521,7 +540,7 @@ async fn route_or_park(
 ) -> anyhow::Result<()> {
     if let Some(incoming) = incoming {
         let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
-        match route(&mut attempt, &incoming).await {
+        match route(&mut attempt, clock, &incoming).await {
             Ok(routed) => {
                 attempt.commit().await?;
                 tracing::debug!(uid, ?routed, "routed message");
@@ -542,7 +561,7 @@ async fn route_or_park(
             "a message without a usable sender; parked in the inbox"
         );
     }
-    park(tx, raw, parked_text).await
+    park(tx, raw, parked_text, clock.now()).await
 }
 
 /// Puts an unreadable message in the inbox with its raw bytes and `body_text`, empty unless there
@@ -551,18 +570,21 @@ async fn park(
     tx: &mut Transaction<'_, Postgres>,
     raw: &[u8],
     body_text: &str,
+    at: OffsetDateTime,
 ) -> anyhow::Result<()> {
     let automatic = MessageParser::default()
         .parse(raw)
         .is_some_and(|message| is_automatic(&message));
     sqlx::query(
-        "INSERT INTO messages (id, direction, from_address, subject, body_text, automatic, raw)
-         VALUES ($1, 'inbound', '(unreadable)', '(unreadable message)', $2, $3, $4)",
+        "INSERT INTO messages (id, direction, from_address, subject, body_text, automatic, raw,
+                               created_at)
+         VALUES ($1, 'inbound', '(unreadable)', '(unreadable message)', $2, $3, $4, $5)",
     )
     .bind(Uuid::new_v4())
     .bind(body_text)
     .bind(automatic)
     .bind(raw)
+    .bind(at)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -605,7 +627,7 @@ mod tests {
 
     async fn route_one(db: &PgPool, incoming: &Incoming) -> Routed {
         let mut tx = db.begin().await.unwrap();
-        let routed = route(&mut tx, incoming).await.unwrap();
+        let routed = route(&mut tx, &Clock::system(), incoming).await.unwrap();
         tx.commit().await.unwrap();
         routed
     }
@@ -681,6 +703,7 @@ mod tests {
         else {
             panic!("expected a new ticket");
         };
+        crate::testing::let_tickets_change_past_the_core(&db).await;
         sqlx::query("UPDATE tickets SET state = 'resolved' WHERE id = $1")
             .bind(ticket_id)
             .execute(&db)
@@ -727,11 +750,14 @@ mod tests {
             Vec::<serde_json::Value>::new()
         );
 
-        sqlx::query("UPDATE tickets SET state = 'waiting' WHERE id = $1")
-            .bind(ticket_id)
-            .execute(&db)
-            .await
-            .unwrap();
+        crate::testing::let_tickets_change_past_the_core(&db).await;
+        sqlx::query(
+            "UPDATE tickets SET state = 'waiting', waiting_reason = 'customer' WHERE id = $1",
+        )
+        .bind(ticket_id)
+        .execute(&db)
+        .await
+        .unwrap();
         route_one(&db, &reply("a3@brightfield.test")).await;
         let (number, message): (i64, Uuid) = sqlx::query_as(
             "SELECT t.number, m.id FROM tickets t JOIN messages m ON m.ticket_id = t.id
@@ -760,6 +786,7 @@ mod tests {
         else {
             panic!("expected a new ticket");
         };
+        crate::testing::let_tickets_change_past_the_core(&db).await;
         sqlx::query("UPDATE tickets SET state = 'closed' WHERE id = $1")
             .bind(ticket_id)
             .execute(&db)
@@ -799,12 +826,16 @@ mod tests {
         let agent = testing::agent(&db, "marco@northgate.test").await;
         tickets::reply(
             &db,
+            &Clock::system(),
             &testing::sender(),
             number,
-            agent,
-            "Restart it.",
+            &tickets::Reply {
+                author: agent,
+                body: "Restart it.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -833,12 +864,16 @@ mod tests {
         let agent = testing::agent(&db, "marco@northgate.test").await;
         tickets::reply(
             &db,
+            &Clock::system(),
             &testing::sender(),
             number,
-            agent,
-            "The backup failed overnight; we are on it.",
+            &tickets::Reply {
+                author: agent,
+                body: "The backup failed overnight; we are on it.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -894,8 +929,8 @@ mod tests {
         let bad = b"From: <@brightfield.test>\r\nMessage-ID: <bad@brightfield.test>\r\nSubject: x\r\n\r\nbody\r\n";
         let good = b"From: Ada Ferrini <ada@brightfield.test>\r\nMessage-ID: <good@brightfield.test>\r\nSubject: Printer\r\n\r\nIt jams.\r\n";
         let mut tx = db.begin().await.unwrap();
-        store(&mut tx, 1, bad).await.unwrap();
-        store(&mut tx, 2, good).await.unwrap();
+        store(&mut tx, &Clock::system(), 1, bad).await.unwrap();
+        store(&mut tx, &Clock::system(), 2, good).await.unwrap();
         tx.commit().await.unwrap();
         let parked: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM messages WHERE ticket_id IS NULL AND from_address = '(unreadable)'",
@@ -915,7 +950,7 @@ mod tests {
         customer(&db, "Brightfield", Some("brightfield.test")).await;
         let raw = b"From: Ada Ferrini <ada@brightfield.test>\r\nMessage-ID: <nul@brightfield.test>\r\nSubject: x\r\n\r\nbefore\0after\r\n";
         let mut tx = db.begin().await.unwrap();
-        store(&mut tx, 1, raw).await.unwrap();
+        store(&mut tx, &Clock::system(), 1, raw).await.unwrap();
         tx.commit().await.unwrap();
         let body: String = sqlx::query_scalar("SELECT body_text FROM messages")
             .fetch_one(&db)

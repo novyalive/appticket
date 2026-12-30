@@ -15,7 +15,7 @@ import {
   listAssetKinds,
   listAssetLinkProposals,
   listCustomerAssets,
-  Refused,
+  isNotFound,
   retireAsset,
   updateAsset,
   type Asset,
@@ -23,24 +23,28 @@ import {
   type CustomerDetail,
   type OwnRefresh,
 } from './api/client'
-import { addonName, detailsFrom, displayNameOn, inLanguage, whyOf } from './addon'
+import { addonName, detailsFrom, displayNameOn } from './addon'
 import { AddonPanel } from './AddonPanel'
 import { AssetRemoteSessions } from './AssetRemoteSessions'
 import { AssetTickets } from './AssetTickets'
+import { AddonAnswer } from './AssetStateWord'
 import { draftOf, type Draft } from './assetDraft'
 import { DecidedLinkProposals, WhereItIs } from './Assets'
+import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { KindIcon } from './KindIcon'
 import { HeadRemoteAccess, RemoteAccessProblem } from './RemoteAccess'
-import { NewTicketOnAsset } from './NewTicket'
 import { PageHead } from './PageHead'
 import { requesterLabel } from './people'
 import { Problem } from './Problem'
+import { AssetStateMark } from './StateMark'
+import { Tag } from './Tag'
 import { addonsOf, offersByView } from './remoteViews'
 import { assetHref, assetsHref, customerHref, requesterHref } from './route'
 import { useSession } from './session'
 import { ticketsOfAsset } from './ticketsOfAsset'
 import { useAction, useLoad } from './useAction'
+import { useNow } from './useNow'
 import { usePoll } from './usePoll'
 import { useAssetRemoteSessions } from './useAssetRemoteSessions'
 import { useRemoteAccess, type RemoteAccessOpener } from './useRemoteAccess'
@@ -51,15 +55,16 @@ import { useRemoteAccess, type RemoteAccessOpener } from './useRemoteAccess'
  */
 const refreshMs = 60_000
 
-/**
- * An unknown asset and one of a customer outside the agent's customer access read the same; so
- * does an address whose id is not one at all, which the core refuses as a bad request.
- */
-const notFound = (error: unknown) => error instanceof Refused && (error.status === 404 || error.status === 400)
-
 const none = <span className="muted">—</span>
 
-export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => void }) {
+export function AssetPage({ id, onOpenTicket, cameBack, onSignedOut }: {
+  id: string
+  /** Opens the panel of a new ticket on the asset, over the bench. */
+  onOpenTicket: () => void
+  /** The agent comes back from that panel, closed without opening a ticket. */
+  cameBack: boolean
+  onSignedOut: () => void
+}) {
   const { t } = useI18n()
   const { can } = useSession()
   const load = useCallback((ownRefresh: OwnRefresh) => getAsset(id, ownRefresh), [id])
@@ -75,6 +80,7 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
   // Asked apart, so that the asset shows at once and what its add-ons say when they have answered;
   // null when they are not asked. When their answer came is kept, for its times to be counted from.
   const [answeredAt, setAnsweredAt] = useState(0)
+  const now = useNow(answeredAt)
   const loadLive = useCallback(
     (ownRefresh: OwnRefresh) => (asking.current
       ? getAssetLiveDetails(id, ownRefresh).then((details) => {
@@ -89,15 +95,20 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
   const loadTickets = useCallback((ownRefresh: OwnRefresh) => ticketsOfAsset(id, ownRefresh), [id])
   const tickets = useLoad(loadTickets, onSignedOut)
   const [refreshing, setRefreshing] = useState(false)
-  const [openingTicket, setOpeningTicket] = useState(false)
-  const openTicketButton = useRef<HTMLButtonElement>(null)
-  // The new ticket form, closed by Cancel, gives the focus back to the button that opened it,
-  // rather than leaving it nowhere once the form is gone.
-  const wasOpeningTicket = useRef(false)
+  // Once the asset is retired here the button pressed is gone: the keyboard, if it was left nowhere,
+  // goes to the band or, when the asset was linked into another, to where it comes from.
+  const band = useRef<HTMLElement>(null)
+  const whereFrom = useRef<HTMLElement>(null)
+  const afterRetiring = useRef<HTMLElement>(null)
+  const retired = Boolean(a?.retired_at)
   useEffect(() => {
-    if (wasOpeningTicket.current && !openingTicket) openTicketButton.current?.focus()
-    wasOpeningTicket.current = openingTicket
-  }, [openingTicket])
+    if (!retired) return
+    if (document.activeElement === document.body) afterRetiring.current?.focus()
+    afterRetiring.current = null
+  }, [retired])
+  // Its details are being edited: it is not retired meanwhile, nor left for the panel of a new ticket,
+  // which would lose what was typed.
+  const [editing, setEditing] = useState(false)
   const manages = can('catalog.manage')
   const opensTickets = can('tickets.open')
   const customerId = a?.customer_id ?? null
@@ -147,7 +158,7 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
   }
 
   // Also when the asset was shown before: its customer may have left the agent's access since.
-  if (notFound(asset.error)) {
+  if (isNotFound(asset.error)) {
     return (
       <div className="page">
         <PageHead back={{ href: assetsHref(), label: t('asset.back') }} title={t('asset.notFound')} />
@@ -184,17 +195,17 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
   // offboarded, as the core asks: known once its customer has been read.
   const c = customer.data
   const changeable = active && c !== null && !c.offboarded_at
-  const opensTicket = opensTickets && changeable
+  const opensTicket = opensTickets && changeable && !editing
 
   return (
     <>
       <PageHead
-        back={[{ href: assetsHref(), label: t('desk.assets') }, { href: customerHref(a.customer_id), label: a.customer_name }]}
+        back={[{ href: assetsHref(), label: t('desk.assets') }, { href: customerHref(a.customer_id, 'assets'), label: a.customer_name }]}
         title={<>{kindIcon}{a.name}</>}
         line={a.kind}
         actions={<>
           {offers.length > 0 && <HeadRemoteAccess assetId={a.id} offers={offers} opener={headOpener} />}
-          <button type="button" disabled={refreshing} onClick={() => void refreshNow()}>{t('asset.refresh')}</button>
+          <button type="button" className="quiet" disabled={refreshing} onClick={() => void refreshNow()}>{t('asset.refresh')}</button>
         </>}
       />
       <div className="asset-page">
@@ -202,36 +213,29 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
         <Problem error={asset.error} />
         <Problem error={live.error} />
         <Problem error={customer.error} />
-        <StateBand asset={a} notAsked={notAsked} openTicketRef={openTicketButton}
-          onOpenTicket={opensTicket && !openingTicket ? () => setOpeningTicket(true) : null} />
-        {opensTicket && openingTicket && (
-          <NewTicketOnAsset
-            asset={{
-              id: a.id,
-              name: a.name,
-              customerId: a.customer_id,
-              customerName: a.customer_name,
-              holderAddress: a.holder?.address ?? null,
-            }}
-            onCancel={() => setOpeningTicket(false)} onSignedOut={onSignedOut} />
-        )}
+        <StateBand ref={band} asset={a} notAsked={notAsked} cameBack={cameBack}
+          onOpenTicket={opensTicket ? onOpenTicket : null} />
         <div className="asset-main">
           {asks && !notAsked && addons.map((addon) => (
-            <AddonPanel key={addon} asset={a} addon={addon} details={detailsOf(addon)} typed answeredAt={answeredAt}
+            <AddonPanel key={addon} asset={a} addon={addon} details={detailsOf(addon)} now={now}
               onAttempted={() => void reloadSessions()} onSignedOut={onSignedOut} />
           ))}
-          <AssetTickets assetId={a.id} tickets={tickets} title={t('asset.tickets')} empty={t('asset.noTickets')} />
+          <AssetTickets assetId={a.id} tickets={tickets} title={t('asset.tickets')}
+            empty={opensTicket ? t('asset.noTicketsOpen', { action: t('asset.openTicket') }) : t('asset.noTickets')} />
           <AssetRemoteSessions list={sessions} />
         </div>
         <div className="asset-side">
           <AssetData asset={a} editWith={manages && changeable ? c : null} onChanged={reloadAsset}
-            onSignedOut={onSignedOut} />
-          <WhereItComesFrom asset={a}
+            onEditing={setEditing} onSignedOut={onSignedOut} />
+          <WhereItComesFrom ref={whereFrom} asset={a}
             linksInto={manages && changeable && a.source_addon
               ? {
                   // Said also when the proposals could not be read: there may be some.
                   hasProposals: proposals.data?.some((p) => p.asset_id === a.id) ?? true,
-                  onLinked: () => Promise.all([reloadAsset(), reloadTickets(), reloadProposals()]),
+                  onLinked: () => {
+                    afterRetiring.current = whereFrom.current
+                    return Promise.all([reloadAsset(), reloadTickets(), reloadProposals()])
+                  },
                 }
               : null}
             onSignedOut={onSignedOut} />
@@ -245,7 +249,14 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
           <DecidedLinkProposals proposals={proposals.data?.filter((p) => p.asset_id === a.id) ?? []}
             readOnly={!manages || !changeable}
             onAccepted={() => Promise.all([reloadProposals(), reloadAsset(), reloadLive()])}
-            onDiscarded={reloadProposals} onSignedOut={onSignedOut} />
+            onDiscarded={reloadProposals} onNoneLeft={() => whereFrom.current?.focus()} onSignedOut={onSignedOut} />
+          {/* An asset an add-on supplies is retired by its source. */}
+          {manages && changeable && !a.source_addon && !editing && (
+            <Retire asset={a} onSignedOut={onSignedOut} onRetired={() => {
+              afterRetiring.current = band.current
+              return reloadAsset()
+            }} />
+          )}
         </div>
       </div>
     </>
@@ -254,23 +265,34 @@ export function AssetPage({ id, onSignedOut }: { id: string; onSignedOut: () => 
 
 /**
  * The asset state and why: the worst its add-ons give it in their reads of all their assets at
- * once, with what the first add-on giving that problem or warning says. A retired asset has its
- * date instead, an asset no add-on supplies or is linked to none. Beside it, "Open a ticket" for
- * the agents who may open one on the asset.
+ * once, with what each of them says there, its source first. A retired asset has its date instead,
+ * an asset no add-on supplies or is linked to none. Beside it, "Open a ticket" for the agents who
+ * may open one on the asset.
  */
-function StateBand({ asset: a, notAsked, onOpenTicket, openTicketRef }: {
+function StateBand({ asset: a, notAsked, onOpenTicket, cameBack, ref }: {
   asset: AssetWithState
   /** Its add-ons are not asked about it, as the core asks none about an offboarded customer's assets. */
   notAsked: boolean
-  /** Shows the form of a new ticket on the asset; null when it is not offered. */
+  /** Opens the panel of a new ticket on the asset; null when it is not offered. */
   onOpenTicket: (() => void) | null
-  openTicketRef: Ref<HTMLButtonElement>
+  /** The agent comes back from that panel: the button takes the keyboard, if nothing has it. */
+  cameBack: boolean
+  ref: Ref<HTMLElement>
 }) {
-  const { t, rich, locale, formatTime } = useI18n()
+  const { t, rich, formatTime } = useI18n()
+  const openTicket = useRef<HTMLButtonElement>(null)
+  const offered = onOpenTicket !== null
+  // Once, when the asset is read: not each time the button comes back, as after an edit.
+  const returning = useRef(cameBack)
+  useEffect(() => {
+    if (!returning.current || !offered) return
+    returning.current = false
+    if (document.activeElement === document.body) openTicket.current?.focus()
+  }, [offered])
   if (a.retired_at) {
     const into = a.linked_into
     return (
-      <div className="state-band state-retired">
+      <section className="state-band state-retired" aria-label={t('marker.retired')} ref={ref} tabIndex={-1}>
         <p className="state-why"><strong>{t('asset.retiredOn', { date: formatTime(a.retired_at) })}</strong></p>
         {into && a.source_addon && (
           <p>{rich('asset.linkedInto', {
@@ -280,31 +302,38 @@ function StateBand({ asset: a, notAsked, onOpenTicket, openTicketRef }: {
           })}</p>
         )}
         <p className="hint">{t('asset.retiredHint')}</p>
-      </div>
+      </section>
     )
   }
   const state = a.state ?? null
-  const why = whyOf(a)
-  const summary = why?.summary ? inLanguage(why.summary, locale) : null
-  const withAddons = Boolean(a.source_addon) || a.linked_addons.length > 0
+  const addons = addonsOf(a)
   return (
-    <div className={`state-band state-${state ?? 'none'}`}>
-      <p className="state-why">
-        <span className="visually-hidden">{t('asset.stateLabel')} </span>
-        <span className={`asset-state state-${state ?? 'none'}`}>{state ? t(`assetState.${state}`) : t('asset.noState')}</span>
-        {why && <span>{addonName(why.addon, why.addon_display_name)}{summary && <>: {summary}</>}</span>}
-      </p>
+    <section className={`state-band state-${state ?? 'none'}`} aria-label={t('assetList.state')} ref={ref} tabIndex={-1}>
+      <div className="state-why">
+        <AssetStateMark state={state ?? 'none'}>{state ? t(`assetState.${state}`) : t('asset.noState')}</AssetStateMark>
+        {/* When none of them has an entry, the line below says so. */}
+        {a.state_by_addon.length > 0 && (
+          <ul>
+            {addons.map((addon) => (
+              <li key={addon}>
+                <strong>{addonName(addon, displayNameOn(a, addon))}</strong>{' '}
+                <AddonAnswer entry={a.state_by_addon.find((e) => e.addon === addon)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {!state && (
         <p className="hint">
-          {!withAddons ? t('asset.noAddons') : notAsked ? t('asset.notAsked') : t('asset.noStateRead')}
+          {addons.length === 0 ? t('asset.noAddons') : notAsked ? t('asset.notAsked') : t('asset.noStateRead')}
         </p>
       )}
       {onOpenTicket && (
-        <button ref={openTicketRef} type="button" className="band-action" onClick={onOpenTicket}>
+        <button ref={openTicket} type="button" className="primary band-action" aria-haspopup="dialog" onClick={onOpenTicket}>
           {t('asset.openTicket')}
         </button>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -312,13 +341,15 @@ function StateBand({ asset: a, notAsked, onOpenTicket, openTicketRef }: {
  * The asset's own data: its kind, customer, where it is, holder, serial number and hardware UUID.
  * Those who manage the catalog edit it in place, as in the customer's assets: an asset entered by
  * hand its kind, name, serial number, own site and holder; one an add-on supplies only its holder,
- * its source changing the rest. They retire an asset entered by hand; its source retires the other.
+ * its source changing the rest.
  */
-function AssetData({ asset: a, editWith, onChanged, onSignedOut }: {
+function AssetData({ asset: a, editWith, onChanged, onEditing, onSignedOut }: {
   asset: AssetWithState
   /** Its customer, when the agent may change the asset: the sites and requesters to choose from. */
   editWith: CustomerDetail | null
   onChanged: () => Promise<void>
+  /** Whether it is being edited, whenever that changes. */
+  onEditing: (editing: boolean) => void
   onSignedOut: () => void
 }) {
   const { t } = useI18n()
@@ -337,13 +368,15 @@ function AssetData({ asset: a, editWith, onChanged, onSignedOut }: {
       action.clear()
     }
   }
+  const isEditing = draft !== null
+  useEffect(() => onEditing(isEditing), [onEditing, isEditing])
   // Once the form is gone, by Cancel or Save, the focus goes back to Edit rather than nowhere.
   const editButton = useRef<HTMLButtonElement>(null)
   const wasEditing = useRef(false)
   useEffect(() => {
-    if (wasEditing.current && !draft) editButton.current?.focus()
-    wasEditing.current = draft !== null
-  }, [draft])
+    if (wasEditing.current && !isEditing && document.activeElement === document.body) editButton.current?.focus()
+    wasEditing.current = isEditing
+  }, [isEditing])
   // The kinds to choose from, once an asset entered by hand is being edited.
   const needsKinds = draft !== null && !draft.source
   const loadKindsWhenNeeded = useCallback(() => (needsKinds ? listAssetKinds() : Promise.resolve(null)), [needsKinds])
@@ -376,22 +409,13 @@ function AssetData({ asset: a, editWith, onChanged, onSignedOut }: {
     })
   }
 
-  function retire() {
-    const question = a.holder
-      ? t('assets.confirmRetireHeld', { name: a.name, holder: requesterLabel(t, a.holder.name, a.holder.address) })
-      : t('assets.confirmRetire', { name: a.name })
-    if (!window.confirm(question)) return
-    void action.run(() => retireAsset(a.id)).then(async (ok) => { if (ok) await onChanged() })
-  }
-
   if (draft && editWith) {
     // An asset is put only at an active site, and given only to a requester who has not departed.
     const sites = editWith.sites.filter((s) => !s.retired_at)
     const holders = editWith.requester_list.filter((r) => !r.departed)
     const field = (name: string) => `${id}-${name}`
     return (
-      <section className="panel" aria-labelledby={`${id}-title`}>
-        <h2 id={`${id}-title`}>{t('asset.data')}</h2>
+      <Card title={t('asset.data')}>
         <form className="asset-edit" onSubmit={save}>
           <dl className="label-values asset-data">
             {!draft.source && (
@@ -465,23 +489,19 @@ function AssetData({ asset: a, editWith, onChanged, onSignedOut }: {
             <button type="submit" disabled={action.busy || !draft.kindId || !draft.name.trim()}>{t('action.save')}</button>
           </div>
         </form>
-      </section>
+      </Card>
     )
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <div className="data-head">
-        <h2 id={`${id}-title`}>{t('asset.data')}</h2>
-        {editWith && (
-          // Of an asset an add-on supplies, only the holder is the agents' to change.
-          <button ref={editButton} type="button" className="link" disabled={action.busy}
-            aria-label={a.source_addon ? t('assets.setHolderNamed', { name: a.name }) : t('assets.editNamed', { name: a.name })}
-            onClick={() => { setEditing(draftOf(a)); action.clear() }}>
-            {a.source_addon ? t('assets.setHolder') : t('action.edit')}
-          </button>
-        )}
-      </div>
+    <Card title={t('asset.data')} actions={editWith && (
+      // Of an asset an add-on supplies, only the holder is the agents' to change.
+      <button ref={editButton} type="button" disabled={action.busy}
+        aria-label={a.source_addon ? t('assets.setHolderNamed', { name: a.name }) : t('assets.editNamed', { name: a.name })}
+        onClick={() => { setEditing(draftOf(a)); action.clear() }}>
+        {a.source_addon ? t('assets.setHolder') : t('action.edit')}
+      </button>
+    )}>
       <dl className="label-values asset-data">
         <div><dt>{t('assets.kind')}</dt><dd>{a.kind}</dd></div>
         <div><dt>{t('asset.customer')}</dt><dd><a href={customerHref(a.customer_id)}>{a.customer_name}</a></dd></div>
@@ -500,14 +520,39 @@ function AssetData({ asset: a, editWith, onChanged, onSignedOut }: {
           <dd>{a.hardware_uuid ? <span className="hardware-uuid">{a.hardware_uuid}</span> : none}</dd>
         </div>
       </dl>
-      {editWith && !a.source_addon && (
-        <button type="button" className="link danger" disabled={action.busy}
+      <Problem error={action.error} />
+    </Card>
+  )
+}
+
+/** Retiring an asset entered by hand, for those who manage the catalog, and what it does. */
+function Retire({ asset: a, onRetired, onSignedOut }: {
+  asset: AssetWithState
+  onRetired: () => Promise<void>
+  onSignedOut: () => void
+}) {
+  const { t } = useI18n()
+  const action = useAction(onSignedOut)
+
+  function retire() {
+    const question = a.holder
+      ? t('assets.confirmRetireHeld', { name: a.name, holder: requesterLabel(t, a.holder.name, a.holder.address) })
+      : t('assets.confirmRetire', { name: a.name })
+    if (!window.confirm(question)) return
+    void action.run(() => retireAsset(a.id)).then(async (ok) => { if (ok) await onRetired() })
+  }
+
+  return (
+    <Card className="danger-zone">
+      <div className="danger-row">
+        <p className="hint">{t('asset.retireHint')}</p>
+        <button type="button" className="danger" disabled={action.busy}
           aria-label={t('assets.retireNamed', { name: a.name })} onClick={retire}>
           {t('assets.retire')}
         </button>
-      )}
+      </div>
       <Problem error={action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -516,7 +561,7 @@ function AssetData({ asset: a, editWith, onChanged, onSignedOut }: {
  * asset an add-on supplies, the agents who may change it link it into another asset of its customer
  * that it is.
  */
-function WhereItComesFrom({ asset: a, linksInto, onSignedOut }: {
+function WhereItComesFrom({ asset: a, linksInto, onSignedOut, ref }: {
   asset: AssetWithState
   /**
    * Offered when the agent may link the asset into another: whether it has open link proposals,
@@ -524,19 +569,17 @@ function WhereItComesFrom({ asset: a, linksInto, onSignedOut }: {
    */
   linksInto: { hasProposals: boolean; onLinked: () => Promise<unknown> } | null
   onSignedOut: () => void
+  ref: Ref<HTMLElement>
 }) {
   const { t } = useI18n()
-  const id = useId()
-  const heading = useRef<HTMLHeadingElement>(null)
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} ref={heading} tabIndex={-1}>{t('asset.whereFrom')}</h2>
+    <Card title={t('asset.whereFrom')} ref={ref}>
       <ul className="items where-from">
         <li>
           {a.source_addon ? (
             <>
               <strong>{addonName(a.source_addon, a.source_addon_display_name)}</strong>
-              <span className="marker">{t('asset.source')}</span>
+              <Tag>{t('asset.source')}</Tag>
               {a.reference && <span className="muted reference">{t('asset.reference', { reference: a.reference })}</span>}
             </>
           ) : t('asset.enteredHere')}
@@ -544,20 +587,15 @@ function WhereItComesFrom({ asset: a, linksInto, onSignedOut }: {
         {a.linked_addons.map((l) => (
           <li key={l.addon}>
             <strong>{addonName(l.addon, l.addon_display_name ?? null)}</strong>
-            <span className="marker">{t('asset.linked')}</span>
+            <Tag>{t('asset.linked')}</Tag>
             <span className="muted reference">{t('asset.reference', { reference: l.reference })}</span>
           </li>
         ))}
       </ul>
       {linksInto && (
-        <LinkInto asset={a} hasProposals={linksInto.hasProposals} onSignedOut={onSignedOut} onLinked={async () => {
-          await linksInto.onLinked()
-          // The asset, retired by now, is linked into no other: the focus goes from the button,
-          // which is gone, to the heading above it.
-          heading.current?.focus()
-        }} />
+        <LinkInto asset={a} hasProposals={linksInto.hasProposals} onSignedOut={onSignedOut} onLinked={linksInto.onLinked} />
       )}
-    </section>
+    </Card>
   )
 }
 
@@ -601,11 +639,12 @@ function LinkInto({ asset: a, hasProposals, onLinked, onSignedOut }: {
     () => (open ? listCustomerAssets(customerId) : Promise.resolve(null)),
     [open, customerId])
   const assets = useLoad(loadAssets, onSignedOut)
-  // Once the form is gone, by Cancel, the focus goes back to the button that opened it.
+  // Once the form is gone, by Cancel or once linked, the focus goes back to the button that opened
+  // it rather than nowhere.
   const openButton = useRef<HTMLButtonElement>(null)
   const wasOpen = useRef(false)
   useEffect(() => {
-    if (wasOpen.current && !open) openButton.current?.focus()
+    if (wasOpen.current && !open && document.activeElement === document.body) openButton.current?.focus()
     wasOpen.current = open
   }, [open])
   const addon = addonName(a.source_addon ?? '', a.source_addon_display_name)

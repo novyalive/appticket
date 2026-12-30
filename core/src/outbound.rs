@@ -147,8 +147,8 @@ enum Queue {
     /// ticket, and leaves the queue once sent, with its link's token in clear. It goes by the
     /// core's clock, which sets when its link ends.
     SignInLinks,
-    /// The tickets' outgoing messages, kept once sent. They go by the database's clock, which
-    /// stamps when they were written.
+    /// The tickets' outgoing messages, kept once sent. Each is due as soon as it is written, and
+    /// tried again by the database's clock, which stamps when.
     Messages,
 }
 
@@ -205,8 +205,9 @@ impl Queue {
                               in_reply_to, "references", from_address, from_name, to_address,
                               subject, body_text, send_attempts
                        FROM messages
-                       WHERE direction = 'outbound' AND sent_at IS NULL AND send_attempts < $1
-                         AND coalesce(next_attempt_at, created_at) <= now()
+                       WHERE direction = 'outbound' AND sent_at IS NULL AND sent_with IS NULL
+                         AND send_attempts < $1
+                         AND (next_attempt_at IS NULL OR next_attempt_at <= now())
                        ORDER BY created_at
                        LIMIT 1
                        FOR UPDATE SKIP LOCKED"#,
@@ -441,12 +442,16 @@ mod tests {
             async move {
                 tickets::reply(
                     &db,
+                    &crate::clock::Clock::system(),
                     &testing::sender(),
                     n,
-                    a,
-                    text,
+                    &tickets::Reply {
+                        author: a,
+                        body: text,
+                        then: TicketState::Waiting,
+                        works: true,
+                    },
                     None,
-                    TicketState::Waiting,
                 )
                 .await
                 .unwrap();
@@ -478,6 +483,29 @@ mod tests {
         .await
         .unwrap();
         assert!(in_order, "sent after it was written");
+    }
+
+    /// A reply is due as soon as it is written, also when the clock of the core that wrote it is
+    /// ahead of the database's.
+    #[sqlx::test]
+    async fn a_reply_written_by_a_clock_ahead_is_due_at_once(db: PgPool) {
+        let c = testing::customer(&db, "Brightfield").await;
+        let r = testing::requester(&db, c, "ada@brightfield.test").await;
+        let author = testing::agent(&db, "marco@northgate.test").await;
+        let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
+        let ahead = crate::clock::Clock::shifted();
+        ahead.advance(Duration::from_secs(3600));
+        let reply = tickets::Reply {
+            author,
+            body: "Restart it.",
+            then: TicketState::Waiting,
+            works: true,
+        };
+        tickets::reply(&db, &ahead, &testing::sender(), n, &reply, None)
+            .await
+            .unwrap();
+        let working = lettre::transport::stub::AsyncStubTransport::new_ok();
+        assert_eq!(deliver_due(&db, &working, &ahead, None).await.unwrap(), 1);
     }
 
     #[test]
@@ -522,12 +550,16 @@ mod tests {
         let n = testing::ticket(&db, c, Some(r), "first@brightfield.test").await;
         tickets::reply(
             &db,
+            &crate::clock::Clock::system(),
             &testing::sender(),
             n,
-            a,
-            "Restart it.",
+            &tickets::Reply {
+                author: a,
+                body: "Restart it.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();
@@ -543,12 +575,16 @@ mod tests {
 
         tickets::reply(
             &db,
+            &crate::clock::Clock::system(),
             &testing::sender(),
             n,
-            a,
-            "Again.",
+            &tickets::Reply {
+                author: a,
+                body: "Again.",
+                then: TicketState::Waiting,
+                works: true,
+            },
             None,
-            TicketState::Waiting,
         )
         .await
         .unwrap();

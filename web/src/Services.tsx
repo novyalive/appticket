@@ -1,4 +1,4 @@
-import { useCallback, useId, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import {
   createService,
   getService,
@@ -14,11 +14,13 @@ import {
   type Asset,
   type ServiceDetail,
 } from './api/client'
+import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { customerHref, go, serviceHref, servicesHref } from './route'
 import { canInstallationWide, useSession } from './session'
+import { Tag } from './Tag'
 import { useAction, useLoad } from './useAction'
 
 const loadServices = () => listServices()
@@ -29,45 +31,65 @@ export function Services({ onSignedOut }: { onSignedOut: () => void }) {
   const services = useLoad(loadServices, onSignedOut)
   // Adding a service, which all customers share, belongs to the whole installation.
   const canManage = canInstallationWide(useSession(), 'catalog.manage')
+  // The form that adds a service opens from the page's action, above the list, and closing it
+  // gives the keyboard back to the action.
+  const [adding, setAdding] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
+  function close() {
+    setAdding(false)
+    addButton.current?.focus()
+  }
   return (
     <div className="page">
-      <PageHead title={t('services.title')} />
+      <PageHead title={t('services.title')} line={t('services.line')}
+        actions={canManage && (
+          <button ref={addButton} type="button" className="primary" aria-expanded={adding}
+            onClick={() => setAdding(!adding)}>
+            {t('services.add')}
+          </button>
+        )} />
       <Problem error={services.error} />
-      {services.data?.length === 0 && <p className="empty">{t('services.empty')}</p>}
-      {services.data && services.data.length > 0 && (
-        <table className="data rows">
-          <thead>
-            <tr>
-              <th>{t('services.name')}</th><th>{t('services.description')}</th>
-              <th className="figure">{t('services.customers')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {services.data.map((s) => (
-              // The name is the link; the rest of the row is a larger target for the mouse.
-              <tr key={s.id} className={s.retired_at ? 'retired' : ''} onClick={() => go(serviceHref(s.id))}>
-                <td>
-                  <a href={serviceHref(s.id)}>{s.name}</a>
-                  {s.retired_at && <> <span className="marker retired">{t('marker.retired')}</span></>}
-                </td>
-                <td className="wrap">{s.description || <span className="muted">—</span>}</td>
-                <td className="figure">{formatNumber(s.customers)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {canManage && adding && <AddService onCancel={close} onSignedOut={onSignedOut} />}
+      {services.data && (
+        <Card>
+          {services.data.length === 0 ? (
+            <p className="empty">
+              {canManage ? t('services.emptyAdd', { action: t('services.add') }) : t('services.empty')}
+            </p>
+          ) : (
+            <table className="data opening">
+              <thead>
+                <tr>
+                  <th>{t('services.name')}</th><th>{t('services.description')}</th>
+                  <th className="figure">{t('services.customers')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {services.data.map((s) => (
+                  // The name is the link; the rest of the row is a larger target for the mouse.
+                  <tr key={s.id} className={s.retired_at ? 'retired' : ''} onClick={() => go(serviceHref(s.id))}>
+                    <td>
+                      <a href={serviceHref(s.id)}>{s.name}</a>
+                      {s.retired_at && <> <Tag tone="ended">{t('marker.retired')}</Tag></>}
+                    </td>
+                    <td className="wrap">{s.description || <span className="muted">—</span>}</td>
+                    <td className="figure">{formatNumber(s.customers)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
       )}
-      {canManage && <AddService onSignedOut={onSignedOut} />}
     </div>
   )
 }
 
-function AddService({ onSignedOut }: { onSignedOut: () => void }) {
+function AddService({ onCancel, onSignedOut }: { onCancel: () => void; onSignedOut: () => void }) {
   const { t } = useI18n()
   const action = useAction(onSignedOut)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const id = useId()
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -79,22 +101,22 @@ function AddService({ onSignedOut }: { onSignedOut: () => void }) {
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('services.add')}</h2>
+    <Card title={t('services.add')}>
       <form className="inline-form" onSubmit={submit}>
         <label>
           {t('services.name')}
-          <input required value={name} onChange={(e) => setName(e.target.value)} />
+          <input required value={name} autoFocus onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="wide">
           {t('services.description')}
           <input value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
         <button type="submit" disabled={action.busy || !name.trim()}>{t('services.addSubmit')}</button>
+        <button type="button" className="quiet" onClick={onCancel}>{t('action.cancel')}</button>
       </form>
       <p className="hint">{t('services.addHint')}</p>
       <Problem error={action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -145,7 +167,6 @@ function ServiceHeading({ service: s, readOnly, onChanged, onSignedOut }: PartPr
   const action = useAction(onSignedOut)
   // What is typed while editing; null when not editing.
   const [draft, setDraft] = useState<{ name: string; description: string } | null>(null)
-  const id = useId()
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -159,9 +180,9 @@ function ServiceHeading({ service: s, readOnly, onChanged, onSignedOut }: PartPr
 
   const head = (
     <PageHead back={{ href: servicesHref, label: t('service.back') }} title={s.name}
-      line={s.retired_at ? <span className="marker retired">{t('marker.retired')}</span> : null}
+      line={s.retired_at ? <Tag tone="ended">{t('marker.retired')}</Tag> : null}
       actions={!readOnly && draft === null && (
-        <button type="button" className="link" onClick={() => setDraft({ name: s.name, description: s.description })}>
+        <button type="button" onClick={() => setDraft({ name: s.name, description: s.description })}>
           {t('action.edit')}
         </button>
       )} />
@@ -177,8 +198,7 @@ function ServiceHeading({ service: s, readOnly, onChanged, onSignedOut }: PartPr
   return (
     <>
       {head}
-      <section className="panel" aria-labelledby={`${id}-title`}>
-        <h2 id={`${id}-title`}>{t('service.editTitle', { name: s.name })}</h2>
+      <Card title={t('service.editTitle', { name: s.name })}>
         <form className="inline-form service-edit" onSubmit={submit}>
           <label className="wide">
             {t('services.name')}
@@ -194,7 +214,7 @@ function ServiceHeading({ service: s, readOnly, onChanged, onSignedOut }: PartPr
           </button>
         </form>
         <Problem error={action.error} />
-      </section>
+      </Card>
     </>
   )
 }
@@ -209,7 +229,7 @@ function Retire({ service: s, onChanged, onSignedOut }: Omit<PartProps, 'readOnl
   }
 
   return (
-    <section className="panel danger-zone">
+    <Card className="danger-zone">
       <div className="danger-row">
         <p className="hint">{t('service.retireHint')}</p>
         <button type="button" className="danger" disabled={action.busy} onClick={retire}>
@@ -217,7 +237,7 @@ function Retire({ service: s, onChanged, onSignedOut }: Omit<PartProps, 'readOnl
         </button>
       </div>
       <Problem error={action.error} />
-    </section>
+    </Card>
   )
 }
 
@@ -226,7 +246,6 @@ function UsedBy({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
   const customers = useLoad(loadCustomers, onSignedOut)
   const action = useAction(onSignedOut)
   const [customerId, setCustomerId] = useState('')
-  const id = useId()
   const candidates = customers.data?.filter((c) => !s.used_by.some((u) => u.id === c.id)) ?? []
 
   function add(event: FormEvent) {
@@ -244,23 +263,29 @@ function UsedBy({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('service.usedBy')}</h2>
-      <ul className="items">
-        {s.used_by.map((c) => (
-          <li key={c.id}>
-            <a href={customerHref(c.id)}>{c.name}</a>
-            {c.is_help_desk && <> <span className="marker">{t('marker.helpDesk')}</span></>}
-            {/* The help desk's own organization uses every service, always. */}
-            {!readOnly && !c.is_help_desk && (
-              <button type="button" className="link danger" disabled={action.busy}
-                aria-label={t('service.removeCustomer', { name: c.name })} onClick={() => remove(c.id)}>
-                {t('action.remove')}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+    <Card title={t('service.usedBy')}>
+      {s.used_by.length === 0 ? (
+        // The help desk's own organization uses every service, so only a limited agent sees none.
+        <p className="empty">
+          {t('service.usedByEmpty')}{!readOnly && ` ${t('service.usedByAdd', { action: t('service.addCustomer') })}`}
+        </p>
+      ) : (
+        <ul className="items">
+          {s.used_by.map((c) => (
+            <li key={c.id}>
+              <a href={customerHref(c.id, 'services')}>{c.name}</a>
+              {c.is_help_desk && <> <Tag>{t('marker.helpDesk')}</Tag></>}
+              {/* The help desk's own organization uses every service, always. */}
+              {!readOnly && !c.is_help_desk && (
+                <button type="button" className="link danger" disabled={action.busy}
+                  aria-label={t('service.removeCustomer', { name: c.name })} onClick={() => remove(c.id)}>
+                  {t('action.remove')}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {!readOnly && (
         <form className="inline-form" onSubmit={add}>
           <label>
@@ -278,17 +303,17 @@ function UsedBy({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
         </form>
       )}
       <Problem error={customers.error ?? action.error} />
-    </section>
+    </Card>
   )
 }
 
 function RunsOn({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
+  const { allCustomers } = useSession()
   const { t, formatTime } = useI18n()
   const customers = useLoad(loadCustomers, onSignedOut)
   const action = useAction(onSignedOut)
   const [customerId, setCustomerId] = useState('')
   const [assetId, setAssetId] = useState('')
-  const id = useId()
   const loadAssets = useCallback(
     (): Promise<Asset[]> => (customerId ? listCustomerAssets(customerId) : Promise.resolve([])),
     [customerId])
@@ -313,11 +338,13 @@ function RunsOn({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
   }
 
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t('service.runsOn')}</h2>
+    <Card title={t('service.runsOn')}>
       <p className="hint">{t('service.runsOnHint')}</p>
       {s.runs_on.length === 0 ? (
-        <p className="empty">{t('service.runsOnEmpty')}</p>
+        <p className="empty">
+          {t(allCustomers ? 'service.runsOnEmpty' : 'service.runsOnEmptyLimited')}
+          {!readOnly && ` ${t('service.runsOnLink', { action: t('service.linkAsset') })}`}
+        </p>
       ) : (
         <table className="data">
           <thead>
@@ -333,7 +360,7 @@ function RunsOn({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
                 <td>
                   {a.name}
                   {a.retired_at && (
-                    <> <span className="marker retired">{t('assets.retired', { date: formatTime(a.retired_at) })}</span></>
+                    <> <Tag tone="ended">{t('assets.retired', { date: formatTime(a.retired_at) })}</Tag></>
                   )}
                 </td>
                 <td><a href={customerHref(a.customer_id)}>{a.customer_name}</a></td>
@@ -377,6 +404,6 @@ function RunsOn({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
         </form>
       )}
       <Problem error={customers.error ?? assets.error ?? action.error} />
-    </section>
+    </Card>
   )
 }

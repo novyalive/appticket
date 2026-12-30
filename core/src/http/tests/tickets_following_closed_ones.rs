@@ -37,14 +37,7 @@ async fn desk(db: &PgPool) -> Desk {
     let otto = testing::requester(db, oakmont, "otto@oakmont.test").await;
     let closed = testing::ticket(db, brightfield, Some(ada), PRINTER_JAMS).await;
     let agent = Client::new(db).await;
-    let (status, answer) = agent
-        .call(
-            "PUT",
-            &format!("/api/tickets/{closed}/state"),
-            Some(json!({"state": "closed"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    agent.moves(closed, "closed").await;
     Desk {
         agent,
         brightfield,
@@ -188,7 +181,9 @@ async fn waiting(
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(&mut tx, &incoming).await.unwrap();
+    let routed = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(routed, crate::mail::Routed::Inbox, "{subject}");
     let inbox = agent.get("/api/inbox").await;

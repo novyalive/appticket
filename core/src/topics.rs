@@ -8,14 +8,42 @@ use serde::{Deserialize, Serialize};
 use sqlx::error::DatabaseError;
 use sqlx::postgres::PgQueryResult;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, crossed_another_change, rule};
 use crate::proposals::UI_LANGUAGES;
-use crate::sentences::PerLanguage;
+use crate::sentences::{PerLanguage, breaks_the_line};
+
+/// The SQL condition that `$column`, a topic's id, is that of the topic in the parameter `$topic`
+/// or of one under it; it holds for every row when the parameter is null. Expands to a literal, to
+/// put into `concat!`.
+///
+/// The topic and the topics under it are read once, as an array, so that the tickets that have
+/// them are looked up by their index; checked ticket by ticket, as `IN (subquery)` beside other
+/// conditions is, every ticket would be read.
+macro_rules! topic_or_under {
+    ($column:literal, $topic:literal) => {
+        concat!(
+            "(",
+            $topic,
+            "::uuid IS NULL OR ",
+            $column,
+            " = ANY (ARRAY (
+                 WITH RECURSIVE under (id) AS (
+                     SELECT ",
+            $topic,
+            "::uuid
+                     UNION ALL
+                     SELECT tp.id FROM topics tp JOIN under u ON tp.parent_id = u.id
+                 )
+                 SELECT id FROM under)))"
+        )
+    };
+}
+pub(crate) use topic_or_under;
 
 /// The longest name, in characters, in each language.
 const MAX_NAME: usize = 100;
@@ -65,7 +93,7 @@ pub struct TicketTopic {
 }
 
 /// Every topic of the list, retired ones included, by id, as tickets give it.
-pub async fn by_id(db: &PgPool) -> Result<HashMap<Uuid, TicketTopic>> {
+pub async fn by_id(db: impl PgExecutor<'_>) -> Result<HashMap<Uuid, TicketTopic>> {
     fn walk(topics: Vec<Topic>, into: &mut HashMap<Uuid, TicketTopic>) {
         for topic in topics {
             walk(topic.children, into);
@@ -196,7 +224,7 @@ struct Row {
 }
 
 /// The whole list as a tree, each level by English name.
-pub async fn list(db: &PgPool) -> Result<Vec<Topic>> {
+pub async fn list(db: impl PgExecutor<'_>) -> Result<Vec<Topic>> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id, parent_id, names, seen_by_requesters, retired_at FROM topics
          ORDER BY lower(names ->> 'en'), id",
@@ -516,13 +544,6 @@ fn clean(names: &PerLanguage) -> Result<PerLanguage> {
         clean.insert((*language).to_owned(), name.to_owned());
     }
     Ok(clean)
-}
-
-/// Whether `c` has no place in a name on one line: a control character, line ends among them, or
-/// the line or paragraph separator, which are not control characters but break the line all the
-/// same.
-fn breaks_the_line(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// A language of the product by its English name, for the sentences of refusals.

@@ -137,6 +137,18 @@ async fn a_limited_agent_s_inbox_holds_only_the_messages_attributed_to_their_cus
     );
     assert!(senders(&desk.nadia).await.is_empty());
     assert_eq!(senders(&desk.omar).await, EVERY_SENDER);
+    for (agent, waiting) in [
+        (&desk.lena, 1),
+        (&desk.rita, 1),
+        (&desk.ines, 2),
+        (&desk.nadia, 0),
+        (&desk.omar, 6),
+    ] {
+        assert_eq!(
+            agent.get("/api/inbox/count").await,
+            json!({"waiting": waiting, "near": 0, "past": 0})
+        );
+    }
 
     let everything = desk.omar.get("/api/inbox").await;
     assert_eq!(everything, Client::new(&db).await.get("/api/inbox").await);
@@ -281,12 +293,16 @@ async fn a_message_that_left_the_inbox_is_not_read_there(db: PgPool) {
     let ticket = testing::ticket(&db, desk.brightfield, Some(dora), "<d@brightfield.test>").await;
     crate::tickets::reply(
         &db,
+        &crate::clock::Clock::system(),
         &testing::sender(),
         ticket,
-        desk.omar.agent,
-        "We are on it.",
+        &crate::tickets::Reply {
+            author: desk.omar.agent,
+            body: "We are on it.",
+            then: crate::tickets::TicketState::Waiting,
+            works: true,
+        },
         Some("dora@brightfield.test"),
-        crate::tickets::TicketState::Waiting,
     )
     .await
     .unwrap();

@@ -4,7 +4,6 @@ use axum::{
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -14,17 +13,21 @@ use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::customer_access::CustomerAccess;
 use crate::error::Error;
+use crate::inbox_time_limit::{self, Standing};
 use crate::roles::Permission;
+use crate::slas::Amount;
 use crate::tickets::FollowedTicket;
 use crate::triage;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_inbox))
+        .routes(routes!(count_inbox))
         .routes(routes!(inbox_message))
         .routes(routes!(open_ticket))
         .routes(routes!(attach))
         .routes(routes!(discard))
+        .routes(routes!(inbox_time_limit, set_inbox_time_limit))
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -61,6 +64,11 @@ pub struct InboxMessage {
     preview_is_cut: bool,
     #[serde(with = "time::serde::rfc3339")]
     received_at: OffsetDateTime,
+    /// By when the message should be sorted, and where it stands now, by the inbox time limit;
+    /// empty when none is set, and when it cannot be counted, as in the coverage of a default SLA
+    /// with no hours on any day.
+    #[sqlx(skip)]
+    time_limit: Option<Standing>,
 }
 
 /// A message waiting in the inbox, with its whole text.
@@ -69,6 +77,34 @@ pub struct WholeInboxMessage {
     #[serde(flatten)]
     message: InboxMessage,
     body_text: String,
+}
+
+/// How many messages wait in the inbox, and how many of them are near the inbox time limit or past
+/// it as they are counted.
+#[derive(Serialize, ToSchema)]
+pub struct InboxCount {
+    /// As many as the inbox lists to the agent.
+    waiting: usize,
+    /// How many of them are near the limit; none while no limit is set, or it cannot be counted.
+    near: usize,
+    /// How many of them are past the limit; none while no limit is set, or it cannot be counted.
+    past: usize,
+}
+
+/// The end of a query on the messages `m` that the inbox lists to an agent whose narrowing is $1,
+/// 200 at most, the oldest first, and which also meet the condition given, if any. The list and its
+/// count both end so. Expands to a literal, to put into `concat!`.
+macro_rules! listed_in_the_inbox {
+    ($($and:literal)?) => {
+        concat!(
+            " WHERE ",
+            triage::shown_in_the_inbox!(),
+            " ",
+            $($and,)?
+            " ORDER BY m.created_at
+              LIMIT 200",
+        )
+    };
 }
 
 /// Messages waiting in the inbox, oldest first. An agent limited to some customers gets only the
@@ -80,9 +116,31 @@ async fn list_inbox(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<Vec<InboxMessage>>, ApiError> {
-    Ok(Json(
-        waiting(&state.db, None, &agent.customer_access).await?,
+    Ok(Json(waiting(&state, None, &agent.customer_access).await?))
+}
+
+/// How many messages the inbox lists to the agent, and how many of them are near or past the inbox
+/// time limit, without the messages.
+#[utoipa::path(get, path = "/api/inbox/count", tag = "inbox",
+    responses((status = OK, body = InboxCount), (status = UNAUTHORIZED, body = Problem)))]
+async fn count_inbox(
+    State(AppState { db, clock, .. }): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<InboxCount>, ApiError> {
+    let arrived: Vec<OffsetDateTime> = sqlx::query_scalar(concat!(
+        "SELECT m.created_at FROM messages m",
+        listed_in_the_inbox!(),
     ))
+    .bind(agent.customer_access.narrowing())
+    .fetch_all(&db)
+    .await?;
+    let limit = inbox_time_limit::counted(&mut *db.acquire().await?).await?;
+    let (near, past) = limit.map_or((0, 0), |limit| limit.near_and_past(&arrived, clock.now()));
+    Ok(Json(InboxCount {
+        waiting: arrived.len(),
+        near,
+        past,
+    }))
 }
 
 /// A message waiting in the inbox, with its whole text, for the agents the inbox shows it to. One
@@ -97,7 +155,7 @@ async fn inbox_message(
     Path(id): Path<Uuid>,
 ) -> Result<Json<WholeInboxMessage>, ApiError> {
     triage::require_within(&state.db, id, &agent.customer_access).await?;
-    let message = waiting(&state.db, Some(id), &agent.customer_access)
+    let message = waiting(&state, Some(id), &agent.customer_access)
         .await?
         .pop()
         .ok_or(Error::NotFound("message"))?;
@@ -111,7 +169,7 @@ async fn inbox_message(
 /// The messages waiting in the inbox that an agent with `access` is shown, oldest first, or only
 /// the message `id` of them. The database cuts the previews, so that no text is read whole.
 async fn waiting(
-    db: &PgPool,
+    AppState { db, clock, .. }: &AppState,
     id: Option<Uuid>,
     access: &CustomerAccess,
 ) -> Result<Vec<InboxMessage>, ApiError> {
@@ -123,14 +181,8 @@ async fn waiting(
          FROM messages m
          LEFT JOIN requester_addresses a ON a.address = m.from_address
          LEFT JOIN requesters r ON r.id = a.requester_id AND r.departed_at IS NOT NULL
-         LEFT JOIN customers c ON c.id = r.customer_id
-         WHERE m.direction = 'inbound' AND m.ticket_id IS NULL AND m.discarded_at IS NULL
-           AND ($1::uuid[] IS NULL OR ",
-        triage::attributed_customer!(),
-        " = ANY($1))
-           AND ($2::uuid IS NULL OR m.id = $2)
-         ORDER BY m.created_at
-         LIMIT 200",
+         LEFT JOIN customers c ON c.id = r.customer_id",
+        listed_in_the_inbox!("AND ($2::uuid IS NULL OR m.id = $2)"),
     ))
     .bind(access.narrowing())
     .bind(id)
@@ -151,6 +203,12 @@ async fn waiting(
     let needing = triage::senders_needing_all_customers(db, senders, access).await?;
     for message in &mut messages {
         message.opening_needs_all_customers = needing.contains(&message.from_address);
+    }
+    if let Some(limit) = inbox_time_limit::counted(&mut *db.acquire().await?).await? {
+        let now = clock.now();
+        for message in &mut messages {
+            message.time_limit = limit.standing(message.received_at, now);
+        }
     }
     Ok(messages)
 }
@@ -186,8 +244,14 @@ async fn open_ticket(
         .customer_access
         .require_customer(request.customer_id, "customer")?;
     agent.grant.require(Permission::SortInbox)?;
-    let number =
-        triage::open_ticket(&state.db, id, request.customer_id, &agent.customer_access).await?;
+    let number = triage::open_ticket(
+        &state.db,
+        &state.clock,
+        id,
+        request.customer_id,
+        &agent.customer_access,
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(OpenedTicket { number })))
 }
 
@@ -215,6 +279,7 @@ async fn attach(
     agent.grant.require(Permission::SortInbox)?;
     triage::attach(
         &state.db,
+        &state.clock,
         id,
         request.ticket_number,
         agent.id,
@@ -236,6 +301,57 @@ async fn discard(
 ) -> Result<StatusCode, ApiError> {
     triage::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::SortInbox)?;
-    triage::discard(&state.db, id, &agent.customer_access).await?;
+    triage::discard(&state.db, &state.clock, id, &agent.customer_access).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The time within which a message waiting in the inbox should be sorted.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct InboxTimeLimit {
+    /// In minutes or hours, at least 1 and at most 720 hours, 43,200 minutes; null for no limit.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true)]
+    limit: Option<Amount>,
+}
+
+/// The inbox time limit as it holds now.
+#[derive(Serialize, ToSchema)]
+pub struct CurrentInboxTimeLimit {
+    #[serde(flatten)]
+    time_limit: InboxTimeLimit,
+    /// Whether a limit can be counted now: not in the coverage of a default SLA with no hours on any
+    /// day, nor while the core does not know the installation's country or time zone. While it
+    /// cannot, the messages in the inbox carry none.
+    can_be_counted: bool,
+}
+
+/// The inbox time limit, one for the installation. It counts from when a message arrived, in the
+/// coverage of the default SLA, and by the clock while no SLA exists.
+#[utoipa::path(get, path = "/api/inbox-time-limit", tag = "inbox",
+    responses((status = OK, body = CurrentInboxTimeLimit), (status = UNAUTHORIZED, body = Problem)))]
+async fn inbox_time_limit(
+    State(state): State<AppState>,
+    _agent: SignedIn,
+) -> Result<Json<CurrentInboxTimeLimit>, ApiError> {
+    let limit = inbox_time_limit::limit(&state.db).await?;
+    Ok(Json(CurrentInboxTimeLimit {
+        time_limit: InboxTimeLimit { limit },
+        can_be_counted: inbox_time_limit::can_be_counted(&state.db, state.clock.now()).await?,
+    }))
+}
+
+/// Sets the inbox time limit, or takes it away with null, for the messages waiting now too. It
+/// needs the permission to manage SLAs and access to all customers. A limit in working days, one
+/// longer than 720 hours and one that cannot be counted are refused with a sentence.
+#[utoipa::path(put, path = "/api/inbox-time-limit", tag = "inbox", request_body = InboxTimeLimit,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn set_inbox_time_limit(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Json(InboxTimeLimit { limit }): Json<InboxTimeLimit>,
+) -> Result<StatusCode, ApiError> {
+    super::slas::require_managing(&agent)?;
+    inbox_time_limit::set_limit(&state.db, limit, state.clock.now()).await?;
     Ok(StatusCode::NO_CONTENT)
 }

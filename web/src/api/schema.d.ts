@@ -1407,6 +1407,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/customers/{id}/sla": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Gives a customer the default SLA, whichever it is at the time, an SLA by name, which is not
+         *     retired, or none. It holds for the tickets opened for the customer, or moved to it, from then on:
+         *     those it has stay as they are.
+         */
+        put: operations["choose_sla"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{id}/sla-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Gives a customer its own share of deadlines to respect and threshold for at risk, in place of
+         *     the installation's standard values (`/api/sla-settings`), or gives it back to them: both
+         *     together, null for the standard. A value equal to the standard is still the customer's own, and
+         *     stays when the standard changes.
+         *     A value out of its bounds is refused with the `code` `share_to_respect_out_of_range` or
+         *     `at_risk_out_of_range`.
+         */
+        put: operations["set_sla_values"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/external-references/names": {
         parameters: {
             query?: never;
@@ -1464,6 +1509,51 @@ export interface paths {
         post?: never;
         /** Takes an external reference from its customer; its name is free again in its system. */
         delete: operations["remove_external_reference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/figures-per-agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether figures per agent, the statistics that single out an agent, are on, and since when. They
+         *     are off after installing and after upgrading.
+         */
+        get: operations["figures_per_agent"];
+        /**
+         * Turns figures per agent on or off, and records who did it and when. It needs the permission to
+         *     manage roles and access to all customers, and turning them on the acknowledgement. Where they are
+         *     so already nothing changes and nothing is recorded.
+         */
+        put: operations["switch_figures_per_agent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/figures-per-agent/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every time figures per agent were turned on or off, with who did it and when, the latest first,
+         *     for the agents who can turn them on. Nobody changes or deletes it.
+         */
+        get: operations["figures_per_agent_record"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1541,6 +1631,51 @@ export interface paths {
          *     domain of an offboarded customer, with nothing about the sender leading to another customer.
          */
         get: operations["list_inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox-time-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inbox time limit, one for the installation. It counts from when a message arrived, in the
+         *     coverage of the default SLA, and by the clock while no SLA exists.
+         */
+        get: operations["inbox_time_limit"];
+        /**
+         * Sets the inbox time limit, or takes it away with null, for the messages waiting now too. It
+         *     needs the permission to manage SLAs and access to all customers. A limit in working days, one
+         *     longer than 720 hours and one that cannot be counted are refused with a sentence.
+         */
+        put: operations["set_inbox_time_limit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many messages the inbox lists to the agent, and how many of them are near or past the inbox
+         *     time limit, without the messages.
+         */
+        get: operations["count_inbox"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1937,6 +2072,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requesters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The requesters within the agent's customer access whose name or one of whose addresses has the
+         *     text `q` in it, at most 20: those who have not departed first, by name.
+         */
+        get: operations["find_requesters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/requesters/{id}": {
         parameters: {
             query?: never;
@@ -2093,8 +2248,9 @@ export interface paths {
         /**
          * Moves a requester identified with the wrong customer to the right one, under the rule for
          *     moving tickets: all their tickets move with them, closed ones included, and linked assets and
-         *     services that do not fit the new customer are unlinked. They leave their site, and the assets
-         *     they hold stay with the old customer without a holder.
+         *     services that do not fit the new customer are unlinked. Each ticket takes the new customer's SLA, and
+         *     its deadlines start again, as when it moves on its own; those of a closed one stay as they ended.
+         *     They leave their site, and the assets they hold stay with the old customer without a holder.
          */
         post: operations["move_requester"];
         delete?: never;
@@ -2404,6 +2560,336 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sla-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the installation says for every SLA: its country, its time zone and the two standard
+         *     values.
+         */
+        get: operations["sla_settings"];
+        /**
+         * Changes the installation's country, time zone and standard values, all four together. A change
+         *     applies to what is worked out afterwards: nothing is counted again. What the product cannot work
+         *     with is refused with the `code` `unknown_time_zone`, `share_to_respect_out_of_range` or
+         *     `at_risk_out_of_range`; the time zone there is passes unchanged also when the core no longer
+         *     knows it.
+         */
+        put: operations["change_sla_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/slas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every SLA as it reads now, with its latest version and how many of the agent's customers have
+         *     it: those not retired first, then by name.
+         */
+        get: operations["list_slas"];
+        put?: never;
+        /**
+         * Makes an SLA. The first one made becomes the default. What the calculator of working time
+         *     cannot count is refused with a sentence: hours that do not close after they open, a day given
+         *     twice, a time in a coverage with no hours on any day, a time that reaches too far. Every refusal
+         *     of a name or a content has a `code`, and `field` says which part of the SLA it is about.
+         */
+        post: operations["create_sla"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/slas/{id}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes an SLA that is not retired the default, taking it from the one before; a retired one is
+         *     refused with the `code` `retired_sla_as_default`.
+         */
+        post: operations["make_sla_default"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/slas/{id}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Renames an SLA that is not retired. Its versions stay as they are. */
+        put: operations["rename_sla"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/slas/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retires an SLA: nothing is deleted. The default is not retired until another SLA is made the
+         *     default: until then it is refused with the `code` `retiring_default_sla`. One retired already is
+         *     refused with `sla_already_retired`.
+         */
+        post: operations["retire_sla"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/slas/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edits an SLA that is not retired: what is given becomes its new version, and the versions
+         *     before stay as they were, on the tickets that took them: each takes the current one when its
+         *     priority changes. Refused as making an SLA is.
+         */
+        post: operations["edit_sla"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/slas/{id}/what-if": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How the deadlines that an SLA that is not retired gave went in the last 90 days, beside how they
+         *     would have gone had it said what is given: for who edits it to see before saving. Nothing is
+         *     kept. Refused as the edit would be. The core counts few at once, each for a while at most: one whose
+         *     turn does not come in time is refused with the `code` `too_many_what_ifs`, and one that takes too long
+         *     with `what_if_too_long`.
+         */
+        post: operations["sla_what_if"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The agents the statistics can be filtered on, by name: none while figures per agent are off, else
+         *     the agent who asks and, with the permission to see the figures of other agents, every agent who is
+         *     not deactivated and the deactivated ones a ticket within the customer access is assigned to.
+         */
+        get: operations["statistics_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Customers and assets tab, who and what takes the work: how many customers had a ticket opened in
+         *     the period, and how many of those tickets have an asset linked, came from the portal or were opened
+         *     by add-ons, each beside the period before; each customer's tickets, usual time to the solution and
+         *     share of deadlines met; and the tickets opened by topic, with the requesters and the assets that had
+         *     the most. Only what is of customers within the agent's customer access is counted and named: a filter
+         *     on another customer counts none, as one on a customer that does not exist.
+         */
+        get: operations["statistics_customers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tickets opened in the period as a CSV file to go on with in a spreadsheet, one row for each by
+         *     number: separated by semicolons, in UTF-8 with a byte order mark, its columns named in the first row.
+         *     A ticket's times are in hours and counted as on the Times tab, in the hours asked for; those of its
+         *     deadlines are of the last of each kind that did not end as neither met nor missed, or else the last;
+         *     of one from before the ticket moved to another customer the time the SLA gave is left out.
+         *     Filtered on an agent, those columns, `first_response_at` and `solution_at` are empty, and the name of the file says so.
+         *     Only then, and for an agent who may see the figures of others, a last column, `assignee`, names who
+         *     each ticket is assigned to: no file has it beside the times.
+         *     The file of a report for the customer leaves out the due instant of a deadline with no outcome yet, or
+         *     that another customer's SLA gave, and the title of a parent ticket.
+         *     In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
+         *     Only tickets of customers within the agent's customer access are in it: a filter on another customer
+         *     finds none, as one on a customer that does not exist.
+         */
+        get: operations["statistics_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Overview: the tickets opened and the tickets resolved in the period, and how long the first
+         *     response and the solution took, each beside the period before; the tickets through the period by
+         *     day, by week or by month, with how many were left open; when the tickets opened came, from where
+         *     and with which priority; and, whatever the period, how many are open now, how old they are and
+         *     how many are at risk. Only tickets of customers within the agent's
+         *     customer access are counted: a filter on another customer counts none, as one on a customer that
+         *     does not exist.
+         */
+        get: operations["statistics_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/sla": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The SLA tab: the shares of first response and of solution deadlines met in the period against the
+         *     share to respect, each beside the period before, and through the period, by priority and by
+         *     customer; the deadlines missed one by one; the tickets whose priority changed, those reopened and the
+         *     inbox messages sorted within the inbox time limit, of those sorted and, when today is in the period,
+         *     those that still wait past it; and, whatever the period, the tickets open now by their nearest
+         *     deadline. Only what is of customers within the agent's customer access is counted, and of the inbox
+         *     the messages it showed them, or shows them now: a filter on another customer counts none, as one on a
+         *     customer that does not exist.
+         */
+        get: operations["statistics_sla"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Team tab, how the help desk works as a whole: the tickets open now, the proposals accepted
+         *     and the remote sessions opened in the period, each beside the period before and by its kinds. Only
+         *     while figures per agent are on, also the tickets of each agent that the reading one may see: their
+         *     own and, with the permission to see the figures of other agents, everyone's. Only what is of
+         *     customers within the agent's customer access is counted: a filter on another customer counts none,
+         *     as one on a customer that does not exist. What is of no ticket is not counted while a topic, a
+         *     priority, an origin or an agent is filtered on.
+         */
+        get: operations["statistics_team"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/times": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Times tab, how long things take: the wait for the first response and the time to the solution,
+         *     each as a median and as the time nine tickets in ten stay within, beside the period before, by bands
+         *     of duration, by priority and by topic; where the time to the solution went; and the tickets
+         *     resolved with a single reply. Only tickets of customers within the agent's customer access are
+         *     counted: a filter on another customer counts none, as one on a customer that does not exist.
+         */
+        get: operations["statistics_times"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tickets": {
         parameters: {
             query?: never;
@@ -2418,21 +2904,35 @@ export interface paths {
          *     the list goes on from there. Every page takes the filters and the customer access of its own
          *     request. A ticket that does not change meanwhile comes once, whatever happens to the others.
          *
+         *     In the order of the bench the waiting tickets whose agreed date has passed come first among the
+         *     waiting ones, the earliest date first and then by the longest wait. Which have passed is told by the
+         *     day the reading began on, in the installation's time zone, on all its pages; what a row says of its
+         *     date (`agreed_date_reached`) is as of the moment it is read.
+         *
          *     Read one state at a time in the order of the bench (`state=open&order=bench`), the open
          *     tickets and the waiting ones are read forwards: a turn that changes moves its ticket further
-         *     on, never back, so that no ticket already among them is missed. A ticket whose turn starts
+         *     on, never back, and so does a change of the waiting reason or of the agreed date, so that no ticket
+         *     already among them is missed. Only a date that passes moves its ticket back, to the start of the
+         *     waiting ones, when they are read again from the first page. A ticket whose turn starts
          *     now, by a change of state or a message just received, is last among them, and comes again if
          *     it was read already. An open ticket an agent attaches a message to from the inbox counts from
          *     when the message was received, if that is later than its turn: it stays where it is or moves
          *     further on, and need not be last nor come again. Attached to a waiting or resolved ticket,
          *     the message reopens it, which counts from now as any return to Open.
          *
-         *     A ticket that joins what is being read with its turn as it was (for instance one assigned to
-         *     the agent, moved to the customer, of a customer added to the agent's customer access, given
-         *     the topic, the site or the asset asked for) can be behind the place already read, and so can one whose change is
-         *     saved only after the page was read: it is there when the tickets are read again from the
-         *     first page. Among the resolved and the closed ones a ticket resolved or closed meanwhile is
-         *     first, on the first page when that is read again.
+         *     A ticket that joins what is being read with its turn as it was (for instance one assigned
+         *     to the agent, moved to the customer, of a customer added to the agent's customer access,
+         *     given the topic, the site or the asset asked for, or at risk since a moment ago) can be
+         *     behind the place already read, and so can one whose change is saved only after the page was
+         *     read: it is there when the tickets are read again from the first page. Among the resolved
+         *     and the closed ones a ticket resolved or closed meanwhile is first, on the first page when
+         *     that is read again.
+         *
+         *     A row says whether one of its ticket's assets has a problem by the asset states of the list of
+         *     assets: the add-ons of the page's assets are read as that list reads them, each at most once
+         *     in 30 seconds for every agent. Every request of the list that arrives while an add-on is being
+         *     read waits for that read, at most 5 seconds; the assets of one that does not answer then say
+         *     nothing.
          *
          *     Read across the states, the order of the bench misses a ticket that moves back to a group
          *     already read (one opened or returned to Open past the open tickets, one that goes from
@@ -2444,9 +2944,51 @@ export interface paths {
         /**
          * Opens a ticket by hand for a customer within the agent's customer access, with the assets it is
          *     about linked; an asset outside that access is not found. A new requester's address must be at
-         *     one of the customer's mail domains, unless the agent has access to all customers.
+         *     one of the customer's mail domains, unless the agent has access to all customers. A priority other
+         *     than normal needs the permission to work tickets too.
          */
         post: operations["open_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tickets/at-risk-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The number of tickets at risk now within the agent's customer access, whoever they are assigned
+         *     to: those the ticket list gives for `at_risk=true`, all of them, where the list ends each page at
+         *     200, and with no add-on to wait for.
+         */
+        get: operations["at_risk_count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tickets/my-open-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The number of Open tickets assigned to the signed-in agent, within their customer access: all
+         *     of them, where the ticket list ends each page at 200, and with no add-on to wait for.
+         */
+        get: operations["my_open_count"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2559,7 +3101,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Sets or clears the ticket's assignee. */
+        /**
+         * Sets or clears the ticket's assignee, which is in its history. Giving the one it has changes
+         *     nothing; a ticket that got another one while this was asked is refused, to be read again first.
+         */
         put: operations["set_assignee"];
         post?: never;
         delete?: never;
@@ -2576,7 +3121,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Moves the ticket to another customer, for when it was assigned to the wrong one. */
+        /**
+         * Moves the ticket to another customer, for when it was assigned to the wrong one. It takes that
+         *     customer's SLA as it reads now, or none, and its deadlines are replaced as on a change of priority.
+         */
         put: operations["move_ticket"];
         post?: never;
         delete?: never;
@@ -2603,6 +3151,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tickets/{number}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The ticket's history: every change of its state, of what it waits for, of its priority, of its
+         *     customer and of its assignee, newest first, with who or what made it. A customer outside the agent's customer
+         *     access that the ticket moved from or to is null. Changes made before the help desk ran the
+         *     release that brought the history are there only where it had recorded them, which it did for
+         *     those of state.
+         */
+        get: operations["get_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tickets/{number}/notes": {
         parameters: {
             query?: never;
@@ -2613,7 +3184,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Adds an internal note, seen only by agents. On a parent ticket, which has children or sent
+         * Adds an internal note, seen only by agents. With `resolve` it is also the solution the ticket is
+         *     resolved with, for a ticket with nobody to reply to: without a requester, or whose requester has no
+         *     address left. While the help desk sends no mail (`can_send_mail` of the ticket) it is so for any
+         *     ticket. Otherwise the change is refused with the `code` `solution_missing`, and nothing is written.
+         *     On a parent ticket, which has children or sent
          *     announcements, it needs access to all customers: notes there are about every customer the
          *     failure affects, and a limited agent does not see them.
          */
@@ -2650,7 +3225,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Changes the ticket's priority. */
+        /**
+         * Changes the ticket's priority. Its deadlines are replaced, as `deadlines` of the ticket says, by
+         *     those its SLA gives the new priority as it reads now; the same priority given again changes none.
+         */
         put: operations["set_priority"];
         post?: never;
         delete?: never;
@@ -2672,6 +3250,13 @@ export interface paths {
          * Queues a reply to the ticket's requester or, on a ticket without one, to each key requester of
          *     its customer at their contact address, in a message of their own; a ticket with neither cannot
          *     be replied to. It is sent by e-mail shortly after.
+         * @description With `resolved` in `then` the reply is the solution the ticket is resolved with; an empty one is
+         *     refused with the `code` `solution_missing`. On a ticket without a requester the solution is kept as
+         *     an internal note too. With `closed`, a ticket that is not resolved is refused with
+         *     `ticket_not_resolved`, and the reply is not sent.
+         *
+         *     While the help desk sends no mail (`can_send_mail` of the ticket) every reply is refused with the
+         *     `code` `mail_not_configured`, and a ticket is resolved with a note.
          */
         post: operations["reply"];
         delete?: never;
@@ -2691,8 +3276,14 @@ export interface paths {
         put?: never;
         /**
          * Resolves every open or waiting child of this parent ticket, writing to each child's requester
-         *     and to the key requesters of each child's customer, one message to each person. Needs access to
-         *     all customers.
+         *     and to the key requesters of each child's customer, one message to each person. The message is the
+         *     solution of every child: a reply also on one whose requester is written to on another child, and an
+         *     internal note on one with nobody to reply to. Needs access to all customers, and the permissions to
+         *     work tickets and to reply.
+         * @description While the help desk sends no mail (`can_send_mail` of the ticket) this is refused with the `code`
+         *     `mail_not_configured`. With `as_note` the solution is then an internal note on every child, nobody is
+         *     written to, and the permission to reply is not needed; while the help desk sends mail that is refused
+         *     with `mail_configured`. Nothing changes when refused.
          */
         post: operations["resolve_children"];
         delete?: never;
@@ -2727,7 +3318,21 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Moves the ticket to another state. A closed ticket never changes. */
+        /**
+         * Moves the ticket to another state. A closed ticket never changes.
+         * @description A ticket is put in `waiting` only with a waiting reason, and an `agreed_intervention` needs its
+         *     date: without them the change is refused with the `code` `waiting_reason_missing` or
+         *     `agreed_date_missing`, and with `agreed_date_past` for a day that is past. Put in `waiting`
+         *     again, a waiting ticket changes its reason, or the date, and waits since when it did; with
+         *     `only_if_waiting` a ticket that waits no longer, a closed one too, is left as it is, and the
+         *     change refused with `ticket_not_waiting`. A ticket that leaves `waiting` has no reason.
+         *
+         *     A ticket is resolved only with its solution, which this call does not take: with a reply that has
+         *     `resolved` in `then` or, on a ticket with nobody to reply to and on any while the help desk sends
+         *     no mail, with a note that has `resolve`. Asked for here, the change is refused with the `code`
+         *     `solution_missing`, unless the ticket is resolved already. Only a resolved ticket is closed:
+         *     another is refused with `ticket_not_resolved`.
+         */
         put: operations["set_state"];
         post?: never;
         delete?: never;
@@ -2891,7 +3496,7 @@ export interface webhooks {
         };
         /**
          * The states of all the add-on's assets
-         * @description Optional. Asked as `GET <url>/assets` of each switched-on add-on that is the source of, or is linked to, an asset in the agents' asset list, problem count or single asset read, for every asset it supplies or is linked to. The core waits 5 seconds at most and keeps the answer, or the lack of one, 30 seconds in memory, never in the database, shared by every agent, with one read of an add-on at a time. An add-on that does not answer in time has no answer for its assets; one that answers another status (404 too, as one that does not offer the read) or something that is not asset states (an unknown state, more than 10000 assets, more than 4 MiB) gives them no state. An asset it leaves out has no answer from it. A summary may also be a single string, taken as English.
+         * @description Optional. Asked as `GET <url>/assets` of each switched-on add-on that is the source of, or is linked to, an asset in the agents' asset list, problem count or single asset read, or an asset of a ticket in the agents' ticket list, for every asset it supplies or is linked to. The core waits 5 seconds at most and keeps the answer, or the lack of one, 30 seconds in memory, never in the database, shared by every agent, with one read of an add-on at a time. An add-on that does not answer in time has no answer for its assets; one that answers another status (404 too, as one that does not offer the read) or something that is not asset states (an unknown state, more than 10000 assets, more than 4 MiB) gives them no state. An asset it leaves out has no answer from it. A summary may also be a single string, taken as English.
          */
         get: {
             parameters: {
@@ -3243,8 +3848,9 @@ export interface components {
             names?: components["schemas"]["NameListState"] | null;
         };
         /**
-         * @description A ticket as an add-on reads it: as agents do, without internal notes, announcements and the
-         *     customer's key requesters, and with the add-on's own ticket reference.
+         * @description A ticket as an add-on reads it: as agents do, without internal notes, announcements, the
+         *     customer's key requesters, how it came to be, since when it is the ticket's turn, the sites it is
+         *     at, its SLA and its deadlines, and with the add-on's own ticket reference.
          */
         AddonTicket: components["schemas"]["TicketDetail"] & {
             /**
@@ -3336,6 +3942,49 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description A ticket as agents read it: with everything written on it, and what only they are given. */
+        AgentTicket: components["schemas"]["TicketDetail"] & {
+            /**
+             * Format: date
+             * @description The day the intervention the ticket waits for is agreed for, as year, month and day; none
+             *     with any other reason.
+             */
+            agreed_date?: string | null;
+            agreed_date_reached?: components["schemas"]["AgreedDateReached"] | null;
+            /**
+             * @description Whether the help desk sends mail, the same for every ticket: whether it has an address to send
+             *     from. False, no reply can be sent, and every ticket is resolved with an internal note. True also
+             *     while the mail server does not answer, or is not set, and replies wait to be sent.
+             */
+            can_send_mail: boolean;
+            /** @description The ticket's deadlines, as the ticket list gives them. */
+            deadlines: components["schemas"]["TicketDeadline"][];
+            /** @description How the ticket came to be. */
+            origin: components["schemas"]["TicketOrigin"];
+            /**
+             * @description The sites the ticket is at, as the ticket list gives them: those of the assets it links,
+             *     else its requester's; a closed ticket stays at the sites it was at when it was closed. By
+             *     name.
+             */
+            sites: components["schemas"]["SiteRef"][];
+            sla?: components["schemas"]["TicketSla"] | null;
+            /**
+             * Format: date-time
+             * @description Since when it is the turn the state says, as the ticket list gives it. On an open ticket,
+             *     since when the help desk owes the next step: the last of its opening, its return to Open
+             *     and the last message received on it, an automatic one that joined it by itself aside; an
+             *     agent's reply does not change it. On a waiting ticket, since when it waits; on a resolved
+             *     or closed one, when it was resolved or closed.
+             */
+            turn_since: string;
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
+        };
+        /**
+         * @description How a waiting ticket stands with the date of its agreed intervention: `today` on the day itself,
+         *     `passed` from the day after it. The ticket stays waiting all the same.
+         * @enum {string}
+         */
+        AgreedDateReached: "today" | "passed";
         /** @description An announcement sent from a parent ticket, with when it was sent and to whom. */
         Announcement: {
             author_name: string;
@@ -3606,6 +4255,16 @@ export interface components {
              */
             agent_id?: string | null;
         };
+        /** @description How many tickets are at risk now. */
+        AtRiskCount: {
+            /** @description How many of them have a deadline missed and not ended yet. */
+            missed: number;
+            /**
+             * @description The tickets open or waiting with a deadline at risk, or missed and not ended yet. Null while
+             *     the help desk has no SLA, when no ticket can have a deadline.
+             */
+            tickets?: number | null;
+        };
         Attach: {
             /**
              * Format: int64
@@ -3615,6 +4274,25 @@ export interface components {
         };
         BTreeMap: {
             [key: string]: string;
+        };
+        /** @description A customer a ticket moved from or to, by the name it has now. */
+        ChangedCustomer: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description The SLA an agent chooses for a customer. */
+        ChosenSla: {
+            /** @enum {string} */
+            choice: "default";
+        } | {
+            /** @enum {string} */
+            choice: "named";
+            /** Format: uuid */
+            sla_id: string;
+        } | {
+            /** @enum {string} */
+            choice: "none";
         };
         /** @description A conflict an add-on reports. */
         Conflict: {
@@ -3657,6 +4335,13 @@ export interface components {
             /** Format: uuid */
             topic_id: string;
         };
+        /**
+         * @description A country the product knows the national holidays of: the list an installation's country is
+         *     chosen from. Only Italy for now, so another country cannot be asked about. Each is told by its
+         *     ISO 3166-1 code, in the API and where the installation's settings are kept.
+         * @enum {string}
+         */
+        Country: "IT";
         Created: {
             /** Format: uuid */
             id: string;
@@ -3676,6 +4361,15 @@ export interface components {
         CreatedSite: {
             /** Format: uuid */
             id: string;
+        };
+        /** @description The inbox time limit as it holds now. */
+        CurrentInboxTimeLimit: components["schemas"]["InboxTimeLimit"] & {
+            /**
+             * @description Whether a limit can be counted now: not in the coverage of a default SLA with no hours on any
+             *     day, nor while the core does not know the installation's country or time zone. While it
+             *     cannot, the messages in the inbox carry none.
+             */
+            can_be_counted: boolean;
         };
         /** @description A customer access to give an agent. */
         CustomerAccessChange: {
@@ -3715,6 +4409,18 @@ export interface components {
         CustomerDetail: components["schemas"]["CustomerSummary"] & {
             /** @description The customer's postal address; it can span several lines. */
             address?: string | null;
+            /**
+             * Format: int32
+             * @description The customer's own threshold for a ticket at risk, in hundredths; null for the
+             *     installation's.
+             */
+            at_risk_below_percent?: number | null;
+            /**
+             * Format: int32
+             * @description The customer's own share of deadlines to respect, in hundredths; null for the
+             *     installation's.
+             */
+            deadlines_to_respect_percent?: number | null;
             /** @description The names other systems use for the customer, by system and name. */
             external_references: components["schemas"]["ExternalReference"][];
             legal_name?: string | null;
@@ -3764,6 +4470,46 @@ export interface components {
             is_help_desk: boolean;
             name: string;
         };
+        /** @description Which SLA a customer has. */
+        CustomerSla: {
+            choice: components["schemas"]["CustomerSlaChoice"];
+            /**
+             * Format: uuid
+             * @description The SLA the choice comes to now: for the default, the one that is the default. None for no
+             *     SLA, and for the default while no SLA exists.
+             */
+            id?: string | null;
+            /** @description Its name. */
+            name?: string | null;
+            /**
+             * @description Whether it was retired after it was chosen: it stays the customer's until another choice is
+             *     made.
+             */
+            retired: boolean;
+        };
+        /**
+         * @description How a customer's SLA is chosen.
+         * @enum {string}
+         */
+        CustomerSlaChoice: "default" | "named" | "none";
+        /**
+         * @description A customer's own values in place of the installation's standard ones. Both are required, so
+         *     that a body that forgets one does not give it back to the standard.
+         */
+        CustomerSlaValues: {
+            /**
+             * Format: int32
+             * @description A ticket is at risk when less than this share of a deadline's time is left, in hundredths,
+             *     from 0 to 100; null for the installation's.
+             */
+            at_risk_below_percent: number | null;
+            /**
+             * Format: int32
+             * @description The share of deadlines to respect, in hundredths, from 1 to 100; null for the
+             *     installation's.
+             */
+            deadlines_to_respect_percent: number | null;
+        };
         CustomerSummary: {
             /**
              * Format: int64
@@ -3780,6 +4526,18 @@ export interface components {
             offboarded_at?: string | null;
             /** Format: int64 */
             requesters: number;
+            sla: components["schemas"]["CustomerSla"];
+        };
+        /** @description The hours of one day of a coverage, by the clock of the installation's time zone. */
+        DayOfCoverage: {
+            /**
+             * @description When it closes, after it opens: `18:00`. `00:00` is the end of the day, so that a day can
+             *     be covered up to midnight, or whole (from `00:00` to `00:00`).
+             */
+            closes: string;
+            day: components["schemas"]["Weekday"];
+            /** @description When the day opens, as hours and minutes: `08:30`. */
+            opens: string;
         };
         Deactivated: {
             /**
@@ -3939,6 +4697,27 @@ export interface components {
             ticket_number?: number | null;
             to_address?: string | null;
         };
+        /** @description Whether figures per agent are on, as every agent reads it. */
+        FiguresPerAgent: {
+            /** @description Off until the help desk turns them on; while off no agent gets any, whatever their role. */
+            on: boolean;
+            /**
+             * Format: date-time
+             * @description Since when they are on; empty while they are off.
+             */
+            since?: string | null;
+        };
+        /** @description One time figures per agent were turned on or off. */
+        FiguresPerAgentRecordEntry: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The name of the agent who did it, as it is now, also when they are deactivated. */
+            agent_name: string;
+            /** Format: date-time */
+            at: string;
+            /** @description Whether they were turned on, or off. */
+            on: boolean;
+        };
         /** @description The token of a sign-in link, as the portal's page found it in the link. */
         FollowedLink: {
             /**
@@ -3950,14 +4729,29 @@ export interface components {
         };
         /**
          * @description The closed ticket a ticket follows, or that a message waiting in the inbox answers, or a ticket
-         *     that follows a closed one. An agent without access to its customer, such as when it was moved
-         *     since or is another customer's, sees its number only, and cannot open it.
+         *     that follows a closed one, or the one a reply was sent on. An agent without access to its customer,
+         *     such as when it was moved since or is another customer's, sees its number only, and cannot open it.
          */
         FollowedTicket: {
             /** Format: int64 */
             number: number;
             /** @description Empty when the ticket's customer is outside the agent's customer access. */
             title?: string | null;
+        };
+        /** @description A requester as found by a text in their name or addresses. */
+        FoundRequester: {
+            /**
+             * @description The first registered of their addresses the text is in, else the first of all; none for a
+             *     departed requester whose addresses passed to others.
+             */
+            address?: string | null;
+            customer_name: string;
+            customer_offboarded: boolean;
+            /** @description Whether they left their customer. */
+            departed: boolean;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
         };
         /** @description A password made by the core, shown once to the agent who asked for it. */
         GeneratedPassword: {
@@ -4040,6 +4834,18 @@ export interface components {
             /** @description Why the row is left out. */
             reason?: string | null;
         };
+        /**
+         * @description How many messages wait in the inbox, and how many of them are near the inbox time limit or past
+         *     it as they are counted.
+         */
+        InboxCount: {
+            /** @description How many of them are near the limit; none while no limit is set, or it cannot be counted. */
+            near: number;
+            /** @description How many of them are past the limit; none while no limit is set, or it cannot be counted. */
+            past: number;
+            /** @description As many as the inbox lists to the agent. */
+            waiting: number;
+        };
         InboxMessage: {
             answers_closed?: components["schemas"]["FollowedTicket"] | null;
             /**
@@ -4072,7 +4878,33 @@ export interface components {
             /** Format: date-time */
             received_at: string;
             subject: string;
+            time_limit?: components["schemas"]["InboxMessageTimeLimit"] | null;
         };
+        /** @description By when a message waiting in the inbox should be sorted, and where it stands as it is read. */
+        InboxMessageTimeLimit: {
+            /**
+             * Format: date-time
+             * @description When the limit is used up, counted from when the message arrived.
+             */
+            due_at: string;
+            /**
+             * Format: int64
+             * @description How much of the limit is left, in seconds, counted as the limit is: in the coverage of the
+             *     default SLA, or by the clock. Once past, by how much, as a negative number; 0 while none of
+             *     the coverage has gone by since.
+             */
+            seconds_left: number;
+            state: components["schemas"]["InboxTimeLimitState"];
+        };
+        /** @description The time within which a message waiting in the inbox should be sorted. */
+        InboxTimeLimit: {
+            limit: components["schemas"]["SlaTime"] | null;
+        };
+        /**
+         * @description Where a message waiting in the inbox stands by the inbox time limit.
+         * @enum {string}
+         */
+        InboxTimeLimitState: "in_time" | "near" | "past";
         /** @description A requester who speaks for their customer. */
         KeyRequester: {
             /** @description The address the messages for key requesters go to, one of the requester's. */
@@ -4227,6 +5059,7 @@ export interface components {
              * @description When an outbound message left; empty while it waits in the outbox.
              */
             sent_at?: string | null;
+            sent_on_ticket?: components["schemas"]["FollowedTicket"] | null;
             subject: string;
             to_address?: string | null;
             /** @description The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail. */
@@ -4261,6 +5094,11 @@ export interface components {
              * @description How many asset and service links were removed because they did not fit the new customer.
              */
             unlinked: number;
+        };
+        /** @description How many tickets wait for the signed-in agent. */
+        MyOpenCount: {
+            /** Format: int64 */
+            open: number;
         };
         /** @description An external reference as add-ons read it: a name in a system, without the core's id. */
         NameInSystem: {
@@ -4341,6 +5179,12 @@ export interface components {
         };
         NewNote: {
             body: string;
+            /**
+             * @description Resolve the ticket with the note as its solution, both or neither. For a ticket with nobody to
+             *     reply to, and for any ticket while the help desk sends no mail; any other is resolved with a
+             *     reply.
+             */
+            resolve?: boolean;
         };
         /** @description A message a requester writes on a ticket in the portal. */
         NewPortalMessage: {
@@ -4400,6 +5244,12 @@ export interface components {
             description?: string;
             name: string;
         };
+        NewSla: {
+            /** @description What it says: its first version. */
+            content: components["schemas"]["SlaContent"];
+            /** @description Its name, which no other SLA that is not retired has, ignoring case. */
+            name: string;
+        };
         /** @description A ticket an agent opens by hand. */
         NewTicket: {
             /**
@@ -4412,6 +5262,7 @@ export interface components {
             customer_id: string;
             /** @description An internal note recording what was said, e.g. on the phone. */
             note?: string | null;
+            priority?: components["schemas"]["Priority"] | null;
             /**
              * @description The requester's address; a new one is registered with the customer, and one of a requester
              *     who departed from another customer passes to a new requester. A departed requester of
@@ -4525,7 +5376,7 @@ export interface components {
          *     stored permissions against it (migration 0012), so a new one needs a migration too.
          * @enum {string}
          */
-        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control";
+        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "slas.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control" | "agents.view_figures";
         /** @description An asset the requester holds, as the portal offers it for a new ticket. */
         PortalAsset: {
             /** Format: uuid */
@@ -4595,6 +5446,12 @@ export interface components {
         };
         /** @description A ticket as the requester's list shows it. */
         PortalTicket: {
+            /**
+             * Format: date
+             * @description The day the intervention the ticket waits for is agreed for, as year, month and day; none
+             *     with any other reason.
+             */
+            agreed_date?: string | null;
             /** Format: int64 */
             number: number;
             /** @description Whose ticket it is: always the requester's own in a list that is not a key requester's. */
@@ -4607,9 +5464,15 @@ export interface components {
              * @description When the ticket last changed.
              */
             updated_at: string;
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
         };
         /** @description A ticket the requester sees, with its conversation. */
         PortalTicketDetail: {
+            /**
+             * Format: date
+             * @description As in the list.
+             */
+            agreed_date?: string | null;
             /**
              * @description The messages the help desk received on the ticket and the replies it sent to the requester,
              *     at one of their addresses, oldest first; to a key requester, the replies sent to anyone of
@@ -4631,6 +5494,7 @@ export interface components {
              * @description When the ticket last changed.
              */
             updated_at: string;
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
         };
         /** @description The tickets a requester sees, as their list shows them. */
         PortalTicketList: {
@@ -4667,12 +5531,17 @@ export interface components {
         Problem: {
             code?: components["schemas"]["ProblemCode"] | null;
             error: string;
+            /**
+             * @description Which part of an SLA it is about, for the UI to say it there: `name`, `coverage.friday`,
+             *     `closed_days`, `times.urgent.first_response`; only on the refusals about one.
+             */
+            field?: string | null;
         };
         /**
-         * @description A refusal the UI recognises, whatever the wording of `error`.
+         * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -4687,6 +5556,11 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /**
+         * @description What a proposal is about, as it is stored and said.
+         * @enum {string}
+         */
+        ProposalKind: "triage" | "priority" | "topic" | "assets" | "services" | "reply";
         /** @description A proposal as agents see it, with the names it refers to. */
         ProposalView: {
             /** @description The add-on that made it. */
@@ -4998,8 +5872,14 @@ export interface components {
         };
         ResolveChildren: {
             /**
-             * @description Sent to each child's requester and to the key requesters of each child's customer, each
-             *     person once.
+             * @description Write `body` as an internal note on each child, and to nobody: for while the help desk sends no
+             *     mail, and refused while it does.
+             */
+            as_note?: boolean;
+            /**
+             * @description The solution of the children: the message sent to each child's requester and to the key
+             *     requesters of each child's customer, each person once, or with `as_note` an internal note on each
+             *     child.
              */
             body: string;
         };
@@ -5118,8 +5998,177 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description An SLA as the list shows it, as it reads now. */
+        Sla: {
+            /**
+             * Format: int64
+             * @description How many customers have it, by name or as the default, offboarded ones left out: for an
+             *     agent with a limited customer access, how many of their customers do.
+             */
+            customers: number;
+            /** Format: uuid */
+            id: string;
+            /** @description Whether it is the default: while any SLA exists, exactly one that is not retired is. */
+            is_default: boolean;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When it was retired; a retired SLA stays on the tickets that have it.
+             */
+            retired_at?: string | null;
+            /** @description Its latest version: an edit makes a new one, and no version is ever changed. */
+            version: components["schemas"]["SlaVersion"];
+        };
+        /** @description What an SLA says: what one version of it holds. */
+        SlaContent: {
+            /**
+             * @description The other closed days, listed by hand, each as year, month and day, `2027-06-29`; read
+             *     back, in order and each once.
+             */
+            closed_days?: string[];
+            /**
+             * @description The hours of each day of the week that has any, one interval a day, by the clock of the
+             *     installation's time zone. A day left out has no coverage; read back, the days come from
+             *     Monday.
+             */
+            coverage: components["schemas"]["DayOfCoverage"][];
+            /** @description Whether the national holidays of the installation's country are closed days. */
+            national_holidays_closed: boolean;
+            times?: components["schemas"]["SlaTimes"];
+        };
+        SlaName: {
+            name: string;
+        };
+        /** @description The times an SLA gives the tickets of one priority. */
+        SlaPriorityTimes: {
+            /**
+             * @description Whether the priority counts at all hours of every day, closed days included, rather than
+             *     in the coverage.
+             */
+            at_all_hours?: boolean;
+            first_response?: components["schemas"]["SlaTime"] | null;
+            solution?: components["schemas"]["SlaTime"] | null;
+        };
+        /** @description What the installation says for every SLA. */
+        SlaSettings: {
+            /**
+             * Format: int32
+             * @description A ticket is at risk when less than this share of a deadline's time is left, in hundredths:
+             *     from 0, with which no ticket is, to 100. A message waiting in the inbox is near the inbox time
+             *     limit when less than this share of it is left.
+             */
+            at_risk_below_percent: number;
+            /** @description The country whose national holidays the product computes, by its ISO 3166-1 code. */
+            country: components["schemas"]["Country"];
+            /**
+             * Format: int32
+             * @description The share of deadlines the help desk means to respect, in hundredths: from 1 to 100.
+             */
+            deadlines_to_respect_percent: number;
+            /**
+             * @description The installation's one time zone, by its name in the IANA time-zone database, letter for
+             *     letter: `Europe/Rome`.
+             */
+            time_zone: string;
+        };
+        /** @description A time an SLA gives, or the inbox time limit, which is part of no SLA: a number with its unit. */
+        SlaTime: {
+            /**
+             * Format: int32
+             * @description At least 1.
+             */
+            amount: number;
+            unit: components["schemas"]["SlaTimeUnit"];
+        };
+        /**
+         * @description A unit a time is given in.
+         * @enum {string}
+         */
+        SlaTimeUnit: "minutes" | "hours" | "working_days";
+        /** @description The times of an SLA, by priority. A priority left out has no time. */
+        SlaTimes: {
+            high?: components["schemas"]["SlaPriorityTimes"];
+            low?: components["schemas"]["SlaPriorityTimes"];
+            normal?: components["schemas"]["SlaPriorityTimes"];
+            urgent?: components["schemas"]["SlaPriorityTimes"];
+        };
+        /** @description A version of an SLA: what it said from when the version was made until the next one. */
+        SlaVersion: {
+            content: components["schemas"]["SlaContent"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description From 1, in the order the versions of the SLA were made in.
+             */
+            number: number;
+        };
+        /**
+         * @description How the deadlines an SLA gave went in the last 90 days, beside how they would have gone had the SLA
+         *     said what the draft says: of every customer, whichever its ticket has now.
+         *
+         *     As they were, a deadline counts as in the SLA tab of the statistics: ended as met or as missed in
+         *     those days, or past its due instant and not ended, which is missed today. As they would have been,
+         *     every deadline that ended in those days counts, also one that ended then as neither, and every one
+         *     that has not ended, by the same rules: how many there are may differ, as with less time one that a
+         *     change of priority ended was missed already, and with none there is no deadline. A time given to a
+         *     priority that had none counts nothing: there was no deadline to follow. One that has not ended and,
+         *     followed again, would have before those days is of then, and is left out.
+         *
+         *     The shares can differ also when the draft says what the SLA says: a deadline keeps the due instant it
+         *     was given, by the version of the SLA (`by_earlier_versions`) and in the country and time zone of the
+         *     installation of then, while it is followed again in those of now.
+         */
+        SlaWhatIf: {
+            /**
+             * Format: int64
+             * @description How many of the deadlines counted as they were had been given by the SLA as it read before its
+             *     latest version: for those the two shares can differ also when the draft changes nothing, as they
+             *     can after a change of the installation's country or time zone, which is not counted here.
+             */
+            by_earlier_versions: number;
+            /**
+             * @description By the priority the ticket had while the deadline counted, which is the one the SLA gave it a
+             *     time for, whatever its priority now: the most urgent first, every one.
+             */
+            by_priority: components["schemas"]["SlaWhatIfOfPriority"][];
+            first_response: components["schemas"]["SlaWhatIfShares"];
+            period: components["schemas"]["StatisticsPeriod"];
+            solution: components["schemas"]["SlaWhatIfShares"];
+            /**
+             * Format: int32
+             * @description The installation's share of deadlines to respect, in hundredths, as it is now.
+             */
+            to_respect_percent: number;
+        };
+        /** @description The deadlines of the tickets of a priority. */
+        SlaWhatIfOfPriority: {
+            first_response: components["schemas"]["SlaWhatIfShares"];
+            priority: components["schemas"]["Priority"];
+            solution: components["schemas"]["SlaWhatIfShares"];
+        };
+        /** @description A share of deadlines met, as it was and as it would have been. */
+        SlaWhatIfShares: {
+            was: components["schemas"]["StatisticsShare"];
+            would_be: components["schemas"]["StatisticsShare"];
+        };
         StateChange: {
+            /**
+             * Format: date
+             * @description The day the intervention is agreed for, as year, month and day: needed with the reason
+             *     `agreed_intervention`, and refused with any other. Not before today, by the installation's
+             *     time zone.
+             */
+            agreed_date?: string | null;
+            /**
+             * @description Change the ticket only if it is still waiting, as when only what it waits for is to change:
+             *     a message can have reopened it since it was read.
+             */
+            only_if_waiting?: boolean;
             state: components["schemas"]["TicketState"];
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
         };
         /**
          * @description Who or what changed a ticket's state. More kinds may come: read `kind` and skip the ones you
@@ -5138,6 +6187,824 @@ export interface components {
             addon: string;
             /** @enum {string} */
             kind: "addon";
+        };
+        /** @description An agent, as the figures that single one out name them. */
+        StatisticsAgent: {
+            /** @description Whether they were deactivated: the closed tickets they had stay theirs. */
+            deactivated: boolean;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description The tickets opened on a day of the week, over all those of the period. */
+        StatisticsArrivalsOnDay: {
+            /**
+             * @description By the hour the installation's clock read, one for each from 0 to 23. An hour the clock goes
+             *     through twice, as when summer time ends, counts the tickets of both times.
+             */
+            by_hour: number[];
+            day: components["schemas"]["Weekday"];
+        };
+        StatisticsAssetWithTickets: {
+            customer_name: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            /** @description Whether it was retired: it stays on its tickets. */
+            retired: boolean;
+            /** Format: int64 */
+            tickets: number;
+        };
+        /**
+         * @description A day, a week or a month of the period: its first and its last day, both included, of those
+         *     that are in the period.
+         */
+        StatisticsBucket: components["schemas"]["StatisticsPeriod"] & {
+            /**
+             * @description Whether all the days of the week or of the month are in the period: the first and the last
+             *     can be cut by where it starts and ends, and then count less than the others for that.
+             */
+            whole: boolean;
+        };
+        /**
+         * @description How the figures over time are told: by day up to 31 days, by week up to 26 weeks and by month
+         *     beyond. Weeks go from Monday to Sunday, and months are the calendar's.
+         * @enum {string}
+         */
+        StatisticsBucketSize: "day" | "week" | "month";
+        /** @description Tickets counted from one kind of change in their history. */
+        StatisticsChangedTickets: components["schemas"]["StatisticsFigure"] & {
+            /**
+             * Format: date
+             * @description The day from which such changes are all known, when the period or the one before starts earlier
+             *     and a ticket counted here is older: those before count for nothing. Null when nothing is missing.
+             */
+            complete_from?: string | null;
+        };
+        /** @description What the figures of a tab are of, which the read of every tab says beside them. */
+        StatisticsCovered: {
+            /**
+             * Format: date
+             * @description The day from which the figures are complete, when the period or the one before starts
+             *     earlier: the first whole day on which the core kept every change of a ticket's state. A
+             *     ticket resolved before is counted as opened only. Null when nothing is missing, as when no
+             *     ticket counted here was opened before the core kept them, and always for the deadlines, the
+             *     proposals and the remote sessions, of which there is none that the core did not keep: a figure
+             *     beside those that is not complete says so itself.
+             */
+            complete_from?: string | null;
+            /**
+             * @description Whether the figures that single out an agent are on as these are read, and since when, which
+             *     the page says to every agent.
+             */
+            figures_per_agent: components["schemas"]["FiguresPerAgent"];
+            period: components["schemas"]["StatisticsPeriod"];
+            /** @description The period each figure is compared with. */
+            period_before: components["schemas"]["StatisticsPeriod"];
+            /**
+             * @description Whether these filters let times and deadlines be told, the inbox time limit included, on the tabs
+             *     that have them: not while the figures are filtered on an agent, whoever reads them. Every figure
+             *     of theirs is then null, which is neither none nor that the help desk has no SLA.
+             */
+            times_told: boolean;
+        };
+        /** @description The Customers and assets tab of the statistics: who and what takes the work. */
+        StatisticsCustomers: components["schemas"]["StatisticsCovered"] & {
+            assets: components["schemas"]["StatisticsMostAssets"];
+            /**
+             * @description The customers with a ticket opened or resolved in the period, one open now or a deadline that
+             *     counts in the period: the one with the most tickets opened first, then by name. While
+             *     `times_told` is false a deadline alone brings none.
+             */
+            by_customer: components["schemas"]["StatisticsTicketsOfCustomer"][];
+            /**
+             * @description The tickets opened in the period by the topic they have now, those with a ticket: the one with
+             *     the most first. A ticket counts under its topic and under each above it, up to the one the
+             *     figures are filtered on; those without a topic are last.
+             */
+            by_topic: components["schemas"]["StatisticsOpenedOnTopic"][];
+            /** @description The customers with a ticket opened in the period. */
+            customers_with_ticket: components["schemas"]["StatisticsFigure"];
+            hours?: components["schemas"]["StatisticsHours"] | null;
+            requesters: components["schemas"]["StatisticsMostRequesters"];
+            solutions_left_out?: components["schemas"]["StatisticsLeftOut"] | null;
+            /** @description The tickets opened in the period that add-ons opened. */
+            tickets_from_addons: components["schemas"]["StatisticsPartOfOpenedFigure"];
+            /** @description The tickets opened in the period that requesters opened in the portal. */
+            tickets_from_portal: components["schemas"]["StatisticsPartOfOpenedFigure"];
+            /** @description The tickets opened in the period that link an asset now, one or several. */
+            tickets_with_asset: components["schemas"]["StatisticsPartOfOpenedFigure"];
+        };
+        /** @description The tickets open now with a deadline that has not ended, whatever the period. */
+        StatisticsDeadlinesNow: {
+            /**
+             * Format: int64
+             * @description How many there are.
+             */
+            of: number;
+            /**
+             * @description The first 100 of them: the one whose nearest deadline is due first comes first, one past due
+             *     before those to come, and those whose only deadline is stopped come last.
+             */
+            tickets: components["schemas"]["StatisticsOpenWithDeadline"][];
+        };
+        /** @description The default SLA, for the hours it counts in. */
+        StatisticsDefaultHours: {
+            content: components["schemas"]["SlaContent"];
+            name: string;
+        };
+        /** @description The default SLA, for the times it gives each priority. */
+        StatisticsDefaultSla: {
+            name: string;
+            times: components["schemas"]["SlaTimes"];
+        };
+        /**
+         * @description A figure over the period, beside the same over the period before, which has as many days and
+         *     ends where the period starts.
+         */
+        StatisticsFigure: {
+            /**
+             * Format: int64
+             * @description Over the period before; null when it cannot be known, as that period starts before the
+             *     day from which the figures are complete, or for deadlines before the help desk had an SLA.
+             */
+            before?: number | null;
+            /**
+             * Format: int64
+             * @description The change from the period before, in hundredths of what it was then, rounded: 50 for half
+             *     as many again, -100 for none left and never otherwise. Null without a figure before, or when it was zero.
+             */
+            change_percent?: number | null;
+            /** Format: int64 */
+            value: number;
+        };
+        /** @description How the times of the tickets are counted. */
+        StatisticsHours: {
+            /** @description The hours asked for; while the help desk has no SLA, the clock's. */
+            counted: components["schemas"]["StatisticsHoursChoice"];
+            /**
+             * Format: int64
+             * @description What a day is worth in these times, in seconds: the hours of the longest day of the default
+             *     SLA's coverage, whichever SLA a ticket has, and 24 hours by the clock. Null when that coverage
+             *     has no hours on any day.
+             */
+            day_seconds?: number | null;
+            default_sla?: components["schemas"]["StatisticsDefaultHours"] | null;
+        };
+        /**
+         * @description The hours that the times of the tickets are counted in.
+         * @enum {string}
+         */
+        StatisticsHoursChoice: "sla" | "clock";
+        /** @description Some inbox messages, and how many of them were sorted within the inbox time limit. */
+        StatisticsInboxMessages: {
+            /**
+             * Format: int64
+             * @description Those sorted while an inbox time limit was set and could be counted. In the period asked for, those
+             *     that `still_waiting` counts too. One that waits within the limit is not among them.
+             */
+            of: number;
+            /**
+             * Format: int64
+             * @description The share within the limit in whole hundredths, rounded down. Null when there is no such message.
+             */
+            percent?: number | null;
+            /**
+             * Format: int64
+             * @description Those sorted within the limit there was as each was sorted.
+             */
+            within: number;
+        };
+        /** @description The inbox messages of the period, beside those of the period before. */
+        StatisticsInboxMessagesFigure: components["schemas"]["StatisticsInboxMessages"] & {
+            /** @description Only messages sorted, also when today is in the period before. */
+            before: components["schemas"]["StatisticsInboxMessages"];
+            /**
+             * Format: int64
+             * @description How many of those not sorted in time still wait in the inbox past the limit, as the figures are
+             *     read. They count today: null when today is not in the period.
+             */
+            still_waiting?: number | null;
+        };
+        /** @description The tickets whose time cannot be told, by why, so that they are in no figure of it. */
+        StatisticsLeftOut: {
+            /**
+             * Format: int64
+             * @description Opened before the core kept the changes of state.
+             */
+            before_history: number;
+            /**
+             * Format: int64
+             * @description Of an SLA whose coverage has no hours, or none the core can count.
+             */
+            without_hours: number;
+        };
+        /** @description How many tickets are assigned to an agent, or to nobody: numbers of tickets and no time. */
+        StatisticsLoad: {
+            /**
+             * Format: int64
+             * @description Open or waiting when the figures are read, whatever the period.
+             */
+            open_now: number;
+            /**
+             * Format: int64
+             * @description In the period, as the Overview counts them.
+             */
+            resolved: number;
+            /**
+             * Format: int64
+             * @description Those of them that are waiting, whatever the reason.
+             */
+            waiting: number;
+            /**
+             * Format: int64
+             * @description Those of them that wait for the help desk, which are the open ones.
+             */
+            waiting_for_help_desk: number;
+        };
+        /** @description The tickets by the agent they are assigned to now. */
+        StatisticsLoadByAgent: {
+            /**
+             * @description By name, never by a figure: the agent who reads alone or, with the permission to see the figures
+             *     of other agents, every agent who is not deactivated, also with no ticket, and the deactivated ones
+             *     with a ticket counted here. Only the one the figures are filtered on, when they are.
+             */
+            agents: components["schemas"]["StatisticsLoadOfAgent"][];
+            /**
+             * Format: date
+             * @description The day from which the tickets resolved are complete, when the period starts earlier and a ticket
+             *     counted here is older: one resolved before is not among them. Null when none is missing.
+             */
+            resolved_complete_from?: string | null;
+            unassigned?: components["schemas"]["StatisticsLoad"] | null;
+        };
+        StatisticsLoadOfAgent: components["schemas"]["StatisticsAgent"] & components["schemas"]["StatisticsLoad"];
+        /** @description A deadline missed in the period. */
+        StatisticsMissedDeadline: {
+            /** @description Whether that is by the clock. */
+            at_all_hours: boolean;
+            /** @description The customer and the priority the ticket has now. */
+            customer_name: string;
+            /** Format: date-time */
+            due_at: string;
+            /**
+             * Format: date-time
+             * @description When it ended; null while it has not, and how late it is still grows.
+             */
+            ended_at?: string | null;
+            kind: components["schemas"]["TicketDeadlineKind"];
+            /**
+             * Format: int64
+             * @description By how much it was late when it ended, or is now, in seconds, a part of one counting whole: by
+             *     the clock for one that counted at all hours, else in the hours of the SLA it was given by, as
+             *     that read then, whatever SLA the ticket has now. 0 only when none of those hours went by since
+             *     it was due; null when it cannot be counted in them, as when they are no hours on any day.
+             */
+            late_seconds?: number | null;
+            /** @description Whether it is a parent ticket, which requesters never see: its title can name other customers. */
+            parent: boolean;
+            priority: components["schemas"]["Priority"];
+            /** Format: int64 */
+            ticket_number: number;
+            title: string;
+        };
+        /** @description The assets linked to the tickets opened in the period. */
+        StatisticsMostAssets: {
+            /**
+             * @description The first 100 of them: the one with the most tickets first, then by name. A ticket that links
+             *     several counts for each.
+             */
+            assets: components["schemas"]["StatisticsAssetWithTickets"][];
+            /**
+             * Format: int64
+             * @description How many there are.
+             */
+            of: number;
+        };
+        /** @description The requesters of the tickets opened in the period. */
+        StatisticsMostRequesters: {
+            /**
+             * Format: int64
+             * @description How many there are.
+             */
+            of: number;
+            /** @description The first 100 of them: the one with the most tickets first, then by name or address. */
+            requesters: components["schemas"]["StatisticsRequesterWithTickets"][];
+        };
+        /**
+         * @description The tickets open or waiting when the figures are read, whatever the period: they are compared
+         *     with nothing.
+         */
+        StatisticsOpenNow: {
+            /** Format: int64 */
+            tickets: number;
+            /**
+             * Format: int64
+             * @description Those with no assignee.
+             */
+            unassigned: number;
+            /**
+             * Format: int64
+             * @description Those that wait for the help desk, which are the open ones, as on the bench.
+             */
+            waiting_for_help_desk: number;
+        };
+        /** @description Tickets open now, by how many days ago they were opened in the installation's time zone. */
+        StatisticsOpenOfAge: {
+            /**
+             * Format: int64
+             * @description The fewest days ago: 0 for today.
+             */
+            from_days: number;
+            /** Format: int64 */
+            tickets: number;
+            /**
+             * Format: int64
+             * @description The most days ago, included; null for the last band, which has no end.
+             */
+            to_days?: number | null;
+        };
+        /** @description A ticket open now, with the nearest of its deadlines. */
+        StatisticsOpenWithDeadline: {
+            customer_name: string;
+            /** @description Its nearest deadline, or the solution's that is stopped when it has no other. */
+            deadline: components["schemas"]["TicketDeadline"];
+            /** Format: int64 */
+            number: number;
+            priority: components["schemas"]["Priority"];
+            title: string;
+        };
+        StatisticsOpenedFrom: {
+            origin: components["schemas"]["TicketOrigin"];
+            /** Format: int64 */
+            tickets: number;
+        };
+        /** @description The tickets opened with a topic or one under it. */
+        StatisticsOpenedOnTopic: {
+            /** Format: int64 */
+            tickets: number;
+            topic?: components["schemas"]["TicketTopic"] | null;
+        };
+        StatisticsOpenedWithPriority: {
+            priority: components["schemas"]["Priority"];
+            /** Format: int64 */
+            tickets: number;
+        };
+        /**
+         * @description The first tab of the statistics: how many tickets come in and how many are solved, how many are
+         *     left open, and what comes in: when, from where and with which priority.
+         */
+        StatisticsOverview: components["schemas"]["StatisticsCovered"] & {
+            /** @description The tickets opened in the period by when in the week, from Monday to Sunday. */
+            arrivals: components["schemas"]["StatisticsArrivalsOnDay"][];
+            /**
+             * Format: int64
+             * @description Those of them with a deadline at risk, or missed and not ended yet. Null while the help desk
+             *     has no SLA, when no ticket can have a deadline, and while `times_told` is false.
+             */
+            at_risk_now?: number | null;
+            /**
+             * @description The same tickets by where they come from: every origin, also with no ticket, or the one the
+             *     figures are filtered on.
+             */
+            by_origin: components["schemas"]["StatisticsOpenedFrom"][];
+            /**
+             * @description The same tickets by the priority they have now, the most urgent first: every one, also with no
+             *     ticket, or the one the figures are filtered on.
+             */
+            by_priority: components["schemas"]["StatisticsOpenedWithPriority"][];
+            first_response?: components["schemas"]["StatisticsTimeFigure"] | null;
+            hours?: components["schemas"]["StatisticsHours"] | null;
+            /**
+             * @description The tickets open now by how many days ago they were opened, the newest first: every band,
+             *     also with no ticket.
+             */
+            open_by_age: components["schemas"]["StatisticsOpenOfAge"][];
+            /** @description The tickets open or waiting when the figures are read, whatever the period. */
+            open_now: components["schemas"]["StatisticsOpenNow"];
+            /** @description The tickets opened in the period. */
+            opened: components["schemas"]["StatisticsFigure"];
+            /** @description The tickets opened and resolved by when, over the period, and how many were left open. */
+            over_time: components["schemas"]["StatisticsTicketsOverTime"];
+            /**
+             * @description The tickets whose last solution is in the period and still stands. One reopened since is
+             *     not among them until it is resolved again; one closed after it was resolved is, and one
+             *     closed without being resolved never is.
+             */
+            resolved: components["schemas"]["StatisticsFigure"];
+            solution?: components["schemas"]["StatisticsTimeFigure"] | null;
+        };
+        /** @description How many of the tickets opened are of a kind. */
+        StatisticsPartOfOpened: {
+            /**
+             * Format: int64
+             * @description All the tickets opened.
+             */
+            of: number;
+            /**
+             * Format: int64
+             * @description The share of them in whole hundredths, rounded down. Null when none was opened.
+             */
+            percent?: number | null;
+            /** Format: int64 */
+            tickets: number;
+        };
+        /** @description How many of the tickets opened in the period are of a kind, beside those of the period before. */
+        StatisticsPartOfOpenedFigure: components["schemas"]["StatisticsPartOfOpened"] & {
+            before: components["schemas"]["StatisticsPartOfOpened"];
+        };
+        StatisticsPartOfTime: {
+            /**
+             * Format: int64
+             * @description The share of the whole in hundredths, rounded down. Null when no time was spent at all.
+             */
+            percent?: number | null;
+            /** Format: int64 */
+            seconds: number;
+            spent: components["schemas"]["StatisticsSpent"];
+        };
+        /**
+         * @description A period as the API says it: its first and its last day, both included, in the installation's
+         *     time zone.
+         */
+        StatisticsPeriod: {
+            /**
+             * Format: date
+             * @description `2026-11-27`.
+             */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
+        /** @description How many of the proposals decided were accepted. */
+        StatisticsProposals: {
+            /** Format: int64 */
+            accepted: number;
+            /**
+             * Format: int64
+             * @description The proposals accepted and those discarded.
+             */
+            of: number;
+            /**
+             * Format: int64
+             * @description The share accepted in whole hundredths, rounded down. Null when none was decided.
+             */
+            percent?: number | null;
+        };
+        /** @description The proposals decided in the period, beside those decided in the period before. */
+        StatisticsProposalsFigure: components["schemas"]["StatisticsProposals"] & {
+            before: components["schemas"]["StatisticsProposals"];
+        };
+        StatisticsProposalsOfKind: components["schemas"]["StatisticsProposals"] & {
+            kind: components["schemas"]["ProposalKind"];
+        };
+        StatisticsRemoteSessionsOfView: {
+            /** Format: int64 */
+            opened: number;
+            view: components["schemas"]["View"];
+        };
+        StatisticsRequesterWithTickets: {
+            /**
+             * @description The first registered of their addresses; none for a departed requester whose addresses passed
+             *     to others.
+             */
+            address?: string | null;
+            customer_name: string;
+            /** @description Whether they left their customer. */
+            departed: boolean;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+            /** Format: int64 */
+            tickets: number;
+        };
+        /** @description How many of the deadlines that ended were met. */
+        StatisticsShare: {
+            /** Format: int64 */
+            met: number;
+            /**
+             * Format: int64
+             * @description The deadlines met and those missed.
+             */
+            of: number;
+            /**
+             * Format: int64
+             * @description The share met in whole hundredths, rounded down, so that it never reads as a share to respect
+             *     that was not reached: 99 for 249 of 250. Null when no deadline ended.
+             */
+            percent?: number | null;
+            /** @description Whether the share met is at least the one to respect. Null when no deadline ended. */
+            respected?: boolean | null;
+        };
+        /** @description A share over the period, beside the same over the period before. */
+        StatisticsShareFigure: components["schemas"]["StatisticsShare"] & {
+            before: components["schemas"]["StatisticsShare"];
+        };
+        /** @description The deadlines that ended in a day, a week or a month. */
+        StatisticsSharesInBucket: components["schemas"]["StatisticsBucket"] & {
+            first_response: components["schemas"]["StatisticsShare"];
+            solution: components["schemas"]["StatisticsShare"];
+        };
+        /** @description The deadlines of the tickets of a customer. */
+        StatisticsSharesOfCustomer: {
+            first_response: components["schemas"]["StatisticsShare"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Of both kinds.
+             */
+            missed: number;
+            name: string;
+            /**
+             * @description The name of the SLA chosen for the customer, retired or not; null when it goes by the default
+             *     or has none.
+             */
+            own_sla?: string | null;
+            solution: components["schemas"]["StatisticsShare"];
+            /**
+             * Format: int32
+             * @description The share to respect for this customer, in hundredths: its own, or the installation's.
+             */
+            to_respect_percent: number;
+        };
+        /** @description The deadlines of the tickets of a priority. */
+        StatisticsSharesOfPriority: {
+            first_response: components["schemas"]["StatisticsShare"];
+            /**
+             * Format: int64
+             * @description Of both kinds.
+             */
+            missed: number;
+            priority: components["schemas"]["Priority"];
+            solution: components["schemas"]["StatisticsShare"];
+        };
+        /** @description The shares of deadlines met over the period, day by day, week by week or month by month. */
+        StatisticsSharesOverTime: {
+            bucket_size: components["schemas"]["StatisticsBucketSize"];
+            /** @description All those of the period in order, those in which no deadline ended included. */
+            buckets: components["schemas"]["StatisticsSharesInBucket"][];
+        };
+        /** @description How many of the tickets resolved that got a reply were resolved with that one alone. */
+        StatisticsSingleReply: {
+            /**
+             * Format: int64
+             * @description The tickets resolved with a reply or more.
+             */
+            of: number;
+            /**
+             * Format: int64
+             * @description The share of them in whole hundredths, rounded down. Null when there is none.
+             */
+            percent?: number | null;
+            /** Format: int64 */
+            tickets: number;
+        };
+        /** @description The same over the period, beside the period before. */
+        StatisticsSingleReplyFigure: components["schemas"]["StatisticsSingleReply"] & {
+            before?: components["schemas"]["StatisticsSingleReply"] | null;
+        };
+        /**
+         * @description The second tab of the statistics: whether the help desk keeps the times of its SLAs.
+         *
+         *     A deadline counts where it ended, as met or as missed; one past its due instant that has not ended
+         *     counts as missed today. One that ended as neither met nor missed is not counted, nor one still
+         *     running or stopped. Every deadline counts, also when a ticket has several of a kind, under the
+         *     customer, the topic and the priority its ticket has now.
+         *
+         *     While `times_told` is false every figure of the deadlines and that of the inbox messages are null: the
+         *     figures told are the tickets whose priority changed and those reopened, beside the default SLA and the
+         *     share to respect, which are settings.
+         */
+        StatisticsSla: components["schemas"]["StatisticsCovered"] & {
+            /**
+             * @description By the customer the ticket has now, those with a deadline that counts in the period: the one
+             *     with the most missed first, then by name.
+             */
+            by_customer?: components["schemas"]["StatisticsSharesOfCustomer"][] | null;
+            /**
+             * @description By the priority the ticket has now, the most urgent first: every one, also with no deadline
+             *     ended, or the one the figures are filtered on.
+             */
+            by_priority?: components["schemas"]["StatisticsSharesOfPriority"][] | null;
+            default_sla?: components["schemas"]["StatisticsDefaultSla"] | null;
+            first_response?: components["schemas"]["StatisticsShareFigure"] | null;
+            inbox_sorted?: components["schemas"]["StatisticsInboxMessagesFigure"] | null;
+            met?: components["schemas"]["StatisticsFigure"] | null;
+            missed?: components["schemas"]["StatisticsFigure"] | null;
+            /**
+             * @description The deadlines that `missed` counts, one by one, the most late first: the first 100 of
+             *     them.
+             */
+            missed_deadlines?: components["schemas"]["StatisticsMissedDeadline"][] | null;
+            now?: components["schemas"]["StatisticsDeadlinesNow"] | null;
+            over_time?: components["schemas"]["StatisticsSharesOverTime"] | null;
+            /**
+             * @description The tickets whose priority changed in the period, whether or not they have a deadline: their
+             *     times started again.
+             */
+            priority_changed: components["schemas"]["StatisticsChangedTickets"];
+            /** @description The tickets that in the period went from resolved back to open, or to waiting. */
+            reopened: components["schemas"]["StatisticsChangedTickets"];
+            solution?: components["schemas"]["StatisticsShareFigure"] | null;
+            /**
+             * Format: int32
+             * @description The share of deadlines to respect, in hundredths, as it is now: the customer's own, if it has
+             *     one, when the figures are filtered on a customer, else the installation's.
+             */
+            to_respect_percent: number;
+        };
+        /**
+         * @description Where a ticket's time goes: `worked_on` while it is open, or waiting for the `customer`, for a
+         *     supplier or another `third_party`, or for an `agreed_intervention`. A wait from before the core
+         *     asked for a reason was for the customer.
+         * @enum {string}
+         */
+        StatisticsSpent: "worked_on" | "customer" | "third_party" | "agreed_intervention";
+        /**
+         * @description The last tab of the statistics: how the help desk works as a whole and, only while figures per agent
+         *     are on, the tickets of each agent that the reading one may see (ADR 0021).
+         */
+        StatisticsTeam: components["schemas"]["StatisticsCovered"] & {
+            by_agent?: components["schemas"]["StatisticsLoadByAgent"] | null;
+            open_now: components["schemas"]["StatisticsOpenNow"];
+            /**
+             * @description The add-ons' proposals on inbox messages and on tickets that an agent accepted or discarded
+             *     in the period, by when they did. One replaced by a newer one, or closed as the ticket was
+             *     given a topic by hand, was decided by nobody and is not counted, nor is one still open.
+             */
+            proposals: components["schemas"]["StatisticsProposalsFigure"];
+            /** @description The same proposals by kind: every kind, also with none decided. */
+            proposals_by_kind: components["schemas"]["StatisticsProposalsOfKind"][];
+            /**
+             * @description The remote sessions opened in the period, on the assets of the customers counted. A refused
+             *     attempt is none.
+             */
+            remote_sessions: components["schemas"]["StatisticsFigure"];
+            /** @description The same remote sessions by view: every view, also with none opened. */
+            remote_sessions_by_view: components["schemas"]["StatisticsRemoteSessionsOfView"][];
+        };
+        /** @description The tickets that took from one time to another. */
+        StatisticsTicketsInBand: {
+            /**
+             * Format: int64
+             * @description They took more than this, but for the first band, which starts at no time at all.
+             */
+            from_seconds: number;
+            /** Format: int64 */
+            tickets: number;
+            /**
+             * Format: int64
+             * @description And this at most; null for the last band, which has no end.
+             */
+            to_seconds?: number | null;
+        };
+        /**
+         * @description The tickets counted in a day, a week or a month: those opened and those resolved are, over all
+         *     of them, the figures of the period.
+         */
+        StatisticsTicketsInBucket: components["schemas"]["StatisticsBucket"] & {
+            /**
+             * Format: int64
+             * @description The tickets that were open or waiting at the end of its last day, or are now while that is
+             *     not over. Null while it has not started, and when it cannot be known, as it ended before the
+             *     core kept the changes of a ticket's state and a ticket counted here is that old.
+             */
+            open_at_end?: number | null;
+            /** Format: int64 */
+            opened: number;
+            /** Format: int64 */
+            resolved: number;
+        };
+        /** @description The tickets of a customer. */
+        StatisticsTicketsOfCustomer: {
+            deadlines?: components["schemas"]["StatisticsShare"] | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Whether the customer was offboarded: its past stays. */
+            offboarded: boolean;
+            /**
+             * Format: int64
+             * @description Open or waiting when the figures are read, whatever the period.
+             */
+            open_now: number;
+            /**
+             * Format: int64
+             * @description In the period.
+             */
+            opened: number;
+            /**
+             * Format: int64
+             * @description In the period, as the Overview counts them.
+             */
+            resolved: number;
+            solution?: components["schemas"]["StatisticsTime"] | null;
+            /**
+             * Format: int32
+             * @description The share to respect for this customer, in hundredths: its own, or the installation's.
+             */
+            to_respect_percent: number;
+        };
+        /**
+         * @description The tickets opened and the tickets resolved over the period, day by day, week by week or month
+         *     by month.
+         */
+        StatisticsTicketsOverTime: {
+            bucket_size: components["schemas"]["StatisticsBucketSize"];
+            /** @description All those of the period in order, those with no ticket included. */
+            buckets: components["schemas"]["StatisticsTicketsInBucket"][];
+        };
+        /** @description How long some tickets took. */
+        StatisticsTime: {
+            /**
+             * Format: int64
+             * @description What a day is worth in this time, in seconds: as in `hours`, but 24 hours when every ticket it
+             *     is of counts by the clock, as those of a priority their SLA counts at all hours do. Null when
+             *     it is not to be told in days.
+             */
+            day_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description The one in the middle, or halfway between the two there; null without tickets.
+             */
+            median_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description The shortest that nine tickets in ten took no more than; null without tickets.
+             */
+            nine_in_ten_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description The tickets it is of.
+             */
+            tickets: number;
+        };
+        /** @description How long the tickets of the period took, beside those of the period before. */
+        StatisticsTimeFigure: components["schemas"]["StatisticsTimeOfPeriod"] & {
+            before?: components["schemas"]["StatisticsTimeOfPeriod"] | null;
+        };
+        /** @description How long the tickets of a period took. */
+        StatisticsTimeOfPeriod: components["schemas"]["StatisticsTime"] & {
+            /** @description The tickets that are of the period and not of this time. */
+            left_out: components["schemas"]["StatisticsLeftOut"];
+        };
+        /** @description The time to the solution of some tickets, all together, and where it went. */
+        StatisticsTimeSpent: {
+            /** @description Every one, also with no time: worked on, then waiting by each reason. */
+            parts: components["schemas"]["StatisticsPartOfTime"][];
+            /**
+             * Format: int64
+             * @description The sum of `parts`.
+             */
+            whole_seconds: number;
+        };
+        /**
+         * @description The Times tab of the statistics: how long tickets take.
+         *
+         *     A first response counts on the day of an agent's first reply, on a ticket from mail or from the
+         *     portal, whose requester awaits one; a solution on the day of the ticket's last, while it stands.
+         *     Both times count from the ticket's opening. The times of a ticket opened before the core kept the
+         *     changes of state are left out, and those of one whose hours cannot be counted, as in a coverage
+         *     with no hours: `left_out` says how many.
+         *
+         *     While `times_told` is false every time is null, and only the tickets resolved with a single reply are
+         *     told.
+         */
+        StatisticsTimes: components["schemas"]["StatisticsCovered"] & {
+            /**
+             * @description By the priority the ticket has now, the most urgent first: every one, also with no ticket, or
+             *     the one the figures are filtered on.
+             */
+            by_priority?: components["schemas"]["StatisticsTimesOfPriority"][] | null;
+            /**
+             * @description By the topic the ticket has now, those with a ticket: the one with the most solutions first.
+             *     A ticket counts under its topic and under each above it, up to the one the figures are filtered
+             *     on; those without a topic are last.
+             */
+            by_topic?: components["schemas"]["StatisticsTimesOfTopic"][] | null;
+            first_response?: components["schemas"]["StatisticsTimeFigure"] | null;
+            /** @description The first responses of the period by how long they took: every band, also with no ticket. */
+            first_response_bands?: components["schemas"]["StatisticsTicketsInBand"][] | null;
+            hours?: components["schemas"]["StatisticsHours"] | null;
+            single_reply: components["schemas"]["StatisticsSingleReplyFigure"];
+            solution?: components["schemas"]["StatisticsTimeFigure"] | null;
+            /** @description The solutions of the period, likewise. */
+            solution_bands?: components["schemas"]["StatisticsTicketsInBand"][] | null;
+            time_spent?: components["schemas"]["StatisticsTimeSpent"] | null;
+        };
+        /** @description The times of the tickets of a priority. */
+        StatisticsTimesOfPriority: {
+            first_response: components["schemas"]["StatisticsTime"];
+            priority: components["schemas"]["Priority"];
+            solution: components["schemas"]["StatisticsTime"];
+        };
+        /** @description The times of the tickets with a topic or one under it. */
+        StatisticsTimesOfTopic: {
+            first_response: components["schemas"]["StatisticsTime"];
+            solution: components["schemas"]["StatisticsTime"];
+            topic?: components["schemas"]["TicketTopic"] | null;
         };
         /** @description An asset as its source supplies it, known by the add-on's own reference. */
         SuppliedAsset: components["schemas"]["SuppliedDetails"] & {
@@ -5180,6 +7047,16 @@ export interface components {
         Switch: {
             enabled: boolean;
         };
+        SwitchFiguresPerAgent: {
+            /**
+             * @description True to turn them on: the agent knows that figures per agent let single people be followed,
+             *     that laws on monitoring workers may apply, and that the help desk must check its own
+             *     obligations, which the product cannot do for it. Not needed to turn them off.
+             */
+            acknowledged?: boolean;
+            /** @description Whether to turn them on, or off. */
+            on: boolean;
+        };
         /**
          * @description A name of the add-on's system as the add-on sends it, such as a host group of a monitoring
          *     tool: trimmed, it is not blank, holds no control character, is no longer than the core takes
@@ -5200,6 +7077,69 @@ export interface components {
              */
             system: string;
         };
+        /** @description A change in a ticket's history. */
+        TicketChange: {
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            at: string;
+            change: components["schemas"]["TicketChanged"];
+            made_by: components["schemas"]["TicketChangedBy"];
+        };
+        /** @description What changed, from its old value to its new one, which are never the same. */
+        TicketChanged: {
+            /**
+             * Format: date
+             * @description The day the intervention it waits for was agreed for, as year, month and day.
+             */
+            agreed_date?: string | null;
+            /** @enum {string} */
+            kind: "state";
+            new: components["schemas"]["TicketState"];
+            old: components["schemas"]["TicketState"];
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
+        } | {
+            /** @enum {string} */
+            kind: "waiting_reason";
+            new: components["schemas"]["WaitedFor"];
+            old: components["schemas"]["WaitedFor"];
+        } | {
+            /** @enum {string} */
+            kind: "priority";
+            new: components["schemas"]["Priority"];
+            old: components["schemas"]["Priority"];
+        } | {
+            /** @enum {string} */
+            kind: "customer";
+            new?: components["schemas"]["ChangedCustomer"] | null;
+            old?: components["schemas"]["ChangedCustomer"] | null;
+        } | {
+            because?: components["schemas"]["UnassignedBecause"] | null;
+            /** @enum {string} */
+            kind: "assignee";
+            new?: components["schemas"]["Party"] | null;
+            old?: components["schemas"]["Party"] | null;
+        };
+        /** @description Who or what made a change of a ticket, by the name they have now. */
+        TicketChangedBy: {
+            agent: components["schemas"]["Party"];
+            /** @enum {string} */
+            kind: "agent";
+        } | {
+            /** @enum {string} */
+            kind: "message";
+            /** Format: uuid */
+            message_id?: string | null;
+        } | {
+            addon: string;
+            display_name?: string | null;
+            /** @enum {string} */
+            kind: "addon";
+        } | {
+            /** @enum {string} */
+            kind: "nobody";
+        };
         TicketCustomer: {
             /** Format: uuid */
             id: string;
@@ -5207,6 +7147,42 @@ export interface components {
             is_help_desk: boolean;
             name: string;
         };
+        /** @description A deadline of a ticket, as it stands when it is read. */
+        TicketDeadline: {
+            /**
+             * Format: date-time
+             * @description When its time is used up; null while it is stopped, and on one met while it was. A solution
+             *     deadline that ran on, after a wait or because the ticket was reopened, has another than
+             *     before.
+             */
+            due_at?: string | null;
+            kind: components["schemas"]["TicketDeadlineKind"];
+            /**
+             * @description Whether it is the nearest of the ticket's deadlines: of those that have not ended, a missed
+             *     one included, the one due first; when both are due at the same instant, the first response's.
+             *     A stopped one never is, and no deadline of a ticket is when all have ended, as on a closed
+             *     ticket.
+             */
+            nearest: boolean;
+            /**
+             * Format: int64
+             * @description How much of its time is left, in whole seconds, counted as the deadline is: in the coverage
+             *     of the ticket's SLA, or by the clock for a priority that counts at all hours. Null unless the
+             *     deadline is running or at risk, and while what is left cannot be counted.
+             */
+            seconds_left?: number | null;
+            state: components["schemas"]["TicketDeadlineState"];
+        };
+        /**
+         * @description What a deadline is for.
+         * @enum {string}
+         */
+        TicketDeadlineKind: "first_response" | "solution";
+        /**
+         * @description Where a deadline stands.
+         * @enum {string}
+         */
+        TicketDeadlineState: "running" | "at_risk" | "missed" | "stopped" | "met";
         /** @description A ticket with everything written on it. */
         TicketDetail: {
             /** @description Assets of the ticket's customer the ticket is about. */
@@ -5272,10 +7248,41 @@ export interface components {
              */
             worked_on_by_agent: boolean;
         };
+        /**
+         * @description How a ticket came to be, set as it is opened and never changed: from `mail`, a message received
+         *     by e-mail opened it, by itself or with an agent who opened it from the inbox; from the
+         *     `portal`, a requester opened it there; from an `addon`; or opened by an `agent` by hand.
+         * @enum {string}
+         */
+        TicketOrigin: "mail" | "portal" | "addon" | "agent";
+        /** @description The SLA a ticket took, in the version it took. */
+        TicketSla: {
+            /** Format: uuid */
+            id: string;
+            /** @description Its name now. */
+            name: string;
+            /**
+             * @description The times that version gives the ticket's priority. A time given is no deadline by itself:
+             *     a ticket an agent opened by hand has none of the first response, for one.
+             */
+            times: components["schemas"]["SlaPriorityTimes"];
+            /**
+             * Format: int32
+             * @description The number of the version the ticket took: what the SLA said then holds for the ticket,
+             *     whatever was edited since, until its priority changes or it moves to another customer.
+             */
+            version: number;
+        };
         /** @enum {string} */
         TicketState: "open" | "waiting" | "resolved" | "closed";
         /** @description The data of `ticket.state_changed`. */
         TicketStateChanged: {
+            /**
+             * Format: date
+             * @description The day the intervention the ticket waits for is agreed for, as year, month and day, with
+             *     the reason `agreed_intervention`; left out with any other.
+             */
+            agreed_date?: string | null;
             changed_by: components["schemas"]["StateChangedBy"];
             /** @description The state the ticket is in now; never the old one. */
             new_state: components["schemas"]["TicketState"];
@@ -5288,6 +7295,7 @@ export interface components {
             reference?: string | null;
             /** Format: int64 */
             ticket_number: number;
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
         };
         /** @description The body of a `ticket.state_changed` delivery to an add-on. */
         TicketStateChangedEvent: {
@@ -5303,6 +7311,20 @@ export interface components {
             kind: string;
         };
         TicketSummary: {
+            /**
+             * Format: date
+             * @description The day the intervention the ticket waits for is agreed for, as year, month and day; none
+             *     with any other reason.
+             */
+            agreed_date?: string | null;
+            agreed_date_reached?: components["schemas"]["AgreedDateReached"] | null;
+            /**
+             * @description One of the ticket's assets has a problem: its asset state is `problem` in the list of
+             *     assets now, from the same bulk reads of the add-ons, for which this list waits no longer
+             *     than that one does. False when none has, and when the add-ons that would say so do not
+             *     answer, do not offer the read or are switched off.
+             */
+            asset_problem: boolean;
             assignee_name?: string | null;
             /**
              * Format: date-time
@@ -5310,6 +7332,15 @@ export interface components {
              */
             created_at: string;
             customer_name: string;
+            /**
+             * @description The ticket's deadlines, as they stand now: the first response's, on a ticket from mail or
+             *     from the portal, and the solution's, each when its SLA gives the ticket's priority a time for
+             *     it. A change of priority, or a move to another customer, replaces those that have not ended,
+             *     and the solution's of a resolved ticket once it is reopened or put in Waiting. One replaced,
+             *     or not ended when the ticket was closed, is given only if it was missed: there can then be
+             *     several of a kind, in the order they started in, of which at most the last has not ended.
+             */
+            deadlines: components["schemas"]["TicketDeadline"][];
             /** Format: uuid */
             id: string;
             /**
@@ -5317,6 +7348,12 @@ export interface components {
              * @description The number agents and requesters see.
              */
             number: number;
+            /** @description The add-on that opened the ticket, if one did. */
+            opened_by_addon?: string | null;
+            /** @description The display name that add-on gave, if any: agents read it in place of its name. */
+            opened_by_addon_display_name?: string | null;
+            /** @description How the ticket came to be. */
+            origin: components["schemas"]["TicketOrigin"];
             priority: components["schemas"]["Priority"];
             /** @description The ticket's requester has left their customer. */
             requester_departed: boolean;
@@ -5332,6 +7369,7 @@ export interface components {
              *     ticket stays at the sites it was at when it was closed. By name.
              */
             sites: components["schemas"]["SiteRef"][];
+            sla?: components["schemas"]["TicketSla"] | null;
             state: components["schemas"]["TicketState"];
             title: string;
             topic?: components["schemas"]["TicketTopic"] | null;
@@ -5346,6 +7384,7 @@ export interface components {
             turn_since: string;
             /** Format: date-time */
             updated_at: string;
+            waiting_reason?: components["schemas"]["WaitingReason"] | null;
         };
         /** @description A ticket's topic, as the ticket and the ticket list give it. */
         TicketTopic: {
@@ -5481,6 +7520,11 @@ export interface components {
             /** @enum {string} */
             action: "discard";
         };
+        /**
+         * @description The change that took the assignee off a ticket, which nobody asked for itself.
+         * @enum {string}
+         */
+        UnassignedBecause: "agent_deactivated" | "customer_access_changed" | "ticket_moved";
         /** @description A name of a name list that no external reference covers. */
         UncoveredName: {
             /**
@@ -5498,6 +7542,26 @@ export interface components {
          * @enum {string}
          */
         View: "desktop" | "terminal" | "files";
+        /** @description What a ticket waited for. */
+        WaitedFor: {
+            /**
+             * Format: date
+             * @description The day the intervention was agreed for, as year, month and day; null with any other reason.
+             */
+            agreed_date?: string | null;
+            reason: components["schemas"]["WaitingReason"];
+        };
+        /**
+         * @description Why a ticket is waiting: for the `customer`, for a supplier or another `third_party`, or for an
+         *     `agreed_intervention`, one agreed for a date.
+         * @enum {string}
+         */
+        WaitingReason: "customer" | "third_party" | "agreed_intervention";
+        /**
+         * @description A day of the week.
+         * @enum {string}
+         */
+        Weekday: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
         /** @description A message waiting in the inbox, with its whole text. */
         WholeInboxMessage: components["schemas"]["InboxMessage"] & {
             body_text: string;
@@ -7949,7 +10013,7 @@ export interface operations {
                 kind?: string;
                 /** @description An add-on's name: the assets it is the source of or is linked to. */
                 addon?: string;
-                /** @description A ticket's number: the assets it links, which the ticket shows above its conversation. */
+                /** @description A ticket's number: the assets it links, which the ticket shows beside its conversation. */
                 ticket?: number;
                 /** @description `true` to list retired assets too, which are left out otherwise. */
                 include_retired?: boolean;
@@ -9065,6 +11129,119 @@ export interface operations {
             };
         };
     };
+    choose_sla: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChosenSla"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The customer, or the SLA, is not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_sla_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerSlaValues"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listed_names: {
         parameters: {
             query?: never;
@@ -9154,6 +11331,113 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    figures_per_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiguresPerAgent"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switch_figures_per_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchFiguresPerAgent"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    figures_per_agent_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiguresPerAgentRecordEntry"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9311,6 +11595,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InboxMessage"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inbox_time_limit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentInboxTimeLimit"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_inbox_time_limit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxTimeLimit"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    count_inbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxCount"];
                 };
             };
             401: {
@@ -10113,6 +12496,44 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    find_requesters: {
+        parameters: {
+            query: {
+                /** @description Text found in the requester's name or in any of their addresses, at most 200 characters. */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundRequester"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11368,6 +13789,1000 @@ export interface operations {
             };
         };
     };
+    sla_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlaSettings"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    change_sla_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlaSettings"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_slas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sla"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_sla: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSla"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    make_sla_default: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The SLA */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rename_sla: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The SLA */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlaName"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retire_sla: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The SLA */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    edit_sla: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The SLA */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlaContent"];
+            };
+        };
+        responses: {
+            /** @description The new version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sla_what_if: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The SLA */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlaContent"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlaWhatIf"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Others are being counted and the turn of this one did not come in time, or it took too long to count */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_agents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsAgent"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_customers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsCustomers"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a filter on an agent while figures per agent are off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_export: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+                /**
+                 * @description The language of the agent who asks: that of the topics' names, and of the separator of decimals.
+                 *     `en` when it is left out.
+                 */
+                language?: "en" | "it";
+                /**
+                 * @description `true` for the file of the report that goes to the customer filtered on: it leaves empty the title
+                 *     of a parent ticket and the due instant of a deadline that has no outcome yet, or that another
+                 *     customer's SLA gave. It needs a filter on a customer, and takes none on an agent.
+                 */
+                for_customer?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    /** @description `attachment`, with the name of the file, which says the period and, of a report for the customer, the customer */
+                    "content-disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, a filter on an agent while figures per agent are off, or a file larger than the core makes, or one that takes it too long */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Other exports are being made, or read, and the turn of this one did not come in time */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_overview: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsOverview"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a filter on an agent while figures per agent are off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_sla: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsSla"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a filter on an agent while figures per agent are off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_team: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsTeam"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a filter on an agent while figures per agent are off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_times: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsTimes"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a filter on an agent while figures per agent are off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_tickets: {
         parameters: {
             query?: {
@@ -11391,9 +14806,16 @@ export interface operations {
                  */
                 q?: string;
                 /**
+                 * @description `true` for only the tickets at risk now: open or waiting, with a deadline that is at risk, or
+                 *     missed and not ended yet. `at-risk-count` says how many they are.
+                 */
+                at_risk?: boolean;
+                /**
                  * @description `updated`, the last changed first, which is the order when none is asked for; or `bench`,
                  *     whose turn it is: open tickets by the longest wait, then waiting ones by the longest wait,
-                 *     then resolved ones by the latest, then closed ones by the latest, each by `turn_since`.
+                 *     then resolved ones by the latest, then closed ones by the latest, each by `turn_since`. The
+                 *     waiting ones whose agreed date has passed come before the other waiting ones, the earliest
+                 *     date first.
                  */
                 order?: "updated" | "bench";
                 /** @description How many tickets a page holds at most, from 1 to 200; 200 when omitted. */
@@ -11501,6 +14923,60 @@ export interface operations {
             };
         };
     };
+    at_risk_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AtRiskCount"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    my_open_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOpenCount"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_ticket: {
         parameters: {
             query?: never;
@@ -11518,7 +14994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TicketDetail"];
+                    "application/json": components["schemas"]["AgentTicket"];
                 };
             };
             401: {
@@ -11914,6 +15390,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketChange"][];
+                };
             };
             401: {
                 headers: {

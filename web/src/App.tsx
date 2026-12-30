@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { Account } from './Account'
 import { Admin } from './Admin'
 import {
-  countAssetProblems,
+  countInbox,
   currentAgent,
   getTimeLeft,
   identityProviderSignIn,
-  listInbox,
   listTickets,
   notFromOwnPages,
   Refused,
@@ -15,42 +15,50 @@ import {
   signOut,
   Unauthorized,
   type Agent,
-  type InboxMessage,
   type OwnRefresh,
   type TicketSummary,
 } from './api/client'
 import { AssetList } from './AssetList'
 import { AssetPage } from './AssetPage'
+import { Bar } from './Bar'
+import { Bench } from './Bench'
 import { CustomerPage, Customers } from './Customers'
+import type { FindOpen } from './Find'
+import type { Action } from './findRules'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { Import } from './Import'
 import { Inbox } from './Inbox'
+import { isNarrow } from './narrow'
 import { PageHeadSlot } from './pageHeadSlot'
 import {
-  accountHref,
-  adminHref,
-  assetsHref,
-  customersHref,
+  assetHref,
   defaultFilters,
-  inboxHref,
-  servicesHref,
+  go,
+  newTicketHref,
+  replace,
+  ticketHref,
   ticketQuery,
   ticketsHref,
   useRoute,
   type TicketFilters,
 } from './route'
+import { sectionOf } from './sections'
 import { ServicePage, Services } from './Services'
-import { allowedAdminTabs, roleLabel, SessionContext, type Session } from './session'
+import { SessionContext, type Session } from './session'
 import { useSessionEnd, type Deadlines, type EndReason } from './sessionEnd'
 import { SessionWarnings } from './SessionWarnings'
+import { Statistics } from './Statistics'
+import { chooseTheme, otherTheme } from './theme'
 import { ThemeSwitcher } from './ThemeSwitcher'
-import { Tickets } from './Tickets'
+import { Toasts } from './Toast'
 import { RequesterPage } from './Requester'
-import { TicketView } from './TicketView'
 import { useLoad } from './useAction'
+import { useKeyboardPlace } from './useKeyboardPlace'
 import { usePoll } from './usePoll'
 import { useSignOut } from './useSignOut'
+import { useUndo } from './useUndo'
+import { WaitingButton } from './WaitingButton'
 
 function App() {
   // undefined: still asking the core; null: nobody signed in.
@@ -90,7 +98,13 @@ function App() {
   }
   if (agent === undefined) return null
   if (agent === null) return <SignIn ended={ended} onSignedIn={signedIn} />
-  return <Desk agent={agent} onAgent={setAgent} onSignedOut={signedOut} onLeft={left} onDeadlines={noteDeadlines} />
+  // The toasts go with the desk: none about a ticket is left on, or comes to, the
+  // sign-in page, and whoever signs in next is not offered to undo what another did.
+  return (
+    <Toasts>
+      <Desk agent={agent} onAgent={setAgent} onSignedOut={signedOut} onLeft={left} onDeadlines={noteDeadlines} />
+    </Toasts>
+  )
 }
 
 /**
@@ -170,18 +184,19 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   const [options, setOptions] = useState<SignInOptions | null | undefined>(undefined)
   const provider = options?.identity_provider?.label ?? null
   const localSignIn = options === null || options?.local_sign_in === true
+  const id = useId()
+  const placeKeyboard = useKeyboardPlace()
 
-  const askOptions = useCallback(() => {
-    signInOptions().then(setOptions, () => setOptions(null))
-  }, [])
+  const askOptions = useCallback(() => signInOptions().then(setOptions, () => setOptions(null)), [])
 
   useEffect(() => {
     dropProviderErrorFromAddress()
-    askOptions()
+    void askOptions()
   }, [askOptions])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    const from = document.activeElement
     setBusy(true)
     setFailed(null)
     try {
@@ -191,8 +206,9 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
         if (agent) onSignedIn(agent)
       } else {
         setFailed(outcome)
-        // Switched off since the page asked: it now offers what is left.
-        if (outcome === 'localSignInOff') askOptions()
+        // Switched off since the page asked: it now offers what is left, and the keyboard, which was
+        // in the fields, goes on from there.
+        if (outcome === 'localSignInOff') void askOptions().then(() => { if (from) placeKeyboard(from, `${id}-provider`) })
       }
     } catch (error) {
       setFailed(notFromOwnPages(error) ? 'notFromOwnPages' : 'unreachable')
@@ -209,7 +225,8 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
         {providerError && <p className="error" role="alert">{t(providerErrors[providerError])}</p>}
         {provider !== null && (
           <>
-            <a className="button provider" href={identityProviderSignIn} onClick={rememberWhereSignInStarted}>
+            <a id={`${id}-provider`} className={localSignIn ? 'button provider' : 'button provider only'}
+              href={identityProviderSignIn} onClick={rememberWhereSignInStarted}>
               {t('signIn.with', { provider })}
             </a>
             {localSignIn && <p className="hint">{t('signIn.orPassword')}</p>}
@@ -241,7 +258,7 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
                     : t('error.unreachable')}
           </p>
         )}
-        {localSignIn && <button type="submit" disabled={busy}>{t('signIn.submit')}</button>}
+        {localSignIn && <WaitingButton type="submit" busy={busy}>{t('signIn.submit')}</WaitingButton>}
         <div className="preferences">
           <LanguageSwitcher />
           <ThemeSwitcher />
@@ -261,7 +278,7 @@ function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
   onLeft: () => void
   onDeadlines: (deadlines: Deadlines) => void
 }) {
-  const { t, formatNumber } = useI18n()
+  const { t } = useI18n()
   const route = useRoute()
   // A change to the agent's role applies from their next request, so the screen asks again with
   // every refresh, and at once after a change made here.
@@ -284,170 +301,173 @@ function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
     setFilters(route.filters)
   }
   const listHref = ticketsHref(filters)
+  // The bench's filters change in place: going back leaves the bench rather than undoing each
+  // filter. Beside a ticket's own address they change without leaving it, and are kept only here.
+  const onList = route.view === 'tickets'
+  const changeFilters = useCallback((next: TicketFilters) => {
+    if (onList) replace(ticketsHref(next))
+    else setFilters(next)
+  }, [onList])
+  // The ticket at whose address the bench is, which stays open under the panel of a new ticket.
+  const [behind, setBehind] = useState<number | null>(null)
+  const adding = route.view === 'newTicket'
+  const onTicket = adding ? behind : route.view === 'ticket' ? route.number : null
+  if (onTicket !== behind) setBehind(onTicket)
+  // The asset whose page asked for the panel, until the agent goes elsewhere: back there the keyboard
+  // is again on the button that asked.
+  const [askedFrom, setAskedFrom] = useState<string | null>(null)
+  if (askedFrom !== null && !adding && !(route.view === 'asset' && route.id === askedFrom)) setAskedFrom(null)
+  // An entry of the history that comes right after the page the panel was asked from says so: closing
+  // it goes back there, where the browser's Back would go. The others, a link's or the one the panel
+  // is put back with when the agent chose to stay on it (holdAddress), do not.
+  const askedHere = () => window.history.replaceState({ askedHere: true }, '')
+  const askNewTicket = () => {
+    // A customer picked in the filter is the likely one for the new ticket.
+    go(newTicketHref({ customer: filters.customer }))
+    // From a page that is not the bench, closing it leaves on the bench.
+    if (onList || route.view === 'ticket') askedHere()
+  }
+  const askNewTicketOn = (asset: string) => {
+    setAskedFrom(asset)
+    go(newTicketHref({ asset }))
+    askedHere()
+  }
+  const closeNewTicket = () => {
+    if (window.history.state?.askedHere) window.history.back()
+    else replace(askedFrom !== null ? assetHref(askedFrom) : behind !== null ? ticketHref(behind) : listHref)
+  }
+  const [find, setFind] = useState<FindOpen>(null)
+  // Where the panel that finds things leads, and J and K where the queue is not shown: the page's
+  // start says its name and takes the keyboard, as the control that had it may be gone with the page
+  // before.
+  const [ledTo, setLedTo] = useState('')
+  const pageStart = useRef<HTMLParagraphElement>(null)
+  const open = (href: string, name: string, to = go) => {
+    flushSync(() => setLedTo(name))
+    to(href)
+    pageStart.current?.focus({ preventScroll: true })
+  }
+  // As the bench's switch does: the other filters stay, and so does the ticket open beside it. From
+  // where the queue does not show, it leads there.
+  const showQueueOf = (assignee: string) => {
+    const next = { ...filters, assignee }
+    if (onList || (route.view === 'ticket' && !isNarrow())) changeFilters(next)
+    else open(ticketsHref(next), t('desk.tickets'))
+  }
+  const actions: Record<Exclude<Action, 'shortcuts'>, () => void> = {
+    newTicket: askNewTicket,
+    mine: () => showQueueOf('me'),
+    unassigned: () => showQueueOf('none'),
+    everyones: () => showQueueOf(''),
+    theme: () => chooseTheme(otherTheme()),
+  }
+  // The tickets the bar counts: those of the bench's filters, as the list gives them, at most 200.
+  // The bench reads its queue by itself, in pages (useQueue.ts).
   const [tickets, setTickets] = useState<TicketSummary[] | null>(null)
-  const [ticketsError, setTicketsError] = useState<unknown>(null)
-  const [inbox, setInbox] = useState<InboxMessage[] | null>(null)
-  const [inboxFailed, setInboxFailed] = useState(false)
+  // The count alone, for the bar and the bench: the Inbox page reads the messages by itself.
+  const inbox = useLoad(countInbox, onSignedOut)
   const { leave, refused: signOutRefused } = useSignOut(signOut, onLeft)
   // Only the latest list may be shown: an answer for filters changed since must not overwrite it.
   const latest = useRef(0)
 
   // On a timer it is one of the UI's own refreshes, no activity of the agent's; after a change, or
   // with other filters, it is.
-  const refresh = useCallback(async (ownRefresh: OwnRefresh = false) => {
+  const refreshTickets = useCallback(async (ownRefresh: OwnRefresh = false) => {
     const mine = ++latest.current
     void refreshAgent(ownRefresh).catch(() => {})
-    const [list, waiting] = await Promise.allSettled([
-      listTickets(ticketQuery(filters), ownRefresh),
-      listInbox(ownRefresh),
-    ])
-    if ([list, waiting].some((r) => r.status === 'rejected' && r.reason instanceof Unauthorized)) {
-      onSignedOut()
-      return
-    }
-    if (mine === latest.current) {
-      if (list.status === 'fulfilled') {
-        setTickets(list.value)
-        setTicketsError(null)
-      } else {
-        // A refused filter shows the core's words instead of a list it did not give.
-        if (list.reason instanceof Refused) setTickets(null)
-        setTicketsError(list.reason)
-      }
-    }
-    if (waiting.status === 'fulfilled') {
-      setInbox(waiting.value)
-      setInboxFailed(false)
-    } else {
-      setInboxFailed(true)
-    }
+    await listTickets(ticketQuery(filters), ownRefresh).then((tickets) => {
+      if (mine === latest.current) setTickets(tickets)
+    }, (error: unknown) => {
+      if (error instanceof Unauthorized) onSignedOut()
+      // A refused filter counts nothing, and the bench shows the core's words; a list that could
+      // not be had leaves the count as it was.
+      else if (error instanceof Refused && mine === latest.current) setTickets(null)
+    })
   }, [filters, onSignedOut, refreshAgent])
 
   // The first load, when the desk opens, and the load with other filters are the agent's doing, and
-  // count as their activity. Nothing else loads here: `refresh` also changes when a poll finds the
+  // count as their activity. Nothing else loads here: `refreshTickets` also changes when a poll finds the
   // agent's role changed, which the agent did not cause, and asks nothing then.
-  const latestRefresh = useRef(refresh)
+  const latestRefresh = useRef(refreshTickets)
   useLayoutEffect(() => {
-    latestRefresh.current = refresh
+    latestRefresh.current = refreshTickets
   })
   useEffect(() => {
     const first = setTimeout(() => void latestRefresh.current(), 0)
     return () => clearTimeout(first)
   }, [filters])
+  // Each is shown when it answers: the ticket list may wait for an add-on that says nothing, and the
+  // inbox must not wait with it.
+  const { reload: reloadInbox } = inbox
+  const refresh = useCallback((ownRefresh: OwnRefresh = false) => {
+    void refreshTickets(ownRefresh)
+    void reloadInbox(ownRefresh)
+  }, [refreshTickets, reloadInbox])
   // Mail is read every few seconds, so the lists follow it.
   usePoll(refresh)
 
-  const changed = useCallback(() => void refresh(), [refresh])
+  const changed = useCallback(() => refresh(), [refresh])
+  const undo = useUndo(session, changed, onSignedOut)
   // Held in state, not a ref: pages draw their head once the shell's element is on the page.
   const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null)
-
-  const section = route.view === 'ticket' ? 'tickets'
-    : route.view === 'customer' || route.view === 'requester' || route.view === 'import' ? 'customers'
-    : route.view === 'asset' ? 'assets'
-    : route.view === 'service' ? 'services'
-    : route.view
-  const current = (s: typeof section) => (section === s ? 'page' : undefined)
 
   return (
     <SessionContext value={session}>
       <PageHeadSlot value={headSlot}>
-        <div className="desk">
-          {/* The sidebar; under 900 px a bar at the top (index.css). */}
-          <header className="sidebar">
-            <p className="wordmark">{t('app.title')}</p>
-            <nav className="sections" aria-label={t('desk.sections')}>
-              {/* The count is of the list as filtered, as the list itself shows it. */}
-              <a href={listHref} aria-current={current('tickets')}>
-                {t('desk.tickets')} {tickets && <span className="section-count">{formatNumber(tickets.length)}</span>}
-              </a>
-              <a href={inboxHref} aria-current={current('inbox')}>
-                {t('desk.inbox')} {inbox && <span className="section-count">{formatNumber(inbox.length)}</span>}
-              </a>
-              <AssetsSection current={current('assets')} onSignedOut={onSignedOut} />
-              <a href={customersHref} aria-current={current('customers')}>{t('desk.customers')}</a>
-              <a href={servicesHref} aria-current={current('services')}>{t('desk.services')}</a>
-              {allowedAdminTabs(session).length > 0 && (
-                <a href={adminHref()} aria-current={current('admin')}>{t('desk.admin')}</a>
-              )}
-            </nav>
-            <div className="agent">
-              <p className="who">
-                <span className="name">{agent.name}</span>
-                <span className="role">{roleLabel(t, { administrator: agent.administrator, name: agent.role_name })}</span>
-              </p>
-              <div className="preferences">
-                <LanguageSwitcher />
-                <ThemeSwitcher />
-              </div>
-              <div className="leave">
-                <a href={accountHref} aria-current={current('account')}>{t('desk.account')}</a>
-                <button type="button" className="link" onClick={leave}>{t('desk.signOut')}</button>
-              </div>
-            </div>
-          </header>
+        <>
+          <Bar section={sectionOf(route)} accountCurrent={route.view === 'account'} listHref={listHref}
+            tickets={tickets?.length ?? null} inbox={inbox.data}
+            find={find} onFind={setFind} onAction={(action) => actions[action]()} onOpen={open} onLeave={leave} onSignedOut={onSignedOut} />
           <main>
+            {/* Not the page itself, which a press on any of its words would then focus; empty again
+                once the keyboard goes on, as the page has its own heading. */}
+            <p className="page-start visually-hidden" ref={pageStart} tabIndex={-1} onBlur={() => setLedTo('')}>{ledTo}</p>
             {/* What the page declares with <PageHead> is drawn here. */}
             <div className="page-head" ref={setHeadSlot} />
             <div className="page-body">
               <SessionWarnings getTimeLeft={getTimeLeft} onDeadlines={onDeadlines} onSignedOut={onSignedOut} />
               {signOutRefused && <p className="error" role="alert">{t('error.notFromOwnPages')}</p>}
-              {inboxFailed && <p className="error" role="alert">{t('error.loadFailed')}</p>}
-              {route.view === 'ticket' ? (
-                <TicketView key={route.number} number={route.number} backHref={listHref} onChanged={changed}
-                  onSignedOut={onSignedOut} />
-              ) : route.view === 'inbox' ? (
-                <Inbox messages={inbox} onChanged={changed} onSignedOut={onSignedOut} />
+              {/* The Inbox page says it of its own messages. */}
+              {inbox.error !== null && route.view !== 'inbox' && <p className="error" role="alert">{t('error.loadFailed')}</p>}
+              {route.view === 'inbox' ? (
+                <Inbox onChanged={changed} onSignedOut={onSignedOut} />
               ) : route.view === 'customers' ? (
                 <Customers onSignedOut={onSignedOut} />
               ) : route.view === 'import' ? (
                 <Import onSignedOut={onSignedOut} />
               ) : route.view === 'customer' ? (
-                <CustomerPage key={route.id} id={route.id} onChanged={changed} onSignedOut={onSignedOut} />
+                <CustomerPage key={route.id} id={route.id} tab={route.tab} onChanged={changed} onSignedOut={onSignedOut} />
               ) : route.view === 'requester' ? (
                 <RequesterPage key={route.id} id={route.id} onChanged={changed} onSignedOut={onSignedOut} />
               ) : route.view === 'assets' ? (
                 <AssetList filters={route.filters} onSignedOut={onSignedOut} />
               ) : route.view === 'asset' ? (
-                <AssetPage key={route.id} id={route.id} onSignedOut={onSignedOut} />
+                <AssetPage key={route.id} id={route.id} onOpenTicket={() => askNewTicketOn(route.id)}
+                  cameBack={askedFrom === route.id} onSignedOut={onSignedOut} />
               ) : route.view === 'services' ? (
                 <Services onSignedOut={onSignedOut} />
               ) : route.view === 'service' ? (
                 <ServicePage key={route.id} id={route.id} onSignedOut={onSignedOut} />
+              ) : route.view === 'statistics' ? (
+                <Statistics tab={route.tab} filters={route.filters} onSignedOut={onSignedOut} />
               ) : route.view === 'admin' ? (
-                <Admin tab={route.tab} onSignedOut={onSignedOut} />
+                <Admin tab={route.tab} item={route.item} onChanged={changed} onSignedOut={onSignedOut} />
               ) : route.view === 'account' ? (
                 <Account onSignedOut={onSignedOut} />
               ) : (
-                <Tickets filters={route.filters} tickets={tickets} error={ticketsError} onSignedOut={onSignedOut} />
+                // The list's address, a ticket's and the new ticket's are the same bench: going from one
+                // to the other keeps the queue as it is read and the ticket as it is open.
+                <Bench filters={filters} number={onTicket} listHref={listHref}
+                  inbox={inbox.data} newTicket={adding ? route : null} onNewTicket={askNewTicket}
+                  onCloseNewTicket={closeNewTicket} onFilters={changeFilters}
+                  onOpen={open} onOpenNew={(href, name) => open(href, name, replace)} onShortcuts={() => setFind('shortcuts')} undoings={undo.undoings} onUndoable={undo.changed}
+                  onChanged={changed} onSignedOut={onSignedOut} />
               )}
             </div>
           </main>
-        </div>
+        </>
       </PageHeadSlot>
     </SessionContext>
-  )
-}
-
-/**
- * Asset states change over minutes, and the count may wait up to 5 seconds on a slow add-on, so it
- * is read every minute, on its own, rather than with the tickets and the inbox.
- */
-const problemsRefreshMs = 60_000
-
-/**
- * The Assets section, with the number of assets with a problem beside it, in the danger colour and
- * in words; none at zero, nor while it is not known. Only problems are counted: a laptop that is
- * merely offline is a warning, and would keep the number from ever reaching zero.
- */
-function AssetsSection({ current, onSignedOut }: { current: 'page' | undefined; onSignedOut: () => void }) {
-  const { t } = useI18n()
-  const problems = useLoad(countAssetProblems, onSignedOut)
-  usePoll(problems.reload, problemsRefreshMs)
-  return (
-    <a href={assetsHref()} aria-current={current}>
-      {t('desk.assets')}{' '}
-      {Boolean(problems.data) && <span className="section-count problems">{t('desk.problems', { count: problems.data ?? 0 })}</span>}
-    </a>
   )
 }
 

@@ -223,6 +223,162 @@ Account (Unlock, Password reset, New account), Software (Installation, Problem),
 Administration, Topics. A help desk whose database was already there gets no topics from the
 upgrade, and only the Administrator manages them until a role is given the permission.
 
+No help desk starts with an [SLA](../GLOSSARY.md#slas-and-statistics), a new one or one whose
+database was already there: the upgrade that brings SLAs makes none, so nothing changes until
+the first is made, which becomes the default. The installation's country is Italy, whose national
+holidays an SLA can count as closed days, and its time zone `Europe/Rome`, by whose clock the
+hours of every SLA's coverage are read; the share of deadlines to respect is 90% and a ticket
+is at risk with less than 25% of a deadline's time left. The core carries its own time-zone
+database, so the host's time zone and its `TZ` change nothing. Agents who manage SLAs
+(`slas.manage`) and have access to all customers make, rename and edit SLAs, choose the default,
+retire SLAs and change these four values in the UI, under Administration, SLA, which every agent with
+access to all customers reads. While there is no SLA the page proposes the first with example values,
+Monday to Friday from 08:30 to 18:00, and saves nothing until the agent does. While an SLA is
+edited, a card beside the form shows how the deadlines it gave in the last 90 days would have gone
+with the values typed. Every agent reads the
+SLAs and the four values through the API (`/api/slas` and `/api/sla-settings`). An edit of an SLA
+holds for the tickets opened from then on and, apart from a change of priority and a move, for none
+of those opened before; one of the default holds at once for the inbox time limit too. Changing one
+of the four values counts no due instant again, while a new threshold for at risk holds at once for
+the tickets already open. Only the Administrator manages SLAs until a role is given the permission.
+
+Messages that wait in the inbox can have a time limit of their own, the [inbox time
+limit](../GLOSSARY.md#work), which is not set until the help desk sets it. Agents who manage SLAs
+and have access to all customers set it in the UI, under Administration, Mail and signing in, in
+minutes or hours, 720 hours at most (`/api/inbox-time-limit` in the API). It counts from when a
+message arrived, in the hours of the default SLA, and by the clock while no SLA exists; each message
+in the inbox then shows how much is left or by how much it is past, the inbox's count in the bar and
+on the bench says when one is near or past it, and nothing else happens to it.
+A limit cannot be set while the default SLA has no hours on any day, and one set before is not
+counted. From the upgrade that brings it, the core also keeps when each message was sorted, whether
+it opened a ticket, was attached to one or was discarded, and by when it should have been sorted,
+which is what the statistics count: a limit set or changed later says nothing of the messages sorted
+before. Of those that still wait, the statistics count the ones past the limit there is now, as not
+sorted in time: a limit set or changed, or another default SLA, changes at once which they are. For
+messages sorted before the upgrade, it fills in when and how only where the database tells: for those
+discarded, and for those sorted by accepting a proposal, not for one a ticket was opened from, or
+attached to one, by hand.
+
+Every customer starts on the default SLA, those already there at the upgrade too, whichever SLA
+that is at the time. Agents who manage customers (`customers.manage`) choose another one, or none,
+on the customer's page, in the tab SLA, where they also give the customer a share of deadlines to
+respect and a threshold for at risk of its own in place of the installation's.
+
+A ticket takes its customer's SLA, as it reads then, when it is opened by e-mail, in the portal or by
+an agent, and with it its deadlines, counted from its opening: when its solution is due and, for one
+from mail or from the portal, when its first response is, which ends with the first reply an agent
+writes, the one that resolves the ticket included. The solution's stops while the ticket waits, and is
+due again after what was left once the ticket is open; reopening a resolved ticket has it run on,
+without the time spent resolved. A solution written as a note, with nobody to reply to or no mail to
+reply by, ends a first response still owed, as missed if it was past, else as neither met nor missed;
+and so does closing, which only a resolved ticket can be.
+When a ticket's priority changes, its times start again from the change, with those its SLA gives the
+new priority as the SLA reads then; when it moves to another customer they start again under that
+customer's SLA, or it has none from then on. The first response's starts again only while no agent
+has replied, and not on a ticket resolved with a note. The solution's is stopped while the ticket
+waits, and on a resolved ticket it starts, whole, only once the ticket is reopened or put in
+Waiting: until then the ticket stays judged as it was resolved. A closed ticket that moves with its
+requester takes the SLA and starts no time. A deadline missed before stays on the ticket beside the
+new one.
+Agents see a ticket's nearest deadline on the bench: on its row, by when, how much is left once it is
+at risk, or by how much it was missed; and on the open ticket in a sentence, with the SLA's name and
+the time it gives the ticket's priority, or that the solution time is stopped and why. How late a
+deadline is reads by the clock on the bench, and in the hours of the SLA in the statistics.
+From the first SLA on, a box above the queue counts the tickets at risk, or with a deadline missed and
+not ended yet, among those of the customers the agent has access to, and narrows the queue to them;
+in the API, `at_risk=true` narrows the ticket list likewise and `GET /api/tickets/at-risk-count` counts
+them.
+The API gives agents a ticket's SLA and every deadline, on the ticket and in the ticket list, with
+where each stands, how much of its time is left and which is the nearest; it gives requesters and
+add-ons neither the SLA nor the deadlines.
+The tickets add-ons open have no SLA, and neither have those opened before their customer had one,
+those there at the upgrade included: giving the customer one changes nothing on them, until they move to another customer. If
+the SLA gives a time that cannot be counted under the country and the time zone the installation has
+since, or the core does not know one of the two, which a time that counts at all hours needs as
+well, the ticket is opened, changes priority, moves or, after either, is reopened without that
+deadline and the core's log says so with a warning for each, which names the ticket by its number
+and the deadline: set the two again, or edit the SLA. The ticket does not get that deadline
+afterwards, unless its priority changes or it moves once more. A ticket that starts to wait, or is
+open again, meanwhile changes state all the same. A solution deadline that does not start again, in
+the hours of a coverage, then stays as it was, with a warning in the log too, and a wait that did
+not stop it is not given back afterwards; one at all hours stops and runs on by the clock. While the
+time left cannot be counted either, a deadline already running in the hours of a coverage reads as
+running until its due instant, never as at risk.
+
+A ticket is put in Waiting only with a [waiting reason](../GLOSSARY.md#work): for the customer, for a
+supplier or another third party, or for an intervention agreed for a date, which must not be past by
+the help desk's time zone. The bench asks for it when an agent chooses Waiting; a reply that leaves
+the ticket waiting means waiting for the customer and asks nothing. The upgrade that brings the
+reasons makes every ticket then waiting wait for the customer. A script of yours that puts tickets in
+Waiting through the API (`PUT /api/tickets/{number}/state`) has to give a `waiting_reason` from then
+on, or it is refused. Add-ons are not concerned: they never put a ticket in Waiting.
+The bench shows what a waiting ticket waits for, on its row and beside its state, where the reason and
+the date can be changed. A script that changes only the reason or the date sends `"only_if_waiting":
+true` too, as the bench does: if the ticket waits no longer, because a message reopened it meanwhile
+for instance, it is left as it is and the answer is a 409 with the `code` `ticket_not_waiting`.
+Without it the ticket is put back in Waiting. Requesters read the reason and the date in the portal,
+where the state of their waiting ticket says them, never the ticket's deadlines.
+
+A ticket is resolved only with its [solution](../GLOSSARY.md#work) written, and closed only once
+resolved. On the bench, choosing Resolved opens the composer for it: a reply to the requester or,
+without anybody to reply to or where the help desk sends no mail, an internal note. The upgrade that
+brings the rule changes no ticket there is: those closed or resolved before stay so. What changes with
+it:
+
+- A script of yours that resolves tickets through the API sends the solution with the change. For a
+  ticket with a requester, `POST /api/tickets/{number}/replies` with `{"body": "…", "then":
+  "resolved"}`; for one without, `POST /api/tickets/{number}/notes` with `{"body": "…", "resolve":
+  true}`. `PUT /api/tickets/{number}/state` with `resolved` is refused with a 409 and the `code`
+  `solution_missing`, as is an empty text; on a ticket already resolved it still changes nothing.
+- A script that closes tickets resolves them first: closing an open or a waiting ticket is a 409 with
+  the `code` `ticket_not_resolved`.
+- Where the help desk sends mail, resolving a ticket with a requester sends a reply, so it takes the
+  permission to reply to requesters (`tickets.reply`) beside the one to work tickets (`tickets.work`).
+  Give the first to the roles that resolve tickets and lack it.
+- Without `HD_MAIL_FROM` the help desk sends no mail, and every ticket is resolved with an internal
+  note, as one without a requester: the same call, and no permission to reply. The bench says that the
+  requester will not receive the solution. A reply is refused with a 409 and the `code`
+  `mail_not_configured`. `can_send_mail` in `GET /api/tickets/{number}` says whether the help desk sends
+  mail.
+- `POST /api/tickets/{number}/resolve-children` sends its `body` to the children's requesters, and is
+  refused in the same way while the help desk sends no mail. Then `"as_note": true` leaves it as an
+  internal note on each child, and writes to nobody; while the help desk sends mail that is a 409 with
+  the `code` `mail_configured`. So a script never takes the one for the other.
+- With `HD_MAIL_FROM` and without `HD_SMTP_URL` the help desk counts as sending mail: replies are
+  written as ever, resolve tickets, and wait in the outbox until it is set. Set both or neither.
+- Once mail is set up the tickets resolved before stay so, their notes are never sent, and a ticket with
+  a requester is resolved with a reply.
+- Add-ons are not concerned: they go on resolving the tickets they opened without a text, and an agent
+  can then close those.
+
+A ticket waiting for an intervention agreed for a date stays waiting on that day and after it, with its
+solution time stopped, until an agent changes it or its requester writes. The bench says on its row and
+on the ticket that the date is today and, from the day after it, that it has passed; the tickets whose
+date has passed come first in the Waiting group, the earliest date first. Which day it is goes by the
+help desk's time zone: while the core does not know it, no date is said to have come and those tickets
+are listed by how long they have waited. Set it again in Administration, SLA. A script reads the same in
+`agreed_date_reached` (`today`, `passed` or null), on the ticket and in the ticket list.
+
+The core keeps the [history](../GLOSSARY.md#work) of every ticket: each change of its state, of what
+it waits for, of its priority, of its customer and of its assignee, with when it was made and who or
+what made it. Agents read the changes of state, of priority, of customer and of assignee in the
+ticket's conversation, and all of it through the API (`/api/tickets/{number}/history`); nobody changes or deletes it. The
+upgrade that brings it fills it with the changes of state the help desk recorded since it ran
+release 0.5.0.
+Earlier changes of state, and every change of priority or of assignee and every move to another
+customer made before the upgrade, were never recorded: they stay unknown, and the history of a ticket without
+recorded changes is empty until it changes again. A ticket that loses its assignee as the agent is
+deactivated, or loses the ticket's customer, or as the ticket moves, says so with who made that change;
+after `hd agent deactivate` it names nobody. So the history says which agent had each ticket and when,
+to every agent who can read the ticket, whether or not [figures per agent](#agents-and-roles) are on.
+When tickets are opened and written on, and
+the instants of their history, are read from the clock of the machine the core runs on, no longer
+from the database's: keep it set by the network, as Kubernetes nodes and most systems do, on every
+machine that runs the core, and on the database's, which still gives when a ticket was last changed.
+What was written on a ticket while a clock was ahead keeps its instant, as nothing on a ticket goes
+back: what follows on that ticket comes just after it, and so does the turn it is, until the real
+time has caught up.
+
 ### Agents and roles
 
 Every agent has one role ([ADR 0007](adr/0007-roles-and-permissions.md)). The first agent gets
@@ -246,6 +402,89 @@ The core always keeps one active agent with the Administrator role. If nobody wh
 in has it, `hd agent set-role <e-mail> Administrator` gives it back; the command line is not
 limited by roles. Upgrading from a version without roles makes every existing agent an
 Administrator.
+
+A second ready-made role, `Supervisor`, holds what the `Agent` role starts with and the permission
+to see the figures of other agents (`agents.view_figures`) on the customers of one's customer
+access. New help desks start with it, and the upgrade that brings it makes it too, unless a role of
+that name, in whatever case, exists already, which stays as it is. The upgrade gives the role to no
+agent and the permission to no role there before: besides `Supervisor` only the Administrator has
+it, until another role is given it. The help desk changes, renames or removes `Supervisor` as any
+other role, and no later start makes it again. While figures per agent are off the permission shows
+nothing more to whoever has it.
+
+Figures per agent, the statistics that single out an agent, are off after installing and after
+upgrading ([ADR 0021](adr/0021-figures-per-agent-are-off-until-the-help-desk-turns-them-on.md)). An
+agent who manages roles and has access to all customers turns them on, and off again, in the UI
+under Administration, Roles. They let the work of single people be followed, and laws on monitoring
+workers may apply: in Italy, article 4 of
+[law 300/1970](https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1970-05-20;300~art4) can
+ask for an agreement with the workers' representatives or an authorization of the labour
+inspectorate, and for workers to be informed. The UI says so before turning them on, and the
+product cannot check it: the help desk answers for its own obligations, to look into with its own
+labour consultant first. The help desk records who turned them on or off and when each time, which
+nobody changes or deletes and only those who can turn them on read; every agent can read
+(`GET /api/figures-per-agent`) whether they are on and since when. While they are on, every tab of
+the statistics says so and since when to every agent; the Team tab shows each agent the tickets
+assigned to them, and the whole page can be filtered on them. With the permission the same goes for
+every agent, on the customers of one's customer access. The table of the Team tab counts tickets
+and tells no time, in the order of the agents' names, never ranked. The page filtered on an agent
+counts the tickets assigned to them, on every tab, and tells no times and no deadlines, neither on paper
+nor in its CSV file, to anyone. No CSV file of the tickets has a ticket's assignee beside its times and
+deadlines. Made without the filter on an agent, it has the times and no column for the assignee, whoever
+makes it and whether figures per agent are on or off. Filtered on an agent, it has no times, and a last
+column, `assignee`, only for who has the permission. Each ticket still shows its assignee, its times
+and its deadlines to every agent who can read it. Who has the permission can still match the file filtered
+on an agent with the one that has the times, by the number of each ticket: weigh it before giving the
+permission.
+
+That file has a row for each ticket opened in the period, for the filters of the page, with what became
+of the ticket since:
+
+- Its columns and its fixed words are those of the API in every language; its decimals and its topics
+  are in the agent's. Times are in hours, counted as the page is set to count them; those an SLA gave
+  are in the hours of that SLA, also in a file whose name ends in `_clock-hours`.
+- Of several deadlines of a kind, as after a change of priority, it tells the last one, and one that
+  ended as neither met nor missed only where there is no other. The SLA tab counts them all, so a count
+  made on the file can find fewer missed. Of a deadline from before the ticket moved to another customer
+  it says only what the ticket does: when it was due and whether it was met or missed, not the time the
+  other customer's SLA gave.
+- A ticket opened before the help desk kept changes of state has no times, and says whether it was
+  reopened, or its priority changed, only where that is known. The replies of a resolved ticket are
+  those until its solution.
+- Of the page filtered on an agent it has the same columns, and the assignee's for who has the
+  permission. Those of times and deadlines, `first_response_at` and `solution_at` are empty, and its name
+  ends in `_without-times-and-deadlines`.
+- An apostrophe stands before each `=`, `+`, `-` or `@` that would start a cell in a title or a name,
+  so that a spreadsheet reads a text and not a formula.
+
+The core makes each file in memory: at most 32 MB, over a hundred thousand tickets with titles of usual
+length, beyond which it asks for a shorter period or a filter; and at most two at a time, counting those
+still being downloaded. Another export waits up to 30 seconds for its turn and is then asked to try again
+in a minute. So that none keeps the others waiting, a file that takes over three minutes to make, also
+because the database no longer answers, is given up, and a download that takes nothing for 30 seconds, or
+lasts over five minutes, is broken off.
+
+What the card beside the form of an SLA shows is counted two at a time too: another waits up to 10
+seconds for its turn, and one that takes over 20 seconds is given up. The SLA can be saved all the same.
+
+The PDF of the statistics is made by the browser, from its print dialog: every tab for the period and the
+filters of the page, with what the agent who makes it sees there, the figures per agent included, and with
+nothing kept by the core. Of a long list it has the first ten rows, as the page does, with how many there
+are; the tickets opened in the period are all in the CSV file. It holds the names of requesters and the
+titles of tickets too, so it is worth a look before it is handed to someone outside the help desk. The
+browser's own print command prints only the tab on the page, and says so.
+
+What is meant for a customer is the report for the customer, which the page offers while it is filtered on
+one, as a PDF and as a CSV file. It has that customer's volumes, times, shares and missed deadlines, with
+its SLA in words; on paper its long lists have their first ten rows too. It leaves out the Team tab, every
+agent's name, the inbox, the tickets at risk, the names of requesters and the names of the SLAs, whatever is
+turned on. It is not made while the page is filtered on an agent. The titles of the customer's tickets are
+in it as agents wrote them, except those of parent tickets, so a title is no place for what the customer
+should not read. With its headers and footers on, the browser's print dialog also adds the address of the
+page, which is the help desk's: switch them off there.
+The CSV file has the columns of the one above, and is named after the customer, as in
+`tickets_2026-03-01_2026-03-31_for-Brightfield.csv`. It does not tell when a deadline is due that is still
+to come, or that was set by the SLA of a customer the ticket was moved from.
 
 Controlling assets remotely (`assets.remote_control`) opens the desktop, terminal or files of an
 asset, beside its live details, through an add-on that offers remote access
@@ -282,9 +521,10 @@ Administrator always has access to all customers: an agent added with the Admini
 it whatever the default, and giving an agent the Administrator role, in the UI or with
 `hd agent set-role`, gives it to them too. What belongs to the whole installation needs access to
 all customers, whatever the role allows: an agent with a list of customers has no administration
-(agents, roles, asset kinds, topics, add-ons, the state of the mail and of signing in, the record
-of remote sessions), does not add, import, offboard or bring back customers, does not register
-mail domains, and does not add, change or retire services. They give a requester of their customers
+(agents, roles, figures per agent and their record, asset kinds, topics, SLAs and the settings that
+go with them, the inbox time limit, add-ons, the state of the mail and of signing in, the record of
+remote sessions), does not add, import, offboard or bring back customers, does not register mail domains, and does not add,
+change or retire services. They give a requester of their customers
 a new address only at a mail domain registered on that customer, also when opening a ticket by hand
 or from the inbox, and pass to one the address of a requester who departed from another of their
 customers; an agent with access to all customers registers any other address. They see
@@ -344,8 +584,8 @@ How much of a message it takes is bounded:
 A mail server that stops answering is given up: after 30 seconds to connect and 30 more to agree on
 TLS, and then once it has said nothing for 60 seconds. A step, such as logging in or listing the new
 messages, has 10 minutes in all, and fetching a message also the time its size takes at 8 KiB a
-second, so that a slow server that keeps sending gets it through. The core tries again at the next read, and Administration's Mail
-tab shows at which step it stopped.
+second, so that a slow server that keeps sending gets it through. The core tries again at the next read, and
+the Mail and sign-in tab of Administration shows at which step it stopped.
 
 ### Sessions
 
@@ -499,8 +739,8 @@ sign-in takes a place, and one that starts again takes the place it had. The e-m
 the page, unless [switched off](#switching-the-e-mail-link-off), and still needs `HD_PUBLIC_URL`,
 `HD_MAIL_FROM` and `HD_SMTP_URL`: without them it says that the help desk cannot send links.
 
-Administration's Mail tab shows, under "Signing in to the portal", whether the e-mail link is on
-and which identity provider for requesters is configured.
+The Mail and sign-in tab of Administration shows, under "Signing in to the portal", whether the
+e-mail link is on and which identity provider for requesters is configured.
 
 #### Switching the e-mail link off
 

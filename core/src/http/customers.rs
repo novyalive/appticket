@@ -1,4 +1,4 @@
-//! Managing customers, their mail domains, their sites, their external references and their
+//! Managing customers, their SLA, their mail domains, their sites, their external references and their
 //! requesters with their addresses.
 //!
 //! A customer outside the agent's customer access, and its requesters and sites, are not found,
@@ -20,7 +20,9 @@ use uuid::Uuid;
 
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
-use crate::customers::{self, CustomerDetail, CustomerDetails, CustomerSummary};
+use crate::customers::{
+    self, ChosenSla, CustomerDetail, CustomerDetails, CustomerSlaValues, CustomerSummary,
+};
 use crate::external_references;
 use crate::key_requesters;
 use crate::name_lists::{self, NameList};
@@ -33,9 +35,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_all, create))
         .routes(routes!(get_customer, update_customer))
+        .routes(routes!(choose_sla))
+        .routes(routes!(set_sla_values))
         .routes(routes!(add_domain))
         .routes(routes!(remove_domain))
         .routes(routes!(add_requester))
+        .routes(routes!(find_requesters))
         .routes(routes!(get_requester, update_requester))
         .routes(routes!(depart))
         .routes(routes!(bring_back_requester))
@@ -130,6 +135,50 @@ async fn update_customer(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Gives a customer the default SLA, whichever it is at the time, an SLA by name, which is not
+/// retired, or none. It holds for the tickets opened for the customer, or moved to it, from then on:
+/// those it has stay as they are.
+#[utoipa::path(put, path = "/api/customers/{id}/sla", tag = "customers",
+    params(("id" = Uuid, Path, description = "The customer")), request_body = ChosenSla,
+    responses((status = NO_CONTENT),
+        (status = NOT_FOUND, body = Problem, description = "The customer, or the SLA, is not found"),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn choose_sla(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(chosen): Json<ChosenSla>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
+    agent.grant.require(Permission::ManageCustomers)?;
+    customers::choose_sla(&state.db, id, chosen).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Gives a customer its own share of deadlines to respect and threshold for at risk, in place of
+/// the installation's standard values (`/api/sla-settings`), or gives it back to them: both
+/// together, null for the standard. A value equal to the standard is still the customer's own, and
+/// stays when the standard changes.
+/// A value out of its bounds is refused with the `code` `share_to_respect_out_of_range` or
+/// `at_risk_out_of_range`.
+#[utoipa::path(put, path = "/api/customers/{id}/sla-values", tag = "customers",
+    params(("id" = Uuid, Path, description = "The customer")), request_body = CustomerSlaValues,
+    responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn set_sla_values(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(own): Json<CustomerSlaValues>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
+    agent.grant.require(Permission::ManageCustomers)?;
+    customers::set_sla_values(&state.db, id, &own).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct NewDomain {
     domain: String,
@@ -209,6 +258,48 @@ async fn add_requester(
     Ok((
         StatusCode::CREATED,
         Json(CreatedRequester { id: requester }),
+    ))
+}
+
+/// What to find requesters by.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct RequesterSearch {
+    /// Text found in the requester's name or in any of their addresses, at most 200 characters.
+    // Optional only so that a request without it is refused with a Problem body.
+    #[param(required, value_type = String)]
+    q: Option<String>,
+}
+
+/// The requesters within the agent's customer access whose name or one of whose addresses has the
+/// text `q` in it, at most 20: those who have not departed first, by name.
+#[utoipa::path(get, path = "/api/requesters", tag = "customers", params(RequesterSearch),
+    responses((status = OK, body = Vec<requesters::FoundRequester>),
+        (status = BAD_REQUEST, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn find_requesters(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Query(search): Query<RequesterSearch>,
+) -> Result<Json<Vec<requesters::FoundRequester>>, ApiError> {
+    // The database holds no text with a NUL in it, and refuses to look for one.
+    let text = search
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !text.contains('\0'))
+        .ok_or_else(|| {
+            ApiError::BadRequest(
+                "q must say what to find in requesters' names and addresses".into(),
+            )
+        })?;
+    if text.chars().count() > requesters::LONGEST_SEARCHED {
+        return Err(ApiError::BadRequest(format!(
+            "q must be at most {} characters long",
+            requesters::LONGEST_SEARCHED
+        )));
+    }
+    Ok(Json(
+        requesters::find(&state.db, text, &agent.customer_access).await?,
     ))
 }
 
@@ -337,8 +428,9 @@ async fn preview_requester_move(
 
 /// Moves a requester identified with the wrong customer to the right one, under the rule for
 /// moving tickets: all their tickets move with them, closed ones included, and linked assets and
-/// services that do not fit the new customer are unlinked. They leave their site, and the assets
-/// they hold stay with the old customer without a holder.
+/// services that do not fit the new customer are unlinked. Each ticket takes the new customer's SLA, and
+/// its deadlines start again, as when it moves on its own; those of a closed one stay as they ended.
+/// They leave their site, and the assets they hold stay with the old customer without a holder.
 #[utoipa::path(post, path = "/api/requesters/{id}/move", tag = "customers",
     params(("id" = Uuid, Path, description = "The requester")), request_body = RequesterMoveTarget,
     responses((status = OK, body = Moved), (status = NOT_FOUND, body = Problem),
@@ -357,8 +449,15 @@ async fn move_requester(
         .require_customer(target.customer_id, "customer")?;
     agent.grant.require(Permission::MoveTickets)?;
     Ok(Json(
-        requesters::move_to_customer(&state.db, id, target.customer_id, &agent.customer_access)
-            .await?,
+        requesters::move_to_customer(
+            &state.db,
+            &state.clock,
+            id,
+            target.customer_id,
+            agent.id,
+            &agent.customer_access,
+        )
+        .await?,
     ))
 }
 

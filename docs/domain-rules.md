@@ -85,9 +85,10 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   control assets remotely, and see the figures of other agents (see Statistics). The help desk
   defines the roles.
 - Managing customers covers their sites, external references, requesters and key requesters, and
-  which SLA a customer has; managing the catalog covers asset kinds and every detail of an asset,
-  its holder included. Managing SLAs covers the SLAs, the standard values that go with them and
-  the inbox time limit (see SLAs).
+  which SLA a customer has with its own values in place of the standard ones; managing the catalog
+  covers asset kinds and every detail of an asset, its holder included. Managing SLAs covers the
+  SLAs, the installation's country and time zone, the standard values that go with them and the
+  inbox time limit (see SLAs).
 - Permissions apply to every customer of the agent's customer access.
 - The Administrator role exists exactly once and allows everything, including permissions later
   versions add; it is never changed or removed.
@@ -134,9 +135,9 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions,
-  importing, asset kinds, topics, SLAs and the inbox time limit, turning the figures per agent on,
-  creating, changing and removing services, creating, offboarding and
-  bringing back customers, mapping a name of an add-on's system that no customer has yet,
+  importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and
+  off and reading the record of it, creating, changing and removing services, creating, offboarding
+  and bringing back customers, mapping a name of an add-on's system that no customer has yet,
   registering a customer's mail domain, sending an announcement from a parent ticket and resolving
   its children.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
@@ -174,6 +175,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   another customer, a limited agent sees the closed ticket's number only, and cannot open it. So
   too, in the inbox, on a message answering such a closed ticket and, on a closed ticket, for the
   tickets following it that are of a customer outside their access.
+- In the history of a ticket that moved, a limited agent sees the move, with the customers outside
+  their access left without a name.
 - A limited agent sees and changes only the external references of their customers, of an add-on's
   name list only the names their customers have. Every name of an add-on's list being either some
   customer's or one that no customer has yet, a limited agent maps none, all refused alike, so that
@@ -253,11 +256,18 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 ## Tickets
 
-- A ticket has a priority: low, normal (the default), high or urgent. Agents change it, except on
-  a closed ticket.
+- A ticket has a priority: low, normal (the default), high or urgent. Agents who work tickets change
+  the priority of a ticket that is not closed, and may give one to a ticket they open by hand; a
+  ticket another agent opens by hand is normal.
 - A ticket has an origin, set as it is opened and never changed: mail, the portal, an add-on, or
   an agent who opened it by hand. A ticket an agent opens from a message in the inbox comes from
   mail ([ADR 0020](adr/0020-waiting-needs-a-reason-and-the-core-keeps-each-ticket-s-history.md)).
+  A ticket that follows a closed one has the origin of the way it came, not that of the closed
+  ticket. At the upgrade the tickets there are take it from what opened them: an add-on, else a
+  message written in the portal, else a message received by mail, else an agent. One an agent
+  opened by hand counts as from mail only if an older message with the very title of the ticket
+  was attached to it from the inbox. The ticket list and the ticket itself say the origin, which
+  only agents read there.
 
 - Every ticket belongs to exactly one customer; the requester is optional (planned work, monitoring
   alerts) and, when present, belongs to that customer.
@@ -289,18 +299,48 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   answers is not closed. Agents see on the new ticket which ticket it follows, and on the closed one
   every ticket that follows it, newest first; the closed ticket changes in nothing else, and the
   sender sees nothing of it. Tickets opened any other way follow none.
+- An agent resolves a ticket only with its solution written: the reply sent to the requester with the
+  change of state or, on a ticket with nobody to reply to (without a requester, or whose departed
+  requester has no address left) or where the help desk sends no mail, an internal note written in the
+  same change. Where a ticket without a requester has key requesters, a reply to them that resolves it
+  is kept as such a note too. Spaces alone are no solution. Without one the ticket is not resolved and
+  nothing changes, whatever asked for it: the ticket's page, a command, an Undo or the API. A ticket
+  already resolved asks for no other solution; one reopened since does. Resolving takes the permission
+  to work tickets, and where the solution is a reply also the one to reply; a parent whose solution is
+  a note is resolved by an agent with access to all customers, as its notes are theirs to write.
+- A help desk sends no mail while no address to send from is configured, and no reply can then be
+  written: the requester does not receive the solution, and the ticket's page says so to the agent.
+  A mail server that is not set, or does not answer, is another matter: the reply is written, and waits
+  to be sent. Once sending mail is configured the tickets resolved before stay so, their notes are never
+  sent, and the next solution to a requester is a reply.
+- Only a resolved ticket is closed, however it was resolved: an open or a waiting one is resolved
+  first, and one reopened is resolved again. Tickets closed from another state before this rule, and
+  those resolved with nothing written, stay as they are.
+- An add-on resolves the tickets it opened without a text, as nobody asked and its own notes say what
+  happened; an agent then closes them.
 - A ticket is waiting only with a waiting reason, and has one only while it waits. The reasons
   are a fixed list of the product, not the help desk's to extend: waiting for the customer,
   waiting for a supplier or another third party, an intervention agreed for a date. The last has
-  its date, which is required and not in the past; the others have none. A requester's message
+  its date, which is required and not in the past, by the installation's time zone: today is not
+  past. The others have none. Agents change the reason, or the date, while the ticket waits, and it
+  waits since when it did. Such a change can be asked for only if the ticket still waits, as the bench
+  always asks: it is then refused on a ticket that a message, or anyone else, took out of Waiting
+  meanwhile, a closed one too, and never puts it back there. A reply that leaves the ticket waiting
+  makes it wait for the customer, whatever it waited for before. A requester's message
   reopens a waiting ticket whatever the reason
   ([ADR 0020](adr/0020-waiting-needs-a-reason-and-the-core-keeps-each-ticket-s-history.md)).
-- A ticket waiting for an intervention agreed for a date returns to Open by itself on that day,
-  in the installation's time zone: at the start of that day's coverage of the ticket's SLA, of the
-  default SLA for a ticket without one, and at the start of the day when the SLA has no coverage
-  that day or no SLA exists. Nobody makes this change: the history and the add-ons told of it say
-  that the product did. A ticket that left Waiting before that day does not return anywhere.
-- A ticket that is waiting when an installation upgrades is waiting for the customer.
+- No ticket changes state by itself: one waiting for an intervention agreed for a date stays waiting
+  on that day and after it, its solution time stopped, until an agent changes it or a requester's
+  message reopens it. The date has passed from the day after it, by the installation's time zone. So
+  that the ticket is not forgotten, agents read on it and on its row that the date is today, and then
+  that it has passed, and those whose date has passed come first among the waiting ones (see the order
+  of the bench below). A later date or another reason takes that away, and such a change, as any
+  other away from a date that has passed, is not undone, as that date could not be given again.
+  While the core does not know the time zone no date is said to have come. Add-ons are told nothing
+  as a date passes, and requesters go on reading the date in the portal, which does not say that it
+  has passed.
+- A ticket that is waiting when an installation upgrades is waiting for the customer. The changes
+  to Waiting made before then stay in its history without a reason, as none was asked for.
 - A ticket keeps since when it is the turn its state says. On an open ticket the help desk owes
   the next step since the last of its opening, its return to Open and the last message received
   on it. An agent's reply or note does not change that, nor does an automatic message that joined
@@ -310,19 +350,30 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   recorded for add-ons and from the messages received. One whose last change of state is older
   than that record has when it last changed in any way, if it is waiting, resolved or closed, and
   the last of its opening and the last message received, if it is open.
+- The ticket list and the ticket itself say the same turn and the same sites, which only agents
+  read there.
 - Agents read the ticket list in pages of at most 200 tickets, the last changed first or by whose
-  turn it is, which is the order of the bench: open tickets by the longest wait, then waiting ones
-  by the longest wait, then resolved ones by the latest, then closed ones by the latest. Every
-  page is narrowed to the agent's customer access and to the filters asked with it, whatever the
-  page before was. A ticket that does not change while the list is read comes once.
+  turn it is, which is the order of the bench: open tickets by the longest wait, then waiting ones,
+  first those whose agreed date has passed, the earliest date first and of one date the longest
+  wait, then the others by the longest wait, then resolved ones by the latest, then closed ones by
+  the latest. Which dates have passed is told by the day the reading began on, on every page of it:
+  a day that ends between two pages moves no ticket. Every page is narrowed to the agent's customer
+  access and to the filters asked with it, whatever the page before was. A ticket that does not
+  change while the list is read comes once.
+- The Open tickets assigned to the agent, which the bench tells them, are counted whole, not up to
+  a page, and within their customer access: a ticket still assigned to them of a customer they no
+  longer reach does not count.
 - Read one state at a time in the order of the bench, as the bench reads it, the open tickets and
   the waiting ones are read forwards: a turn that changes moves its ticket further on, never back,
-  so that no ticket already among them is missed. A ticket whose turn starts now, by a change of
-  state or a message just received, is last among them, further on than any page read, and comes
-  again if it was read already. An open ticket an agent attaches a message to from the inbox
-  counts from when the message was received, if that is later than its turn: it stays where it is
-  or moves further on, and need not be last nor come again. Attached to a waiting or resolved
-  ticket, the message reopens it, which counts from now as any return to Open.
+  and so does a change of the waiting reason or of the agreed date, so that no ticket already among
+  them is missed. Only an agreed date that passes moves its ticket back, among the first of the
+  waiting ones, and not in a reading under way: it is there when they are read again from the first
+  page. A ticket whose turn starts now, by a change of state or a message just received, is last
+  among them, further on than any page read, and comes again if it was read already. An open ticket
+  an agent attaches a message to from the inbox counts from when the message was received, if that
+  is later than its turn: it stays where it is or moves further on, and need not be last nor come
+  again. Attached to a waiting or resolved ticket, the message reopens it, which counts from now as
+  any return to Open.
 - A ticket that joins what is being read with its turn as it was can be behind the place already
   read: for instance one assigned to the agent, moved to the customer, of a customer added to the
   agent's customer access, or given the topic, the site or the asset asked for. So can one whose
@@ -335,13 +386,36 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the last changed first, it misses every ticket not read yet that changes, which moves to the
   start. Such a ticket is there when the list is read again from its first page; one that moves
   further on comes again there, as it is then. A change that is saved only after a page was read
-  counts from when it began, and can be missed in the same way.
-- The core keeps the history of every ticket: each change of its state and of its priority, and
-  each move to another customer, with its time and who or what made it (an agent, a received
-  message, an add-on or the product itself), and, for a change to Waiting, the reason. It lasts
+  can be missed in the same way, as it counts from before: from when it was made in the order of
+  the bench, from when it began among the last changed.
+- The core keeps the history of every ticket: each change of its state, of its priority and of its
+  assignee, and each move to another customer, with its time and who or what made it (an agent, a
+  received message or an add-on), and, for a change to Waiting, the reason and its date.
+  Another reason or date while the ticket waits is a change of its own there, with both the old and
+  the new; add-ons are told of none, as the ticket's state is the same. The history lasts
   as long as the ticket, and nobody changes or deletes it. It is apart from the events stored for
   add-ons, and is filled at the upgrade from the changes of state they recorded; changes of
-  priority and moves made before the upgrade are not known.
+  priority, moves and changes of assignee made before the upgrade are not known. Who a ticket was
+  assigned to then is known only from its first change of assignee after it, which says from whom.
+- A change of assignee is in the history from whom to whom, nobody being one of the two when the ticket
+  had no assignee or is left with none. A ticket also loses its assignee by another change: the agent
+  is deactivated, loses the ticket's customer from their customer access, or has no access to the
+  customer the ticket moves to. The history then says which of the three it was, and names who made that
+  change; an agent deactivated from the command line leaves nobody to name, and nobody is. A move that
+  takes the assignee off is two changes at one instant, the move first. A ticket is opened with no
+  assignee, so that one assigned as it is opened has that in its history. Statistics count none of
+  these changes: a ticket counts for the assignee it has.
+- Every agent who can read a ticket reads its history, newest first; requesters and add-ons do not.
+  What changes nothing, such as a ticket given the priority or the assignee it has, is not in it, and
+  nor is the opening, which the ticket itself says. An agent who changes the assignee of a ticket that
+  got another one meanwhile is refused, and reads it again first.
+- When a ticket was opened, when a message or a note was written on it and the instants of its
+  history and of its turn are of the core's own clock, not of the database's. They never go back on
+  a ticket: what a core whose clock is behind another's writes on it or changes comes just after the
+  last thing there is, the announcements a child lists of its parent included. An announcement comes
+  after the last thing on the parent, not on each child. When a ticket was last changed, in any way,
+  is still of the database's clock: a new ticket was never changed before its opening, but one
+  changed soon after can read so, while the core's clock is ahead.
 - A ticket that is not closed can be moved to another customer. Linked assets and services that do
   not fit the new customer are unlinked after a warning, and the agent either moves the requester
   too or removes the requester from the ticket. Moving the requester means the requester was
@@ -349,14 +423,19 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   included. No ticket is ever left breaking the rules above.
 - A parent ticket belongs to the help desk's own organization; its children keep their own customer
   and requester. Resolving the children of a parent sends a message to each child's requester and to
-  the key requesters of each child's customer, each person once, and resolves every child that is
-  open or waiting; the parent itself is resolved separately. Before that, at any time and as often
-  as needed, an agent who can reply to requesters sends an announcement from a parent that is not
-  closed: it goes to the key requesters of its children's customers and of the customers that use
-  the services the parent links. Apart from a ticket that follows a closed one of another
-  customer's (see above), this is the only link between tickets of different customers.
-  Parents are one level deep, a parent stays with the help desk's own organization, and closed
-  tickets are neither attached nor detached.
+  the key requesters of each child's customer, each person once, and resolves every child that is open
+  or waiting; the parent itself is resolved separately. The message is the solution of each child, and
+  its first reply when it had none, also on a child whose requester was sent it on another child: it
+  is kept there too, and says on which ticket it was sent. A child with nobody to reply to keeps it as
+  an internal note. Where the help desk sends no mail nobody is written to, and every child keeps it
+  as an internal note: it then takes the permission to work tickets and not the one to reply. The
+  agent asks for the message or for the note, as the help desk is when they write it; when it is the
+  other way by then, they are refused and nothing changes. Before that, at any time and as often as
+  needed, an agent who can reply to requesters sends an announcement from a parent that is not closed:
+  it goes to the key requesters of its children's customers and of the customers that use the services
+  the parent links. Apart from a ticket that follows a closed one of another customer's (see above),
+  this is the only link between tickets of different customers. Parents are one level deep, a parent
+  stays with the help desk's own organization, and closed tickets are neither attached nor detached.
 
 ## Topics
 
@@ -398,63 +477,207 @@ Decided in [ADR 0016](adr/0016-a-ticket-has-one-topic-from-one-translated-list-t
 Decided in [ADR 0019](adr/0019-a-customer-has-an-sla-and-its-timer-starts-again-when-the-priority-changes.md).
 
 - The help desk makes any number of SLAs, each with a name. While any exists, exactly one that is
-  not retired is the default. SLAs are retired, never deleted: a retired SLA stays on the tickets
-  that have it and is chosen for no customer.
+  not retired is the default: the first one made becomes it, making another the default takes it
+  from the one before, and the default is not retired until another is. SLAs are retired, never
+  deleted: a retired SLA stays on the tickets and the customers that have it, and can no longer be
+  chosen for a customer. A retired SLA is not renamed, edited or made the default.
+- A name is of one SLA among those not retired, ignoring case, so that the name of a retired SLA
+  is free for another. It is on one line, trimmed, and at most 100 characters long.
+- What an SLA says, its coverage, closed days and times, is kept as versions that are never
+  changed: each edit makes a new version, also one that changes nothing, and the latest is the
+  SLA as it reads now.
 - Every customer has one SLA by name, the default, whichever SLA that is at the time, or none.
   Several customers can have the same one. A customer has the default until another choice is
   made for it. There is no contract in the product: an agent who manages customers chooses.
+- A retired SLA cannot be chosen for a customer. A customer that has an SLA by name when it is
+  retired keeps it, shown as retired, until another choice is made for it: retiring an SLA neither
+  takes it from a customer nor waits for one to give it up. Until then the tickets opened for that
+  customer take the retired SLA, as its latest version reads. An offboarded customer's SLA and
+  values do not change.
 - An SLA gives each priority a first response time and a solution time; either can be missing,
-  and a ticket whose priority has no time has no deadline of that kind.
+  and a ticket whose priority has no time has no deadline of that kind. A time is a whole number,
+  at least 1, of minutes, hours or working days.
 - Times go by priority only. Nothing else about a ticket, its topic included, changes them.
 - An SLA has its own coverage: the days of the week and the hours of each in which its times
   count. It can count a priority at all hours of every day, closed days included. It says whether
   the national holidays of the installation's country are closed days, and lists any other closed
-  day by hand.
+  day by hand, at most 1000 of them.
+- When an SLA is made or edited, what cannot be counted then is refused: hours that do not close
+  after they open, and a time that has no end in the coverage within the century the product
+  counts ahead. A coverage with no hours on any day is allowed as long as no time is counted in
+  it. The check is made once, on the version as it is written: a later change of the
+  installation's country or time zone, or of the list of national holidays, is not checked
+  against the versions there are, so whoever counts a time still allows for no answer.
 - An installation has one country, of the list the product knows (only Italy for now), and one
-  time zone. The product computes the national holidays of the country; nobody enters them.
+  time zone, one of the IANA time-zone database by its name there. The product computes the
+  national holidays of the country; nobody enters them. A change of either, or of a standard
+  value, applies to what is worked out afterwards. A time zone the core no longer knows, as after
+  its database changed, can stay while the other settings change; a new one is always one it knows.
+- The hours of a coverage are hours of the installation's time zone, and a day is closed, or a
+  national holiday, by its date there: a time counts while the clock of that zone reads a time
+  within the day's hours, on a day that is not closed. A day's hours are one interval, which
+  can run up to midnight. Where the clocks change, the hour the clock skips is not counted and
+  the hour it reads twice is counted twice, for whatever part of either the day's hours take. A
+  priority that counts at all hours goes by the clock alone.
+- A time given in working days is worth, for each, the hours of the longest day of the coverage,
+  and 24 hours for a priority that counts at all hours. A coverage with no hours on any day has
+  no working day, as no time ever passes in it: a time counted in it has no end, in working days
+  as in hours.
+- A time is used up at the earliest instant by which that much of it has passed: one that ends
+  with a day's hours ends at their closing, not at the next opening. A time that starts outside
+  coverage, or on a closed day, starts counting at the next opening.
+- Italy's national holidays are the days the law in force lists, with Easter Monday computed:
+  1 January, 6 January, Easter Monday, 25 April, 1 May, 2 June, 15 August, 4 October, 1 November,
+  8 December, 25 December and 26 December. The list is read from these acts, as Normattiva
+  publishes them, and was checked on their text in December 2026:
+  - Legge 27 maggio 1949, n. 260: art. 1 for the national day, 2 June, and art. 2 for the other
+    days, the Monday after Easter among them.
+  - Legge 5 marzo 1977, n. 54, art. 1, by which seven days of the law of 1949 ceased to be
+    holidays. Of them, 19 March, the Ascension, Corpus Domini, 29 June and 4 November are not on
+    the list; 6 January and 2 June are, by the two acts that follow.
+  - D.P.R. 28 dicembre 1985, n. 792, art. 1, for 6 January, and art. 2, by which the decree is
+    in force from the day after its publication, in the Gazzetta Ufficiale of 31 December 1985:
+    it counts from 1986.
+  - Legge 20 novembre 2000, n. 336, art. 1, for 2 June: it counts from 2001.
+  - Legge 8 ottobre 2025, n. 151, art. 1, comma 2, and art. 3, comma 3, for 4 October: it counts
+    from 2026.
+- Sundays, which the law lists among the holidays, are not national holidays here: whether a
+  Sunday counts is said by the coverage, Easter Sunday as any other. A local holiday, such as a
+  patron saint's day, is no national holiday either: an SLA lists it among its closed days.
+- The list is the one in force, for the years in which the product has SLAs. For an earlier year
+  it gives the same days, each from the year above and none before 1950, the first whole year of
+  the law of 1949, and not the law as it read then. When a law changes the list, a new version of
+  the product changes it.
 - A ticket takes the SLA its customer has when it is opened, and which deadlines it has goes by
   its origin. From mail or from the portal: first response and solution. Opened by an agent by
   hand: only the solution. Opened by an add-on: no SLA, ever, also when its customer has one and
-  when it moves to another customer. A ticket of a customer without an SLA has none.
+  when it moves to another customer. A ticket opened for a customer without an SLA has none, also
+  when the customer has one afterwards.
+- A deadline's due instant is worked out as its time starts, with the installation's country and
+  time zone of that moment. Where it then has no answer, as a later change of either can bring
+  about, the ticket is opened, changes priority or moves all the same, with its SLA and without
+  that deadline: opening a ticket, by e-mail above all, never fails for it. A time that counts at
+  all hours needs the two as well to start: while the core does not know one of them, it gives no
+  deadline either.
 - A child ticket has the SLA of its own customer, whatever its parent has. A ticket that follows
   a closed one is a new ticket, with an SLA and deadlines of its own.
-- Both times count from when the ticket is opened, within the coverage, never from when a message
-  arrived: the time a message waited in the inbox is not part of them.
-- The first response time ends with the first reply an agent writes on the ticket. Waiting does
-  not stop it.
-- The solution time ends when the ticket is resolved. It stops while the ticket is waiting,
-  whatever the waiting reason, and runs on when the ticket returns to Open.
+- Both times count, within the coverage, from when the ticket is opened, or start again as said
+  below when its priority changes or it moves; never from when a message arrived: the time a
+  message waited in the inbox is not part of them.
+- The first response time ends with the first reply an agent writes on the ticket: the deadline is met
+  up to its due instant, that instant included, and missed after it, and later replies change nothing.
+  Automatic messages, announcements and notes are no reply, nor is a draft not sent. The message sent
+  as the children of a parent are resolved is a reply on each child it is written on, whether it goes
+  there to the requester or to a key requester, and on each child whose requester was sent it on
+  another. So a ticket resolved with a reply nobody had replied to before, as one solved on the phone,
+  ends its first response time at that reply. A solution written as a note, with nobody to reply to or
+  where the help desk sends no mail, ends it too, as closing the ticket does (see below): one missed
+  by then is missed, one not missed counts neither as met nor as missed; while the ticket stays
+  resolved with it no other starts, whatever its priority or its customer becomes. Until the ticket is
+  closed nothing else stops the first response time: not waiting, nor an add-on resolving a ticket
+  without a text.
+- The solution time ends when the ticket is resolved: the deadline is met up to its due instant,
+  that instant included, and missed after it. It stops while the ticket is waiting, whatever the
+  waiting reason, and runs on when the ticket returns to Open: meanwhile the deadline has no due
+  instant, and then it is due after the working time that was left. A ticket resolved while it
+  waits meets it. One already past its due instant when the ticket starts to wait is missed, and
+  does not stop.
 - When a resolved ticket is reopened the solution time runs on, the time it spent resolved not
-  counted, and the ticket is judged at its last solution. Reopened tickets are counted apart.
+  counted, and the ticket is judged at its last solution. Put in Waiting from resolved, it stops
+  with what was left when it was resolved. Reopened tickets are counted apart.
+- Unless the time starts again, what is left of a time in the coverage is counted as the ticket
+  changes state, under the country and the time zone of that moment. Where it then has no answer
+  the ticket changes state all the same, and its solution deadline stays as it was. One left
+  running is due when it was, and that wait is not given back; one left stopped runs on after the
+  next wait; one left met stays so, whenever the ticket is resolved again, unless it waits or is
+  reopened once more. A time that counts at all hours always has an answer.
 - When the priority of a ticket changes, its solution time starts again from the change, with the
   time its SLA gives the new priority as the SLA reads at that moment; its first response time
-  starts again too, if no reply was written yet. Every change is in the ticket's history, and
-  tickets whose priority changed are counted.
+  starts again too, if no reply was written yet, on a ticket whose requester awaits one and that is
+  not resolved with a note. The deadlines that had not ended end then: missed after their due
+  instant, that instant not included, else neither met nor missed, as others take their place. On a
+  ticket that is waiting the new solution deadline is stopped until the ticket is open again, with
+  all its time left. The priority the ticket has already, given again, changes nothing. Every
+  change is in the ticket's history, and tickets whose priority changed are counted.
 - When a ticket moves to another customer it takes that customer's SLA as it reads at that
   moment, and its times start again from the move as on a change of priority; moved to a customer
-  without an SLA, it has none from then on.
+  without an SLA, it has none from then on. A closed ticket that moves with its requester takes the
+  SLA too, but no time starts: the deadlines it has stay as they ended.
+- A change of priority or a move leaves a resolved ticket judged at the solution it had. If it is
+  reopened, or put in Waiting, its solution time starts again then with all the time its SLA gives
+  the priority, as the SLA read at the last such change, and the solution before counts no more,
+  unless it was late. Where the new time has no answer then, the ticket goes without that deadline,
+  as one opened does.
+- The nearest deadline of a ticket is, of those that have not ended, the one due first, also once
+  it is missed; when both are due at the same instant it is the first response's. One that is
+  stopped has no part in it, and a ticket whose deadlines have all ended or stopped has none.
 - A deadline that was missed stays missed, whatever happens to the ticket afterwards: a change of
   priority, a move, a reopening.
-- Closing a ticket without resolving it stops its times. A deadline missed by then is missed; one
-  not missed counts neither as met nor as missed.
+- Closing a ticket nobody replied to ends its first response deadline when that has not ended. One
+  missed by then is missed; one not missed counts neither as met nor as missed. The same holds for
+  both deadlines of a ticket closed without being resolved, or reopened and then closed without
+  another solution, though it met its deadline at the one before: only tickets closed before that
+  needed a solution are such.
 - Apart from a change of priority and a move, a ticket keeps the SLA it was opened with, as it
-  read then: editing an SLA, retiring it, giving a customer another one or making another one the
-  default applies to the tickets opened afterwards.
+  read then: editing an SLA, giving a customer another one or making another one the default applies
+  to the tickets opened afterwards, and retiring an SLA to no ticket, open or to come.
 - The installation has two standard values: the share of deadlines to respect, which statistics
   show the share met against, and the threshold under which a ticket with a deadline not yet
-  missed is at risk. Each can be replaced on a single customer, for that customer's tickets.
+  missed is at risk. Each is a whole number of hundredths, the share from 1 to 100 and the
+  threshold from 0, under which no ticket is at risk, to 100. Each can be replaced on a single
+  customer, for that customer's tickets, within the same bounds, and given back to the standard. A
+  value replaced is the customer's own also when it equals the standard one, and stays as it is
+  when the standard changes; one not replaced follows it.
+- The threshold is a share of the working time the deadline was given: a ticket is at risk when
+  less than that share of it is left, counted from now to the due instant in the same coverage, or
+  by the clock at all hours. So the hours outside coverage bring no ticket nearer to its deadline.
+  Whether a deadline that has not ended is at risk or missed is worked out whenever someone looks,
+  by the threshold the ticket's customer has then: a threshold changed counts at once for the
+  tickets already open. Where the time left in the coverage has no answer, under a country or a
+  time zone set since, the deadline is not said to be at risk: it runs until its due instant, which
+  holds.
 - A deadline missed, or at risk, is shown to agents and counted. It changes nothing by itself:
   not the ticket's state, priority or assignee. No notification is sent and no event goes to
   add-ons for now. Requesters never see a deadline, in the portal or in a message.
+- The bench counts the tickets at risk now in a box, and the ticket list can be narrowed to them.
+  They are the ones the statistics count: open or waiting, with any deadline, not only the nearest,
+  that is at risk, or missed and not ended yet. They are all those within the agent's customer
+  access, whoever they are assigned to, so the box shows the queue of exactly the tickets it counts,
+  in place of the filters in force before. It says how many have a deadline missed and how many are
+  only near one. While no SLA exists there is no box, and the list narrowed to them is empty.
 - The inbox has a time limit of its own, one for the installation and part of no SLA: the time
   within which a message that waits there should be sorted, counted from when it arrived, in the
   coverage of the default SLA, and in clock hours while no SLA exists. It is set where the mail
   is administered. A message past the limit is shown and counted, and nothing else happens to it.
-- Managing SLAs needs its permission and access to all customers; it covers the SLAs, the two
-  standard values and the inbox time limit. Choosing a customer's SLA, and replacing the standard
-  values on it, needs managing customers and access to that customer.
+- The inbox time limit is in minutes or hours, 720 hours at most. Every agent reads it. Each message
+  that waits says by when it should be sorted, how much of the limit is left or by how much it is
+  past, both told in the time the limit counts in, and whether it is near: with less left than the
+  installation's standard threshold for at risk. It is read by the limit, the default SLA and the
+  threshold as they are then, for the messages already waiting too. In the coverage of a default SLA
+  with no hours on any day no limit can be set, and one set before counts nothing, as while the core
+  does not know the installation's country or time zone.
+- The inbox's count in the bar of every page shows, by its colour and an icon, that a message is near
+  the limit or past it, and for who sorts the inbox the box that counts it on the bench says how many
+  are past and how many near. Both are of the messages the inbox lists to the agent, by the same
+  reading as there. Past weighs more than near: one message past the limit gives the count its colour.
+- The core keeps when each message left the inbox and how, by hand or by accepting a proposal: a
+  ticket opened from it, attached to a ticket, or discarded. With it the core keeps by when the
+  message should have been sorted, by the limit, the default SLA and the settings there were then,
+  so that nothing changed afterwards changes what the statistics say of it. A limit that is not set
+  or cannot be counted keeps no message from being sorted: it is then sorted without one.
+- Managing SLAs needs its permission and access to all customers; it covers the SLAs, the
+  installation's country and time zone, the two standard values and the inbox time limit.
+  Choosing a customer's SLA, and replacing the standard values on it, needs managing customers
+  and access to that customer.
+- Every agent reads the SLAs and the standard values. Each SLA says how many customers have it, by
+  name or as the default, offboarded ones left out; for a limited agent, how many of their customers
+  do.
+- For a message that left the inbox before the upgrade that brings this, when and how is known if it
+  was discarded, or if a ticket was opened from it, or it was attached to one, by accepting a
+  proposal; not if either was done by hand.
 - After an upgrade no SLA exists and no inbox time limit is set, and the tickets open then stay
-  without an SLA.
+  without an SLA until they move to a customer that has one. An add-on's tickets get none then
+  either.
 
 ## Statistics
 
@@ -464,30 +687,240 @@ Decided in [ADR 0021](adr/0021-figures-per-agent-are-off-until-the-help-desk-tur
   customer access: a customer outside it changes no figure, and appears in no list, filter or
   export. So too for the inbox: an agent's figures count the messages that agent sees there.
 - Statistics count from what the core keeps: the tickets, their origin and their history, the
-  deadlines met and missed, and the messages of the inbox sorted within its time limit or not.
+  deadlines met and missed, the messages of the inbox sorted within its time limit or not and those
+  past it that still wait, the add-ons' proposals with how they ended, and the remote sessions.
   They count apart the tickets that were reopened and those whose priority changed, and the time
   tickets waited by waiting reason.
+- Statistics are of a period: whole days of the installation's time zone, the first and the last
+  included, three years at most. The ready-made ones end today: 7, 30 or 90 days, or 12 months. A
+  figure is compared with the period of as many days that ends the day before.
+- Over a period the figures are told by day up to 31 days, by week up to 26 weeks (182 days) and by
+  month beyond, by how many days the period has. Weeks go from Monday to Sunday and months are the
+  calendar's: one that is only partly in the period counts its days that are, and the page says that
+  it is not whole. One in which there is nothing to count is shown too, and the days, weeks or
+  months of a period add up to its figure.
+- A ticket counts as opened on the day of its opening, and as resolved on the day of its last
+  solution, while that stands: one reopened since does not count as resolved until it is resolved
+  again, one closed after it was resolved still does, and one closed without being resolved, as could
+  be done before closing needed a solution, never does.
+- A ticket counts under the customer, the topic, the priority and the assignee it has when the
+  figures are read, as in the ticket list: moved to another customer, it counts there with its past,
+  and no longer where it was; assigned to another agent, it counts for them, also when it was
+  resolved before.
+- When a ticket was resolved is known only from when the core keeps changes of state. A ticket
+  resolved before counts as opened and not as resolved. While the period, or the one it is
+  compared with, starts before the first whole day on which they were kept, and a ticket counted
+  is older than that, the page says from which day the figures are complete, and what cannot be
+  compared is not.
+- A ticket's times are two, both from its opening: the wait for the first response, until the first
+  reply an agent sent on it, and the time to the solution, until its last one. They never start
+  again, on a change of priority or a move either, unlike the deadlines. An automatic message, an
+  announcement and a note are no first response, as said under SLAs. Only a ticket that came by mail
+  or from the portal has a wait for one: nobody awaits a first response on the others.
 - A ticket's times are counted in the coverage of its SLA, and of the default SLA for a ticket
-  without one; they can be read in clock hours instead.
+  without one; they can be read in clock hours instead, and are while there is no SLA. A priority
+  its SLA counts at all hours goes by the clock. Where the coverage has no hours the ticket's times
+  are left out, except by the clock, and the page says how many are.
+- The time to the solution leaves out the time a ticket reopened since was resolved. The rest was
+  spent worked on or waiting, by waiting reason; a wait from before reasons were kept was for the
+  customer.
+- A time counts in the period in which it ended: a first response on the day of the first reply, a
+  solution on the day the ticket counts as resolved. The times of a ticket opened before the core kept
+  changes of state are left out, whenever it was replied to or resolved, and the page says how many are:
+  that no time can be told is not that no ticket was answered or resolved.
+- Times are told by their median, the one in the middle or halfway between the two there are, and by
+  the time that nine tickets in ten took no longer than. A figure over fewer than 5 tickets says how
+  many it counts.
+- The page says which hours it counts. From two days on a time is told in days, each worth the
+  longest day of the default SLA's coverage whichever SLA a ticket has, and 24 hours by the clock;
+  where that coverage has no hours, times are told in hours. A time whose tickets all count at all
+  hours, as those of a priority may, is told in days of 24 hours, and says so.
+- The tickets resolved with a single reply are, of those resolved in the period with at least one
+  reply until the solution, those with exactly one. A reply sent to several people is one. This is no
+  time, so it counts also the tickets opened before the core kept changes of state.
+- By topic, a ticket's times count under its topic and under each one above it, once for each; the
+  tickets without a topic have a line of their own.
+- A deadline counts on the day it ended, as met or as missed. One past its due instant that has not
+  ended counts as missed today, however long ago it was due, so in a period that reaches today and in
+  no other, until it ends. One that ended as neither met nor missed counts nowhere, nor does one that
+  is running or stopped. Every deadline of a ticket counts, so that one missed before a change of
+  priority is counted beside the one that took its place; a deadline met counts nowhere while the
+  solution that met it is undone, unless what was left of its time could not be counted as the ticket
+  was reopened: that one stays met, as said under SLAs, and counts on the day it was.
+- The share of deadlines met is, of those that ended as met or as missed, how many were met: of first
+  responses and of solutions apart, by when they ended, by priority and by customer. Only the Customers
+  and assets tab tells one share for each customer, of the two together. Where none ended there is no
+  share, which is neither none nor all of them.
 - The share of deadlines met is shown against the share to respect: the installation's standard
-  value over several customers, the customer's own over one customer.
+  value over several customers, the customer's own over one customer, also where customers are told
+  one by one. It is the share to respect as it is when the figures are read, also for the past.
+- A share is told in whole hundredths, rounded down, so that 99.6% never reads as all, nor a share
+  just under the one to respect as respecting it.
+- How many deadlines were met or missed is compared only with a period that starts after the help
+  desk's first SLA was made, as no ticket could have a deadline before.
+- The deadlines missed are also listed one by one, the most late first: how late is counted until the
+  deadline ended, or until now for one that has not, in the hours the deadline was given in: by the
+  clock for a time that counts at all hours, which the list says, and else in the coverage of the SLA it
+  was given by, as that read then. The core keeps that SLA with the deadline, so that neither a move, a
+  change of priority or of the SLA nor another default changes how late one already missed was; the
+  installation's country and time zone are those of now. A deadline from before the core kept it is
+  counted by the SLA its ticket had at the upgrade, or by the default SLA. None of that coverage may
+  have gone by, and where it has no hours how late is not told.
+- The tickets whose priority changed in the period and those reopened in it are counted apart, each
+  ticket once however many times it was, with or without a deadline. A ticket counts as reopened when
+  it goes from Resolved to Open or to Waiting. Changes of priority are kept from a later release than
+  changes of state: while a ticket counted is older than either, the page says from which day that
+  figure is counted, and does not compare it.
+- Whoever edits an SLA sees how the deadlines it gave went in the last 90 days, beside how they would
+  have gone with the values typed, before saving. As they were, they count as above, for every
+  customer. As they would have been, each deadline that ended in those days, or has not ended, is
+  followed again through its ticket's history under the rules of SLAs, with the time the draft gives
+  the priority it was given for and in the draft's hours. So one that a change of priority, a move or
+  a closure ended may turn out late, or no longer so, one for which the draft gives no time is no
+  deadline, and a time given to a priority that had none counts nothing. One that has not ended and
+  would have before those days is of then, and is left out. With nothing changed the two are the same
+  but for the deadlines given before an earlier edit of the SLA or a change of the installation's
+  country or time zone. By priority they count under the one each was given for. The core counts few
+  at once and gives up one that takes long, or that nobody waits for. The read needs what editing the
+  SLA needs, is refused as it, and stores nothing.
+- The open tickets by their nearest deadline are listed whatever the period, one missed and not ended
+  included; those whose only deadline is stopped come last. This list and that of the deadlines missed
+  have 100 rows at most, and say how many there are in all.
+- An inbox message counts on the day it was sorted, as sorted in time up to the instant it should have
+  been sorted by, that instant included. Of the messages sorted, only those sorted while there was a
+  limit that could be counted are told: not one sorted before the upgrade that brings this.
+- One that still waits counts today, as not sorted in time, as soon as it is past the limit, as a
+  deadline past its due instant and not ended does: in whatever period today is in, and never in the
+  period it is compared with, also for a period that starts after today. Where it stands
+  is judged as in the inbox, by the limit and the default SLA there are when the figures are read, and
+  every one counts, also beyond the 200 the inbox lists at a time. One still within the limit counts
+  nowhere, and none does while there is no limit or it cannot be counted. Once sorted it counts only
+  on the day it was sorted. The page says how many of the late ones still wait.
+- The period before counts only messages sorted: how many were waiting past the limit as it ended is not
+  told. So while messages wait past the limit, the page gives the share of the period before without
+  saying that it went up or down, and says that those waiting then are not counted.
+- A limited agent's figures count, of those messages, the ones the inbox showed them, or shows them
+  while they wait: those attributed to one of their customers, for one sorted as it was sorted. Under
+  a customer, a topic, a priority or an origin a message counts by the ticket it is on now, where the
+  agent may read it, else under the customer it was attributed to as it was sorted, or is while it
+  waits, and under no topic, priority or origin.
+- The tickets open now are those open or waiting when the figures are read, whatever the period: the
+  open ones wait for the help desk, as on the bench, and those with no assignee are unassigned.
+  How old they are is told by the days of the installation's time zone since they were opened: today,
+  1 to 3 days ago, 4 to 7, 8 to 30, or more than 30.
+- The tickets at risk now are, of the tickets open now, those with a deadline that is at risk, or
+  missed and not ended yet, as said under SLAs: one missed that has ended is no risk any more, and a
+  resolved ticket that still owes its first response is not open. While no SLA exists there is no
+  such figure, which is not the same as none.
+- A ticket is still open at the end of a day, a week or a month if it was open or waiting then; the
+  day, the week or the month that is not over tells how many are now, and one still to come nothing.
+  A ticket opened and resolved within one is in none of these. How many were open at an instant
+  before the core kept changes of state is not known while a ticket counted is that old, and the
+  page says so.
+- When tickets arrive is told by the day of the week and the hour of their opening as the
+  installation's clock read, on the days it changes too: the hour it goes through twice counts the
+  tickets of both times.
+- An add-on's proposal on an inbox message or a ticket counts on the day an agent accepted or
+  discarded it. The share of proposals accepted is, of those, how many were accepted, in all and by
+  kind. One that no agent decided on counts nowhere: replaced by a newer one, closed as the ticket
+  was given a topic by hand, or still open, also when it no longer applies. Link proposals, which
+  are about the catalog, are not among them.
+- A proposal on a ticket counts with the ticket, and one on an inbox message with the ticket that
+  message is on now. While the message is on none, it counts under the customer its sender is
+  attributed to for certain, if any, and under no topic, priority, origin or agent. A limited agent's
+  figures leave out, as what they are shown does, a proposal that names a customer outside their
+  access, one this version cannot read, and one on a message they are not shown on a parent ticket.
+- A remote session counts on the day it was opened, under its asset's customer, by view; a refused
+  attempt is none. Under a topic, a priority, an origin or an agent only one opened from a ticket
+  counts, by what that ticket is now, and for a limited agent only while the ticket's customer is
+  within their access.
+- The Customers and assets tab has a row for each customer with a ticket opened or resolved in the
+  period, one open now or a deadline that counts in the period, offboarded ones too: the one with the
+  most tickets opened first, and by name those with as many. Its share of deadlines met is of first
+  responses and solutions together, against that customer's own share to respect.
+- The customers with a new ticket are those with one opened in the period. The tickets with an asset
+  linked, those from the portal and those from add-ons are each a share of the tickets opened in the
+  period. An asset counts while it is linked, when the figures are read: a ticket with several
+  counts once.
+- By topic, on the same tab, a ticket opened in the period counts under its topic and under each one
+  above it, retired topics too, and those without a topic have a line of their own, the last.
+- The requesters and the assets with the most tickets are those of the tickets opened in the period,
+  as they are when the figures are read: a requester merged into another counts under that one, and
+  one who departed, like a retired asset, is listed and marked. A ticket with several assets counts
+  for each. Each list has 100 rows at most, those with as many tickets by name, and says how many
+  there are in all.
 - Figures that single out a requester, such as those with the most tickets, are no figures per
   agent and are shown as any other.
 - Figures per agent are the ones that single out an agent: a table by agent, a filter by agent,
-  the assignee in an export. They are off in a new installation and after an upgrade.
+  the assignee in an export filtered on an agent. They are off in a new installation and after an
+  upgrade.
 - An agent who manages roles and has access to all customers turns them on, with a step that says
   that laws on monitoring workers may apply (in Italy, article 4 of law 300/1970) and that the
   help desk must check its own obligations; the product keeps who turned them on and when. The
-  same agents turn them off again, which is kept too.
+  same agents turn them off again, which is kept too. Only they read this record, which is never
+  changed or deleted.
+- Every agent can read whether figures per agent are on, and since when.
 - While they are on, the statistics page says so to every agent, and every agent sees their own
   figures. The figures of other agents need the permission to see them, within the agent's
-  customer access. While they are off nobody sees any, whatever their role.
-- Agents are never ranked: no figure orders them from best to worst.
+  customer access. While they are off nobody sees any, whatever their role, and the Team tab says
+  where they are turned on. Whether they are on is read at the same moment as the figures.
+- The figures of an agent are those of the tickets assigned to them when the figures are read, whoever
+  wrote on them, resolved them, sorted their messages, decided on their proposals or opened their
+  remote sessions. What is on no ticket is no agent's.
+- The filter by agent applies to the whole page: every figure is then of that agent's tickets, and the
+  page counts them without telling times or deadlines, to anyone, that agent included. So it has no
+  first response or solution time, no time by waiting reason, no deadline met, missed, at risk or still
+  to come, no share of them, no inbox message sorted in time and no list of late tickets. The core
+  leaves them out, and the page and the paper say that times and deadlines are not told per agent, which
+  is neither none nor zero. No customer has a row for a deadline alone.
+- The filter by agent offers
+  every agent themself and, to who has the permission, every agent who is not deactivated and the
+  deactivated ones that a ticket within the customer access is still assigned to. Without the
+  permission a filter on any other agent is refused, in the same words whether they exist or not; so
+  is any filter on an agent, whatever the role, while figures per agent are off. With the
+  permission, a filter on an agent who does not exist counts nothing, as one on a deactivated agent
+  with no such ticket.
+- The Team tab tells of each agent how many tickets they have open now, of these how many wait for the
+  help desk and how many are waiting, and how many resolved in the period. An agent without the
+  permission sees their own row alone; one with it a row for every agent who is not deactivated, also
+  with no ticket, for the deactivated ones with a ticket counted, and for the unassigned tickets. The
+  table tells no time. It says from which day the tickets resolved are complete, as said above, by the
+  period alone.
+- Agents are never ranked: no figure orders them from best to worst. They are in the order of their
+  names.
+- On paper a list that the page cuts at its first ten rows has those ten, in the page's order and whatever
+  rows are open on the page, and says of how many: of every one there is, also where the core lists only
+  the first of them. Under a list of tickets, or of their deadlines, it also says that the tickets opened
+  in the period are all in the CSV export: the list can have older ones, which are not. A list of ten or
+  fewer says nothing. The table that stands beside a chart has every row. The report for a customer goes
+  by the same rule, and names its own CSV file.
 - An export is made by the core, one row per ticket, under the same rules as the page it comes
-  from: the customers of the agent's customer access, and the assignee only for an agent who may
-  see the figures of other agents while figures per agent are on.
-- A report for one customer has only that customer's SLA, times and volumes, and no agent's name,
-  whatever is turned on.
+  from: the customers of the agent's customer access.
+- No export names a ticket's assignee beside its times and deadlines. Made without the filter by agent it
+  has no column for the assignee, whoever makes it and whether figures per agent are on or off.
+- An export filtered on an agent has every column of one made without that filter and, for an agent who
+  may see the figures of other agents, a last one more with the assignee. Those of times and deadlines are
+  empty, and so are the instants of the first response and of the solution, which beside that of the
+  opening tell how long they took. The ticket's state says whether it is resolved, and the name of the
+  file that it is without times and deadlines.
+- In an export a text that a spreadsheet would take for a formula is written so that it stays a text.
+- A report for the customer has only that customer's SLA, times and volumes, and no agent's name,
+  whatever is turned on. It is made, on paper and as a file, from the page filtered on that customer,
+  and not while the page is filtered on an agent, whose figures it would be.
+- One thing of the default SLA is in it, without its name, as the times count by it: what a day is worth,
+  which is the longest day of its coverage, and for a customer without an SLA also that coverage and its
+  closed days.
+- A ticket that moved from another customer counts in the report of the one it has now with its past,
+  the deadlines met and missed included. The file never says the time the other customer's SLA gave, nor
+  when such a deadline was due, which would tell it.
+- What is the help desk's own is not in a report for a customer: the figures of the team and of the
+  inbox, the tickets at risk and the deadlines still to come, which the portal shows no requester
+  either, the table of customers, the names of the SLAs, and the list of the requesters with the most
+  tickets, which singles out people. A parent ticket counts in it without its title, as requesters
+  never see one and its title can name other customers. In the file, a deadline with no outcome yet has
+  no due instant.
+- A report says what the customer's SLA is when it is made, or that the customer has none, and that a
+  ticket opened before the SLA last changed keeps the times it was given.
 - Requesters see no statistics.
 
 ## Portal
@@ -563,8 +996,8 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   seen by requesters, and optionally an active asset they hold; no priority, and no ticket for
   someone else. It does not pass through the inbox, and no e-mail confirms it.
 - A requester reads the conversation of the tickets they see, with the state of each and, of a
-  waiting one, its waiting reason, never its deadlines, and writes
-  messages on them, as a key requester on their colleagues' tickets too; a message written in the
+  waiting one, its waiting reason, with the date of an agreed intervention, never its deadlines, and
+  writes messages on them, as a key requester on their colleagues' tickets too; a message written in the
   portal counts as one received by e-mail: it reopens a resolved ticket, and on a closed one opens
   a new ticket, the writer's own, with the closed one's title and no topic, whose replies go as on
   a ticket opened in the portal. For agents, that ticket follows the closed one (see Tickets);
@@ -779,6 +1212,12 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   The assets of an add-on that does not offer it, or is switched off, have no state from it in the
   list, and those of one that does not answer in time have no answer from it; the list does not
   ask them one at a time.
+- A row of the ticket list says which add-on opened its ticket, and whether one of the ticket's
+  assets has a problem: its asset state is a problem in the list of assets, from the same reads
+  of the add-ons. An add-on is read at most once in 30 seconds, and every request of the ticket
+  list that arrives while it is being read waits for that read, at most 5 seconds, as the list of
+  assets does. An add-on that does not answer, does not offer the read or is switched off does
+  not fail the ticket list: the row then says nothing of its assets.
 - An add-on that offers remote access opens one view of an asset, such as its desktop, terminal or
   files, through a link that ends after a while (60 minutes unless the add-on is set otherwise),
   made at each opening and never shown nor kept by the help desk
@@ -812,9 +1251,9 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   add-ons do not.
 - Add-ons registered for `ticket.state_changed` are told of every change of a ticket's state,
   once, with the state it left, the state it reached and who changed it: an agent, a received
-  message that reopened it, the add-on that resolved a ticket it opened, or the product itself,
-  when a ticket waiting for an agreed date returns to Open. A move to the state the ticket is
-  already in is no change.
+  message that reopened it, or the add-on that resolved a ticket it opened. With a change to Waiting
+  they are told the waiting reason and the date of an agreed intervention. A move to the state the
+  ticket is already in is no change.
 - An alert opens a ticket of the customer of the asset it is about, only when the monitoring
   add-on's rules say so, and at most one ticket per problem of the monitoring system: the add-on
   gives the ticket the problem's id as its ticket reference. When the problem recovers, the add-on

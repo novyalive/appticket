@@ -11,7 +11,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use super::portal_messages::e_mail;
-use super::{ADA, Client};
+use super::{ADA, Client, before_the_upgrade};
 use crate::customer_access::CustomerAccess;
 use crate::testing;
 
@@ -44,6 +44,23 @@ impl Desk {
         }
     }
 
+    /// Puts Ada at a site of Brightfield's, the Depot, where her tickets then are. Its id.
+    async fn ada_is_at_the_depot(&self) -> Uuid {
+        let depot = crate::sites::create(&self.db, self.brightfield, "Depot", "Via dei Tigli 1")
+            .await
+            .unwrap();
+        let ticket = self.ticket().await;
+        let ada = ticket["requester"]["id"].as_str().unwrap();
+        let there = crate::requesters::RequesterDetails {
+            site_id: Some(depot),
+            ..Default::default()
+        };
+        crate::requesters::update(&self.db, ada.parse().unwrap(), &there)
+            .await
+            .unwrap();
+        depot
+    }
+
     /// The row of ticket `number` in the list.
     async fn row(&self, number: i64) -> Value {
         let list = self.agent.get("/api/tickets").await;
@@ -65,9 +82,10 @@ impl Desk {
             .await
     }
 
-    /// When Ada's ticket last changed, as its own page says.
-    async fn updated_at(&self) -> OffsetDateTime {
-        instant(&self.ticket().await["updated_at"])
+    /// When Ada's ticket last changed state, as its history says.
+    async fn last_change_at(&self) -> OffsetDateTime {
+        let uri = format!("/api/tickets/{}/history", self.number);
+        instant(&self.agent.get(&uri).await[0]["at"])
     }
 
     /// When the last message on Ada's ticket was received or written, as its own page says.
@@ -129,7 +147,9 @@ impl Desk {
         );
         let mut tx = self.db.begin().await.unwrap();
         let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-        let routed = crate::mail::route(&mut tx, &incoming).await.unwrap();
+        let routed = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         assert!(
             matches!(routed, crate::mail::Routed::Reply { .. }),
@@ -143,7 +163,7 @@ impl Desk {
     }
 }
 
-fn instant(value: &Value) -> OffsetDateTime {
+pub(super) fn instant(value: &Value) -> OffsetDateTime {
     let text = value
         .as_str()
         .unwrap_or_else(|| panic!("{value} is no instant"));
@@ -255,7 +275,7 @@ async fn a_message_from_another_sender_counts_as_the_requester_s_does(db: PgPool
     let row = desk.row(desk.number).await;
     assert_eq!(row["state"], "open");
     assert!(instant(&row["turn_since"]) > hers);
-    assert_eq!(instant(&row["turn_since"]), desk.updated_at().await);
+    assert_eq!(instant(&row["turn_since"]), desk.last_change_at().await);
 }
 
 /// A ticket an agent opens from a message waiting in the inbox counts from its opening, as any
@@ -302,7 +322,7 @@ async fn a_waiting_row_says_since_when_it_waits_and_a_resolved_one_when_it_was_r
         assert_eq!(row["state"], state);
         let since = instant(&row["turn_since"]);
         assert!(since > before, "{state}");
-        assert_eq!(since, desk.updated_at().await, "{state}");
+        assert_eq!(since, desk.last_change_at().await, "{state}");
 
         let note = format!("/api/tickets/{}/notes", desk.number);
         let body = json!({"body": "Nothing new."});
@@ -342,7 +362,7 @@ async fn a_reopened_ticket_counts_from_its_return_to_open(db: PgPool) {
         assert_eq!(row["state"], "open", "{left}, {reopening}");
         let returned = instant(&row["turn_since"]);
         assert!(returned > left_at, "{left}, {reopening}");
-        assert_eq!(returned, desk.updated_at().await, "{left}, {reopening}");
+        assert_eq!(returned, desk.last_change_at().await, "{left}, {reopening}");
         if reopening != "agent" {
             assert_eq!(
                 returned,
@@ -378,9 +398,12 @@ async fn a_message_attached_from_the_inbox_counts_from_when_it_was_received(db: 
     let received = received_at(later).await;
     assert!(received > opened);
     let early = testing::inbox_message(&db, "ada@home.test").await;
+    assert!(
+        OffsetDateTime::now_utc() > received,
+        "attached after it came"
+    );
     attach(later).await;
     assert_eq!(desk.turn_since().await, received);
-    assert!(desk.updated_at().await > received, "attached after it came");
 
     // The ticket returns to Open after `early` came: that message is no news.
     desk.move_to("waiting").await;
@@ -396,42 +419,125 @@ async fn a_message_attached_from_the_inbox_counts_from_when_it_was_received(db: 
     let row = desk.row(desk.number).await;
     assert_eq!(row["state"], "open");
     assert!(instant(&row["turn_since"]) > received);
-    assert_eq!(instant(&row["turn_since"]), desk.updated_at().await);
+    assert_eq!(instant(&row["turn_since"]), desk.last_change_at().await);
 }
 
-/// The database as it was before the upgrade that gave tickets their turn, and what upgrades it.
-async fn before_the_upgrade(db: &PgPool) -> sqlx::migrate::Migrator {
-    let migrator = sqlx::migrate!();
-    let this = migrator
-        .iter()
-        .find(|m| &*m.description == "ticket turns")
-        .unwrap()
-        .version;
-    migrator.run_to(this - 1, db).await.unwrap();
-    migrator
+/// The ticket's own page says what its row says, whichever pages of the list were read: whose turn
+/// it is and since when, and the sites the ticket is at.
+#[sqlx::test]
+async fn the_ticket_gives_the_turn_and_the_sites_its_row_gives(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let agrees = async |state: &str| {
+        let (ticket, row) = (desk.ticket().await, desk.row(desk.number).await);
+        assert_eq!(ticket["state"], state);
+        for fact in ["state", "turn_since", "sites"] {
+            assert_eq!(
+                ticket[fact], row[fact],
+                "{fact} of a ticket that is {state}"
+            );
+        }
+        ticket
+    };
+
+    let opened = agrees("open").await;
+    assert_eq!(opened["turn_since"], opened["created_at"]);
+    assert_eq!(opened["sites"], json!([]));
+
+    let depot = desk.ada_is_at_the_depot().await;
+    let at_the_depot = agrees("open").await;
+    assert_eq!(
+        at_the_depot["sites"],
+        json!([{"id": depot, "name": "Depot"}])
+    );
+
+    for state in ["waiting", "resolved", "open", "closed"] {
+        let before = instant(&desk.ticket().await["turn_since"]);
+        desk.move_to(state).await;
+        assert!(instant(&agrees(state).await["turn_since"]) > before);
+    }
+}
+
+/// An agent whose customer access holds the ticket's customer reads its turn and its sites as any
+/// other does; for one whose access leaves it out, there is no such ticket.
+#[sqlx::test]
+async fn an_agent_limited_to_some_customers_reads_the_turn_of_their_tickets(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let depot = desk.ada_is_at_the_depot().await;
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    let role = super::role_with(&db, "Front desk", &[]).await;
+    let limited = async |email: &str, customer: Uuid| {
+        let access = CustomerAccess::Only(vec![customer]);
+        Client::with_access(&db, email, role, &access).await
+    };
+    let uri = format!("/api/tickets/{}", desk.number);
+
+    let read = limited("lena@northgate.test", desk.brightfield).await;
+    let read = read.get(&uri).await;
+    assert_eq!(read["turn_since"], desk.ticket().await["turn_since"]);
+    assert_eq!(read["sites"], json!([{"id": depot, "name": "Depot"}]));
+
+    let outside = limited("omar@northgate.test", oakmont).await;
+    let (status, _) = outside.call("GET", &uri, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The turn and the sites are for agents: no add-on reads them, by the ticket's number or by its
+/// ticket reference.
+#[sqlx::test]
+async fn an_addon_reads_neither_the_turn_of_a_ticket_nor_its_sites(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let depot = desk.ada_is_at_the_depot().await;
+    let server = testing::asset_kind(&db, "Server").await;
+    let details = testing::asset_details(server, "SRV-01", None, Some(depot), None);
+    let srv = crate::catalog::create_asset(&db, desk.brightfield, &details)
+        .await
+        .unwrap();
+    let scopes = ["tickets:read", "tickets:write"];
+    let addon = super::addon(&db, &desk.agent, "watchtower", &scopes).await;
+    let disk = json!({
+        "customer_id": desk.brightfield, "title": "Disk full", "asset_ids": [srv],
+        "reference": "4711",
+    });
+    let uri = "/api/addon/tickets";
+    let opened = addon.does("POST", uri, disk, StatusCode::CREATED).await;
+    let number = &opened["number"];
+
+    let by_agent = desk.agent.get(&format!("/api/tickets/{number}")).await;
+    assert_eq!(by_agent["sites"][0]["name"], "Depot");
+    assert!(by_agent["turn_since"].is_string());
+    let by_number = format!("{uri}/{number}");
+    for read in [by_number, format!("{uri}/by-reference?reference=4711")] {
+        let ticket = addon.get(&read).await;
+        assert_eq!(&ticket["number"], number, "{read}");
+        for withheld in ["turn_since", "sites"] {
+            assert!(ticket.get(withheld).is_none(), "{withheld} at {read}");
+        }
+    }
 }
 
 /// An hour of the day the tickets of before the upgrade were opened on.
-fn at(hour: u8) -> String {
+pub(super) fn at(hour: u8) -> String {
     format!("2026-03-02T{hour:02}:00:00Z")
 }
 
-/// A ticket as the database held it before the upgrade: opened at 8, in `state` now and last
-/// changed, in any way, at `changed`. Its number.
-async fn ticket_there_was(
+/// A ticket titled `title` as the database held it before the upgrade: opened at 8, in `state` now
+/// and last changed, in any way, at `changed`. Its number.
+pub(super) async fn ticket_there_was(
     db: &PgPool,
     customer: Uuid,
     requester: Option<Uuid>,
+    title: &str,
     state: &str,
     changed: u8,
 ) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO tickets (id, customer_id, requester_id, title, state, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, 'Printer jams', $3, $4::timestamptz, $5::timestamptz)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::timestamptz, $6::timestamptz)
          RETURNING number",
     )
     .bind(customer)
     .bind(requester)
+    .bind(title)
     .bind(state)
     .bind(at(8))
     .bind(at(changed))
@@ -446,13 +552,15 @@ async fn ticket_there_was(
 /// before changes of state were recorded has when it last changed.
 #[sqlx::test(migrations = false)]
 async fn the_upgrade_gives_the_tickets_there_are_their_turn(db: PgPool) {
-    let migrator = before_the_upgrade(&db).await;
+    let migrator = before_the_upgrade(&db, "ticket turns").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, ADA).await;
     let agent = testing::agent(&db, "omar@northgate.test").await;
 
     // A ticket of Ada's that is in `state` now and last changed, in any way, at 20.
-    let ticket = async |state: &str| ticket_there_was(&db, brightfield, Some(ada), state, 20).await;
+    let ticket = async |state: &str| {
+        ticket_there_was(&db, brightfield, Some(ada), "Printer jams", state, 20).await
+    };
     // The ticket went from the state `from` to `to` at `hour`, as recorded for the add-ons.
     let changed = async |number: i64, from: &str, to: &str, hour: u8| {
         let by = json!({"kind": "agent", "agent": {"id": agent, "name": "omar"}});
@@ -559,7 +667,7 @@ async fn the_upgrade_gives_the_tickets_there_are_their_turn(db: PgPool) {
 /// are in the list's own order by when they last changed, as before.
 #[sqlx::test(migrations = false)]
 async fn the_upgrade_changes_nothing_else_of_the_tickets_there_are(db: PgPool) {
-    let migrator = before_the_upgrade(&db).await;
+    let migrator = before_the_upgrade(&db, "ticket turns").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let oakmont = testing::customer(&db, "Oakmont").await;
     let ada = testing::requester(&db, brightfield, ADA).await;
@@ -580,14 +688,15 @@ async fn the_upgrade_changes_nothing_else_of_the_tickets_there_are(db: PgPool) {
 
     // Closed while Ada was at the head office; she is at the depot since.
     ada_is_at(sites[0]).await;
-    let closed = ticket_there_was(&db, brightfield, Some(ada), "closed", 10).await;
+    let closed = ticket_there_was(&db, brightfield, Some(ada), "Printer jams", "closed", 10).await;
     ada_is_at(sites[1]).await;
-    let departed = ticket_there_was(&db, brightfield, Some(ben), "waiting", 11).await;
+    let departed =
+        ticket_there_was(&db, brightfield, Some(ben), "Printer jams", "waiting", 11).await;
     crate::requesters::depart(&db, ben).await.unwrap();
-    let offboarded = ticket_there_was(&db, oakmont, Some(otto), "open", 12).await;
+    let offboarded = ticket_there_was(&db, oakmont, Some(otto), "Printer jams", "open", 12).await;
     crate::customers::offboard(&db, oakmont).await.unwrap();
-    let parent = ticket_there_was(&db, brightfield, None, "open", 13).await;
-    let child = ticket_there_was(&db, brightfield, Some(ada), "resolved", 14).await;
+    let parent = ticket_there_was(&db, brightfield, None, "Printer jams", "open", 13).await;
+    let child = ticket_there_was(&db, brightfield, Some(ada), "Printer jams", "resolved", 14).await;
     sqlx::query(
         "UPDATE tickets SET parent_id = (SELECT id FROM tickets WHERE number = $2) WHERE number = $1",
     )

@@ -28,8 +28,10 @@ sorted it; what that wait would hide has a limit of its own, the inbox time limi
 mail is administered. The solution time stops only while the ticket is waiting, which now needs a
 stated reason (ADR 0020), and ends when the ticket is resolved. When a resolved ticket is
 reopened the time runs on, without the time spent resolved, and the ticket is judged at its last
-solution. Closing a ticket without resolving it stops the time: a deadline missed by then counts
-as missed, and otherwise the ticket counts neither as met nor as missed.
+solution. A ticket is resolved only with its solution written, and closed only once resolved. The
+tickets closed without being resolved are those closed before that rule: closing stopped their time,
+so that a deadline missed by then counts as missed, and otherwise the ticket counts neither as met
+nor as missed.
 
 When the priority changes, the solution time starts again from the change, with the time the
 ticket's SLA gives the new priority as the SLA reads at that moment; the first response time
@@ -82,7 +84,8 @@ belong to the whole help desk; choosing a customer's SLA belongs to whoever mana
   waited, was reopened, changed priority and moved, which is why the core keeps each ticket's
   history (ADR 0020).
 - A message can wait in the inbox for longer than any SLA would allow without any ticket being
-  late. The inbox time limit, and the count of messages sorted within it, is what shows it.
+  late. The inbox time limit, and the share of messages sorted within it, is what shows it: a message
+  past the limit counts as not sorted in time while it still waits.
 - A ticket of an add-on never has an SLA, so a monitoring add-on that opens many tickets misses no
   customer's deadlines.
 - The sentence of ADR 0016 that calls SLAs out of scope no longer holds; the rest of it does.

@@ -4,9 +4,10 @@
 //! read signed as live details are, within [`TIMEOUT`]. What it answers, or that it did not, is
 //! kept in this core's memory for [`KEPT`], shared by every agent, with at most one read of an
 //! add-on under way; it is never stored in the database. The list never falls back to asking for
-//! the live details of its assets one at a time.
+//! the live details of its assets one at a time. The ticket list reads the same way whether one of
+//! a ticket's assets has a problem ([`tickets_with_a_problem`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -325,6 +326,41 @@ pub async fn problems_within(
         .count())
 }
 
+/// Those of `tickets` that link an asset whose asset state is a problem, as the list of assets
+/// gives it now: the add-ons of their assets are read as for that list, from the same [`Cache`]
+/// and within the same [`TIMEOUT`]. An add-on that does not answer says nothing of its assets, so
+/// no ticket is here for it.
+///
+/// Only the assets of customers within `access` are asked about. That is a second guard, which
+/// changes no answer today: the ticket list gives its page already narrowed to the agent's
+/// customer access, and a ticket links only assets of its own customer. It is here so that a
+/// caller with tickets from elsewhere cannot have an add-on asked, or a state told, outside the
+/// access.
+pub async fn tickets_with_a_problem(
+    db: &PgPool,
+    client: &reqwest::Client,
+    clock: &Clock,
+    cache: &Cache,
+    tickets: &[Uuid],
+    access: &CustomerAccess,
+) -> Result<HashSet<Uuid>> {
+    let linked = crate::catalog::assets_of_tickets(db, tickets, access).await?;
+    if linked.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut assets: Vec<Uuid> = linked.iter().map(|(_, asset)| *asset).collect();
+    assets.sort_unstable();
+    assets.dedup();
+    let entries = entries_of(db, client, clock, cache, &assets).await?;
+    let has_a_problem =
+        |asset: &Uuid| entries.get(asset).and_then(|e| worst(e)) == Some(AssetState::Problem);
+    Ok(linked
+        .into_iter()
+        .filter(|(_, asset)| has_a_problem(asset))
+        .map(|(ticket, _)| ticket)
+        .collect())
+}
+
 /// One bulk read of `addon`, ended within [`TIMEOUT`], with the reason in the log when it gives
 /// no asset states.
 async fn read(client: &reqwest::Client, addon: &ToAsk) -> Read {
@@ -340,27 +376,30 @@ async fn read(client: &reqwest::Client, addon: &ToAsk) -> Read {
         Failure::NoAnswer(why) => {
             tracing::warn!(addon = %addon.addon, why = format!("{why:#}"),
                 "no answer to the bulk read of asset states: its assets show no answer in the \
-                 asset list until it answers GET /assets within the time sdk/README.md gives");
+                 asset list, and the ticket list says nothing of them, until it answers GET \
+                 /assets within the time sdk/README.md gives");
             Read::NoAnswer
         }
         Failure::NotOffered(status) if status == reqwest::StatusCode::NOT_FOUND => {
             // Not offering the read is no fault: told once a read, every 30 seconds at most.
             tracing::info!(addon = %addon.addon,
                 "the add-on does not offer the bulk read of asset states (it answered 404): its \
-                 assets have no state from it in the asset list; sdk/README.md says how to offer \
-                 it");
+                 assets have no state from it in the asset list or the ticket list; sdk/README.md \
+                 says how to offer it");
             Read::NotOffered
         }
         Failure::NotOffered(status) => {
             tracing::warn!(addon = %addon.addon, why = format!("the add-on answered {status}"),
                 "no asset states from the bulk read: its assets have no state from it in the \
-                 asset list until GET /assets answers 200 as sdk/README.md says");
+                 asset list or the ticket list until GET /assets answers 200 as sdk/README.md \
+                 says");
             Read::NotOffered
         }
         Failure::BreaksTheContract(why) => {
             tracing::warn!(addon = %addon.addon, why,
                 "the bulk read of asset states breaks the contract: its assets have no state from \
-                 it in the asset list until its answer to GET /assets keeps to sdk/README.md");
+                 it in the asset list or the ticket list until its answer to GET /assets keeps to \
+                 sdk/README.md");
             Read::NotOffered
         }
     }

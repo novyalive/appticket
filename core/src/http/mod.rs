@@ -24,6 +24,11 @@ use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::sign_in_limits::{Guarded, SignInLimits};
+use crate::slas::{Day, PriorityTime, SlaRefused};
+use crate::solution::{OutgoingMail, SolutionRefused};
+use crate::ticket_deadlines::Kind;
+use crate::waiting::WaitingRefused;
+use crate::working_time::NoAnswer;
 use client_address::ClientAddress;
 
 mod addon;
@@ -36,6 +41,8 @@ mod catalog;
 mod client_address;
 mod customers;
 mod directory;
+pub mod exports;
+mod figures_per_agent;
 mod identity_provider;
 mod imports;
 mod inbox;
@@ -43,9 +50,12 @@ mod own_pages;
 mod portal;
 mod portal_identity_provider;
 mod remote_access;
+mod slas;
+mod statistics;
 mod tickets;
 mod topics;
 mod web;
+pub mod what_ifs;
 
 pub use browser_headers::{FrameAncestors, parse_frame_ancestors};
 pub use client_address::{TrustedProxies, parse_proxies};
@@ -289,7 +299,8 @@ fn asset_states() -> utoipa::openapi::path::Operation {
         .description(Some(format!(
             "Optional. Asked as `GET <url>/assets` of each switched-on add-on that is the source \
              of, or is linked to, an asset in the agents' asset list, problem count or single \
-             asset read, for every asset it supplies or is linked to. The core waits {} seconds at most and keeps the \
+             asset read, or an asset of a ticket in the agents' ticket list, for every asset it \
+             supplies or is linked to. The core waits {} seconds at most and keeps the \
              answer, or the lack of one, {} seconds in memory, never in the database, shared by \
              every agent, with one read of an add-on at a time. An add-on that does not answer in \
              time has no answer for its assets; one that answers another status (404 too, as one \
@@ -352,8 +363,9 @@ pub struct AppState {
     pub portal_identity_provider: Option<Arc<crate::oidc::Provider>>,
     /// The client the core calls add-ons with ([`crate::addons::http_client`]).
     pub addon_client: reqwest::Client,
-    /// The time remote sessions are recorded and read by, the add-ons' bulk reads of asset states
-    /// kept, and the values of live details told current or old.
+    /// The time tickets are opened, written on and changed at, remote sessions are recorded and read
+    /// by, the add-ons' bulk reads of asset states kept, and the values of live details told current
+    /// or old.
     pub clock: crate::clock::Clock,
     /// The add-ons' bulk reads of asset states, kept in memory and shared by every agent.
     pub asset_states: crate::asset_states::Cache,
@@ -362,6 +374,20 @@ pub struct AppState {
     /// Work a request leaves running once it has answered, such as sending a sign-in link, so
     /// that how long the answer takes says nothing of it; tests wait for it here.
     pub after_answer: tokio_util::task::TaskTracker,
+    /// The turns that the files agents export take.
+    pub exports: exports::Exports,
+    /// The turns that the what-ifs of the SLAs being edited take.
+    pub what_ifs: what_ifs::WhatIfs,
+}
+
+impl AppState {
+    /// Whether the help desk sends mail, which decides how a ticket is resolved.
+    pub fn outgoing_mail(&self) -> OutgoingMail {
+        match self.sender {
+            Some(_) => OutgoingMail::Configured,
+            None => OutgoingMail::NotConfigured,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -386,6 +412,8 @@ impl AppState {
                 crate::testing::sender(),
             )),
             after_answer: tokio_util::task::TaskTracker::new(),
+            exports: Default::default(),
+            what_ifs: Default::default(),
         }
     }
 
@@ -500,6 +528,9 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(imports::routes())
         .merge(catalog::routes())
         .merge(topics::routes())
+        .merge(slas::routes())
+        .merge(statistics::routes())
+        .merge(figures_per_agent::routes())
         .merge(remote_access::routes())
         .merge(addon::routes())
         .merge(admin::routes())
@@ -517,6 +548,15 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Refuses what goes by e-mail, a reply that resolves its ticket included, while the help desk sends no
+/// mail: what to set, and what to do until then.
+const NO_MAIL: &str = "this help desk sends no mail: whoever installs it sets HD_MAIL_FROM and \
+                       HD_SMTP_URL. Until then a ticket is resolved with an internal note";
+
+/// Refuses resolving the children of a parent with internal notes while the help desk sends mail.
+const MAIL_IS_SENT: &str = "this help desk sends mail: send the solution to the children's requesters \
+                            as a message, without as_note";
+
 /// An error answered to the client; details of internal errors go to the log only.
 #[derive(Debug)]
 pub enum ApiError {
@@ -533,6 +573,18 @@ pub enum ApiError {
     /// An address outside the customer's mail domains, which an agent with access to all customers
     /// registers.
     AddressOutsideDomains,
+    /// A ticket is not put in Waiting without a reason, or an agreed intervention without its date
+    /// or for a day that is past.
+    Waiting(WaitingRefused),
+    /// A ticket is not resolved without its solution, or not closed before it is resolved.
+    Solution(SolutionRefused),
+    /// A reply, or another message, asked for while the help desk sends no mail.
+    NoMail,
+    /// The children of a parent resolved with internal notes while the help desk sends mail.
+    MailIsSent,
+    /// An SLA, a value of the settings that go with the SLAs or a customer's own value does not
+    /// change as asked.
+    Sla(SlaRefused),
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -551,6 +603,12 @@ pub enum ApiError {
     SignInLinksUnavailable,
     /// A sign-in link asked for while the e-mail link is off: the same answer for every address.
     SignInLinksOff,
+    /// An export whose turn did not come: others are being made, or read.
+    TooManyExports,
+    /// A what-if of an SLA whose turn did not come: others are being counted.
+    TooManyWhatIfs,
+    /// A what-if of an SLA given up, as it takes too long to count.
+    WhatIfTooLong,
     Internal(anyhow::Error),
 }
 
@@ -564,6 +622,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut retry_after = None;
         let mut code = None;
+        let mut field = None;
         let (status, error) = match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "not signed in".to_owned()),
             ApiError::BadRequest(why) => (StatusCode::BAD_REQUEST, why),
@@ -576,6 +635,38 @@ impl IntoResponse for ApiError {
                     StatusCode::FORBIDDEN,
                     crate::error::Error::AddressOutsideDomains.to_string(),
                 )
+            }
+            ApiError::Waiting(why) => {
+                code = Some(match why {
+                    WaitingRefused::NoReason => ProblemCode::WaitingReasonMissing,
+                    WaitingRefused::NoDate => ProblemCode::AgreedDateMissing,
+                    WaitingRefused::PastDate => ProblemCode::AgreedDatePast,
+                    WaitingRefused::NotWaiting => ProblemCode::TicketNotWaiting,
+                });
+                (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::Solution(why) => {
+                code = Some(match why {
+                    SolutionRefused::NoReply
+                    | SolutionRefused::NoNote
+                    | SolutionRefused::NoNoteWithoutMail => ProblemCode::SolutionMissing,
+                    SolutionRefused::NotResolved => ProblemCode::TicketNotResolved,
+                });
+                (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::NoMail => {
+                code = Some(ProblemCode::MailNotConfigured);
+                (StatusCode::CONFLICT, NO_MAIL.to_owned())
+            }
+            ApiError::MailIsSent => {
+                code = Some(ProblemCode::MailConfigured);
+                (StatusCode::CONFLICT, MAIL_IS_SENT.to_owned())
+            }
+            ApiError::Sla(why) => {
+                let (what, about) = sla_refusal(&why);
+                code = Some(what);
+                field = about;
+                (StatusCode::CONFLICT, why.to_string())
             }
             ApiError::NotFromOwnPages => {
                 code = Some(ProblemCode::NotFromOwnPages);
@@ -600,6 +691,32 @@ impl IntoResponse for ApiError {
                     StatusCode::TOO_MANY_REQUESTS,
                     "too many sign-ins through the identity provider are under way from this \
                      address: try again later"
+                        .to_owned(),
+                )
+            }
+            ApiError::TooManyExports => {
+                retry_after = Some(60);
+                code = Some(ProblemCode::TooManyExports);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "other exports are being made: try again in a minute".to_owned(),
+                )
+            }
+            ApiError::TooManyWhatIfs => {
+                retry_after = Some(10);
+                code = Some(ProblemCode::TooManyWhatIfs);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "how other SLAs would have gone is being counted: try again in a moment"
+                        .to_owned(),
+                )
+            }
+            ApiError::WhatIfTooLong => {
+                code = Some(ProblemCode::WhatIfTooLong);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "how the SLA would have gone took too long to count: try again later, or save \
+                     without it"
                         .to_owned(),
                 )
             }
@@ -638,6 +755,7 @@ impl IntoResponse for ApiError {
             Json(Problem {
                 error: sentence(&error),
                 code,
+                field,
             }),
         )
             .into_response();
@@ -647,6 +765,49 @@ impl IntoResponse for ApiError {
                 .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
         }
         response
+    }
+}
+
+/// The code of a refusal about the SLAs, and the part of what was sent it is about, if one: see
+/// [`Problem::field`].
+fn sla_refusal(why: &SlaRefused) -> (ProblemCode, Option<String>) {
+    let name = || Some("name".to_owned());
+    let closed_days = || Some("closed_days".to_owned());
+    let hours = |day: &Day| Some(format!("coverage.{}", day.name()));
+    let time = |time: &PriorityTime| {
+        let kind = match time.kind {
+            Kind::FirstResponse => "first_response",
+            Kind::Solution => "solution",
+        };
+        Some(format!("times.{}.{kind}", time.priority))
+    };
+    match why {
+        SlaRefused::NameMissing => (ProblemCode::SlaNameMissing, name()),
+        SlaRefused::NameTooLong => (ProblemCode::SlaNameTooLong, name()),
+        SlaRefused::NameNotOnOneLine => (ProblemCode::SlaNameNotOnOneLine, name()),
+        SlaRefused::NameTaken(_) => (ProblemCode::SlaNameTaken, name()),
+        SlaRefused::RetiredRenamed | SlaRefused::RetiredEdited => {
+            (ProblemCode::RetiredSlaChanged, None)
+        }
+        SlaRefused::HoursNotWritten(day) => (ProblemCode::DayHoursNotWritten, hours(day)),
+        SlaRefused::ClosesBeforeItOpens(day) => (ProblemCode::DayClosesBeforeItOpens, hours(day)),
+        SlaRefused::TwoIntervals(day) => (ProblemCode::DayWithTwoIntervals, hours(day)),
+        SlaRefused::NoClosedDay => (ProblemCode::ClosedDayNotADay, closed_days()),
+        SlaRefused::TooManyClosedDays => (ProblemCode::TooManyClosedDays, closed_days()),
+        SlaRefused::TimeUnderOne(which) => (ProblemCode::SlaTimeUnderOne, time(which)),
+        SlaRefused::TimeNotCounted(which, NoAnswer::NoCoverage) => {
+            (ProblemCode::SlaTimeWithoutCoverage, time(which))
+        }
+        SlaRefused::TimeNotCounted(which, NoAnswer::TooFar) => {
+            (ProblemCode::SlaTimeTooFar, time(which))
+        }
+        SlaRefused::InstallationTimeZone(_) => (ProblemCode::InstallationTimeZoneUnknown, None),
+        SlaRefused::RetiredAsDefault => (ProblemCode::RetiredSlaAsDefault, None),
+        SlaRefused::AlreadyRetired => (ProblemCode::SlaAlreadyRetired, None),
+        SlaRefused::RetiringDefault => (ProblemCode::RetiringDefaultSla, None),
+        SlaRefused::UnknownTimeZone => (ProblemCode::UnknownTimeZone, None),
+        SlaRefused::ShareOutOfRange => (ProblemCode::ShareToRespectOutOfRange, None),
+        SlaRefused::ThresholdOutOfRange => (ProblemCode::AtRiskOutOfRange, None),
     }
 }
 
@@ -691,15 +852,79 @@ pub struct Problem {
     /// on the answers that need it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<ProblemCode>,
+    /// Which part of an SLA it is about, for the UI to say it there: `name`, `coverage.friday`,
+    /// `closed_days`, `times.urgent.first_response`; only on the refusals about one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
-/// A refusal the UI recognises, whatever the wording of `error`.
+/// A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
 #[derive(Serialize, ToSchema, Debug, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemCode {
     /// A new address, outside the customer's mail domains, given to a requester by an agent
     /// without access to all customers.
     AddressOutsideDomains,
+    /// A ticket moved to Waiting without a waiting reason.
+    WaitingReasonMissing,
+    /// A ticket waiting for an agreed intervention without the date it is agreed for.
+    AgreedDateMissing,
+    /// A ticket waiting for an agreed intervention on a day before today, by the installation's
+    /// time zone.
+    AgreedDatePast,
+    /// A change asked for only if the ticket is still waiting, on one that waits no longer.
+    TicketNotWaiting,
+    /// A ticket moved to Resolved without its solution: a reply to its requester or, on a ticket
+    /// with nobody to reply to and on any while the help desk sends no mail, an internal note.
+    SolutionMissing,
+    /// A reply, an announcement or a message to the requesters of a parent's children, while the help
+    /// desk sends no mail.
+    MailNotConfigured,
+    /// The children of a parent resolved with an internal note on each, while the help desk sends mail.
+    MailConfigured,
+    /// A ticket closed that is not resolved.
+    TicketNotResolved,
+    /// An SLA with no name.
+    SlaNameMissing,
+    /// A name of an SLA over 100 characters.
+    SlaNameTooLong,
+    /// A name of an SLA on more than one line.
+    SlaNameNotOnOneLine,
+    /// A name that another SLA has, among those not retired.
+    SlaNameTaken,
+    /// A retired SLA renamed or edited.
+    RetiredSlaChanged,
+    /// The hours of a day of a coverage not written as hours and minutes.
+    DayHoursNotWritten,
+    /// Hours of a day of a coverage that do not close after they open.
+    DayClosesBeforeItOpens,
+    /// A day given twice in a coverage.
+    DayWithTwoIntervals,
+    /// A closed day not written as year, month and day, or that is no day of the calendar.
+    ClosedDayNotADay,
+    /// More closed days than an SLA lists.
+    TooManyClosedDays,
+    /// A time of an SLA of less than 1.
+    SlaTimeUnderOne,
+    /// A time of an SLA counted in a coverage with no hours on any day.
+    SlaTimeWithoutCoverage,
+    /// A time of an SLA that ends further ahead than the product counts.
+    SlaTimeTooFar,
+    /// What needs the installation's time zone, while the core does not know the one there is.
+    InstallationTimeZoneUnknown,
+    /// A retired SLA made the default.
+    RetiredSlaAsDefault,
+    /// An SLA retired that is retired already.
+    SlaAlreadyRetired,
+    /// The default SLA retired before another is made the default.
+    RetiringDefaultSla,
+    /// A time zone for the installation that the core's time-zone database does not have by that
+    /// name.
+    UnknownTimeZone,
+    /// A share of deadlines to respect, the installation's or a customer's own, not from 1 to 100.
+    ShareToRespectOutOfRange,
+    /// A threshold for at risk, the installation's or a customer's own, not from 0 to 100.
+    AtRiskOutOfRange,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.
     NotFromOwnPages,
@@ -709,6 +934,13 @@ pub enum ProblemCode {
     SignInLinksUnavailable,
     /// A sign-in link to the portal asked for while the e-mail link is off.
     SignInLinksOff,
+    /// An export asked for while others are being made, or read, whose turn did not come in time.
+    TooManyExports,
+    /// What an SLA being edited would have done, asked for while others are being counted, whose turn
+    /// did not come in time.
+    TooManyWhatIfs,
+    /// What an SLA being edited would have done, given up as it took too long to count.
+    WhatIfTooLong,
 }
 
 /// The header with which the UI says that a request is one it makes on its own, such as a
@@ -1022,6 +1254,9 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Rule(why) => ApiError::Conflict(why),
             crate::error::Error::Forbidden(why) => ApiError::Forbidden(why),
             crate::error::Error::AddressOutsideDomains => ApiError::AddressOutsideDomains,
+            crate::error::Error::Waiting(why) => ApiError::Waiting(why),
+            crate::error::Error::Solution(why) => ApiError::Solution(why),
+            crate::error::Error::Sla(why) => ApiError::Sla(why),
             crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
         }

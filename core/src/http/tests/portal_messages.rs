@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::portal_open_ticket::deliver;
 use super::portal_sessions::signed_out;
 use super::{Client, agent_with};
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::testing;
@@ -60,6 +61,18 @@ pub(super) async fn e_mail(
     subject: &str,
     in_reply_to: Option<&str>,
 ) -> i64 {
+    e_mail_by(&Clock::system(), db, from, name, subject, in_reply_to).await
+}
+
+/// As [`e_mail`], read by the core at the time of `clock`.
+pub(super) async fn e_mail_by(
+    clock: &Clock,
+    db: &PgPool,
+    from: &str,
+    name: &str,
+    subject: &str,
+    in_reply_to: Option<&str>,
+) -> i64 {
     let reply = in_reply_to.map_or(String::new(), |id| format!("In-Reply-To: {id}\r\n"));
     let raw = format!(
         "From: {name} <{from}>\r\nTo: helpdesk@helpdesk.test\r\nMessage-ID: <{}@mail.test>\r\n\
@@ -68,7 +81,7 @@ pub(super) async fn e_mail(
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(&mut tx, &incoming).await.unwrap();
+    let routed = crate::mail::route(&mut tx, clock, &incoming).await.unwrap();
     tx.commit().await.unwrap();
     let ticket = match routed {
         crate::mail::Routed::NewTicket { ticket_id } | crate::mail::Routed::Reply { ticket_id } => {
@@ -227,14 +240,7 @@ async fn a_requester_writes_on_their_own_ticket(db: PgPool) {
 async fn a_message_reopens_a_waiting_or_resolved_ticket(db: PgPool) {
     let desk = desk(&db).await;
     for state in ["waiting", "resolved", "open"] {
-        agent_does(
-            &desk.agent,
-            "PUT",
-            &format!("/api/tickets/{}/state", desk.ada_s),
-            json!({"state": state}),
-            StatusCode::NO_CONTENT,
-        )
-        .await;
+        desk.agent.moves(desk.ada_s, state).await;
         let before = ticket(&desk, desk.ada_s).await["updated_at"].clone();
         written(&desk.ada, desk.ada_s, "Any news?").await;
         let after = ticket(&desk, desk.ada_s).await;
@@ -268,14 +274,7 @@ async fn on_a_closed_ticket_a_message_opens_a_new_ticket_for_the_writer(db: PgPo
         (&desk.ada, desk.ada_id, desk.ada_s),
         (&desk.kim, desk.kim_id, desk.lea_s),
     ] {
-        agent_does(
-            &desk.agent,
-            "PUT",
-            &format!("/api/tickets/{closed}/state"),
-            json!({"state": "closed"}),
-            StatusCode::NO_CONTENT,
-        )
-        .await;
+        desk.agent.moves(closed, "closed").await;
         let was = ticket(&desk, closed).await;
         let new = written(writer, closed, "It happens again.").await;
         assert_ne!(new, closed);
@@ -320,14 +319,7 @@ async fn on_a_closed_ticket_a_message_opens_a_new_ticket_for_the_writer(db: PgPo
 async fn a_followed_ticket_moved_out_of_the_access_shows_its_number_only(db: PgPool) {
     let desk = desk(&db).await;
     let closed = desk.lea_s;
-    agent_does(
-        &desk.agent,
-        "PUT",
-        &format!("/api/tickets/{closed}/state"),
-        json!({"state": "closed"}),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    desk.agent.moves(closed, "closed").await;
     let new = written(&desk.kim, closed, "Lea's monitor flickers again.").await;
     let oakmont = ticket(&desk, desk.otto_s).await["customer"]["id"].clone();
     let lea_s_other = e_mail(&db, "lea@brightfield.test", "Lea Brook", "Keyboard", None).await;
@@ -551,14 +543,7 @@ async fn on_a_ticket_opened_by_hand_a_portal_message_changes_no_reply_address(db
 async fn on_a_ticket_opened_in_the_portal_replies_follow_the_e_mail_written_on_it(db: PgPool) {
     let desk = desk(&db).await;
     // A ticket opened by writing on a closed one is opened in the portal too.
-    agent_does(
-        &desk.agent,
-        "PUT",
-        &format!("/api/tickets/{}/state", desk.ada_s),
-        json!({"state": "closed"}),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    desk.agent.moves_as_before(desk.ada_s, "closed").await;
     let number = written(&desk.ada, desk.ada_s, "It jams again.").await;
     // Signed in again with her first address, she writes on it.
     let ada_by_first = Client::requester(&db, ADA_S_MAIL).await;

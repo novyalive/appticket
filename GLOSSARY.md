@@ -118,14 +118,21 @@ _Avoid_: Request, case, issue
 
 **Open** / **Waiting** / **Resolved** / **Closed**:
 The states of a ticket: someone at the help desk has to act on it; the help desk cannot go on
-with it for now, for a stated waiting reason; an agent considers the work done, though a reply
-from the requester reopens it; finished for good.
+with it for now, for a stated waiting reason; an agent considers the work done and has written the
+solution, or the add-on that opened the ticket resolved it, though a reply from the requester reopens
+it; finished for good, once resolved.
 _Avoid_: On hold, pending, paused, suspended (for Waiting)
+
+**Solution**:
+What an agent writes to resolve a ticket: the reply sent to its requester as it is resolved or,
+without anybody to reply to or where the help desk sends no mail, an internal note. An add-on resolves
+the tickets it opened without one.
+_Avoid_: Resolution, resolution code, closing note
 
 **Waiting reason**:
 Why a ticket is waiting, from a list the product defines: for the customer, for a supplier or
-another third party, or for an intervention agreed for a date, on which the ticket returns to Open
-by itself.
+another third party, or for an intervention agreed for a date. The ticket stays waiting after that
+date too, which has passed from the day after it.
 _Avoid_: Sub-state, custom state, hold reason, pause
 
 **Turn**:
@@ -136,9 +143,18 @@ _Avoid_: Ball, SLA timer, age
 
 **Bench**:
 Where agents work on tickets: the tickets, in groups by whose turn it is (open, then waiting,
-then resolved), each by how long, with the ticket being worked on beside it. The ticket list
+then resolved), each by how long, the waiting ones whose agreed date has passed before the others,
+with the ticket being worked on beside it. The ticket list
 gives the order of its groups as `bench`, with the closed tickets after them.
 _Avoid_: Workspace, dashboard, board
+
+**Queue**:
+The bench's tickets, the agent's, the unassigned ones or everyone's, in their groups: those
+waiting for the help desk first, then the waiting ones, then those resolved lately, and under
+them, when asked for, the closed ones and those resolved earlier. Only the bench has one: the
+inbox and the outbox are not queues. Not the ticket list, which the core gives in pages and the
+queue is read from.
+_Avoid_: Worklist, backlog
 
 **Parent ticket** / **Child ticket**:
 A ticket of the help desk's own organization that tracks one failure affecting several customers,
@@ -158,8 +174,9 @@ hand; one an agent opens from a message in the inbox is from mail. Not the Sourc
 _Avoid_: Channel, source, entry point
 
 **Ticket history**:
-The record the core keeps of every change of a ticket's state and priority and of every move to
-another customer, each with its time and who or what made it.
+The record the core keeps of every change of a ticket's state, of its waiting reason or the date
+of one, of its priority and of its assignee, and of every move to another customer, each with its
+time and who or what made it.
 _Avoid_: Audit log, activity, timeline, event log
 
 **Ticket reference**:
@@ -195,7 +212,7 @@ _Avoid_: Auto-reply, system message
 
 **Reply**:
 A message an agent writes to the requester of a ticket, or to the key requesters of its customer
-on a ticket without one; it is sent through the outbox.
+on a ticket without one or as the children of a parent are resolved; it is sent through the outbox.
 _Avoid_: Answer, response
 
 **Outbox**:
@@ -230,28 +247,63 @@ is resolved.
 _Avoid_: Reaction time, time to first answer, resolution time, time to fix
 
 **Deadline**:
-The moment a ticket's first reply or its solution is due under its SLA; it is met or missed, and
-one that was missed stays missed.
+The moment a ticket's first reply or its solution is due under its SLA. It ends met, missed or, when
+the ticket is closed first or a change of its priority or a move starts its times again, neither;
+one that was missed stays missed. While a ticket waits, its solution deadline is stopped, with no
+such moment, unless it was missed already.
 _Avoid_: Due date, target, expiry, breach (say "missed deadline")
+
+**Nearest deadline**:
+Of a ticket's deadlines that have not ended and are not stopped, the one due first, also once it is
+missed.
+_Avoid_: Next deadline, most urgent deadline
+
+**What-if**:
+How the deadlines an SLA gave in the last 90 days would have gone with the values being typed in its
+form, beside how they went.
+_Avoid_: Simulation, forecast, preview
 
 **Coverage**:
 The days and hours in which an SLA's times count, such as Monday to Friday from 9 to 18, less its
 closed days; an SLA can count a priority at all hours instead.
 _Avoid_: Business hours, calendar, schedule, support hours
 
+**Working time**:
+The time an SLA counts: within the hours of its coverage on a day that is not closed, or by the
+clock for a priority that counts at all hours.
+_Avoid_: Business time, office time, net time
+
+**Working day**:
+A unit an SLA's times can be given in, worth the hours of the longest day of its coverage, and
+24 hours for a priority that counts at all hours.
+_Avoid_: Business day, man-day
+
 **At risk**:
-Said of a ticket with a deadline that is near and not yet missed.
+Said of a ticket with a deadline that is near and not yet missed: less of its working time is left
+than the share of it set as the threshold. As a figure, the tickets at risk now are also those with
+a deadline missed and not ended yet.
 _Avoid_: Expiring, warning, due soon
 
+**Wait for the first response** / **Time to the solution**:
+How long a ticket took, from its opening, until an agent's first reply and until it was resolved,
+as the statistics count them; the First response time and the Solution time are what an SLA gives.
+_Avoid_: Reaction time, handling time, lead time
+
 **Statistics**:
-The figures the product draws from tickets and from the inbox, such as volumes, times and
-deadlines met; each agent reads them for the customers of their customer access.
+The figures the product draws from tickets, from the inbox, from the add-ons' proposals and from
+remote sessions, such as volumes, times and deadlines met; each agent reads them for the customers
+of their customer access.
 _Avoid_: Analytics, metrics, dashboard, KPI
 
 **Figures per agent**:
-Statistics that single out an agent, such as the tickets each one resolved; they are off until
-the help desk turns them on.
+Statistics that single out an agent, such as the tickets assigned to each one; they are off
+until the help desk turns them on. Filtered on an agent, the statistics tell no times and no deadlines.
 _Avoid_: Agent performance, productivity, ranking, leaderboard
+
+**Report for the customer**:
+The Statistics of one customer, on paper or as a file, made to be sent to it: without agents' names, nor
+what is the help desk's own, such as the inbox and the tickets at risk.
+_Avoid_: Customer statistics, customer export, service report, SLA report
 
 ## What tickets refer to
 

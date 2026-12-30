@@ -290,7 +290,7 @@ fn hardware_uuid_digits(search: &str) -> Option<String> {
 }
 
 /// The `LIKE` pattern finding `text` anywhere, its `%`, `_` and `\` standing for themselves; the
-/// searches of assets and of tickets use it.
+/// searches of assets, of tickets and of requesters use it.
 pub(crate) fn containing(text: &str) -> String {
     format!(
         "%{}%",
@@ -360,6 +360,23 @@ pub async fn active_asset_ids_within(db: &PgPool, access: &CustomerAccess) -> Re
         within_access!(),
         " AND a.retired_at IS NULL"
     ))
+    .bind(access.narrowing())
+    .fetch_all(db)
+    .await?)
+}
+
+/// The assets each of `tickets` links, as pairs of ticket and asset, of customers within the
+/// access.
+pub async fn assets_of_tickets(
+    db: &PgPool,
+    tickets: &[Uuid],
+    access: &CustomerAccess,
+) -> Result<Vec<(Uuid, Uuid)>> {
+    Ok(sqlx::query_as(
+        "SELECT ticket_id, asset_id FROM ticket_assets
+         WHERE ticket_id = ANY($1) AND ($2::uuid[] IS NULL OR customer_id = ANY($2))",
+    )
+    .bind(tickets)
     .bind(access.narrowing())
     .fetch_all(db)
     .await?)
@@ -1888,10 +1905,17 @@ mod tests {
         link_service(&db, n, mail, true).await.unwrap();
         link_service(&db, n, backup, true).await.unwrap();
 
-        let moved =
-            tickets::move_to_customer(&db, n, harbor, RequesterMove::Move, &CustomerAccess::All)
-                .await
-                .unwrap();
+        let moved = tickets::move_to_customer(
+            &db,
+            &crate::clock::Clock::system(),
+            n,
+            harbor,
+            RequesterMove::Move,
+            testing::desk(&db).await,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             (moved.moved, moved.unlinked),
             (1, 2),

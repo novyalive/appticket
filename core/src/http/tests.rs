@@ -20,6 +20,7 @@ mod addon_catalog;
 mod addon_display_names;
 mod addon_redirects;
 mod addon_state;
+mod agreed_dates;
 mod asset_kind_icons;
 mod asset_list;
 mod asset_states;
@@ -29,16 +30,21 @@ mod automatic_messages;
 mod browser_headers;
 mod crossing_changes;
 mod customer_access;
+mod customer_sla;
 mod customers_narrowed;
 mod default_role;
+mod figures_per_agent;
+mod find_requesters;
 mod hardware_uuid;
 mod inbound_mail_limits;
+mod inbox_time_limit;
 mod inbox_within_access;
 mod installation_wide;
 mod link_by_hand;
 mod link_proposals_by_hardware_uuid;
 mod live_details;
 mod moves_within_access;
+mod my_open_count;
 mod name_lists;
 mod own_pages;
 mod own_password;
@@ -57,14 +63,35 @@ mod remote_access;
 mod requesters_within_access;
 mod services_within_access;
 pub mod session_limits;
+mod sla_what_if;
+mod slas;
+mod solution;
+mod statistics;
+mod statistics_agents;
+mod statistics_customers;
+mod statistics_deadlines;
+mod statistics_export;
+mod statistics_overview;
+mod statistics_sla;
+mod statistics_team;
+mod statistics_times;
+mod supervisor_role;
 mod ticket_actions_within_access;
+mod ticket_deadlines;
+mod ticket_history;
+mod ticket_history_assignee;
+mod ticket_list_bench_rows;
 mod ticket_list_pages;
+mod ticket_origin;
 mod ticket_references;
 mod ticket_topics;
 mod ticket_turns;
+mod ticket_waiting_reason;
+mod tickets_at_risk;
 mod tickets_following_closed_ones;
 mod tickets_of_an_asset;
 mod tickets_opened_on_an_asset;
+mod tickets_opened_with_a_priority;
 mod tickets_within_access;
 mod topic_proposals;
 mod topics;
@@ -118,6 +145,14 @@ async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client
         .await
         .unwrap();
     Client::new_with_token(db, &registered.token, api.agent)
+}
+
+/// What an agent sends to move a ticket to `state`: to Waiting, for the customer.
+fn state_change(state: &str) -> Value {
+    match state {
+        "waiting" => serde_json::json!({"state": state, "waiting_reason": "customer"}),
+        _ => serde_json::json!({ "state": state }),
+    }
 }
 
 /// The address of Ada, a requester of Brightfield.
@@ -253,11 +288,54 @@ impl Client {
         answer
     }
 
-    /// The agent moves ticket `number` to `state`.
+    /// The agent moves ticket `number` to `state`, to Waiting for the customer and to Resolved with its
+    /// solution: a reply, or a note on a ticket without a requester. One closed is resolved first.
     pub async fn moves(&self, number: i64, state: &str) {
+        if state == "resolved" {
+            return self.solves(number, "It is fixed.").await;
+        }
+        if state == "closed" {
+            let ticket = self.get(&format!("/api/tickets/{number}")).await;
+            if ticket["state"] != "resolved" {
+                self.solves(number, "It is fixed.").await;
+            }
+        }
         let uri = format!("/api/tickets/{number}/state");
-        let body = serde_json::json!({ "state": state });
-        self.does("PUT", &uri, body, StatusCode::NO_CONTENT).await;
+        self.does("PUT", &uri, state_change(state), StatusCode::NO_CONTENT)
+            .await;
+    }
+
+    /// The agent moves ticket `number` to `state` with nothing written, as was done before a ticket was
+    /// resolved only with its solution and closed only once resolved: such tickets stay as they are.
+    pub async fn moves_as_before(&self, number: i64, state: &str) {
+        let state: crate::tickets::TicketState = serde_json::from_value(state.into()).unwrap();
+        let waiting = state == crate::tickets::TicketState::Waiting;
+        let reason = waiting.then_some(crate::waiting::WaitingReason::Customer);
+        let to = crate::waiting::NewState::asked(state, reason, None).unwrap();
+        let AppState { db, clock, .. } = &self.state;
+        let agent = match self.agent {
+            // Known by its session only.
+            agent if agent.is_nil() => self.get("/api/session").await["id"].clone(),
+            agent => serde_json::json!(agent),
+        };
+        let agent = serde_json::from_value(agent).unwrap();
+        crate::tickets::set_state_as_before(db, clock, number, to, agent)
+            .await
+            .unwrap();
+    }
+
+    /// The agent resolves ticket `number` with the solution `body`: a reply, or a note on a ticket
+    /// without a requester.
+    pub async fn solves(&self, number: i64, body: &str) {
+        let uri = format!("/api/tickets/{number}");
+        let (uri, solution, done) = if self.get(&uri).await["requester"].is_null() {
+            let note = serde_json::json!({"body": body, "resolve": true});
+            (format!("{uri}/notes"), note, StatusCode::CREATED)
+        } else {
+            let reply = serde_json::json!({"body": body, "then": "resolved"});
+            (format!("{uri}/replies"), reply, StatusCode::ACCEPTED)
+        };
+        self.does("POST", &uri, solution, done).await;
     }
 
     /// The requester writes on their ticket `number` in the portal.
@@ -276,6 +354,20 @@ impl Client {
         body: Option<Value>,
     ) -> (StatusCode, axum::http::HeaderMap, Value) {
         self.send(method, uri, body, &HeaderMap::new()).await
+    }
+
+    /// The file `uri` gives, with the headers of the answer: a body that is not JSON.
+    pub async fn download(&self, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let request = Request::get(uri)
+            .header(header::COOKIE, &self.cookie)
+            .extension(connection_from("192.0.2.1"));
+        let response = router(self.state.clone())
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, bytes.into())
     }
 
     /// As [`Client::call`] without a body, with the request header `name: value`.
@@ -717,17 +809,10 @@ async fn tickets_can_be_filtered(db: PgPool) {
     let a = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
     let b = testing::ticket(&db, brightfield, None, "b@brightfield.test").await;
     let c = testing::ticket(&db, harbor, None, "c@harbor.test").await;
-    sqlx::query("UPDATE tickets SET state = 'closed' WHERE number = $1")
-        .bind(b)
-        .execute(&db)
+    testing::set_state(&db, b, crate::tickets::TicketState::Closed)
         .await
         .unwrap();
-    sqlx::query("UPDATE tickets SET assignee_id = $2 WHERE number = $1")
-        .bind(c)
-        .bind(api.agent)
-        .execute(&db)
-        .await
-        .unwrap();
+    testing::assign(&db, c, Some(api.agent)).await.unwrap();
 
     assert_eq!(numbers(&api.get("/api/tickets").await), [a, b, c]);
     assert_eq!(
@@ -1146,7 +1231,9 @@ async fn an_addon_calls_with_its_token_and_receives_messages(db: PgPool) {
     // A routed message is recorded as an event for the add-on.
     let raw = b"From: Ada <ada@elsewhere.test>\r\nMessage-ID: <e1@elsewhere.test>\r\nSubject: Printer\r\n\r\nIt jams.\r\n";
     let mut tx = db.begin().await.unwrap();
-    crate::mail::store(&mut tx, 1, raw).await.unwrap();
+    crate::mail::store(&mut tx, &crate::clock::Clock::system(), 1, raw)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let (kind, subject, pending): (String, String, i64) = sqlx::query_as(
         "SELECT e.kind, e.data->>'subject',
@@ -1214,14 +1301,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let n = testing::ticket(&db, brightfield, None, "<one@brightfield.test>").await;
 
-    let (status, json) = api
-        .call(
-            "PUT",
-            &format!("/api/tickets/{n}/state"),
-            Some(serde_json::json!({ "state": "resolved" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    api.moves(n, "resolved").await;
     let (status, _) = api
         .call(
             "PUT",
@@ -1331,9 +1411,15 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     let bot = Client::new_with_token(&db, &assistant.token, api.agent);
     let customers = bot.get("/api/addon/customers").await;
     let n = testing::ticket(&db, brightfield, None, "n@brightfield.test").await;
-    crate::tickets::add_note(&db, n, api.agent, "Internal: the customer is late paying.")
-        .await
-        .unwrap();
+    crate::tickets::add_note(
+        &db,
+        &crate::clock::Clock::system(),
+        n,
+        api.agent,
+        "Internal: the customer is late paying.",
+    )
+    .await
+    .unwrap();
     let (_, refused) = bot
         .call("GET", &format!("/api/addon/tickets/{n}"), None)
         .await;
@@ -1427,6 +1513,19 @@ fn sample(spec: &Value, schema: &Value) -> Value {
         "boolean" => Value::Bool(true),
         _ => Value::Null,
     }
+}
+
+/// The database as it was before the upgrade whose migration is named `description`, and what
+/// upgrades it.
+async fn before_the_upgrade(db: &PgPool, description: &str) -> sqlx::migrate::Migrator {
+    let migrator = sqlx::migrate!();
+    let this = migrator
+        .iter()
+        .find(|m| &*m.description == description)
+        .unwrap()
+        .version;
+    migrator.run_to(this - 1, db).await.unwrap();
+    migrator
 }
 
 async fn role_with(db: &PgPool, name: &str, permissions: &[crate::roles::Permission]) -> Uuid {
@@ -1583,6 +1682,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
         "/api/admin/addons/live-details-order",
         "/api/admin/mail",
         "/api/admin/identity-provider",
+        "/api/figures-per-agent/record",
     ] {
         let (status, _) = api.call("GET", uri, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri}");
@@ -1593,6 +1693,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     api.get("/api/topics").await;
     api.get(&format!("/api/tickets/{number}")).await;
     api.get("/api/inbox").await;
+    api.get("/api/figures-per-agent").await;
     let me = api.get("/api/session").await;
     assert_eq!(me["role_name"], "Reader");
     assert_eq!(me["permissions"], serde_json::json!([]));
@@ -2902,7 +3003,7 @@ fn the_specification_describes_the_ticket_an_addon_opens() {
 }
 
 /// The specification describes `ticket.state_changed` as a webhook: the envelope the core posts,
-/// with the ticket, the two states and who changed it.
+/// with the ticket, the two states, who changed it and what it waits for.
 #[test]
 fn the_specification_describes_the_event_ticket_state_changed() {
     let spec = serde_json::to_value(super::openapi()).unwrap();
@@ -2921,11 +3022,13 @@ fn the_specification_describes_the_event_ticket_state_changed() {
     assert_eq!(
         fields,
         [
+            "agreed_date",
             "changed_by",
             "new_state",
             "old_state",
             "reference",
-            "ticket_number"
+            "ticket_number",
+            "waiting_reason"
         ]
     );
 }
@@ -3255,14 +3358,7 @@ async fn announcements_are_sent_and_listed_through_the_api(db: PgPool) {
     let seen = bot.get(&format!("/api/addon/tickets/{outage}")).await;
     assert!(!seen.to_string().contains("ada@brightfield.test"), "{seen}");
 
-    let (status, _) = worker
-        .call(
-            "PUT",
-            &format!("/api/tickets/{outage}/state"),
-            Some(serde_json::json!({ "state": "closed" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    Client::new(&db).await.moves(outage, "closed").await;
     let (status, json) = replier.call("POST", &uri, body).await;
     assert_eq!(status, StatusCode::CONFLICT, "from a closed parent: {json}");
 }

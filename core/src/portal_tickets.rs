@@ -8,15 +8,17 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
 use crate::portal::SignedInRequester;
 use crate::sentences::PerLanguage;
-use crate::tickets::{Direction, TicketState};
+use crate::tickets::{Direction, Opener, Opening, Priority, TicketState};
 use crate::topics::TicketTopic;
+use crate::waiting::{WaitingReason, agreed_date_as_written};
 
 /// The most tickets the list gives, the last changed first, as the agents' list.
 const LIST_LIMIT: i64 = 200;
@@ -38,6 +40,13 @@ pub struct PortalTicket {
     pub number: i64,
     pub title: String,
     pub state: TicketState,
+    /// What a waiting ticket waits for; none in any other state.
+    pub waiting_reason: Option<WaitingReason>,
+    /// The day the intervention the ticket waits for is agreed for, as year, month and day; none
+    /// with any other reason.
+    #[serde(serialize_with = "agreed_date_as_written")]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub agreed_date: Option<Date>,
     /// Whose ticket it is: always the requester's own in a list that is not a key requester's.
     pub requester: PortalTicketRequester,
     /// What the ticket is about: its topic's path from the top of the list, in each language of
@@ -70,6 +79,12 @@ pub struct PortalTicketDetail {
     pub number: i64,
     pub title: String,
     pub state: TicketState,
+    /// As in the list.
+    pub waiting_reason: Option<WaitingReason>,
+    /// As in the list.
+    #[serde(serialize_with = "agreed_date_as_written")]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub agreed_date: Option<Date>,
     /// As in the list.
     pub topic: Option<PerLanguage>,
     #[serde(with = "time::serde::rfc3339")]
@@ -113,6 +128,8 @@ struct Seen {
     requester_id: Option<Uuid>,
     title: String,
     state: TicketState,
+    waiting_reason: Option<WaitingReason>,
+    agreed_date: Option<Date>,
     topic_id: Option<Uuid>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -163,8 +180,8 @@ impl Whose {
 macro_rules! seen_query {
     ($by:literal, $rest:literal) => {
         concat!(
-            "SELECT t.id, t.number, t.customer_id, t.requester_id, t.title, t.state, t.topic_id,
-                    t.created_at, t.updated_at
+            "SELECT t.id, t.number, t.customer_id, t.requester_id, t.title, t.state,
+                    t.waiting_reason, t.agreed_date, t.topic_id, t.created_at, t.updated_at
              FROM tickets t
              WHERE ",
             $by,
@@ -263,6 +280,8 @@ pub async fn list(
             number: t.number,
             title: t.title,
             state: t.state,
+            waiting_reason: t.waiting_reason,
+            agreed_date: t.agreed_date,
             requester: match t.requester_id {
                 None => PortalTicketRequester::NoRequester,
                 Some(id) if id == requester.id => PortalTicketRequester::You,
@@ -295,8 +314,9 @@ pub async fn detail(
     // Every message received on the ticket is shown, but one from an address that now belongs to a
     // person of another customer than the ticket's, departed or not: so, once a ticket is moved to
     // another customer without its people, what they wrote is not, while a message from an address
-    // that belongs to nobody, such as a supplier in copy, still is. Nothing records the move: the
-    // address's owner, read now, decides, for tickets moved before this rule too. A requester's own
+    // that belongs to nobody, such as a supplier in copy, still is. The
+    // ticket's history does not tell which were written before a move, as it does not know those
+    // made before it was kept: the address's owner, read now, decides for every ticket. A requester's own
     // messages always show: their addresses are of their customer, which is the ticket's.
     //
     // A reply is stored once for each person it went to, as an agent replying to the key
@@ -305,9 +325,9 @@ pub async fn detail(
     // customer, the copies sent to an address that still belongs to one of their customer's
     // people, so not a reply sent to another customer's people when the ticket was moved to the
     // key requester's customer without those people. Each reply is read once, the requester's own
-    // copy when there is one: its copies are queued by one agent in one transaction, so they share
-    // their author, body and time, created_at taking the transaction's now() by default, which two
-    // replies written apart never do.
+    // copy when there is one: its copies are queued by one agent with one instant, so they share
+    // their author, body and time (`tickets::Outgoing`), which two replies written apart never do.
+    // The solution of a child sent on another child of the same requester's shows once that one left.
     let conversation: Vec<PortalMessage> = sqlx::query_as(
         "SELECT id, direction, author, yours, automatic, body, created_at FROM (
              SELECT DISTINCT ON (m.created_at,
@@ -326,13 +346,14 @@ pub async fn detail(
              LEFT JOIN requester_addresses a
                     ON m.direction = 'outbound' AND a.address = m.to_address
              LEFT JOIN requesters r ON r.id = a.requester_id
+             LEFT JOIN messages s ON s.id = m.sent_with
              WHERE m.ticket_id = $1 AND m.announcement_id IS NULL
                AND ((m.direction = 'inbound'
                      AND NOT EXISTS (SELECT 1 FROM requester_addresses o
                                      JOIN requesters p ON p.id = o.requester_id
                                      WHERE o.address = m.from_address
                                        AND p.customer_id <> $4))
-                    OR (m.sent_at IS NOT NULL
+                    OR (coalesce(m.sent_at, s.sent_at) IS NOT NULL
                         AND (a.requester_id = $2
                              OR r.customer_id = $3)))
              ORDER BY m.created_at, CASE WHEN m.direction = 'inbound' THEN m.id END,
@@ -355,6 +376,8 @@ pub async fn detail(
         number: ticket.number,
         title: ticket.title,
         state: ticket.state,
+        waiting_reason: ticket.waiting_reason,
+        agreed_date: ticket.agreed_date,
         topic,
         created_at: ticket.created_at,
         updated_at: ticket.updated_at,
@@ -388,6 +411,7 @@ pub struct NewPortalTicket {
 /// was offboarded. Returns the ticket's number.
 pub async fn open(
     db: &PgPool,
+    clock: &Clock,
     requester: &SignedInRequester,
     new: &NewPortalTicket,
 ) -> Result<Option<i64>> {
@@ -428,21 +452,27 @@ pub async fn open(
         return Err(Error::NotFound("topic"));
     }
     let id = Uuid::new_v4();
+    let at = clock.now();
     let number = crate::tickets::insert_opened(
         &mut tx,
-        id,
-        customer,
-        Some(requester.id),
-        title,
-        Some(new.topic_id),
-        None,
+        Opening {
+            id,
+            opener: Opener::Portal,
+            customer,
+            requester: Some(requester.id),
+            title,
+            priority: Priority::Normal,
+            topic: Some(new.topic_id),
+            follows: None,
+            at,
+        },
     )
     .await?;
     let assets: Vec<Uuid> = new.asset_id.into_iter().collect();
     crate::catalog::link_on_opening(&mut tx, id, customer, &assets).await?;
-    // Written in the transaction that wrote the ticket, so that both take its now() as created_at:
-    // that is how `ticket_reply_address` (migration 0061) knows the message that opened the ticket
-    // in the portal, whose address replies go to. Written apart, replies would ignore it.
+    // At the ticket's own instant: that is how `ticket_reply_address` (migration 0061) knows the
+    // message that opened the ticket in the portal, whose address replies go to. At another one,
+    // replies would ignore it.
     insert_portal_message(
         &mut tx,
         Written {
@@ -451,6 +481,7 @@ pub async fn open(
             writer: &writer,
             subject: title,
             body: message,
+            at,
         },
     )
     .await?;
@@ -509,6 +540,8 @@ struct Written<'a> {
     writer: &'a StillSignedIn,
     subject: &'a str,
     body: &'a str,
+    /// When, by the core's clock.
+    at: OffsetDateTime,
 }
 
 /// Stores `written` as a message received on its ticket, without a Message-ID, from the address
@@ -522,8 +555,8 @@ async fn insert_portal_message(
     let StillSignedIn { name, address } = written.writer;
     sqlx::query(
         "INSERT INTO messages (id, ticket_id, direction, from_address, from_name, subject,
-                               body_text, written_in_portal)
-         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, true)",
+                               body_text, written_in_portal, created_at)
+         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, true, $7)",
     )
     .bind(id)
     .bind(written.ticket)
@@ -531,6 +564,7 @@ async fn insert_portal_message(
     .bind(name)
     .bind(written.subject)
     .bind(written.body)
+    .bind(written.at)
     .execute(&mut **tx)
     .await?;
     crate::mail::emit_received(
@@ -566,6 +600,7 @@ pub struct NewPortalMessage {
 /// ticket the message is on.
 pub async fn write(
     db: &PgPool,
+    clock: &Clock,
     requester: &SignedInRequester,
     number: i64,
     new: &NewPortalMessage,
@@ -589,26 +624,32 @@ pub async fn write(
         .pop()
         .ok_or(Error::NotFound("ticket"))?;
     let closed = seen.state == TicketState::Closed;
-    let (ticket, number) = if closed {
+    let (ticket, number, at) = if closed {
         // A closed ticket changes no more: the message opens a ticket of the writer's own, which
         // follows it, as the e-mail of someone answering a closed ticket does, and without a
-        // topic, which e-mail does not give either. Its message is written below in this same
-        // transaction, as when a ticket is opened in the portal, so that replies go to its address
-        // (see `open`).
-        let id = Uuid::new_v4();
+        // topic, which e-mail does not give either. Its message is written below at the ticket's own
+        // instant, as when a ticket is opened in the portal, so that replies go to its address (see
+        // `open`).
+        let (id, at) = (Uuid::new_v4(), clock.now());
         let number = crate::tickets::insert_opened(
             &mut tx,
-            id,
-            requester.customer_id,
-            Some(requester.id),
-            &seen.title,
-            None,
-            Some(seen.id),
+            Opening {
+                id,
+                opener: Opener::Portal,
+                customer: requester.customer_id,
+                requester: Some(requester.id),
+                title: &seen.title,
+                priority: Priority::Normal,
+                topic: None,
+                follows: Some(seen.id),
+                at,
+            },
         )
         .await?;
-        (id, number)
+        (id, number, at)
     } else {
-        (seen.id, number)
+        let at = crate::ticket_history::instant_on(&mut tx, seen.id, clock).await?;
+        (seen.id, number, at)
     };
     let message = insert_portal_message(
         &mut tx,
@@ -618,11 +659,12 @@ pub async fn write(
             writer: &writer,
             subject: &seen.title,
             body,
+            at,
         },
     )
     .await?;
     if !closed {
-        crate::tickets::reopen(&mut tx, ticket, message, None).await?;
+        crate::tickets::reopen(&mut tx, ticket, message, None, at).await?;
     }
     tx.commit().await?;
     Ok(Some(number))
