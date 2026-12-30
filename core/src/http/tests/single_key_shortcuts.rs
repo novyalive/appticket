@@ -90,8 +90,8 @@ async fn an_agent_without_a_local_password_switches_them_too(db: PgPool) {
     assert!(!on(&vera).await);
 }
 
-/// Without an agent's session it is refused, a requester's of the portal included, and so is a body
-/// that does not say on or off; nothing changes.
+/// Without an agent's session it is refused, a requester's of the portal included. So is a body of
+/// an agent's that does not say on or off, which leaves their choice as it was.
 #[sqlx::test]
 async fn it_takes_an_agent_s_session_and_a_choice(db: PgPool) {
     let ada = agent_with(&db, ADA, &[], &CustomerAccess::All).await;

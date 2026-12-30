@@ -1657,8 +1657,9 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     let spec = serde_json::to_value(super::openapi()).unwrap();
     let mut checked = 0;
     for (path, operations) in spec["paths"].as_object().unwrap() {
-        // Signing in and out and one's own password are for everyone; add-ons use tokens; the
-        // portal is requesters', and its own tests show that an agent's session opens none of it.
+        // Signing in and out, one's own password and one's own single-key shortcuts are for
+        // everyone; add-ons use tokens; the portal is requesters', and its own tests show that an
+        // agent's session opens none of it.
         if path.starts_with("/api/session")
             || path.starts_with("/api/addon/")
             || path.starts_with("/api/portal/")

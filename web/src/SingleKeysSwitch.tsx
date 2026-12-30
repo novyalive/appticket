@@ -18,12 +18,13 @@ export function SingleKeysSwitch({ ledTo, onSignedOut }: {
   onSignedOut: () => void
 }) {
   const { t, locale } = useI18n()
-  const { agent, changed, refresh } = useSession()
+  const { agent, ownChanged, refresh } = useSession()
   const action = useAction(onSignedOut)
   const input = useRef<HTMLInputElement>(null)
   const hintId = useId()
   const on = agent.single_key_shortcuts
 
+  // By hand: the address names a page of the UI, which the browser takes to no element of it.
   useEffect(() => {
     if (ledTo) input.current?.focus()
   }, [ledTo])
@@ -35,11 +36,12 @@ export function SingleKeysSwitch({ ledTo, onSignedOut }: {
       try {
         await switchSingleKeyShortcuts(!on)
       } catch (error) {
-        // The answer may be all that was lost: the switch then says what is so.
-        await refresh().catch(() => {})
+        // The answer may be all that was lost: the switch then says what is so. The problem is shown
+        // without waiting for it, as the core may not answer this either.
+        void refresh().catch(() => {})
         throw error
       }
-      changed({ single_key_shortcuts: !on })
+      ownChanged({ single_key_shortcuts: !on })
     })
   }
 

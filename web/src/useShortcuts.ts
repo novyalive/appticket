@@ -3,8 +3,11 @@ import { useSession } from './session'
 import { shortcutOf, type KeyAlone } from './shortcuts'
 import { openMenu } from './useMenu'
 
-/** What takes the keys for itself: fields, lists to choose from, menus. */
-const fields = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), '
+/**
+ * What takes the keys for itself: fields, lists to choose from, menus. Not a switch, which takes the
+ * space bar alone: the one of these shortcuts keeps the focus, and they hold as soon as it is on.
+ */
+const fields = 'input:not([role="switch"]), textarea, select, [contenteditable]:not([contenteditable="false"]), '
   + '[role="textbox"], [role="combobox"], [role="listbox"], [role="menu"]'
 /** What is open over the page: a dialog, or what a button of the page opens (useMenu.ts). */
 const overPage = `dialog[open], [${openMenu}]`
