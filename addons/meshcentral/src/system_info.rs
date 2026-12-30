@@ -33,6 +33,10 @@ pub struct Volume {
     pub size: u64,
     /// The bytes used of it.
     pub used: u64,
+    /// The bytes people can use of it, used or not, above 0, which the share used is counted
+    /// from: its size on Windows; on Linux those used and those available, without the ones the
+    /// file system keeps for root. None when its agent does not say.
+    pub usable: Option<u64>,
 }
 
 impl SystemInfo {
@@ -129,7 +133,7 @@ fn volumes(hardware: &Value) -> Vec<Volume> {
             .filter_map(|(letter, drive)| {
                 let size = bytes(&drive["size"])?;
                 let used = size.checked_sub(bytes(&drive["sizeremaining"])?)?;
-                volume(drive_name(letter), size, used)
+                volume(drive_name(letter), size, used, Some(size))
             })
             .collect();
     }
@@ -141,18 +145,26 @@ fn volumes(hardware: &Value) -> Vec<Volume> {
         .filter(|fs| fs["type"].as_str().is_none_or(local_file_system))
         .filter_map(|fs| {
             let kib = |key: &str| bytes(&fs[key])?.checked_mul(1024);
+            let used = kib("used")?;
             volume(
                 crate::details::text(&fs["mount_point"])?,
                 kib("size")?,
-                kib("used")?,
+                used,
+                kib("available").and_then(|available| used.checked_add(available)),
             )
         })
         .collect()
 }
 
-/// A volume of `size` bytes with `used` of them, none of size 0 or with more used than its size.
-fn volume(name: String, size: u64, used: u64) -> Option<Volume> {
-    (size > 0 && used <= size).then_some(Volume { name, size, used })
+/// A volume of `size` bytes with `used` of them out of the `usable` ones, none of size 0 or with
+/// more used than its size.
+fn volume(name: String, size: u64, used: u64, usable: Option<u64>) -> Option<Volume> {
+    (size > 0 && used <= size).then_some(Volume {
+        name,
+        size,
+        used,
+        usable: usable.filter(|usable| *usable > 0),
+    })
 }
 
 /// The name of the Windows drive MeshAgent lists by its `letter`, `C` as `C:`.
@@ -258,11 +270,12 @@ mod tests {
         serde_json::from_str(fixture).unwrap()
     }
 
-    fn named(name: &str, size: u64, used: u64) -> Volume {
+    fn named(name: &str, size: u64, used: u64, usable: u64) -> Volume {
         Volume {
             name: name.into(),
             size,
             used,
+            usable: Some(usable),
         }
     }
 
@@ -278,8 +291,8 @@ mod tests {
                 pending_reboot: vec!["File Rename".into()],
                 // E: is a CD drive, of size 0.
                 volumes: vec![
-                    named("C:", 509_722_226_688, 509_722_226_688 - 187_654_209_536),
-                    named("D:", 1_000_202_039_296, 1_000_202_039_296 - 812_345_678_848),
+                    named("C:", 509_722_226_688, 322_068_017_152, 509_722_226_688),
+                    named("D:", 1_000_202_039_296, 187_856_360_448, 1_000_202_039_296),
                 ],
             })
         );
@@ -296,11 +309,17 @@ mod tests {
                 // 16 GB and 16384 MB in two slots, two slots empty.
                 memory: Some(32 * GIB),
                 pending_reboot: vec![],
-                // Not the snap's image, the container's layers or the share over NFS.
+                // Not the snap's image, the container's layers or the share over NFS. What is
+                // used and available together is less than the size where some is kept for root.
                 volumes: vec![
-                    named("/", kib(102_626_232), kib(41_205_688)),
-                    named("/boot/efi", kib(1_046_512), kib(6_220)),
-                    named("/srv/data", kib(491_134_208), kib(301_234_176)),
+                    named("/", kib(102_626_232), kib(41_205_688), kib(97_367_600)),
+                    named("/boot/efi", kib(1_046_512), kib(6_220), kib(1_046_512)),
+                    named(
+                        "/srv/data",
+                        kib(491_134_208),
+                        kib(301_234_176),
+                        kib(466_159_616)
+                    ),
                 ],
             })
         );
@@ -342,7 +361,7 @@ mod tests {
                 cpu: Some("Kestrel K3-2100".into()),
                 memory: Some(4 * GIB),
                 pending_reboot: vec![],
-                volumes: vec![named("C:", 100 * GIB, 50 * GIB)],
+                volumes: vec![named("C:", 100 * GIB, 50 * GIB, 100 * GIB)],
             })
         );
     }

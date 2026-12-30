@@ -459,9 +459,9 @@ async fn with_measures(core: &Core, customer: Uuid, name: &str) -> Value {
     }
 }
 
-/// The measures of `details` as `(English label, value, max, unit, standard measure, as of)`, as
-/// the core writes them, its numbers as numbers whatever their JSON form.
-fn measures(details: &Value) -> Vec<(String, f64, f64, String, String, String)> {
+/// The measures of `details` as `(English label, value, max, unit, state, standard measure, as
+/// of)`, as the core writes them, its numbers as numbers whatever their JSON form.
+fn measures(details: &Value) -> Vec<(String, f64, f64, String, String, String, String)> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     details["measures"]
         .as_array()
@@ -473,6 +473,7 @@ fn measures(details: &Value) -> Vec<(String, f64, f64, String, String, String)> 
                 m["value"].as_f64().unwrap(),
                 m["max"].as_f64().unwrap(),
                 text(&m["unit"]),
+                text(&m["state"]),
                 text(&m["measure"]),
                 text(&m["as_of"]),
             )
@@ -512,6 +513,7 @@ async fn a_device_shows_its_cpu_memory_and_local_volumes_as_of_when_its_agent_se
             used,
             size,
             "bytes".to_owned(),
+            "ok".to_owned(),
             format!("volume:{name}"),
             sent.clone(),
         )
