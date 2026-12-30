@@ -121,6 +121,9 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 - Agents change their own password by giving the current one. An agent who manages agents resets
   another agent's password to a generated one, shown once. Either way the agent's other sessions
   end.
+- The UI's shortcuts that are a single key are on for every agent until they switch them off. Each
+  agent chooses for themselves, with no permission, and nobody for another; the core keeps the
+  choice, which holds in every browser they sign in from.
 
 ## Customer access
 

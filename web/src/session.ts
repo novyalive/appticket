@@ -13,6 +13,8 @@ export interface Session {
   allCustomers: boolean
   /** Asks the core again, after a change that may touch the agent's own role. */
   refresh: () => Promise<void>
+  /** Shows at once what the agent changed of their own, once the core has it. */
+  changed: (own: Partial<Agent>) => void
 }
 
 export const SessionContext = createContext<Session | null>(null)

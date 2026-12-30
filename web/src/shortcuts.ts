@@ -17,6 +17,10 @@ export const keysAlone = {
 } as const satisfies Record<string, Key>
 export type KeyAlone = keyof typeof keysAlone
 
+/** Whether a shortcut of the list is a key pressed alone, which the agent can have switched off. */
+export const isKeyAlone = ({ keys }: Pick<Shortcut, 'keys'>): boolean =>
+  keys.some((key) => Object.values<Key>(keysAlone).includes(key))
+
 /** The key that opens the panel, as this computer has it. */
 export const findKey = () => (isMac() ? 'find.key.mac' : 'find.key')
 
@@ -50,11 +54,12 @@ export const shortcuts = () => [
  * The shortcut a key pressed alone is, or null. With Ctrl, Alt or Command it is the browser's or the
  * system's, and so is a letter with Shift; "?" is by what is typed, as many keyboards have it with
  * Shift. Not a key held down, which would run through the tickets, nor one of a word still being
- * composed, nor one that something on the page has answered.
+ * composed, nor one that something on the page has answered. None is while the agent has them
+ * switched off, which `on` says.
  */
 export function shortcutOf(event: Pick<KeyboardEvent,
-  'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing' | 'defaultPrevented'>): KeyAlone | null {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.isComposing || event.defaultPrevented) return null
+  'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing' | 'defaultPrevented'>, on: boolean): KeyAlone | null {
+  if (!on || event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.isComposing || event.defaultPrevented) return null
   const key = event.key.toLowerCase()
   if (event.shiftKey && key !== '?') return null
   return Object.hasOwn(keysAlone, key) ? (key as KeyAlone) : null

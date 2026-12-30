@@ -628,6 +628,26 @@ pub async fn change_own_password(
     Ok(Some(()))
 }
 
+/// Whether the shortcuts that are a single key are on for `agent`.
+pub async fn single_key_shortcuts(db: &PgPool, agent: Uuid) -> Result<bool> {
+    let on = sqlx::query_scalar("SELECT single_key_shortcuts FROM agents WHERE id = $1")
+        .bind(agent)
+        .fetch_one(db)
+        .await?;
+    Ok(on)
+}
+
+/// Switches the shortcuts that are a single key on or off for `agent`, who asks for it themselves:
+/// nobody chooses for another.
+pub async fn switch_own_single_key_shortcuts(db: &PgPool, agent: Uuid, on: bool) -> Result<()> {
+    sqlx::query("UPDATE agents SET single_key_shortcuts = $2 WHERE id = $1")
+        .bind(agent)
+        .bind(on)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Deactivates an agent, who leaves the help desk: their sessions end and the tickets assigned to
 /// them that are not closed lose their assignee, which their history says. Returns how many tickets
 /// did. An agent who makes the change needs access to all customers.

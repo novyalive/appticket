@@ -64,6 +64,7 @@ mod remote_access;
 mod requesters_within_access;
 mod services_within_access;
 pub mod session_limits;
+mod single_key_shortcuts;
 mod sla_what_if;
 mod slas;
 mod solution;

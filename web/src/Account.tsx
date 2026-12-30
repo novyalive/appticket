@@ -1,5 +1,5 @@
-// The signed-in agent's own account: who they are, their role, and changing their password if
-// they have a local one.
+// The signed-in agent's own account: who they are, their role, changing their password if they have
+// a local one, and the switch of the single-key shortcuts.
 import { useId, useState, type FormEvent } from 'react'
 import { changeOwnPassword, notFromOwnPages, Refused } from './api/client'
 import { Avatar } from './Avatar'
@@ -8,13 +8,18 @@ import { useI18n } from './i18n/context'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { useSession } from './session'
+import { SingleKeysSwitch } from './SingleKeysSwitch'
 import { useToast } from './toastContext'
 import { useAction } from './useAction'
 
 /** The shortest password the core accepts. */
 const minPasswordLength = 12
 
-export function Account({ onSignedOut }: { onSignedOut: () => void }) {
+export function Account({ toShortcuts, onSignedOut }: {
+  /** Whether the address leads to the switch of the single-key shortcuts. */
+  toShortcuts: boolean
+  onSignedOut: () => void
+}) {
   const { t } = useI18n()
   const { agent } = useSession()
   return (
@@ -34,6 +39,7 @@ export function Account({ onSignedOut }: { onSignedOut: () => void }) {
       {agent.has_local_password
         ? <ChangePassword onSignedOut={onSignedOut} />
         : <p className="hint">{t('account.noLocalPassword')}</p>}
+      <SingleKeysSwitch ledTo={toShortcuts} onSignedOut={onSignedOut} />
     </div>
   )
 }

@@ -290,6 +290,12 @@ export async function changeOwnPassword(currentPassword: string, newPassword: st
   await call('PUT', '/api/session/password', request)
 }
 
+/** Switches the shortcuts that are a single key on or off for the signed-in agent, in every browser. */
+export async function switchSingleKeyShortcuts(on: boolean): Promise<void> {
+  const request: Schemas['SwitchSingleKeyShortcuts'] = { on }
+  await call('PUT', '/api/session/single-key-shortcuts', request)
+}
+
 /** What the ticket list is narrowed to; a field left out or empty does not narrow it. */
 export type TicketQuery = {
   /** Comma-separated states. */

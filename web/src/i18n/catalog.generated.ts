@@ -124,6 +124,8 @@ export interface Messages {
   "shortcuts.run": { plural: false; placeholders: never; tags: never }
   "shortcuts.close": { plural: false; placeholders: never; tags: never }
   "shortcuts.send": { plural: false; placeholders: never; tags: never }
+  "shortcuts.singleKeysOff": { plural: false; placeholders: never; tags: "link" }
+  "shortcuts.off": { plural: false; placeholders: never; tags: never }
   "pageHead.trail": { plural: false; placeholders: never; tags: never }
   "session.inactivitySoon": { plural: false; placeholders: never; tags: never }
   "session.timeLeft": { plural: false; placeholders: "left"; tags: never }
@@ -1703,6 +1705,10 @@ export interface Messages {
   "account.changed": { plural: false; placeholders: never; tags: never }
   "account.submit": { plural: false; placeholders: never; tags: never }
   "account.noLocalPassword": { plural: false; placeholders: never; tags: never }
+  "account.singleKeys": { plural: false; placeholders: never; tags: never }
+  "account.singleKeys.on": { plural: false; placeholders: never; tags: never }
+  "account.singleKeys.off": { plural: false; placeholders: never; tags: never }
+  "account.singleKeys.hint": { plural: false; placeholders: "find" | "keys" | "send"; tags: never }
   "admin.title": { plural: false; placeholders: never; tags: never }
   "admin.agents": { plural: false; placeholders: never; tags: never }
   "admin.roles": { plural: false; placeholders: never; tags: never }
