@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::security_record::retention::RetentionNotConfirmed;
 use crate::slas::SlaRefused;
 use crate::solution::SolutionRefused;
 use crate::waiting::WaitingRefused;
@@ -29,6 +30,9 @@ pub enum Error {
     /// The SLA, the installation's settings that go with the SLAs or a customer's own values do not
     /// change as asked: a rule as `Rule`, with a code in the API.
     Sla(SlaRefused),
+    /// A shorter retention time of the security record, sent without saying that it removes as many
+    /// entries as it does: a rule as `Rule`, with a code in the API.
+    RetentionNotConfirmed(RetentionNotConfirmed),
     /// The session the agent asked from has ended since: they are no longer signed in.
     SessionEnded,
     Internal(anyhow::Error),
@@ -78,6 +82,7 @@ impl fmt::Display for Error {
             Error::Waiting(why) => write!(f, "{why}"),
             Error::Solution(why) => write!(f, "{why}"),
             Error::Sla(why) => write!(f, "{why}"),
+            Error::RetentionNotConfirmed(why) => write!(f, "{why}"),
             Error::SessionEnded => f.write_str("the session has ended"),
             Error::Internal(error) => write!(f, "{error:#}"),
         }

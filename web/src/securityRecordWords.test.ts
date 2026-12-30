@@ -26,7 +26,15 @@ describe('an entry of the security record', () => {
     ['agent.signed_out', null, null, 'Signed out', null],
   ] as const)('%s, %s, %s', (kind, sign_in_method, refused_for, what, detail) => {
     expect(kindWords(t, { kind })).toBe(what)
-    expect(detailWords(t, { sign_in_method, refused_for: refused_for && [...refused_for] })).toBe(detail)
+    expect(detailWords(t, { kind, sign_in_method, refused_for: refused_for && [...refused_for] })).toBe(detail)
+  })
+
+  it('says how long the record was kept before and after a change', () => {
+    const kind = 'security_record.retention_changed'
+    expect(kindWords(t, { kind })).toBe('Retention time changed')
+    expect(detailWords(t, { kind, before: { retention_months: 12 }, after: { retention_months: 6 } }))
+      .toBe('From 12 to 6 months')
+    expect(concernsWords(t, { concerns: 'security_record', concerns_name: null })).toBe('The security record')
   })
 
   it('names who did it, or says that nobody is known to have', () => {

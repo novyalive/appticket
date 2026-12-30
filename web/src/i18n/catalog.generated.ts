@@ -12,6 +12,7 @@ export interface Messages {
   "error.unreachable": { plural: false; placeholders: never; tags: never }
   "error.addressOutsideDomains": { plural: false; placeholders: never; tags: never }
   "error.agreedDatePast": { plural: false; placeholders: never; tags: never }
+  "error.retentionNotConfirmed": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
   "error.solutionMissing": { plural: false; placeholders: never; tags: never }
   "error.mailNotConfigured": { plural: false; placeholders: never; tags: never }
@@ -1763,6 +1764,7 @@ export interface Messages {
   "securityRecord.kind.agent.sign_in_failed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.sign_in_refused": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.signed_out": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
@@ -1774,6 +1776,18 @@ export interface Messages {
   "securityRecord.by.nobody": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.unknown_account": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.field": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.months": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.set": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.hint": { plural: false; placeholders: "longest" | "shortest"; tags: never }
+  "securityRecord.retention.whoChanges": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.confirm": { plural: true; placeholders: "count" | "months"; tags: never }
+  "securityRecord.retention.confirmNone": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.saved": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.changed": { plural: false; placeholders: "after" | "before"; tags: never }
   "refusal.no_permission": { plural: false; placeholders: never; tags: never }
   "refusal.no_customer_access": { plural: false; placeholders: never; tags: never }
   "refusal.asset_retired": { plural: false; placeholders: never; tags: never }

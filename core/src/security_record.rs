@@ -1,5 +1,6 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, and their sign-outs, which nobody changes or deletes.
+//! refused ones, their sign-outs, and the changes of how long the record itself is kept. Nobody
+//! changes an entry, and only the core removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in and a sign-out are in one transaction with their entry: when it cannot be written, they
 //! do not happen either. So are the refusals that begin and the mark that they have their entry. A
@@ -12,6 +13,7 @@
 //! goes to the core's own log too, once it is committed.
 
 use serde::Serialize;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -21,6 +23,8 @@ use crate::actor::{Actor, Who};
 use crate::clock::Clock;
 use crate::error::Result;
 use crate::pages::{self, Before};
+
+pub mod retention;
 
 /// What an entry tells of. The names are part of the API: they start with what the entry is about,
 /// and are never given another meaning.
@@ -45,6 +49,11 @@ pub enum Kind {
     #[serde(rename = "agent.signed_out")]
     #[sqlx(rename = "agent.signed_out")]
     SignedOut,
+    /// How long the entries of the record are kept changed: `before` and `after` say it in
+    /// `retention_months`.
+    #[serde(rename = "security_record.retention_changed")]
+    #[sqlx(rename = "security_record.retention_changed")]
+    RetentionChanged,
 }
 
 /// How an agent signs in.
@@ -75,6 +84,11 @@ pub enum What<'a> {
     /// An attempt with a password, refused for the limits given, whose refusals begin with it.
     SignInRefused(&'a [RefusedFor]),
     SignedOut,
+    /// The retention time of the record, in months, before and after.
+    RetentionChanged {
+        before: i32,
+        after: i32,
+    },
 }
 
 impl What<'_> {
@@ -84,6 +98,7 @@ impl What<'_> {
             What::SignInFailed(_) => Kind::SignInFailed,
             What::SignInRefused(_) => Kind::SignInRefused,
             What::SignedOut => Kind::SignedOut,
+            What::RetentionChanged { .. } => Kind::RetentionChanged,
         }
     }
 
@@ -91,7 +106,7 @@ impl What<'_> {
         match self {
             What::SignedIn(method) | What::SignInFailed(method) => Some(*method),
             What::SignInRefused(_) => Some(SignInMethod::Password),
-            What::SignedOut => None,
+            What::SignedOut | What::RetentionChanged { .. } => None,
         }
     }
 
@@ -101,15 +116,28 @@ impl What<'_> {
             _ => None,
         }
     }
+
+    /// The values before and after a change, by name.
+    fn values(&self) -> Option<(Value, Value)> {
+        match self {
+            What::RetentionChanged { before, after } => {
+                let months = |months: &i32| json!({"retention_months": months});
+                Some((months(before), months(after)))
+            }
+            _ => None,
+        }
+    }
 }
 
-/// Whose account an entry concerns.
+/// What an entry concerns: whose account, or the record itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Account {
     /// An agent's, deactivated or not.
     Agent { id: Uuid, name: String },
     /// One no agent has. What was typed or claimed for it is not kept: it may be a password.
     Unknown,
+    /// None: the security record itself.
+    SecurityRecord,
 }
 
 impl Account {
@@ -138,7 +166,15 @@ impl Account {
     fn agent(&self) -> Option<(Uuid, &str)> {
         match self {
             Account::Agent { id, name } => Some((*id, name)),
-            Account::Unknown => None,
+            Account::Unknown | Account::SecurityRecord => None,
+        }
+    }
+
+    fn concerns(&self) -> Concerns {
+        match self {
+            Account::Agent { .. } => Concerns::Agent,
+            Account::Unknown => Concerns::UnknownAccount,
+            Account::SecurityRecord => Concerns::SecurityRecord,
         }
     }
 }
@@ -165,6 +201,8 @@ pub enum Concerns {
     Agent,
     /// An account that no agent has.
     UnknownAccount,
+    /// The security record itself.
+    SecurityRecord,
 }
 
 /// An entry of the security record.
@@ -183,22 +221,22 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent it concerns; null for an account that no agent has.
+    /// The agent it concerns; null for an account that no agent has and for the record.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns. An account that no agent has is only said to be
-    /// unknown, without what was typed for it.
+    /// unknown, without what was typed for it; the record has no name.
     pub concerns_name: Option<String>,
-    /// How the sign-in was made or tried; null for a sign-out.
+    /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
     /// Which limits on failed sign-ins began to refuse attempts, the account's, the address's or
     /// both; null but for `agent.sign_in_refused`.
     pub refused_for: Option<Vec<RefusedFor>>,
     /// The values before a change, by name; null for the entries of sign-ins and sign-outs.
-    #[schema(value_type = Option<Object>)]
-    pub before: Option<serde_json::Value>,
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub before: Option<Value>,
     /// The values after a change, by name; null for the entries of sign-ins and sign-outs.
-    #[schema(value_type = Option<Object>)]
-    pub after: Option<serde_json::Value>,
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub after: Option<Value>,
 }
 
 /// The columns of [`SecurityRecordEntry`].
@@ -233,13 +271,15 @@ impl Written {
             concerns_name = entry.concerns_name,
             sign_in_method = entry.sign_in_method.map(text),
             refused_for = entry.refused_for.map(text),
+            before = entry.before.map(tracing::field::display),
+            after = entry.after.map(tracing::field::display),
             "security record"
         );
     }
 }
 
 /// A value as the API writes it, for the log.
-fn text(value: impl Serialize) -> tracing::field::DisplayValue<serde_json::Value> {
+fn text(value: impl Serialize) -> tracing::field::DisplayValue<Value> {
     tracing::field::display(serde_json::to_value(value).unwrap_or_default())
 }
 
@@ -264,16 +304,14 @@ pub async fn write(
         Who::Core => ByWhom::Core,
         Who::Nobody => ByWhom::Nobody,
     };
-    let (concerns, concerned) = match account.agent() {
-        Some(agent) => (Concerns::Agent, Some(agent)),
-        None => (Concerns::UnknownAccount, None),
-    };
+    let concerned = account.agent();
+    let (before, after) = what.values().unzip();
     sqlx::query_as(concat!(
         "INSERT INTO security_record
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
-              concerns_name, sign_in_method, refused_for)
+              concerns_name, sign_in_method, refused_for, before, after)
          VALUES ($1, $2, $3, $4, $5, (SELECT name FROM agents WHERE id = $5), $6, $7, $8, $9, $10,
-                 $11)
+                 $11, $12, $13)
          RETURNING ",
         entry_columns!()
     ))
@@ -283,11 +321,13 @@ pub async fn write(
     .bind(by_whom)
     .bind(by.agent_id())
     .bind(by.address().map(|address| address.to_string()))
-    .bind(concerns)
+    .bind(account.concerns())
     .bind(concerned.map(|(id, _)| id))
     .bind(concerned.map(|(_, name)| name))
     .bind(what.sign_in_method())
     .bind(what.refused_for())
+    .bind(before)
+    .bind(after)
     .fetch_one(db)
     .await
     .map(Written)

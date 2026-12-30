@@ -26,6 +26,7 @@ use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::pages::Before;
 use crate::security_record::Recording;
+use crate::security_record::retention::RetentionNotConfirmed;
 use crate::sign_in_limits::{Guarded, SignInLimits};
 use crate::slas::{Day, PriorityTime, SlaRefused};
 use crate::solution::{OutgoingMail, SolutionRefused};
@@ -604,6 +605,9 @@ pub enum ApiError {
     /// An SLA, a value of the settings that go with the SLAs or a customer's own value does not
     /// change as asked.
     Sla(SlaRefused),
+    /// A shorter retention time of the security record that does not say how many entries it removes,
+    /// or says fewer.
+    RetentionNotConfirmed(RetentionNotConfirmed),
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -685,6 +689,10 @@ impl IntoResponse for ApiError {
                 let (what, about) = sla_refusal(&why);
                 code = Some(what);
                 field = about;
+                (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::RetentionNotConfirmed(why) => {
+                code = Some(ProblemCode::RetentionNotConfirmed);
                 (StatusCode::CONFLICT, why.to_string())
             }
             ApiError::NotFromOwnPages => {
@@ -955,6 +963,9 @@ pub enum ProblemCode {
     ShareToRespectOutOfRange,
     /// A threshold for at risk, the installation's or a customer's own, not from 0 to 100.
     AtRiskOutOfRange,
+    /// A shorter retention time of the security record sent without the number of entries it removes,
+    /// or with a smaller one.
+    RetentionNotConfirmed,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.
     NotFromOwnPages,
@@ -1332,6 +1343,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Waiting(why) => ApiError::Waiting(why),
             crate::error::Error::Solution(why) => ApiError::Solution(why),
             crate::error::Error::Sla(why) => ApiError::Sla(why),
+            crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
             crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
         }

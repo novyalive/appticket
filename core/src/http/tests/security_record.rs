@@ -26,12 +26,12 @@ use crate::security_record::{Recording, SignInMethod};
 use crate::testing;
 
 const RECORD: &str = "/api/admin/security-record";
-const OFFICE: &str = "203.0.113.7";
+pub(super) const OFFICE: &str = "203.0.113.7";
 const ELSEWHERE: &str = "198.51.100.4";
 
 /// The entries as `api`'s agent reads them, the oldest first. That agent's own session was opened
 /// outside the API and has none.
-async fn entries(api: &Client) -> Vec<Value> {
+pub(super) async fn entries(api: &Client) -> Vec<Value> {
     let mut page = api.get(RECORD).await;
     assert_eq!(page["next"], Value::Null, "one page is enough here");
     let mut entries = page["entries"].take().as_array().unwrap().clone();
@@ -57,7 +57,7 @@ fn told(entries: &[Value]) -> Vec<(&str, &str, &str)> {
 }
 
 /// Makes the database refuse every entry from now on, or takes them again.
-async fn refuse_entries(db: &PgPool, refuse: bool) {
+pub(super) async fn refuse_entries(db: &PgPool, refuse: bool) {
     let statement = if refuse {
         "ALTER TABLE security_record ADD CONSTRAINT no_entries CHECK (false) NOT VALID"
     } else {
@@ -651,7 +651,7 @@ async fn a_failed_sign_in_asks_the_database_the_same_for_every_account(db: PgPoo
 
 /// Sends a request and goes away once it waits for `holder`, which then lets go: whatever the core
 /// still does for it is done when this returns.
-async fn go_away_while_it_waits(
+pub(super) async fn go_away_while_it_waits(
     api: &Client,
     holder: sqlx::Transaction<'_, sqlx::Postgres>,
     request: impl Future,
@@ -983,7 +983,8 @@ async fn the_record_is_read_in_pages_newest_first(db: PgPool) {
     }
 }
 
-/// The database keeps the record whatever writes to it: an entry is never changed nor deleted.
+/// The database keeps the record whatever writes to it: an entry is never changed, nor deleted before
+/// its time.
 #[sqlx::test]
 async fn the_database_neither_changes_nor_deletes_an_entry(db: PgPool) {
     let api = Client::new(&db).await;
@@ -999,7 +1000,8 @@ async fn the_database_neither_changes_nor_deletes_an_entry(db: PgPool) {
         let refused = sqlx::query(statement).execute(&db).await.unwrap_err();
         assert_eq!(
             refused.as_database_error().unwrap().message(),
-            "the security record is never changed nor deleted",
+            "an entry of the security record is never changed, nor deleted before its retention time \
+             has passed",
             "{statement}"
         );
     }

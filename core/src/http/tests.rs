@@ -63,6 +63,7 @@ mod references_within_access;
 mod remote_access;
 mod requesters_within_access;
 mod security_record;
+mod security_record_retention;
 mod services_within_access;
 pub mod session_limits;
 mod single_key_shortcuts;

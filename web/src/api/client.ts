@@ -1277,6 +1277,22 @@ export function listSecurityRecord(before: string | null): Promise<SecurityRecor
   return json('GET', withQuery('/api/admin/security-record', { before: before ?? undefined }))
 }
 
+/** How long the entries of the security record are kept. */
+export function getSecurityRecordRetention(): Promise<Schemas['SecurityRecordRetention']> {
+  return json('GET', '/api/admin/security-record/retention')
+}
+
+/** How many entries keeping them for `months` would remove now. */
+export function getSecurityRecordRemoval(months: number): Promise<Schemas['SecurityRecordRemoval']> {
+  return json('GET', `/api/admin/security-record/retention/${months}`)
+}
+
+/** Changes how long they are kept; a shorter time with how many entries the agent knows it `removes`. */
+export async function setSecurityRecordRetention(months: number, removes: number | null): Promise<void> {
+  const request: Schemas['ChangeSecurityRecordRetention'] = { months, removes }
+  await call('PUT', '/api/admin/security-record/retention', request)
+}
+
 /** How reading and sending mail went lately, and what waits in the outbox. */
 export function getMailState(ownRefresh: OwnRefresh = false): Promise<MailState> {
   return json('GET', '/api/admin/mail', undefined, { ownRefresh })

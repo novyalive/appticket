@@ -65,6 +65,8 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   // The what-if beside the form of an SLA.
   too_many_what_ifs: 'error.tooManyWhatIfs',
   what_if_too_long: 'error.whatIfTooLong',
+  // Entries come to their end, or another Administrator changes the time, between the question and the answer.
+  retention_not_confirmed: 'error.retentionNotConfirmed',
 }
 
 // A tag with what it wraps, or a placeholder.

@@ -391,13 +391,13 @@ _Avoid_: Deleted, erased, redacted, pseudonymised, departed
 
 **Retention time**:
 How long the help desk keeps something before it is anonymised or removed by itself, such as a
-ticket from the day it was closed.
+ticket from the day it was closed, or an entry of the security record from when it was written.
 _Avoid_: Expiry, expiration, archiving, TTL
 
 **Security record**:
 The record of who signed in, or tried to, and of who changed what others may do or what is kept of
-people, which nobody can change in the product. Not the Ticket history, which tells the work on a
-ticket.
+people, which nobody can change in the product and whose entries end only with its retention time.
+Not the Ticket history, which tells the work on a ticket.
 _Avoid_: Audit log, audit trail, security log, event log
 
 ## AI

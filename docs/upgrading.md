@@ -39,11 +39,20 @@ the one before may not run on the database they leave: going back then means res
   that `HD_LOG` has unless you set it. Its line `security record` takes the place of `signed in through
   the identity provider`, and the one of a sign-in refused there keeps the reason but no longer says who
   the identity provider named.
+- An entry of the security record is removed by itself after its retention time, 12 months. An agent with
+  the Administrator role changes it in Administration, from 6 to 120 months
+  ([the guide](guide/administration.md#how-long-it-is-kept)). If you must keep the entries for longer, set
+  it, or collect the core's log.
 
 ### Scripts that use the API
 
 - `GET /api/admin/security-record` reads the security record, 50 entries at a time. It needs the
   permission `security_record.view` and access to all customers.
+- `GET /api/admin/security-record/retention` reads how many months its entries are kept, with the same
+  permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`.
+  A shorter time also takes `removes`, how many entries it removes, which
+  `GET /api/admin/security-record/retention/{months}` says; without it, or when it removes more, the
+  change is refused (409, `retention_not_confirmed`).
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.
