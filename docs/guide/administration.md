@@ -122,3 +122,30 @@ limit](inbox.md#the-time-limit) is set here too.
 
 Every remote session and every refused attempt, by agent, customer, asset and period. Nobody changes or
 deletes this record.
+
+## Security record
+
+Who signed in to the help desk and who tried to, the most recent first. Reading it takes the permission
+to read the security record, which only the Administrator role has until you give it to another one: a
+role with that permission alone lets someone check without managing agents or roles.
+
+Each entry says when it happened, who did it, what it concerns and the address it came from:
+
+- **Signed in**, with a local password or through the identity provider, and **Signed out**. A session
+  that ends on its own, after a time without activity or at its maximum, has no entry.
+- **Sign-in failed**: the password was wrong, the agent has no local password or is deactivated, or the
+  identity provider said who it was and the help desk did not let them in. A wrong current password, when
+  an agent changes theirs, is one too. Nobody is known to have done it, unless an agent was already
+  signed in; the entry says whose account was tried.
+- **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
+  the help desk began to refuse them. The attempts refused after the first are not listed, until the
+  refusals end.
+
+**An account no agent has** is shown as such, without what was typed: it may have been a password typed
+in the wrong field. Names are those of that moment, also when the agent has changed name since.
+Requesters' sign-ins to the portal are not in the record.
+
+Nobody changes or deletes an entry, and the record cannot be switched off in the product; when an entry
+cannot be written, nobody signs in. Whoever controls the database itself is beyond what the product can
+hold back, so give that access to few people. Each entry also goes to the core's own log, with the
+message `security record`: a platform that collects the logs of the installation has a copy.

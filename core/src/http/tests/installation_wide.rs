@@ -1,7 +1,7 @@
 //! What belongs to the whole installation needs access to all customers, whatever the role allows
 //! (ADR 0012): add-ons and their conflicts, the state of the mail and of signing in, the record of
-//! remote sessions, imports, asset kinds, topics, SLAs, the settings that go with them and the
-//! inbox time limit, turning figures per agent on and off and the record of it, creating, changing
+//! remote sessions, the security record, imports, asset kinds, topics, SLAs, the settings that go
+//! with them and the inbox time limit, turning figures per agent on and off and the record of it, creating, changing
 //! and retiring services, creating, offboarding and bringing back customers, registering their mail
 //! domains, and sending announcements from a parent ticket and resolving its children. Managing
 //! agents and roles, which need it too, are walked in `customer_access`.
@@ -25,6 +25,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             Some("view the state of the mail and of signing in")
         }
         ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
+        ("GET", "/api/admin/security-record") => Some("read the security record"),
         ("POST", "/api/imports" | "/api/imports/preview") => Some("import"),
         ("POST" | "PUT", path) if path.starts_with("/api/asset-kinds") => {
             Some("manage asset kinds")
@@ -222,6 +223,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/identity-provider",
             "GET /api/admin/mail",
             "GET /api/admin/remote-sessions",
+            "GET /api/admin/security-record",
             "GET /api/figures-per-agent/record",
             "POST /api/asset-kinds",
             "POST /api/customers/all",

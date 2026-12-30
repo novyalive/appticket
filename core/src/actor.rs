@@ -18,6 +18,8 @@ pub enum Who {
     CommandLine,
     /// The core itself: no agent is signed in and no command was given.
     Core,
+    /// Nobody known: whoever tries to sign in, until they do.
+    Nobody,
 }
 
 /// Who makes a change, with what they are allowed and the address they ask from. There is no
@@ -65,11 +67,27 @@ impl Actor {
     pub fn core_on_request(address: IpAddr) -> Actor {
         Actor {
             who: Who::Core,
-            grant: Grant {
-                administrator: false,
-                permissions: Vec::new(),
-            },
+            grant: Grant::nothing(),
             address: Some(address),
+        }
+    }
+
+    /// Whoever tries to sign in from `address`, whom nobody knows until they do. Allowed nothing.
+    pub fn nobody(address: impl Into<Option<IpAddr>>) -> Actor {
+        Actor {
+            who: Who::Nobody,
+            grant: Grant::nothing(),
+            address: address.into(),
+        }
+    }
+
+    /// `agent`, whose session is what the same request opens or ends. Allowed nothing: signing in
+    /// and out asks nothing of a role.
+    pub fn as_agent(&self, agent: Uuid) -> Actor {
+        Actor {
+            who: Who::Agent(agent),
+            grant: Grant::nothing(),
+            address: self.address,
         }
     }
 
@@ -83,10 +101,6 @@ impl Actor {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the entries of the security record will hold it")
-    )]
     pub fn who(&self) -> Who {
         self.who
     }
@@ -95,7 +109,7 @@ impl Actor {
     pub fn agent_id(&self) -> Option<Uuid> {
         match self.who {
             Who::Agent(id) => Some(id),
-            Who::CommandLine | Who::Core => None,
+            Who::CommandLine | Who::Core | Who::Nobody => None,
         }
     }
 
@@ -106,10 +120,6 @@ impl Actor {
 
     /// The address the request came from, as the sign-in limits see it; none for what no request
     /// asked for.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the entries of the security record will hold it")
-    )]
     pub fn address(&self) -> Option<IpAddr> {
         self.address
     }
@@ -146,9 +156,14 @@ mod tests {
 
     #[test]
     fn a_request_nobody_is_signed_in_with_is_allowed_nothing() {
-        let signing_in = Actor::core_on_request(IpAddr::from([203, 0, 113, 7]));
-        assert!(!signing_in.grant().administrator);
-        assert_eq!(signing_in.grant().effective(), []);
+        let address = IpAddr::from([203, 0, 113, 7]);
+        let nobody = Actor::nobody(address);
+        let signed_in = nobody.as_agent(Uuid::new_v4());
+        for signing_in in [Actor::core_on_request(address), nobody, signed_in] {
+            assert!(!signing_in.grant().administrator);
+            assert_eq!(signing_in.grant().effective(), []);
+            assert_eq!(signing_in.address(), Some(address));
+        }
     }
 
     #[test]

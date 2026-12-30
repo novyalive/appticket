@@ -1,12 +1,14 @@
 //! Identities of an identity provider linked to agents (docs/domain-rules.md, "Signing in";
 //! ADR 0008).
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::actor::Actor;
-use crate::auth::{self, IdToken, OpenedWith};
+use crate::auth::{self, IdToken};
+use crate::clock::Clock;
+use crate::security_record::{self, Account, SignInMethod, What};
 
 /// Who the identity provider says signed in.
 #[derive(Debug, Clone)]
@@ -70,9 +72,60 @@ const AGENTS_EMAIL_CONSTRAINT: &str = "agents_email_key";
 /// Signs in the agent the identity is linked to, linking it first by verified e-mail, or making
 /// the agent when the person is in the authorized group and not an agent yet; opens a session at
 /// `now`, which keeps the identity's ID token. `by` is the core on the browser's request: linking or
-/// making an agent follows its own rules, before anybody is signed in.
+/// making an agent follows its own rules, before anybody is signed in. The sign-in, and one refused,
+/// have their entry in the security record, dated by `clock`.
 pub async fn sign_in(
     db: &PgPool,
+    clock: &Clock,
+    by: &Actor,
+    identity: &Identity,
+    now: OffsetDateTime,
+) -> anyhow::Result<Result<SignedIn, Refusal>> {
+    let answer = signed_in_or_refused(db, clock, by, identity, now).await?;
+    if answer.is_err() {
+        // The refused sign-in changed nothing, so its entry is all there is to write.
+        let nobody = Actor::nobody(by.address());
+        let what = What::SignInFailed(SignInMethod::OpenidConnect);
+        let mut db = db.acquire().await?;
+        let account = account_of(&mut db, identity).await?;
+        security_record::write(&mut *db, clock, &nobody, what, &account)
+            .await?
+            .log();
+    }
+    Ok(answer)
+}
+
+/// The agent whom a refused sign-in concerns: the one the identity is linked to, or else the one
+/// with its address, verified or not. Without either the provider's word for who it is names no
+/// agent, and is not kept.
+async fn account_of(db: &mut PgConnection, identity: &Identity) -> sqlx::Result<Account> {
+    let linked: Option<Uuid> = sqlx::query_scalar(
+        "SELECT agent_id FROM agent_identities WHERE issuer = $1 AND subject = $2",
+    )
+    .bind(&identity.issuer)
+    .bind(&identity.subject)
+    .fetch_optional(&mut *db)
+    .await?;
+    match (linked, usable_email(identity)) {
+        (Some(agent), _) => Account::of_agent(db, agent).await,
+        (None, Some(email)) => Account::with_email(db, &email).await,
+        (None, None) => Ok(Account::Unknown),
+    }
+}
+
+/// The e-mail address the provider gives, as agents' addresses are kept; none when it is no address.
+fn usable_email(identity: &Identity) -> Option<String> {
+    identity
+        .email
+        .as_deref()
+        .map(crate::agents::normalized_email)
+        .filter(|email| crate::agents::is_address(email))
+}
+
+/// The sign-in, or why it is refused.
+async fn signed_in_or_refused(
+    db: &PgPool,
+    clock: &Clock,
     by: &Actor,
     identity: &Identity,
     now: OffsetDateTime,
@@ -82,7 +135,7 @@ pub async fn sign_in(
     if identity.authorized_group == AuthorizedGroup::NotMember {
         return Ok(Err(Refusal::NotInAuthorizedGroup));
     }
-    match sign_in_transaction(db, by, identity, now).await {
+    match sign_in_transaction(db, clock, by, identity, now).await {
         // An address another sign-in or change took at the same moment.
         Err(error) if violates(&error, AGENTS_EMAIL_CONSTRAINT) => {
             Ok(Err(Refusal::EmailOfAnotherAgent))
@@ -95,16 +148,13 @@ pub async fn sign_in(
 /// e-mail, and opens the session, all or nothing.
 async fn sign_in_transaction(
     db: &PgPool,
+    clock: &Clock,
     by: &Actor,
     identity: &Identity,
     now: OffsetDateTime,
 ) -> anyhow::Result<Result<SignedIn, Refusal>> {
     let mut tx = db.begin().await?;
-    let email = identity
-        .email
-        .as_deref()
-        .map(crate::agents::normalized_email)
-        .filter(|email| crate::agents::is_address(email));
+    let email = usable_email(identity);
     let mut linked = linked_agent(&mut tx, identity).await?;
     if linked.is_none() {
         // First sign-ins one at a time, so that two at once neither link nor make two agents:
@@ -138,15 +188,12 @@ async fn sign_in_transaction(
     .bind(&email)
     .execute(&mut *tx)
     .await?;
-    let token = auth::open_session(
-        &mut *tx,
-        agent,
-        OpenedWith::OpenIdConnect,
-        identity.id_token.as_ref(),
-        now,
-    )
-    .await?;
+    let method = SignInMethod::OpenidConnect;
+    let id_token = identity.id_token.as_ref();
+    let (token, entry) =
+        auth::open_session(&mut tx, clock, by, agent, method, id_token, now).await?;
     tx.commit().await?;
+    entry.log();
     Ok(Ok(SignedIn { agent, token }))
 }
 
@@ -255,12 +302,23 @@ fn violates(error: &anyhow::Error, constraint: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actor::Actor;
+    use crate::auth::OpenedWith;
     use crate::auth::tests::{now, opened_with};
 
     const ISSUER: &str = "https://login.example.com/realms/staff";
+
+    /// Signs in as [`super::sign_in`] does, by the system's clock.
+    pub async fn sign_in(
+        db: &PgPool,
+        by: &Actor,
+        identity: &Identity,
+        now: OffsetDateTime,
+    ) -> anyhow::Result<Result<SignedIn, Refusal>> {
+        super::sign_in(db, &Clock::system(), by, identity, now).await
+    }
 
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
         crate::agents::add(db, &Actor::command_line(), email, name, None, None)
@@ -795,7 +853,7 @@ mod tests {
         .execute(&db)
         .await;
         assert!(link.is_err());
-        let session = auth::open_session(&db, piet, OpenedWith::OpenIdConnect, None, now()).await;
+        let session = auth::tests::open_session(&db, piet, OpenedWith::OpenIdConnect, now()).await;
         assert!(session.is_err());
     }
 

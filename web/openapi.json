@@ -2617,6 +2617,64 @@
         }
       }
     },
+    "/api/admin/security-record": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, and sign-outs, the most recent first, 50 at a time. Nobody changes or deletes\nthem. Needs the permission to read it (`security_record.view`) and access to all customers.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page read last, to read the 50 before it; left out for the most recent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityRecordPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents": {
       "get": {
         "tags": [
@@ -13010,6 +13068,16 @@
           "type": "string"
         }
       },
+      "ByWhom": {
+        "type": "string",
+        "description": "Who an entry says did it.",
+        "enum": [
+          "agent",
+          "command_line",
+          "core",
+          "nobody"
+        ]
+      },
       "ChangedCustomer": {
         "type": "object",
         "description": "A customer a ticket moved from or to, by the name it has now.",
@@ -13081,6 +13149,14 @@
           }
         ],
         "description": "The SLA an agent chooses for a customer."
+      },
+      "Concerns": {
+        "type": "string",
+        "description": "What an entry concerns.",
+        "enum": [
+          "agent",
+          "unknown_account"
+        ]
       },
       "Conflict": {
         "type": "object",
@@ -14747,6 +14823,16 @@
           }
         }
       },
+      "Kind": {
+        "type": "string",
+        "description": "What an entry tells of. The names are part of the API: they start with what the entry is about,\nand are never given another meaning.",
+        "enum": [
+          "agent.signed_in",
+          "agent.sign_in_failed",
+          "agent.sign_in_refused",
+          "agent.signed_out"
+        ]
+      },
       "KnownUnit": {
         "type": "string",
         "description": "A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools\nshow them.",
@@ -15905,7 +15991,8 @@
           "addons.manage",
           "mail.view",
           "assets.remote_control",
-          "agents.view_figures"
+          "agents.view_figures",
+          "security_record.view"
         ]
       },
       "PortalAsset": {
@@ -16566,6 +16653,14 @@
           "addon_no_rights",
           "addon_error",
           "unanswered"
+        ]
+      },
+      "RefusedFor": {
+        "type": "string",
+        "description": "What a limit on failed sign-ins counts them for.",
+        "enum": [
+          "account",
+          "address"
         ]
       },
       "RelatedTicket": {
@@ -17298,6 +17393,131 @@
           }
         }
       },
+      "SecurityRecordEntry": {
+        "type": "object",
+        "description": "An entry of the security record.",
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "by_whom",
+          "concerns"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the request came from, which failed sign-ins are counted under; null for what no\nrequest asked for."
+          },
+          "after": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The values after a change, by name; null for the entries of sign-ins and sign-outs."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The values before a change, by name; null for the entries of sign-ins and sign-outs."
+          },
+          "by_agent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent who did it; null when it was no agent."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's name then."
+          },
+          "by_whom": {
+            "$ref": "#/components/schemas/ByWhom"
+          },
+          "concerns": {
+            "$ref": "#/components/schemas/Concerns"
+          },
+          "concerns_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent it concerns; null for an account that no agent has."
+          },
+          "concerns_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name, then, of what it concerns. An account that no agent has is only said to be\nunknown, without what was typed for it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "refused_for": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RefusedFor"
+            },
+            "description": "Which limits on failed sign-ins began to refuse attempts, the account's, the address's or\nboth; null but for `agent.sign_in_refused`."
+          },
+          "sign_in_method": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignInMethod",
+                "description": "How the sign-in was made or tried; null for a sign-out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SecurityRecordPage": {
+        "type": "object",
+        "description": "A page of the security record, the most recent first.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecurityRecordEntry"
+            },
+            "description": "At most 50."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to read the next 50 with, as `before`; null when there are no older ones."
+          }
+        }
+      },
       "SentenceInput": {
         "oneOf": [
           {
@@ -17391,6 +17611,14 @@
             "description": "The language of the page that asks, which the e-mail is written in until the requester has\nchosen one for the portal."
           }
         }
+      },
+      "SignInMethod": {
+        "type": "string",
+        "description": "How an agent signs in.",
+        "enum": [
+          "password",
+          "openid_connect"
+        ]
       },
       "SignInOptions": {
         "type": "object",

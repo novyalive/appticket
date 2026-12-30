@@ -3,6 +3,9 @@
 //! to the portal are limited the same way, with the same settings, but counted apart; and the links
 //! they send to addresses of a registered domain that lead to no requester yet are limited per
 //! domain (docs/domain-rules.md, "Portal").
+//!
+//! The security record gets its entries of failed and refused password sign-ins here, where both
+//! are told apart; requests for links leave none.
 
 use std::future::Future;
 use std::net::IpAddr;
@@ -12,8 +15,10 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::advisory_locks;
 use crate::clock::Clock;
+use crate::security_record::{self, Account, RefusedFor, SignInMethod, What};
 
 /// The limits, with the clock they are measured by.
 #[derive(Clone)]
@@ -67,16 +72,22 @@ impl SignInLimits {
 
     /// Runs `check`, the password check of a sign-in as `account` from `address` or of a change of
     /// the account's own password, within the limits. `check` gives `None` when the password is
-    /// wrong or the account unknown.
+    /// wrong or the account unknown. A failure, and the first attempt refused, have their entry in
+    /// the security record, by `recording`; when it cannot be written, neither is answered as such,
+    /// and nobody is signed in.
     pub async fn guard<T>(
         &self,
         db: &PgPool,
+        recording: Recording<'_>,
         account: &str,
         address: IpAddr,
         check: impl Future<Output = anyhow::Result<Option<T>>>,
     ) -> anyhow::Result<Guarded<T>> {
         let account = AccountKey::new(account);
-        let attempt = match self.admit(db, Counted::Password, &account, address).await? {
+        let attempt = match self
+            .admit(db, Counted::Password, Some(recording), &account, address)
+            .await?
+        {
             Reserved::Refused { retry_after } => return Ok(Guarded::Refused { retry_after }),
             Reserved::Allowed { attempt, .. } => attempt,
         };
@@ -110,7 +121,18 @@ impl SignInLimits {
                 tx.commit().await?;
                 Ok(Guarded::Passed(value))
             }
-            None => Ok(Guarded::Failed),
+            None => {
+                // The same statements whether or not an agent has the account, and none that waits
+                // for a change of the agent, so that how long the answer takes tells nothing. The
+                // failure stays counted if they fail.
+                let mut db = db.acquire().await?;
+                let account = recording.account(&mut db, &account).await?;
+                let what = What::SignInFailed(SignInMethod::Password);
+                security_record::write(&mut *db, recording.clock, recording.by, what, &account)
+                    .await?
+                    .log();
+                Ok(Guarded::Failed)
+            }
         }
     }
 
@@ -126,7 +148,7 @@ impl SignInLimits {
     ) -> anyhow::Result<bool> {
         let account = AccountKey::new(account);
         Ok(matches!(
-            self.admit(db, Counted::LinkRequest, &account, address)
+            self.admit(db, Counted::LinkRequest, None, &account, address)
                 .await?,
             Reserved::Allowed { .. }
         ))
@@ -178,16 +200,18 @@ impl SignInLimits {
     }
 
     /// Records an attempt for `account` from `address` as a failure, unless it is refused, and
-    /// waits as long as the limits say before it goes on.
+    /// waits as long as the limits say before it goes on. The first refused has its entry in the
+    /// security record, when `recording` is given.
     async fn admit(
         &self,
         db: &PgPool,
         counted: Counted,
+        recording: Option<Recording<'_>>,
         account: &AccountKey,
         address: IpAddr,
     ) -> anyhow::Result<Reserved> {
         let reserved = self
-            .reserve(db, counted, account, &AddressKey::new(address))
+            .reserve(db, counted, recording, account, &AddressKey::new(address))
             .await?;
         if let Reserved::Allowed { delay, .. } = &reserved
             && !delay.is_zero()
@@ -204,6 +228,7 @@ impl SignInLimits {
         &self,
         db: &PgPool,
         counted: Counted,
+        recording: Option<Recording<'_>>,
         account: &AccountKey,
         address: &AddressKey,
     ) -> anyhow::Result<Reserved> {
@@ -217,10 +242,19 @@ impl SignInLimits {
         let by_address = self
             .newest_failures(&mut tx, counted, CountedFor::Address(address))
             .await?;
-        let reserved = match self
-            .verdict(&by_account, now)
-            .stricter(self.verdict(&by_address, now))
-        {
+        let (for_account, for_address) = (
+            self.verdict(&by_account, now),
+            self.verdict(&by_address, now),
+        );
+        let mut entry = None;
+        if let Some(recording) = recording {
+            let begin = Refusals {
+                of_account: for_account.begins_with(&by_account),
+                from_address: for_address.begins_with(&by_address),
+            };
+            entry = begin.record(&mut tx, recording, account).await?;
+        }
+        let reserved = match for_account.stricter(for_address) {
             Verdict::Refused { retry_after } => Reserved::Refused { retry_after },
             Verdict::Allowed { delay } => {
                 let attempt = Uuid::new_v4();
@@ -239,6 +273,9 @@ impl SignInLimits {
             }
         };
         tx.commit().await?;
+        if let Some(entry) = entry {
+            entry.log();
+        }
         Ok(reserved)
     }
 
@@ -268,7 +305,7 @@ impl SignInLimits {
         tx: &mut PgConnection,
         counted: Counted,
         counted_for: CountedFor<'_>,
-    ) -> anyhow::Result<Vec<OffsetDateTime>> {
+    ) -> anyhow::Result<Vec<Failure>> {
         // Classes of their own, so that requests for links never wait for agents' sign-ins nor the
         // reverse.
         let (lock_class, key, query) = match (counted_for, counted) {
@@ -292,7 +329,7 @@ impl SignInLimits {
             ),
         };
         advisory_locks::take_turn(tx, lock_class, key).await?;
-        Ok(sqlx::query_scalar(query)
+        Ok(sqlx::query_as(query)
             .bind(counted)
             .bind(key)
             .bind(i64::from(self.most_checked()))
@@ -306,9 +343,9 @@ impl SignInLimits {
     }
 
     /// What the failures of one account or address, newest first, allow now.
-    fn verdict(&self, newest_first: &[OffsetDateTime], now: OffsetDateTime) -> Verdict {
+    fn verdict(&self, newest_first: &[Failure], now: OffsetDateTime) -> Verdict {
         let window = self.window;
-        let Some(&last) = newest_first.first() else {
+        let Some(last) = newest_first.first().map(|failure| failure.failed_at) else {
             return Verdict::Allowed {
                 delay: Duration::ZERO,
             };
@@ -317,7 +354,7 @@ impl SignInLimits {
         // window has passed since the last of them; then none of them counts any more.
         let up_to_last = newest_first
             .iter()
-            .take_while(|&&at| last - at < window)
+            .take_while(|failure| last - failure.failed_at < window)
             .count() as u32;
         if up_to_last >= self.most_checked() && now - last < window {
             let retry_after = (last + window - now).try_into().unwrap_or(Duration::ZERO);
@@ -325,7 +362,7 @@ impl SignInLimits {
         }
         let in_window = newest_first
             .iter()
-            .take_while(|&&at| now - at < window)
+            .take_while(|failure| now - failure.failed_at < window)
             .count() as u32;
         let delay = match in_window.checked_sub(self.failures) {
             Some(past) => FIRST_DELAY * 2u32.pow(past),
@@ -335,17 +372,96 @@ impl SignInLimits {
     }
 }
 
-/// The newest attempts counted as $1 for the account $2, at most $3.
-const BY_ACCOUNT: &str = "SELECT failed_at FROM sign_in_failures
-     WHERE counted_as = $1 AND account = $2 ORDER BY failed_at DESC LIMIT $3";
-/// The newest attempts counted as $1 from the address $2, at most $3.
-const BY_ADDRESS: &str = "SELECT failed_at FROM sign_in_failures
-     WHERE counted_as = $1 AND address = $2 ORDER BY failed_at DESC LIMIT $3";
+/// The newest attempts counted as $1 for the account $2, at most $3. The id settles which is the
+/// newest of those of the same instant.
+const BY_ACCOUNT: &str = "SELECT id, failed_at, account_refusal_recorded AS refusal_recorded
+     FROM sign_in_failures
+     WHERE counted_as = $1 AND account = $2 ORDER BY failed_at DESC, id DESC LIMIT $3";
+/// The newest attempts counted as $1 from the address $2, at most $3, in the same order.
+const BY_ADDRESS: &str = "SELECT id, failed_at, address_refusal_recorded AS refusal_recorded
+     FROM sign_in_failures
+     WHERE counted_as = $1 AND address = $2 ORDER BY failed_at DESC, id DESC LIMIT $3";
 
 /// How many attempts past the limit are slowed before attempts are refused.
 const SLOWED_ATTEMPTS: u32 = 4;
 /// How long the first slowed attempt waits; each one after waits twice as long as the last.
 const FIRST_DELAY: Duration = Duration::from_secs(1);
+
+/// Who an attempt is made by, and the clock its entries in the security record are dated by.
+#[derive(Clone, Copy)]
+pub struct Recording<'a> {
+    pub by: &'a Actor,
+    pub clock: &'a Clock,
+}
+
+impl Recording<'_> {
+    /// Whose account an attempt counted for `key` concerns: the agent's who is signed in, as they
+    /// change their password, or the one with the address typed in.
+    async fn account(&self, db: &mut PgConnection, key: &AccountKey) -> sqlx::Result<Account> {
+        match self.by.agent_id() {
+            Some(agent) => Account::of_agent(db, agent).await,
+            None => Account::with_email(db, &key.0).await,
+        }
+    }
+}
+
+/// An attempt counted for an account or an address.
+#[derive(sqlx::FromRow)]
+struct Failure {
+    id: Uuid,
+    failed_at: OffsetDateTime,
+    /// Whether the refusals that rest on it, for that account or address, have their entry in the
+    /// security record.
+    refusal_recorded: bool,
+}
+
+/// The refusals that begin with an attempt: the failure that those of the account rest on, and the
+/// one that those of the address do.
+struct Refusals {
+    of_account: Option<Uuid>,
+    from_address: Option<Uuid>,
+}
+
+impl Refusals {
+    /// Writes the one entry of the refusals that begin, if any does, and marks the failures they
+    /// rest on, so that the attempts refused next add none. `tx` holds the turns of the account and
+    /// of the address, under which each mark is read and set: of attempts refused at once, whichever
+    /// core they reach, one writes it.
+    async fn record(
+        self,
+        tx: &mut PgConnection,
+        recording: Recording<'_>,
+        account: &AccountKey,
+    ) -> sqlx::Result<Option<security_record::Written>> {
+        let refused_for: Vec<RefusedFor> = [
+            self.of_account.map(|_| RefusedFor::Account),
+            self.from_address.map(|_| RefusedFor::Address),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if refused_for.is_empty() {
+            return Ok(None);
+        }
+        // Taken by id: another account's attempt from another address may mark the same two.
+        sqlx::query(
+            "UPDATE sign_in_failures f
+             SET account_refusal_recorded = f.account_refusal_recorded OR f.id IS NOT DISTINCT FROM $1,
+                 address_refusal_recorded = f.address_refusal_recorded OR f.id IS NOT DISTINCT FROM $2
+             FROM (SELECT id FROM sign_in_failures WHERE id IN ($1, $2) ORDER BY id FOR UPDATE) held
+             WHERE f.id = held.id",
+        )
+        .bind(self.of_account)
+        .bind(self.from_address)
+        .execute(&mut *tx)
+        .await?;
+        let account = recording.account(tx, account).await?;
+        let what = What::SignInRefused(&refused_for);
+        security_record::write(tx, recording.clock, recording.by, what, &account)
+            .await
+            .map(Some)
+    }
+}
 
 /// What the failures of an account or an address allow.
 enum Verdict {
@@ -354,6 +470,15 @@ enum Verdict {
 }
 
 impl Verdict {
+    /// The failure that the refusals rest on, the newest, when this refuses an attempt and none
+    /// was recorded as refused since that failure.
+    fn begins_with(&self, newest_first: &[Failure]) -> Option<Uuid> {
+        match (self, newest_first.first()) {
+            (Verdict::Refused { .. }, Some(last)) if !last.refusal_recorded => Some(last.id),
+            _ => None,
+        }
+    }
+
     /// The stricter of the account's and the address's verdicts.
     fn stricter(self, other: Verdict) -> Verdict {
         match (self, other) {
@@ -463,6 +588,23 @@ mod tests {
         text.parse().unwrap()
     }
 
+    /// Who tries to sign in, and the clock their entries in the security record are dated by.
+    struct Somebody(Actor, Clock);
+
+    /// Nobody known, from the address `from`.
+    fn nobody(from: &str) -> Somebody {
+        Somebody(Actor::nobody(address(from)), Clock::system())
+    }
+
+    impl Somebody {
+        fn recording(&self) -> Recording<'_> {
+            Recording {
+                by: &self.0,
+                clock: &self.1,
+            }
+        }
+    }
+
     fn secs(list: &[u64]) -> Vec<Duration> {
         list.iter().copied().map(Duration::from_secs).collect()
     }
@@ -470,7 +612,13 @@ mod tests {
     /// A sign-in with a wrong password.
     async fn wrong(db: &PgPool, limits: &SignInLimits, account: &str, from: &str) -> Guarded<()> {
         limits
-            .guard(db, account, address(from), async { Ok(None) })
+            .guard(
+                db,
+                nobody(from).recording(),
+                account,
+                address(from),
+                async { Ok(None) },
+            )
             .await
             .unwrap()
     }
@@ -478,7 +626,13 @@ mod tests {
     /// A sign-in with the right password.
     async fn right(db: &PgPool, limits: &SignInLimits, account: &str, from: &str) -> Guarded<()> {
         limits
-            .guard(db, account, address(from), async { Ok(Some(())) })
+            .guard(
+                db,
+                nobody(from).recording(),
+                account,
+                address(from),
+                async { Ok(Some(())) },
+            )
             .await
             .unwrap()
     }
@@ -495,8 +649,9 @@ mod tests {
         drop(open);
         let limits = SignInLimits::for_tests(5, 15 * MINUTE);
         let checked = std::sync::atomic::AtomicUsize::new(0);
+        let (guesser, from) = (nobody("203.0.113.7"), address("203.0.113.7"));
         let attempts = (0..20).map(|_| {
-            limits.guard(&db, "ada@example.com", address("203.0.113.7"), async {
+            limits.guard(&db, guesser.recording(), "ada@example.com", from, async {
                 checked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(None::<()>)
             })
@@ -539,9 +694,13 @@ mod tests {
     async fn a_check_that_fails_with_an_error_is_not_counted(db: PgPool) {
         let limits = SignInLimits::for_tests(1, 15 * MINUTE);
         let broken = limits
-            .guard(&db, "ada@example.com", address("203.0.113.7"), async {
-                Err::<Option<()>, _>(anyhow::anyhow!("the directory does not answer"))
-            })
+            .guard(
+                &db,
+                nobody("203.0.113.7").recording(),
+                "ada@example.com",
+                address("203.0.113.7"),
+                async { Err::<Option<()>, _>(anyhow::anyhow!("the directory does not answer")) },
+            )
             .await;
         assert!(broken.is_err());
         wrong(&db, &limits, "ada@example.com", "203.0.113.7").await;
@@ -674,10 +833,16 @@ mod tests {
         nine_failures(&db, &limits, "ada@example.com", "203.0.113.7").await;
         let checked = std::sync::atomic::AtomicBool::new(false);
         let right = limits
-            .guard(&db, "ada@example.com", address("203.0.113.7"), async {
-                checked.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(Some("session"))
-            })
+            .guard(
+                &db,
+                nobody("203.0.113.7").recording(),
+                "ada@example.com",
+                address("203.0.113.7"),
+                async {
+                    checked.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(Some("session"))
+                },
+            )
             .await
             .unwrap();
         // The last failure waited 8 seconds after it was counted; a window from it is left.

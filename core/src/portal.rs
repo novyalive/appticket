@@ -717,7 +717,8 @@ pub async fn requester_for(
 /// again. Returns the ID token it kept when it was opened through the identity provider and still
 /// live, for signing out there too: a session that had ended on its own ends only the portal's.
 pub async fn sign_out(db: &PgPool, token: &str, limits: &SessionLimits) -> Result<Option<IdToken>> {
-    Ok(end_session(db, SessionStore::Requesters, token, limits).await?)
+    let ended = end_session(db, SessionStore::Requesters, token, limits).await?;
+    Ok(ended.and_then(|ended| ended.id_token))
 }
 
 /// Ends every portal session of the requester, in the transaction that departs them or moves them

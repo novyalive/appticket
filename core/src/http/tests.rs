@@ -62,6 +62,7 @@ mod provider_sign_ins_under_way;
 mod references_within_access;
 mod remote_access;
 mod requesters_within_access;
+mod security_record;
 mod services_within_access;
 pub mod session_limits;
 mod single_key_shortcuts;
@@ -221,9 +222,10 @@ impl Client {
             .await
             .unwrap();
         }
-        let token = crate::auth::sign_in(db, email, "pw", crate::auth::tests::now())
+        let opened_with = crate::auth::OpenedWith::Password;
+        let now = crate::auth::tests::now();
+        let token = crate::auth::tests::open_session(db, agent, opened_with, now)
             .await
-            .unwrap()
             .unwrap();
         Client {
             state: AppState::for_tests(db),
@@ -572,11 +574,10 @@ async fn an_agent_without_a_local_password_cannot_sign_in_with_one_through_the_a
     }
     assert_refused(&sign_in_from(state, "198.51.100.4", &[], "vera.lind@example.com", "x").await);
 
-    let token = crate::auth::open_session(
+    let token = crate::auth::tests::open_session(
         &db,
         vera,
         crate::auth::OpenedWith::OpenIdConnect,
-        None,
         crate::auth::tests::now(),
     )
     .await
@@ -1806,7 +1807,7 @@ async fn administrators_manage_agents_through_the_api(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{added}");
     let password = added["password"].as_str().unwrap().to_owned();
     assert!(
-        crate::auth::sign_in(
+        crate::auth::tests::sign_in(
             &db,
             "nina@northgate.test",
             &password,
@@ -3490,7 +3491,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     .await
     .unwrap()
     .id;
-    let with_password = crate::auth::sign_in(
+    let with_password = crate::auth::tests::sign_in(
         &db,
         "lena.marsh@example.com",
         "lena's password",
@@ -3508,7 +3509,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
         authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
         id_token: None,
     };
-    let through = crate::identities::sign_in(
+    let through = crate::identities::tests::sign_in(
         &db,
         &crate::actor::Actor::core(),
         &at_provider,
@@ -3550,7 +3551,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     assert_eq!(lena_listed().await["has_linked_identity"], false);
 
     // Linked again at her next sign-in, by her verified address.
-    let through = crate::identities::sign_in(
+    let through = crate::identities::tests::sign_in(
         &db,
         &crate::actor::Actor::core(),
         &at_provider,

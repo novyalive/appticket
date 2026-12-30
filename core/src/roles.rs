@@ -68,10 +68,13 @@ pub enum Permission {
     /// (ADR 0021).
     #[serde(rename = "agents.view_figures")]
     ViewFiguresOfOtherAgents,
+    /// Reading the security record, with access to all customers.
+    #[serde(rename = "security_record.view")]
+    ViewSecurityRecord,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 16] = [
+    pub const ALL: [Permission; 17] = [
         Permission::WorkTickets,
         Permission::Reply,
         Permission::OpenTickets,
@@ -88,6 +91,7 @@ impl Permission {
         Permission::ViewMail,
         Permission::ControlAssetsRemotely,
         Permission::ViewFiguresOfOtherAgents,
+        Permission::ViewSecurityRecord,
     ];
 
     /// The name stored in the database and used in the API.
@@ -109,6 +113,7 @@ impl Permission {
             Permission::ViewMail => "mail.view",
             Permission::ControlAssetsRemotely => "assets.remote_control",
             Permission::ViewFiguresOfOtherAgents => "agents.view_figures",
+            Permission::ViewSecurityRecord => "security_record.view",
         }
     }
 
@@ -135,6 +140,7 @@ impl Permission {
             Permission::ViewMail => "seeing the state of the mail",
             Permission::ControlAssetsRemotely => "controlling assets remotely",
             Permission::ViewFiguresOfOtherAgents => "seeing the figures of other agents",
+            Permission::ViewSecurityRecord => "reading the security record",
         }
     }
 }
@@ -157,6 +163,14 @@ impl Grant {
     pub fn command_line() -> Grant {
         Grant {
             administrator: true,
+            permissions: Vec::new(),
+        }
+    }
+
+    /// No role: nothing is allowed.
+    pub fn nothing() -> Grant {
+        Grant {
+            administrator: false,
             permissions: Vec::new(),
         }
     }
@@ -592,6 +606,7 @@ mod tests {
                     Permission::ManageTopics,
                     Permission::ManageSlas,
                     Permission::ViewFiguresOfOtherAgents,
+                    Permission::ViewSecurityRecord,
                 ]
                 .contains(p)
             })
@@ -643,6 +658,7 @@ mod tests {
                     Permission::ManageTopics,
                     Permission::ManageSlas,
                     Permission::ViewFiguresOfOtherAgents,
+                    Permission::ViewSecurityRecord,
                 ]
                 .contains(p)
             })
@@ -694,10 +710,17 @@ mod tests {
             .unwrap()
             .version;
         migrator.run_to(this - 1, &db).await.unwrap();
-        // Without the permission a later version adds, which this schema does not know either.
+        // Without the permissions later versions add, which this schema does not know either.
         let before: Vec<String> = Permission::ALL
             .into_iter()
-            .filter(|p| ![Permission::ManageSlas, Permission::ViewFiguresOfOtherAgents].contains(p))
+            .filter(|p| {
+                ![
+                    Permission::ManageSlas,
+                    Permission::ViewFiguresOfOtherAgents,
+                    Permission::ViewSecurityRecord,
+                ]
+                .contains(p)
+            })
             .map(|p| p.as_str().to_owned())
             .collect();
         // Written directly: the code of today knows a permission this schema does not have yet.

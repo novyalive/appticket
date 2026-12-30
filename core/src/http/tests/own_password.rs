@@ -194,11 +194,10 @@ async fn a_new_password_the_rules_refuse_is_no_failure(db: PgPool) {
 async fn a_change_by_an_agent_without_a_local_password_is_not_counted(db: PgPool) {
     let api = Client::new(&db).await;
     let vera = crate::auth::tests::agent_without_local_password(&db, "vera.lind@example.com").await;
-    let session = crate::auth::open_session(
+    let session = crate::auth::tests::open_session(
         &db,
         vera,
         crate::auth::OpenedWith::OpenIdConnect,
-        None,
         crate::auth::tests::now(),
     )
     .await

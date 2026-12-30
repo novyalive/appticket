@@ -926,6 +926,7 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::OpenedWith;
     use crate::customer_access::CustomerAccess;
 
     #[test]
@@ -990,11 +991,8 @@ mod tests {
         assert_eq!(shown, "local sign-in is on\n");
 
         let agent = crate::testing::agent(&db, "ada@northgate.test").await;
-        for opened_with in [
-            crate::auth::OpenedWith::Password,
-            crate::auth::OpenedWith::OpenIdConnect,
-        ] {
-            crate::auth::open_session(&db, agent, opened_with, None, crate::auth::tests::now())
+        for opened_with in [OpenedWith::Password, OpenedWith::OpenIdConnect] {
+            crate::auth::tests::open_session(&db, agent, opened_with, crate::auth::tests::now())
                 .await
                 .unwrap();
         }

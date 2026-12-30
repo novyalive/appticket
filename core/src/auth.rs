@@ -8,13 +8,15 @@ use argon2::{
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Grant;
+use crate::security_record::{self, Account, SignInMethod, What, Written};
 
 /// Name of the cookie that carries an agent's session token.
 pub const SESSION_COOKIE: &str = "hd_session";
@@ -150,6 +152,15 @@ impl OpenedWith {
     }
 }
 
+impl From<SignInMethod> for OpenedWith {
+    fn from(method: SignInMethod) -> OpenedWith {
+        match method {
+            SignInMethod::Password => OpenedWith::Password,
+            SignInMethod::OpenidConnect => OpenedWith::OpenIdConnect,
+        }
+    }
+}
+
 /// Whose a session is about to be: an agent's, or a requester's, signed in with an address of
 /// theirs.
 #[derive(Debug, Clone, Copy)]
@@ -185,18 +196,27 @@ pub async fn open_session_of(
     Ok(token)
 }
 
-/// Opens a session for the agent at `now`, keeping the ID token of a sign-in through the identity
-/// provider. Returns its token.
+/// Opens a session for `agent` at `now`, on the request of `by`, keeping the ID token of a sign-in
+/// through the identity provider, and writes the entry of the sign-in in the security record, dated
+/// by `clock`: neither is there without the other once `tx` is committed. Returns the session's
+/// token and the entry, to log then.
 pub async fn open_session(
-    db: impl sqlx::PgExecutor<'_>,
+    tx: &mut PgConnection,
+    clock: &Clock,
+    by: &Actor,
     agent: Uuid,
-    opened_with: OpenedWith,
+    method: SignInMethod,
     id_token: Option<&IdToken>,
     now: OffsetDateTime,
-) -> anyhow::Result<String> {
-    open_session_of(db, SessionOwner::Agent(agent), opened_with, id_token, now)
+) -> anyhow::Result<(String, Written)> {
+    let owner = SessionOwner::Agent(agent);
+    let token = open_session_of(&mut *tx, owner, method.into(), id_token, now)
         .await
-        .map_err(crate::local_sign_in::refused_when_off)
+        .map_err(crate::local_sign_in::refused_when_off)?;
+    let account = Account::of_agent(&mut *tx, agent).await?;
+    let what = What::SignedIn(method);
+    let entry = security_record::write(tx, clock, &by.as_agent(agent), what, &account).await?;
+    Ok((token, entry))
 }
 
 /// Where sessions are kept: the agents' and the requesters' apart, each opened by its own cookie,
@@ -229,17 +249,17 @@ impl SessionStore {
         }
     }
 
-    /// Deletes the session with its token's hash (`$1`), returning the ID token it kept if it was
-    /// still live (opened after `$2`, active after `$3`).
+    /// Deletes the session with its token's hash (`$1`), returning whose it was, whether it was
+    /// still live (opened after `$2`, active after `$3`) and the ID token it kept.
     fn end_statement(self) -> &'static str {
         match self {
             SessionStore::Agents => {
                 "DELETE FROM agent_sessions WHERE token_hash = $1
-                 RETURNING CASE WHEN created_at > $2 AND last_active_at > $3 THEN id_token END"
+                 RETURNING agent_id, created_at > $2 AND last_active_at > $3, id_token"
             }
             SessionStore::Requesters => {
                 "DELETE FROM requester_sessions WHERE token_hash = $1
-                 RETURNING CASE WHEN created_at > $2 AND last_active_at > $3 THEN id_token END"
+                 RETURNING requester_id, created_at > $2 AND last_active_at > $3, id_token"
             }
         }
     }
@@ -376,10 +396,13 @@ pub(crate) fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-/// Checks the credentials and opens a session at `now`. Returns the session token. An agent
-/// without a local password is answered as a wrong password is.
+/// Checks the credentials that `by` gives and opens a session at `now`, whose entry in the security
+/// record is dated by `clock`. Returns the session token. An agent without a local password is
+/// answered as a wrong password is; whoever limits the attempts records those that fail.
 pub async fn sign_in(
     db: &PgPool,
+    clock: &Clock,
+    by: &Actor,
     email: &str,
     password: &str,
     now: OffsetDateTime,
@@ -399,36 +422,69 @@ pub async fn sign_in(
     if !verify_password(password, &hash) {
         return Ok(None);
     }
-    let token = open_session(db, agent_id, OpenedWith::Password, None, now).await?;
+    let mut tx = db.begin().await?;
+    let method = SignInMethod::Password;
+    let (token, entry) = open_session(&mut tx, clock, by, agent_id, method, None, now).await?;
+    tx.commit().await?;
+    entry.log();
     Ok(Some(token))
 }
 
-/// Ends the session a token opens in `store`, if there is one. Returns the ID token it kept when
-/// it was still live, for signing out of the identity provider too: a session that had ended on
-/// its own ends only the help desk's.
+/// A session ended while it was still live.
+pub struct EndedSession {
+    /// The agent or the requester whose session it was.
+    pub owner: Uuid,
+    /// The ID token it kept, for signing out of the identity provider too.
+    pub id_token: Option<IdToken>,
+}
+
+/// Ends the session a token opens in `store`, if there is one. `None` when there was none, or it
+/// had ended on its own, which ends only the help desk's.
 pub async fn end_session(
-    db: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     store: SessionStore,
     token: &str,
     limits: &SessionLimits,
-) -> sqlx::Result<Option<IdToken>> {
+) -> sqlx::Result<Option<EndedSession>> {
     let (opened_since, active_since) = limits.live_since(limits.now());
-    let ended: Option<Option<String>> = sqlx::query_scalar(store.end_statement())
+    let ended: Option<(Uuid, bool, Option<String>)> = sqlx::query_as(store.end_statement())
         .bind(token_hash(token))
         .bind(opened_since)
         .bind(active_since)
         .fetch_optional(db)
         .await?;
-    Ok(ended.flatten().map(IdToken))
+    Ok(ended
+        .filter(|(_, live, _)| *live)
+        .map(|(owner, _, id_token)| EndedSession {
+            owner,
+            id_token: id_token.map(IdToken),
+        }))
 }
 
-/// Ends the agent's session; see [`end_session`].
+/// Ends the agent's session, as `by` asks, with its entry in the security record, dated by `clock`:
+/// when that cannot be written the agent stays signed in. A session that had ended on its own has no
+/// entry: nobody was signed in any more. Returns the ID token the session kept.
 pub async fn sign_out(
     db: &PgPool,
+    clock: &Clock,
+    by: &Actor,
     token: &str,
     limits: &SessionLimits,
 ) -> anyhow::Result<Option<IdToken>> {
-    Ok(end_session(db, SessionStore::Agents, token, limits).await?)
+    let mut tx = db.begin().await?;
+    let ended = end_session(&mut *tx, SessionStore::Agents, token, limits).await?;
+    let mut entry = None;
+    if let Some(ended) = &ended {
+        let account = Account::of_agent(&mut *tx, ended.owner).await?;
+        let by = by.as_agent(ended.owner);
+        entry =
+            Some(security_record::write(&mut *tx, clock, &by, What::SignedOut, &account).await?);
+    }
+    tx.commit().await?;
+    if let Some(entry) = entry {
+        entry.log();
+    }
+    Ok(ended.and_then(|ended| ended.id_token))
 }
 
 /// The agent a session token belongs to, with what their role allows and their customer access
@@ -536,6 +592,31 @@ pub(crate) mod tests {
     #[test]
     fn the_dummy_hash_parses() {
         assert!(PasswordHash::new(&DUMMY_HASH).is_ok());
+    }
+
+    /// Signs in with a local password as [`super::sign_in`] does, from an address of the
+    /// documentation.
+    pub async fn sign_in(
+        db: &PgPool,
+        email: &str,
+        password: &str,
+        now: OffsetDateTime,
+    ) -> anyhow::Result<Option<String>> {
+        let nobody = Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1]));
+        super::sign_in(db, &Clock::system(), &nobody, email, password, now).await
+    }
+
+    /// Opens a session for the agent without its entry in the security record, for tests of
+    /// something else, also on a schema that does not have it yet. Returns its token.
+    pub async fn open_session(
+        db: &PgPool,
+        agent: Uuid,
+        opened_with: OpenedWith,
+        now: OffsetDateTime,
+    ) -> anyhow::Result<String> {
+        open_session_of(db, SessionOwner::Agent(agent), opened_with, None, now)
+            .await
+            .map_err(crate::local_sign_in::refused_when_off)
     }
 
     /// How a session was opened, as stored.

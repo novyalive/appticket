@@ -18,7 +18,7 @@ use super::{ApiError, AppState, Problem};
 use crate::addons::{Caller, REMOTE_SESSIONS_WRITE};
 use crate::auth::SignedIn;
 use crate::remote_access::{
-    self, AssetRemoteSessions, Before, Filter, MAX_LISTED, Opening, RemoteSession, View,
+    self, AssetRemoteSessions, Filter, MAX_LISTED, Opening, RemoteSession, View,
 };
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -147,12 +147,7 @@ async fn of_asset(
     Path(id): Path<Uuid>,
     Query(page): Query<AssetRemoteSessionsPage>,
 ) -> Result<Json<AssetRemoteSessions>, ApiError> {
-    let before = match page.before.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(before) => Some(before.parse::<Before>().map_err(|()| {
-            ApiError::BadRequest("before must be the next of a page of remote sessions".into())
-        })?),
-    };
+    let before = super::page_before(page.before.as_deref(), "remote sessions")?;
     Ok(Json(
         remote_access::of_asset(
             &state.db,

@@ -20,10 +20,12 @@ use utoipa::{OpenApi, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
-use crate::sign_in_limits::{Guarded, SignInLimits};
+use crate::pages::Before;
+use crate::sign_in_limits::{Guarded, Recording, SignInLimits};
 use crate::slas::{Day, PriorityTime, SlaRefused};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::ticket_deadlines::Kind;
@@ -52,6 +54,7 @@ mod own_pages;
 mod portal;
 mod portal_identity_provider;
 mod remote_access;
+mod security_record;
 mod slas;
 mod statistics;
 mod tickets;
@@ -366,8 +369,8 @@ pub struct AppState {
     /// The client the core calls add-ons with ([`crate::addons::http_client`]).
     pub addon_client: reqwest::Client,
     /// The time tickets are opened, written on and changed at, remote sessions are recorded and read
-    /// by, the add-ons' bulk reads of asset states kept, and the values of live details told current
-    /// or old.
+    /// by, the entries of the security record dated by, the add-ons' bulk reads of asset states
+    /// kept, and the values of live details told current or old.
     pub clock: crate::clock::Clock,
     /// The add-ons' bulk reads of asset states, kept in memory and shared by every agent.
     pub asset_states: crate::asset_states::Cache,
@@ -535,6 +538,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(statistics::routes())
         .merge(figures_per_agent::routes())
         .merge(remote_access::routes())
+        .merge(security_record::routes())
         .merge(addon::routes())
         .merge(admin::routes())
         .merge(portal::routes())
@@ -847,6 +851,17 @@ fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError
     }
 }
 
+/// The end of the page read last, which a list read in pages is asked to go on from: `None` for its
+/// first page; `of` names the list in the refusal.
+fn page_before(value: Option<&str>, of: &str) -> Result<Option<Before>, ApiError> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(before) => before.parse().map(Some).map_err(|()| {
+            ApiError::BadRequest(format!("before must be the next of a page of {of}"))
+        }),
+    }
+}
+
 /// Why a request failed, in words an agent can read.
 #[derive(Serialize, ToSchema)]
 pub struct Problem {
@@ -1151,9 +1166,13 @@ async fn change_password(
         // answer below.
         .map_err(anyhow::Error::msg)
     };
+    let recording = Recording {
+        by: &actor,
+        clock: &state.clock,
+    };
     match state
         .sign_in_limits
-        .guard(&state.db, &agent.email, address, check)
+        .guard(&state.db, recording, &agent.email, address, check)
         .await
     {
         Ok(Guarded::Passed(())) => Ok(StatusCode::NO_CONTENT),
@@ -1209,10 +1228,22 @@ async fn sign_in(
         return Err(ApiError::LocalSignInOff);
     }
     let now = state.session_limits.now();
-    let check = auth::sign_in(&state.db, &request.email, &request.password, now);
+    let by = Actor::nobody(address);
+    let recording = Recording {
+        by: &by,
+        clock: &state.clock,
+    };
+    let check = auth::sign_in(
+        &state.db,
+        &state.clock,
+        &by,
+        &request.email,
+        &request.password,
+        now,
+    );
     let token = match state
         .sign_in_limits
-        .guard(&state.db, &request.email, address, check)
+        .guard(&state.db, recording, &request.email, address, check)
         .await
     {
         Ok(Guarded::Passed(token)) => token,
@@ -1257,12 +1288,19 @@ struct SignedOut {
     responses((status = OK, body = SignedOut)))]
 async fn sign_out(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     jar: CookieJar,
 ) -> Result<(CookieJar, Json<SignedOut>), ApiError> {
     let mut identity_provider_sign_out = None;
     if let Some(cookie) = jar.get(SESSION_COOKIE)
-        && let Some(id_token) =
-            auth::sign_out(&state.db, cookie.value(), &state.session_limits).await?
+        && let Some(id_token) = auth::sign_out(
+            &state.db,
+            &state.clock,
+            &Actor::nobody(address),
+            cookie.value(),
+            &state.session_limits,
+        )
+        .await?
     {
         identity_provider_sign_out = identity_provider::sign_out(&state, &id_token).await;
     }

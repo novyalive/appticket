@@ -228,7 +228,8 @@ async fn callback(
         (jar, Err(failed)) => return Ok((jar, failed)),
     };
     let now = state.session_limits.now();
-    match identities::sign_in(&state.db, &Actor::core_on_request(address), &identity, now).await? {
+    let by = Actor::core_on_request(address);
+    match identities::sign_in(&state.db, &state.clock, &by, &identity, now).await? {
         Ok(signed_in) => {
             tracing::info!(side = AGENTS.name, agent = %signed_in.agent, "signed in through the identity provider");
             let cookie = super::session_cookie(crate::auth::SESSION_COOKIE, "/", signed_in.token);
@@ -371,6 +372,7 @@ pub(super) mod tests {
                     .method("DELETE")
                     .uri("/api/session")
                     .header(header::COOKIE, cookie)
+                    .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 50000))))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -628,6 +630,15 @@ pub(super) mod tests {
         let (status, signed_out) = sign_out(&state, &session).await;
         assert_eq!(status, StatusCode::OK);
         assert!(signed_in_agent(&state, token).await.is_none());
+        let admin = crate::http::tests::Client::new(&db).await;
+        let record = admin.get("/api/admin/security-record").await;
+        for (entry, kind) in [(1, "agent.signed_in"), (0, "agent.signed_out")] {
+            let entry = &record["entries"][entry];
+            assert_eq!(entry["kind"], kind, "{record}");
+            assert_eq!(entry["by_agent_id"], lena.to_string());
+            assert_eq!(entry["address"], "192.0.2.1");
+        }
+        assert_eq!(record["entries"][1]["sign_in_method"], "openid_connect");
         let to =
             url::Url::parse(signed_out["identity_provider_sign_out"].as_str().unwrap()).unwrap();
         assert!(
@@ -1080,7 +1091,7 @@ pub(super) mod tests {
             authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
             id_token: Some(crate::auth::IdToken::new("lena-id-token".to_owned())),
         };
-        let signed_in = crate::identities::sign_in(
+        let signed_in = crate::identities::tests::sign_in(
             &state.db,
             &Actor::core(),
             &lena,

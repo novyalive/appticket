@@ -61,6 +61,8 @@ export type RemoteAccessView = Schemas['View']
 export type RemoteSession = Schemas['RemoteSession']
 export type AssetRemoteSession = Schemas['AssetRemoteSession']
 export type AssetRemoteSessions = Schemas['AssetRemoteSessions']
+export type SecurityRecordEntry = Schemas['SecurityRecordEntry']
+export type SecurityRecordPage = Schemas['SecurityRecordPage']
 export type RequesterDetail = Schemas['RequesterDetail']
 export type ResolvedChildren = Schemas['ResolvedChildren']
 export type Role = Schemas['Role']
@@ -1265,6 +1267,14 @@ export type RemoteSessionQuery = {
 /** Remote sessions and refused attempts, the most recent first, up to the core's limit. */
 export function listRemoteSessions(query: RemoteSessionQuery = {}): Promise<RemoteSession[]> {
   return json('GET', withQuery('/api/admin/remote-sessions', query))
+}
+
+/**
+ * A page of the security record, the most recent first, 50 at a time: those before `before`, the
+ * `next` of the page read last, when given.
+ */
+export function listSecurityRecord(before: string | null): Promise<SecurityRecordPage> {
+  return json('GET', withQuery('/api/admin/security-record', { before: before ?? undefined }))
 }
 
 /** How reading and sending mail went lately, and what waits in the outbox. */

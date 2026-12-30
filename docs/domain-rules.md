@@ -82,8 +82,8 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   giving it its topic), assign tickets to others, move tickets to another customer, sort the
   inbox, manage customers, manage the catalog (assets and services), manage topics, manage SLAs,
   manage agents, manage roles, manage add-ons, view the state of the mail and of signing in,
-  control assets remotely, and see the figures of other agents (see Statistics). The help desk
-  defines the roles.
+  control assets remotely, see the figures of other agents (see Statistics), and read the security
+  record (see Security record). The help desk defines the roles.
 - Managing customers covers their sites, external references, requesters and key requesters, and
   which SLA a customer has with its own values in place of the standard ones; managing the catalog
   covers asset kinds and every detail of an asset, its holder included. Managing SLAs covers the
@@ -140,9 +140,9 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   suggestions leave it out, its tickets, requesters, sites and assets are not found, and a refusal
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
-  viewing the state of the mail and of signing in, reading the record of remote sessions,
-  importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and
-  off and reading the record of it, creating, changing and removing services, creating, offboarding
+  viewing the state of the mail and of signing in, reading the record of remote sessions and the
+  security record, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures
+  per agent on and off and reading the record of it, creating, changing and removing services, creating, offboarding
   and bringing back customers, mapping a name of an add-on's system that no customer has yet,
   registering a customer's mail domain, sending an announcement from a parent ticket and resolving
   its children.
@@ -267,6 +267,32 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   agent with a local password, and a local password is removed only from an agent linked to the
   identity provider configured now. Unlinking ends the sessions opened through the identity
   provider; removing the local password ends the sessions opened with it.
+
+## Security record
+
+- The core keeps an entry for each sign-in of an agent, with whether it used a local password or the
+  identity provider, for each failed one and for each sign-out. A session that ends on its own is no
+  sign-out. Requesters' sign-ins to the portal are no part of it.
+- A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
+  current password when an agent changes theirs, or a person the identity provider names whom the
+  help desk refuses. Two things are none: a password while local sign-in is off, which is not checked,
+  and a return from the identity provider that does not say who signed in, which anyone can make up.
+- When the limits on failed sign-ins begin to refuse attempts for an account, an address or both, the
+  first attempt refused has an entry, which says for which; the next ones have none until the refusals
+  end and others begin.
+- An entry holds its kind, its time by the core's clock, who did it (an agent, the command line, the
+  core by itself, or nobody known), the address the request came from, what it concerns, and the
+  values before and after a change. Its names are those of that moment, whatever becomes of who has
+  them. Whoever fails to sign in is nobody known, and the entry concerns the account they tried,
+  deactivated agents' too; an account that no agent has is recorded as unknown, without what was
+  typed or what the identity provider said. No entry ever holds a password, a token or a secret.
+- An entry is written together with what it tells of: when it cannot be written, there is no sign-in
+  and no sign-out. A failed sign-in is answered the same way, and as quickly, whether or not the
+  account exists.
+- Nobody changes or deletes an entry, and the record cannot be switched off. It is read in
+  Administration by an agent whose role allows it and who has access to all customers. Only the
+  Administrator role allows it until it is given to another one.
+- Each entry goes to the core's own log too.
 
 ## Tickets
 

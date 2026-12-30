@@ -280,7 +280,7 @@ async fn ended_sessions_are_deleted_with_their_id_tokens(db: PgPool) {
         id_token: Some(crate::auth::IdToken::new("lena-id-token".to_owned())),
     };
     let through_provider =
-        crate::identities::sign_in(&db, &Actor::core(), &lena, state.session_limits.now())
+        crate::identities::tests::sign_in(&db, &Actor::core(), &lena, state.session_limits.now())
             .await
             .unwrap()
             .unwrap();
