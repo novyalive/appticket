@@ -26,6 +26,9 @@ Apache-2.0, like the rest of `sdk/`.
   `replace_conflicts` for the conflicts it reports, and `end_remote_session` to say that a remote
   session ended). Errors carry the
   core's sentence. Answers keep only the fields an add-on needs and ignore the rest.
+  It makes its calls with `http_client`, which add-ons call their own systems with too: TLS through
+  rustls and the public web PKI, and no redirect followed. `is_redirect` tells one from the answer's
+  status.
   A `Ticket` says whether an agent has worked on it (`worked_on_by_agent`, true from a core that
   does not say), without giving its notes, so that an add-on resolves only what its rules allow.
   `whoami` lists the `languages` of the agents' UI;

@@ -41,7 +41,7 @@ pub mod server;
 pub mod signature;
 pub mod tickets;
 
-pub use client::{Client, Error, http_client};
+pub use client::{Client, Error, http_client, is_redirect};
 pub use conflicts::Conflict;
 pub use events::{
     Envelope, Event, MessageReceived, StateChangedBy, TicketOpened, TicketStateChanged,

@@ -186,6 +186,13 @@ impl Zabbix {
             .await
             .with_context(|| format!("calling {method} on {}", self.endpoint))?;
         let status = response.status();
+        if hd_addon_sdk::is_redirect(status) {
+            // Without the address it names, which may hold a secret.
+            bail!(
+                "Zabbix answered {method} with a redirect ({status}), which the add-on does not \
+                 follow: set zabbix.url to the address Zabbix's frontend itself answers at"
+            );
+        }
         if !status.is_success() {
             bail!("Zabbix answered {method} with {status}");
         }
@@ -1189,6 +1196,37 @@ impl Zabbix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The frontend's redirect, such as one from http to https, is not followed, and the error says
+    /// what to do without the address it names.
+    #[tokio::test]
+    async fn a_redirect_of_zabbix_is_an_error_and_is_not_followed() {
+        use axum::http::{StatusCode, header::LOCATION};
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let app = axum::Router::new().fallback({
+            let asked = asked.clone();
+            move || async move {
+                asked.fetch_add(1, Ordering::Relaxed);
+                let to = "/elsewhere?ticket=s3cret";
+                (StatusCode::MOVED_PERMANENTLY, [(LOCATION, to)], to)
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let zabbix = Zabbix::new(&url, "t", Duration::from_secs(5)).unwrap();
+        let error = zabbix.host_groups().await.unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            "Zabbix answered hostgroup.get with a redirect (301 Moved Permanently), which the \
+             add-on does not follow: set zabbix.url to the address Zabbix's frontend itself \
+             answers at"
+        );
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
 
     /// An event as Zabbix 7.0 answers `event.get` with the fields the add-on asks for.
     #[test]

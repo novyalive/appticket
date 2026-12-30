@@ -155,6 +155,13 @@ impl Model {
             return serde_json::from_str(&text)
                 .map_err(|e| Attempt::Failed(ModelError::Invalid(format!("not JSON: {e}"))));
         }
+        if hd_addon_sdk::is_redirect(status) {
+            // Without the answer's text, which may repeat the address it names.
+            return Err(Attempt::Failed(ModelError::Rejected(format!(
+                "{status}: a redirect, which the Assistant does not follow: set \
+                 HD_ASSISTANT_MODEL_URL to the address the service itself answers at"
+            ))));
+        }
         let why = format!("{status}: {}", error_message(&text));
         if status.as_u16() == 429 || status.as_u16() == 529 || status.is_server_error() {
             Err(Attempt::Busy { why, retry_after })

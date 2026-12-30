@@ -21,7 +21,8 @@ use crate::tickets::{NewTicket, OpenedTicket};
 #[derive(Debug)]
 pub enum Error {
     /// The core answered with an error status; `message` is its sentence for the reason, such as
-    /// "The add-on assistant lacks the scope tickets:read." (409) or "Ticket not found." (404).
+    /// "The add-on assistant lacks the scope tickets:read." (409) or "Ticket not found." (404). A
+    /// redirect too, which the client does not follow, with what to do about it.
     Api { status: u16, message: String },
     /// The core could not be reached, or its answer could not be read.
     Http(reqwest::Error),
@@ -74,7 +75,9 @@ impl From<reqwest::Error> for Error {
     }
 }
 
-/// An HTTP client with TLS through rustls and the public web PKI, like the core's own.
+/// An HTTP client with TLS through rustls and the public web PKI, like the core's own. It follows
+/// no redirect: it calls the server at the URL it was given, not wherever that one sends it. A
+/// redirect comes back as the answer, which [`is_redirect`] tells.
 pub fn http_client(timeout: Duration) -> Result<reqwest::Client, Error> {
     let roots = tokio_rustls::rustls::RootCertStore::from_iter(
         webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
@@ -88,9 +91,17 @@ pub fn http_client(timeout: Duration) -> Result<reqwest::Client, Error> {
     .with_no_client_auth();
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .build()
         .map_err(|e| Error::Setup(e.to_string()))
+}
+
+/// Whether a server answered `status` to send the caller to another address, which the client of
+/// [`http_client`] does not follow. An add-on that calls its own system says so, and that the
+/// configured URL has to be the final one, without repeating the address, which may hold a secret.
+pub fn is_redirect(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
 /// The add-on API of one core, called with one add-on's token.
@@ -178,9 +189,17 @@ impl Client {
         Err(Self::refusal(response).await)
     }
 
-    /// The core's sentence for an error status.
+    /// The core's sentence for an error status, or what to do about a redirect.
     async fn refusal(response: reqwest::Response) -> Error {
         let status = response.status();
+        if is_redirect(status) {
+            return Error::Api {
+                status: status.as_u16(),
+                message: "a redirect, which the add-on does not follow: set the core's URL to \
+                          the address the core itself answers at"
+                    .to_owned(),
+            };
+        }
         let text = response.text().await.unwrap_or_default();
         let message = serde_json::from_str::<Problem>(&text)
             .map(|p| p.error)

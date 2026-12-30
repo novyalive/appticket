@@ -337,6 +337,50 @@ async fn the_ticket_schema_carries_services_for_every_provider() {
     }
 }
 
+/// A service that answers with a redirect is not followed, and the error says what to do without
+/// the address it names, which its text repeats too.
+#[tokio::test]
+async fn a_redirect_of_the_service_is_an_error_and_is_not_followed() {
+    use axum::http::{StatusCode, header::LOCATION};
+
+    let log: Log = Arc::default();
+    let target = fake(log.clone()).await;
+    let app = Router::new().fallback(move |uri: Uri| async move {
+        let to = format!("{target}{}?ticket=s3cret", uri.path());
+        let body = format!("Moved to {to}");
+        (StatusCode::TEMPORARY_REDIRECT, [(LOCATION, to)], body)
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let vars = HashMap::from([
+        ("HD_ASSISTANT_CORE_URL", "http://127.0.0.1:8080"),
+        ("HD_ASSISTANT_TOKEN", "t"),
+        ("HD_ASSISTANT_EVENT_SECRET", "s"),
+        ("HD_ASSISTANT_MODEL_PROVIDER", "openai-compatible"),
+        ("HD_ASSISTANT_MODEL", "m"),
+        ("HD_ASSISTANT_MODEL_URL", &url),
+    ]);
+    let config = Config::from_vars(|name| vars.get(name).map(|v| v.to_string())).unwrap();
+    let error = Model::new(config.model)
+        .unwrap()
+        .answer(&Task {
+            name: "triage",
+            system: "",
+            input: "<message>Hello</message>".into(),
+            schema: json!({}),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the model service refused the request: 307 Temporary Redirect: a redirect, which the \
+         Assistant does not follow: set HD_ASSISTANT_MODEL_URL to the address the service itself \
+         answers at"
+    );
+    assert!(log.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn thinking_is_switched_only_when_set() {
     let default = ask("openai-compatible", "m", "/v1", &[]).await;
