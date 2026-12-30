@@ -6,7 +6,7 @@ import type { SecurityRecordEntry } from './api/client'
 import en from './i18n/locales/en.json'
 import itCatalog from './i18n/locales/it.json'
 import { createI18n, type I18n } from './i18n/translate'
-import { byWhomWords, concernsWords, detailWords, kindWords } from './securityRecordWords'
+import { byWhomWords, concernsWords, detailWords, exportWords, kindWords, securityRecordKinds } from './securityRecordWords'
 
 let t: I18n['t']
 let tIt: I18n['t']
@@ -147,4 +147,59 @@ describe('an entry of a change', () => {
     expect(kindWords(tIt, changed)).toBe('Permessi del ruolo modificati')
     expect(detailWords(tIt, changed)).toEqual(['Aggiunti: Gestire i ruoli'])
   })
+})
+
+describe('an entry of an export', () => {
+  const [record, statistics] = ['security_record.exported', 'statistics.exported'] as const
+  const topic_path = { en: 'Account › Unlock', it: 'Account › Sblocco' }
+
+  it.each<[string, SecurityRecordEntry, string[]]>([
+    ['the whole record', entry(record, { after: {} }), ['Every day', 'No filter']],
+    ['the record filtered', entry(record, {
+      after: {
+        from: '2026-11-27', to: '2026-12-26', by_agent_id: 'a', by_name: 'Ada', concerns_id: 'r', concerns_name: 'Reception',
+        kind: 'agent.signed_in',
+      },
+    }), ['27 Nov – 26 Dec 2026', 'Who did it: Ada', 'What it concerns: Reception', 'What happened: Signed in']],
+    ['the record from a day, by words', entry(record, {
+      after: { from: '2026-11-27', by_whom: 'command_line', concerns: 'unknown_account' },
+    }), ['From 27 Nov 2026', 'Who did it: The command line', 'What it concerns: An account no agent has']],
+    ['the record until a day, by who is not there', entry(record, {
+      after: { to: '2026-12-26', by_agent_id: 'x', concerns_id: 'y' },
+    }), ['Until 26 Dec 2026', 'Who did it: not found', 'What it concerns: not found']],
+    ['the statistics', entry(statistics, { after: { from: '2026-12-01', to: '2026-12-30', hours: 'sla' } }),
+      ['1 – 30 Dec 2026', 'No filter', 'SLA hours']],
+    ['the statistics filtered', entry(statistics, {
+      after: {
+        from: '2026-12-01', to: '2026-12-30', customer_id: 'c-1', topic_id: 't', topic_path, priority: 'high', origin: 'mail',
+        hours: 'clock', for_customer: true,
+      },
+      customers: [brightfield],
+    }), ['1 – 30 Dec 2026', 'Customer: Brightfield', 'Topic: Account › Unlock', 'Priority: High', 'Origin: Mail', 'Clock hours',
+      'Report for the customer']],
+    ['the statistics of an agent, of what is not there', entry(statistics, {
+      after: { from: '2026-12-01', to: '2026-12-30', customer_id: 'c-9', topic_id: 't', agent_id: 'a', agent_name: 'Bo', hours: 'sla' },
+    }), ['1 – 30 Dec 2026', 'Customer: a customer no longer there', 'Topic: not found', 'Agent: Bo', 'SLA hours']],
+  ])('%s', (_, said, lines) => {
+    // With one plain space on each side of a dash, whichever Intl of this machine puts there, if any.
+    expect(exportWords({ t, locale: 'en' }, said).map((line) => line.replace(/\s*–\s*/, ' – '))).toEqual(lines)
+    expect(detailWords(t, said)).toEqual([])
+  })
+
+  it('names a topic in the language of who reads it', () => {
+    const said = entry(statistics, { after: { from: '2026-12-01', to: '2026-12-01', topic_id: 't', topic_path, hours: 'sla' } })
+    expect(exportWords({ t: tIt, locale: 'it' }, said)).toContain('Argomento: Account › Sblocco')
+  })
+
+  it('has nothing to say of an entry that is no export', () => {
+    expect(exportWords({ t, locale: 'en' }, entry('agent.signed_in', { sign_in_method: 'password' }))).toEqual([])
+    expect(concernsWords(t, { concerns: 'statistics', concerns_name: null })).toBe('The statistics')
+  })
+})
+
+it('offers each kind of entry once to filter on', () => {
+  const offered = securityRecordKinds.flatMap(({ kinds }) => kinds)
+  expect(new Set(offered).size).toBe(offered.length)
+  const named = Object.keys(en).filter((key) => key.startsWith('securityRecord.kind.')).map((key) => key.slice('securityRecord.kind.'.length))
+  expect([...offered].sort()).toEqual(named.sort())
 })

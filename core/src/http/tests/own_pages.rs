@@ -169,7 +169,8 @@ impl Desk {
         changes
     }
 
-    /// Everything the API gives the agent and the requester.
+    /// Everything the API gives the agent and the requester, but for the entries that the exports
+    /// among these reads leave in the security record.
     async fn all_that_is_read(&self) -> Vec<(String, StatusCode, Value)> {
         let mut all = Vec::new();
         for read in self.reads() {
@@ -178,7 +179,12 @@ impl Desk {
             } else {
                 &self.agent
             };
-            let (status, body) = client.call("GET", &read.uri, None).await;
+            let (status, mut body) = client.call("GET", &read.uri, None).await;
+            if read.path == "/api/admin/security-record" {
+                let entries = body["entries"].as_array_mut().unwrap();
+                entries.retain(|entry| !entry["kind"].as_str().unwrap().ends_with(".exported"));
+                assert!(!entries.is_empty(), "the sign-in has an entry");
+            }
             all.push((read.uri, status, body));
         }
         all

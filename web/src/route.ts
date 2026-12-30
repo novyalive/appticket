@@ -1,8 +1,9 @@
 // The view shown, kept in location.hash so that reload and the back button work.
 import { useSyncExternalStore } from 'react'
 import type { AdminTab } from './adminTabs'
-import type { Priority, StatisticsQuery, TicketOrigin, TicketQuery, TicketState } from './api/client'
+import type { Priority, SecurityRecordEntry, SecurityRecordQuery, StatisticsQuery, TicketOrigin, TicketQuery, TicketState } from './api/client'
 import { assetGroups, type AssetGroup } from './assetGroups'
+import { byWhom, concerned, securityRecordKinds } from './securityRecordWords'
 import { priorities } from './slaWords'
 import { fadeInto } from './viewTransition'
 
@@ -83,6 +84,20 @@ export const defaultStatisticsFilters: StatisticsFilters = {
 /** In the order the filter offers them. */
 export const origins: readonly TicketOrigin[] = ['mail', 'portal', 'addon', 'agent']
 
+/** What the security record is filtered by; '' does not narrow. */
+export interface SecurityRecordFilters {
+  /** The first and the last day, `2026-11-27`, each on its own. */
+  from: string
+  to: string
+  /** Who acted: an agent's id, or a word for whoever is of that sort, such as `command_line`. */
+  by: string
+  /** The id of an agent or of a role, or a word such as `unknown_account`. */
+  concerns: string
+  kind: SecurityRecordEntry['kind'] | ''
+}
+
+export const noSecurityRecordFilters: SecurityRecordFilters = { from: '', to: '', by: '', concerns: '', kind: '' }
+
 export type Route =
   | { view: 'tickets'; filters: TicketFilters }
   | { view: 'inbox' }
@@ -102,9 +117,10 @@ export type Route =
   | { view: 'statistics'; tab: string | null; filters: StatisticsFilters }
   /**
    * `tab`: the word in the address, null without one; the page knows its tabs (adminTabs.ts). `item`:
-   * what of the tab is open, in the SLA tab alone: an SLA's id, or `new` for one to make.
+   * what of the tab is open, in the SLA tab alone: an SLA's id, or `new` for one to make. `filters`: what
+   * the security record is filtered by, in its tab alone and only when the address has them.
    */
-  | { view: 'admin'; tab: string | null; item?: string }
+  | { view: 'admin'; tab: string | null; item?: string; filters?: SecurityRecordFilters }
   /** `shortcuts`: whether the address leads to the switch of the single-key shortcuts on it. */
   | { view: 'account'; shortcuts: boolean }
 
@@ -137,6 +153,14 @@ const assetListHref = '#/assets'
 export const servicesHref = '#/services'
 export const serviceHref = (id: string) => `#/services/${encodeURIComponent(id)}`
 export const adminHref = (tab?: AdminTab) => (tab ? `#/admin/${tab}` : '#/admin')
+/** The security record in the administration, with its filters. */
+export function securityRecordHref(filters: SecurityRecordFilters): string {
+  const query = new URLSearchParams(securityRecordQuery(filters)).toString()
+  return `${adminHref('security-record')}${query ? `?${query}` : ''}`
+}
+/** What the core is asked for. */
+export const securityRecordQuery = (filters: SecurityRecordFilters): SecurityRecordQuery =>
+  Object.fromEntries(Object.entries(filters).filter(([, value]) => value))
 /** An SLA in the administration, where it is read and edited. */
 export const slaHref = (id: string) => `${adminHref('sla')}/${id}`
 export const newSlaHref = slaHref('new')
@@ -249,7 +273,8 @@ const isDay = (text: string) => {
   return !Number.isNaN(at) && new Date(at).toISOString().startsWith(text)
 }
 
-const isId = (text: string) => /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(text)
+/** Whether `text` is an id of the core's. */
+export const isId = (text: string) => /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(text)
 
 /**
  * What the address asks for. A word, a day or an id that is none is dropped rather than sent, as the
@@ -269,6 +294,21 @@ function parseStatisticsFilters(search: string): StatisticsFilters {
     origin: origins.find((o) => o === given('origin')) ?? '',
     agent: isId(given('agent')) ? given('agent') : '',
     hours: given('hours') === 'clock' ? 'clock' : defaultStatisticsFilters.hours,
+  }
+}
+
+/** What the address filters the security record by, dropping what is none as the statistics do. */
+function parseSecurityRecordFilters(search: string): SecurityRecordFilters {
+  const params = new URLSearchParams(search)
+  const given = (name: string) => params.get(name)?.trim() ?? ''
+  const day = (name: string) => (isDay(given(name)) ? given(name) : '')
+  const idOr = (words: readonly string[], name: string) => (isId(given(name)) || words.includes(given(name)) ? given(name) : '')
+  return {
+    from: day('from'),
+    to: day('to'),
+    by: idOr(byWhom, 'by'),
+    concerns: idOr(concerned, 'concerns'),
+    kind: securityRecordKinds.flatMap(({ kinds }) => kinds).find((kind) => kind === given('kind')) ?? '',
   }
 }
 
@@ -304,6 +344,8 @@ export function parseRoute(hash: string): Route {
   // Whatever tab it names, however spelled, it is the administration; a slash after changes nothing.
   const admin = /^#\/admin(?:\/([^/?#]*)\/?)?$/.exec(hash)
   if (admin) return { view: 'admin', tab: admin[1] || null }
+  const record = /^#\/admin\/security-record\/?\?(.*)$/.exec(hash)
+  if (record) return { view: 'admin', tab: 'security-record', filters: parseSecurityRecordFilters(record[1]) }
   const sla = /^#\/admin\/sla\/([^/?#]+)\/?$/.exec(hash)
   if (sla) return { view: 'admin', tab: 'sla', item: sla[1] }
   // Likewise the statistics, with what they are narrowed to after it.

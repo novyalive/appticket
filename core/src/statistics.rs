@@ -48,6 +48,26 @@ pub enum Asked {
     Between(Date, Date),
 }
 
+/// Refuses the days that start and end no period, of those there are: a list filtered by period, unlike
+/// the statistics, may have it open on either side.
+pub(crate) fn check_days(from: Option<Date>, to: Option<Date>) -> Result<()> {
+    if from
+        .iter()
+        .chain(&to)
+        .any(|day| !YEARS.contains(&day.year()))
+    {
+        return rule(format!(
+            "a period is within the years {} to {}",
+            YEARS.start(),
+            YEARS.end()
+        ));
+    }
+    if from.zip(to).is_some_and(|(from, to)| to < from) {
+        return rule("a period ends on the day it starts or after it");
+    }
+    Ok(())
+}
+
 /// A period: from the first to the last of its days, both included, in the installation's time
 /// zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,16 +95,7 @@ impl Days {
                     .and_then(Date::next_day),
             ),
             Asked::Between(from, to) => {
-                if !YEARS.contains(&from.year()) || !YEARS.contains(&to.year()) {
-                    return rule(format!(
-                        "a period is within the years {} to {}",
-                        YEARS.start(),
-                        YEARS.end()
-                    ));
-                }
-                if to < from {
-                    return rule("a period ends on the day it starts or after it");
-                }
+                check_days(Some(from), Some(to))?;
                 let same_day_later = (from.year() + MAX_YEARS, from.month() as u8, from.day());
                 if (to.year(), to.month() as u8, to.day()) >= same_day_later {
                     return rule(format!("a period is of at most {MAX_YEARS} years"));
@@ -344,7 +355,8 @@ pub use agents::{Agent, agents_to_filter_on};
 pub use changed_tickets::ChangedTickets;
 pub use customers::{CustomersFigures, customers};
 pub use deadlines::{DeadlinesNow, MissedDeadline};
-pub use export::{Language, Making, tickets_file, took_too_long};
+pub(crate) use export::{GIVEN_UP, limit_each_query};
+pub use export::{Language, Making, TicketsCovered, tickets_file, took_too_long};
 pub use inbox_messages::InboxFigure;
 pub use times::{Hours, TimesFigures, times};
 use times::{HoursCounted, Taken, TimeFigure};
@@ -776,7 +788,7 @@ pub async fn overview(
 /// A transaction whose reads are all of one moment, and which joins without parallel hash tables:
 /// over years of tickets one that the parallel workers share takes more shared memory than a container
 /// gives the database unless told to, 64 MB, and the read would fail. Each worker can still make its own.
-async fn one_moment(db: &PgPool) -> Result<Transaction<'static, Postgres>> {
+pub(crate) async fn one_moment(db: &PgPool) -> Result<Transaction<'static, Postgres>> {
     let mut tx = db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)

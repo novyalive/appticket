@@ -3,14 +3,15 @@
 
 use axum::{
     Json,
-    body::Body,
     extract::{Query, State},
-    http::{HeaderName, header},
 };
 use serde::Deserialize;
+use time::Date;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::acting_agent::ActingAgent;
+use super::exports::{Download, export};
 use super::{ApiError, AppState, Problem, optional_id};
 use crate::auth::SignedIn;
 use crate::slas::year_month_day;
@@ -95,15 +96,6 @@ pub struct StatisticsFilter {
 
 impl StatisticsFilter {
     fn asked(&self) -> Result<Asked, ApiError> {
-        let day = |written: &str| {
-            year_month_day(written).ok_or_else(|| {
-                ApiError::BadRequest(
-                    "the days of a period are written as year, month and day, such as \
-                     2026-11-27, and are days of the calendar"
-                        .into(),
-                )
-            })
-        };
         match (given(&self.period), given(&self.from), given(&self.to)) {
             (None | Some("30d"), None, None) => Ok(Asked::LastDays(30)),
             (Some("7d"), None, None) => Ok(Asked::LastDays(7)),
@@ -162,8 +154,30 @@ impl StatisticsFilter {
     }
 }
 
+/// A day that a period starts or ends with.
+pub(super) fn day(written: &str) -> Result<Date, ApiError> {
+    year_month_day(written).ok_or_else(|| {
+        ApiError::BadRequest(
+            "the days of a period are written as year, month and day, such as 2026-11-27, and are \
+             days of the calendar"
+                .into(),
+        )
+    })
+}
+
+/// The language of the agent who asks for a file.
+pub(super) fn asked_language(value: &Option<String>) -> Result<Language, ApiError> {
+    let Some(asked) = given(value) else {
+        return Ok(Language::En);
+    };
+    Language::named(asked).ok_or_else(|| {
+        let known = Language::ALL.map(Language::tag).join(" or ");
+        ApiError::BadRequest(format!("the language must be {known}"))
+    })
+}
+
 /// A parameter's value; none for an empty one.
-fn given(value: &Option<String>) -> Option<&str> {
+pub(super) fn given(value: &Option<String>) -> Option<&str> {
     value.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -377,16 +391,6 @@ pub struct StatisticsExport {
 }
 
 impl StatisticsExport {
-    fn language(&self) -> Result<Language, ApiError> {
-        let Some(asked) = given(&self.language) else {
-            return Ok(Language::En);
-        };
-        Language::named(asked).ok_or_else(|| {
-            let known = Language::ALL.map(Language::tag).join(" or ");
-            ApiError::BadRequest(format!("the language must be {known}"))
-        })
-    }
-
     /// Whether the file goes to the customer that `filters` are on.
     fn for_customer(&self, filters: &Filters) -> Result<bool, ApiError> {
         let why = match given(&self.for_customer) {
@@ -417,6 +421,8 @@ impl StatisticsExport {
 /// In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
 /// Only tickets of customers within the agent's customer access are in it: a filter on another customer
 /// finds none, as one on a customer that does not exist.
+/// Each file made has an entry in the security record, with its period and its filters; when that cannot
+/// be written, there is no file.
 #[utoipa::path(get, path = "/api/statistics/export", tag = "statistics",
     params(StatisticsFilter, StatisticsExport),
     responses((status = OK, body = String, content_type = "text/csv",
@@ -440,41 +446,26 @@ impl StatisticsExport {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn statistics_export(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Query(filter): Query<StatisticsFilter>,
-    Query(export): Query<StatisticsExport>,
-) -> Result<([(HeaderName, String); 4], Body), ApiError> {
+    Query(file): Query<StatisticsExport>,
+) -> Result<Download, ApiError> {
     let (asked, filters) = (filter.asked()?, filter.filters()?);
-    let (hours, language) = (filter.hours()?, export.language()?);
-    let for_customer = export.for_customer(&filters)?;
+    let (hours, language) = (filter.hours()?, asked_language(&file.language)?);
+    let for_customer = file.for_customer(&filters)?;
     // Before a connection to the database, which it would keep from the others while it waits.
     let turn = state.exports.turn().await?;
-    // On its own, for the turn to last as long as the read: the database goes on with one whose agent has
-    // gone away, and the file nobody waits for is dropped with the turn.
-    let made = tokio::spawn(async move {
-        let now = state.clock.now();
-        let agent = reader(&agent);
+    let for_the_database = turn.for_the_database();
+    let core = state.clone();
+    let making = async move {
         let making = Making {
             hours,
             language,
             for_customer,
-            for_the_database: turn.for_the_database(),
+            for_the_database,
         };
-        let file = statistics::tickets_file(&state.db, agent, asked, filters, making, now);
-        (turn.make(file).await, turn)
-    });
-    let (file, turn) = made.await?;
-    let file = file?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}\"", file.name),
-            ),
-            (header::CACHE_CONTROL, "no-store".to_owned()),
-            (header::CONTENT_LENGTH, file.content.len().to_string()),
-        ],
-        turn.hand_over(file.content),
-    ))
+        let now = core.clock.now();
+        statistics::tickets_file(&core.db, reader(&agent), asked, filters, making, now).await
+    };
+    export(state, turn, actor, making).await
 }

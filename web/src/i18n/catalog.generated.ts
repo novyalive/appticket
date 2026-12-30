@@ -1754,6 +1754,13 @@ export interface Messages {
   "securityRecord.hint": { plural: false; placeholders: never; tags: never }
   "securityRecord.loading": { plural: false; placeholders: never; tags: never }
   "securityRecord.empty": { plural: false; placeholders: never; tags: never }
+  "securityRecord.noMatch": { plural: false; placeholders: "reset"; tags: never }
+  "securityRecord.loadingOthers": { plural: false; placeholders: never; tags: never }
+  "securityRecord.filters": { plural: false; placeholders: never; tags: never }
+  "securityRecord.anything": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kinds.signIns": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kinds.exports": { plural: false; placeholders: never; tags: never }
+  "securityRecord.removedRoles": { plural: false; placeholders: never; tags: never }
   "securityRecord.at": { plural: false; placeholders: never; tags: never }
   "securityRecord.what": { plural: false; placeholders: never; tags: never }
   "securityRecord.byWhom": { plural: false; placeholders: never; tags: never }
@@ -1782,6 +1789,8 @@ export interface Messages {
   "securityRecord.kind.role.removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.new_agents.customer_access_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.security_record.exported": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.statistics.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
@@ -1793,6 +1802,10 @@ export interface Messages {
   "securityRecord.value.removed": { plural: false; placeholders: "values"; tags: never }
   "securityRecord.permissions": { plural: false; placeholders: never; tags: never }
   "securityRecord.noPermission": { plural: false; placeholders: never; tags: never }
+  "securityRecord.export.everyDay": { plural: false; placeholders: never; tags: never }
+  "securityRecord.export.from": { plural: false; placeholders: "day"; tags: never }
+  "securityRecord.export.to": { plural: false; placeholders: "day"; tags: never }
+  "securityRecord.export.noFilter": { plural: false; placeholders: never; tags: never }
   "securityRecord.allCustomers": { plural: false; placeholders: never; tags: never }
   "securityRecord.noCustomer": { plural: false; placeholders: never; tags: never }
   "securityRecord.customersGone": { plural: true; placeholders: "count"; tags: never }
@@ -1808,6 +1821,7 @@ export interface Messages {
   "securityRecord.about.role": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.new_agents": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.statistics": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.field": { plural: false; placeholders: "months"; tags: never }

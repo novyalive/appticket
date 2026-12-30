@@ -2,13 +2,51 @@
 import type { SecurityRecordEntry } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
+import { inLocale } from './i18n/locale'
+import { dayWords, periodWords } from './statisticsWords'
 
 type T = I18n['t']
 type Permission = components['schemas']['Permission']
+type Kind = SecurityRecordEntry['kind']
 
 /** What happened. */
 export const kindWords = (t: T, { kind }: Pick<SecurityRecordEntry, 'kind'>): string =>
   t(`securityRecord.kind.${kind}`)
+
+/**
+ * What each kind of entry is about, in the order the filter offers them: a kind the core gains does not
+ * compile until it is here.
+ */
+const subjects = {
+  'agent.signed_in': 'signIns',
+  'agent.sign_in_failed': 'signIns',
+  'agent.sign_in_refused': 'signIns',
+  'agent.signed_out': 'signIns',
+  'agent.added': 'agents',
+  'agent.edited': 'agents',
+  'agent.role_changed': 'agents',
+  'agent.customer_access_changed': 'agents',
+  'agent.password_changed': 'agents',
+  'agent.password_reset': 'agents',
+  'agent.password_removed': 'agents',
+  'agent.identity_linked': 'agents',
+  'agent.identity_unlinked': 'agents',
+  'agent.deactivated': 'agents',
+  'agent.reactivated': 'agents',
+  'new_agents.customer_access_changed': 'agents',
+  'role.created': 'roles',
+  'role.renamed': 'roles',
+  'role.permissions_changed': 'roles',
+  'role.made_default': 'roles',
+  'role.removed': 'roles',
+  'security_record.retention_changed': 'record',
+  'security_record.exported': 'exports',
+  'statistics.exported': 'exports',
+} as const satisfies Record<Kind, string>
+
+/** The kinds of entry to filter on, by what they are about. */
+export const securityRecordKinds = (['signIns', 'agents', 'roles', 'exports', 'record'] as const).map((subject) => (
+  { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
 /** The values that an entry of a change holds, by the names the core gives them. */
 interface Values {
@@ -107,6 +145,61 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   return lines
 }
 
+type Schemas = components['schemas']
+
+/** What an entry of an export holds in `after`: what the file was asked for with. */
+interface Exported {
+  from?: string
+  to?: string
+  by_agent_id?: string
+  by_name?: string
+  by_whom?: Schemas['ByWhom']
+  concerns_id?: string
+  concerns_name?: string
+  concerns?: Schemas['Concerns']
+  kind?: Kind
+  customer_id?: string
+  topic_id?: string
+  topic_path?: Record<string, string>
+  priority?: Schemas['Priority']
+  origin?: Schemas['TicketOrigin']
+  agent_id?: string
+  agent_name?: string
+  hours?: 'sla' | 'clock'
+  for_customer?: boolean
+}
+
+/** What an exported file covers, a line each: its days, its filters and how it was made. Nothing for an entry that is no export. */
+export function exportWords({ t, locale }: Pick<I18n, 't' | 'locale'>, { kind, after, customers }: SecurityRecordEntry): string[] {
+  if (kind !== 'security_record.exported' && kind !== 'statistics.exported') return []
+  const asked = (after ?? {}) as Exported
+  const { from, to } = asked
+  const days = from && to ? periodWords({ from, to }, locale)
+    : from ? t('securityRecord.export.from', { day: dayWords(from, locale) })
+      : to ? t('securityRecord.export.to', { day: dayWords(to, locale) }) : t('securityRecord.export.everyDay')
+  const filters: string[] = []
+  const filter = (what: string, value: string | undefined) => {
+    if (value) filters.push(t('securityRecord.value.whole', { what, value }))
+  }
+  /** What a filter chose by its id: named as the entry has it, or not found when it was nobody's then. */
+  const chosen = (id: string | undefined, name: string | undefined) => id && (name ?? t('filters.notFound'))
+  filter(t('securityRecord.byWhom'), chosen(asked.by_agent_id, asked.by_name) ?? (asked.by_whom && t(`securityRecord.by.${asked.by_whom}`)))
+  filter(t('securityRecord.concerns'),
+    chosen(asked.concerns_id, asked.concerns_name) ?? (asked.concerns && t(`securityRecord.about.${asked.concerns}`)))
+  filter(t('securityRecord.what'), asked.kind && t(`securityRecord.kind.${asked.kind}`))
+  filter(t('filters.customer'), asked.customer_id && customerWords(t, [asked.customer_id], customers))
+  filter(t('filters.topic'), chosen(asked.topic_id, asked.topic_path && inLocale(asked.topic_path, locale)))
+  filter(t('ticket.priority'), asked.priority && t(`priority.${asked.priority}`))
+  filter(t('statistics.origin'), asked.origin && t(`statistics.origin.${asked.origin}`))
+  filter(t('statistics.agent'), chosen(asked.agent_id, asked.agent_name))
+  return [
+    days,
+    ...(filters.length ? filters : [t('securityRecord.export.noFilter')]),
+    ...(asked.hours ? [t(`statistics.hours.${asked.hours}`)] : []),
+    ...(asked.for_customer ? [t('statistics.report')] : []),
+  ]
+}
+
 /** The customers `ids` by the names they have now, those no longer there by how many they are. */
 function customerWords(t: T, ids: string[], customers: SecurityRecordEntry['customers']): string {
   const names = customers.filter((customer) => ids.includes(customer.id)).map((customer) => customer.name)
@@ -114,6 +207,14 @@ function customerWords(t: T, ids: string[], customers: SecurityRecordEntry['cust
   if (gone > 0) names.push(t('securityRecord.customersGone', { count: gone }))
   return names.length ? names.join(', ') : t('securityRecord.noCustomer')
 }
+
+/** The words that filter on whoever acted of a sort, and on whatever an entry can concern of one; a new one does not compile until it is here. */
+export const byWhom = Object.keys({
+  agent: true, command_line: true, core: true, nobody: true,
+} satisfies Record<Schemas['ByWhom'], true>) as Schemas['ByWhom'][]
+export const concerned = Object.keys({
+  agent: true, unknown_account: true, role: true, new_agents: true, security_record: true, statistics: true,
+} satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Who did it: an agent by the name they had, or whoever was no agent. */
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>

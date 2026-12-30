@@ -63,6 +63,7 @@ export type AssetRemoteSession = Schemas['AssetRemoteSession']
 export type AssetRemoteSessions = Schemas['AssetRemoteSessions']
 export type SecurityRecordEntry = Schemas['SecurityRecordEntry']
 export type SecurityRecordPage = Schemas['SecurityRecordPage']
+export type SecurityRecordChoices = Schemas['SecurityRecordChoices']
 export type RequesterDetail = Schemas['RequesterDetail']
 export type ResolvedChildren = Schemas['ResolvedChildren']
 export type Role = Schemas['Role']
@@ -432,12 +433,17 @@ export function statisticsTeam(query: StatisticsQuery): Promise<StatisticsTeam> 
  * `language`; its name says the period. `forCustomer`: the file of the report for the customer filtered on,
  * which names no agent, and is named after the customer.
  */
-export async function statisticsExport(query: StatisticsQuery, language: string, forCustomer: boolean): Promise<{ name: string; content: Blob }> {
+export function statisticsExport(query: StatisticsQuery, language: string, forCustomer: boolean): Promise<{ name: string; content: Blob }> {
   const asked = { ...query, language, for_customer: forCustomer ? 'true' : undefined }
-  const response = await call('GET', withQuery('/api/statistics/export', asked))
+  return csvFile(withQuery('/api/statistics/export', asked), 'tickets.csv')
+}
+
+/** The file that the core makes at `uri`, by the name it gives it, or else `otherwise`. */
+async function csvFile(uri: string, otherwise: string): Promise<{ name: string; content: Blob }> {
+  const response = await call('GET', uri)
   // As it came: read as text it would lose its byte order mark.
   const content = await response.blob().catch((cause: unknown) => { throw new BrokenOff('the file did not come whole', { cause }) })
-  return { name: nameOfFile(response.headers.get('content-disposition'), 'tickets.csv'), content }
+  return { name: nameOfFile(response.headers.get('content-disposition'), otherwise), content }
 }
 
 /** The agents the statistics can be filtered on: none while figures per agent are off. */
@@ -1269,12 +1275,34 @@ export function listRemoteSessions(query: RemoteSessionQuery = {}): Promise<Remo
   return json('GET', withQuery('/api/admin/remote-sessions', query))
 }
 
+/** What the security record is filtered by; a filter left out does not narrow. */
+export type SecurityRecordQuery = {
+  /** The first and the last day, both included, in the installation's time zone. */
+  from?: string
+  to?: string
+  /** Who acted: an agent's id, or a word that `by_whom` has. */
+  by?: string
+  /** What it concerns: the id of an agent or of a role, or a word that `concerns` has. */
+  concerns?: string
+  kind?: SecurityRecordEntry['kind']
+}
+
 /**
- * A page of the security record, the most recent first, 50 at a time: those before `before`, the
- * `next` of the page read last, when given.
+ * A page of the security record filtered by `query`, the most recent first, 50 at a time: those before
+ * `before`, the `next` of the page read last, when given.
  */
-export function listSecurityRecord(before: string | null): Promise<SecurityRecordPage> {
-  return json('GET', withQuery('/api/admin/security-record', { before: before ?? undefined }))
+export function listSecurityRecord(query: SecurityRecordQuery, before: string | null): Promise<SecurityRecordPage> {
+  return json('GET', withQuery('/api/admin/security-record', { ...query, before: before ?? undefined }))
+}
+
+/** The agents and the roles to filter the security record on. */
+export function securityRecordChoices(): Promise<SecurityRecordChoices> {
+  return json('GET', '/api/admin/security-record/choices')
+}
+
+/** Every entry that `query` leaves as a CSV file, its topics in `language`; its name says the period. */
+export function securityRecordExport(query: SecurityRecordQuery, language: string): Promise<{ name: string; content: Blob }> {
+  return csvFile(withQuery('/api/admin/security-record/export', { ...query, language }), 'security-record.csv')
 }
 
 /** How long the entries of the security record are kept. */

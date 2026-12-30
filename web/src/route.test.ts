@@ -1,9 +1,9 @@
 // The addresses of the pages with tabs, a customer's, the administration and the statistics: which
-// tab an address opens, and the address of each tab; and the period and the filters the statistics'
-// address keeps. Which tabs the last two have is in adminTabs.test.ts and statisticsTabs.test.ts.
+// tab an address opens, and the address of each tab; and the period and the filters that the address of
+// the statistics, and that of the security record, keeps. Which tabs the last two have is in adminTabs.test.ts and statisticsTabs.test.ts.
 import { describe, expect, it } from 'vitest'
 import {
-  accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, onlyOfTickets, parseRoute, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
+  accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, noSecurityRecordFilters, onlyOfTickets, parseRoute, securityRecordHref, securityRecordQuery, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
   type StatisticsFilters,
 } from './route'
 
@@ -132,6 +132,37 @@ describe('the address of the tickets at risk', () => {
   })
 })
 
+describe('the security record\'s address', () => {
+  const agent = 'd4c1f7a2-3b5e-4f60-9a1b-2c3d4e5f6a7b'
+  const role = '0b9e8d7c-6a5b-4c3d-8e2f-1a0b9c8d7e6f'
+
+  it.each<[string, Partial<typeof noSecurityRecordFilters>, string]>([
+    ['nothing by default', {}, '#/admin/security-record'],
+    ['the days, each on its own', { from: '2026-11-27' }, '#/admin/security-record?from=2026-11-27'],
+    ['every filter', { from: '2026-11-27', to: '2026-12-26', by: agent, concerns: role, kind: 'role.renamed' },
+      `#/admin/security-record?from=2026-11-27&to=2026-12-26&by=${agent}&concerns=${role}&kind=role.renamed`],
+    ['words for who acted and what it concerns', { by: 'command_line', concerns: 'unknown_account' },
+      '#/admin/security-record?by=command_line&concerns=unknown_account'],
+    ['two days that make no period, for the page to say why', { from: '2026-12-26', to: '2026-11-27' },
+      '#/admin/security-record?from=2026-12-26&to=2026-11-27'],
+  ])('keeps %s', (_, some, href) => {
+    const filters = { ...noSecurityRecordFilters, ...some }
+    expect(securityRecordHref(filters)).toBe(href)
+    const route = parseRoute(href)
+    expect(route).toMatchObject({ view: 'admin', tab: 'security-record' })
+    expect('filters' in route ? route.filters : noSecurityRecordFilters).toEqual(filters)
+  })
+
+  it('drops what the core would refuse', () => {
+    expect(parseRoute('#/admin/security-record/?from=2026-02-30&to=x&by=Ada&concerns=customer&kind=signed_in'))
+      .toEqual({ view: 'admin', tab: 'security-record', filters: noSecurityRecordFilters })
+  })
+
+  it('asks the core for the filters there are', () => {
+    expect(securityRecordQuery({ ...noSecurityRecordFilters, by: 'core' })).toEqual({ by: 'core' })
+  })
+})
+
 describe('the statistics\' address', () => {
   const customer = '0b6f8f3e-52a5-4d0a-9c3e-8d2f1c7a4b10'
   const topic = '7d1c2b3a-1111-4222-8333-944455566677'
@@ -211,6 +242,7 @@ describe('a change of place', () => {
     ['another filter of the queue', '#/tickets', '#/tickets?assignee=me'],
     ['another filter of the assets', '#/assets', '#/assets?q=srv'],
     ['another filter of the statistics', '#/statistics/sla', '#/statistics/sla?period=week'],
+    ['another filter of the security record', '#/admin/security-record', '#/admin/security-record?by=core'],
     ['the panel of a new ticket, which opens over the page', '#/tickets/12', '#/tickets/new'],
     ['the end of that panel', '#/tickets/new?asset=a1', '#/assets/a1'],
     ['the address it was', '#/tickets/12', '#/tickets/12'],

@@ -140,8 +140,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   suggestions leave it out, its tickets, requesters, sites and assets are not found, and a refusal
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
-  viewing the state of the mail and of signing in, reading the record of remote sessions and the
-  security record, changing how long the latter is kept, importing, asset kinds, topics, SLAs and
+  viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
+  exporting the security record, changing how long the latter is kept, importing, asset kinds, topics, SLAs and
   the inbox time limit, turning figures per agent on and off and reading the record of it, creating,
   changing and removing services, creating, offboarding and bringing back customers, mapping a name
   of an add-on's system that no customer has yet, registering a customer's mail domain, sending an
@@ -297,6 +297,14 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the provider gives another name or address, from the address of the sign-in.
 - What changes nothing has no entry, such as a role given to an agent who has it. A password set is
   always a change.
+- Every file that agents export leaves an entry, whoever makes it: that of the statistics, the one for
+  the customer included, and that of the record itself. It says the days the file covers and what it was
+  asked for with: a customer by its internal identifier only, as every entry has them (so would a
+  requester or a ticket be, by identifier or number), agents, roles and topics also by their name of that
+  moment. The entry is written when the file is ready and before any of it goes out: when it cannot be
+  written, no file does, and one that is refused has no entry. A file that then does not reach the agent
+  has its entry all the same. A PDF is printed by the browser from the figures the agent reads, and has
+  none.
 - An entry of a change says what changed only, with the values before and after; what is added,
   created or removed has all there was of it. An entry of a password says only whether the agent had
   one before and after, and one of an identity which identity providers the agent is linked to, by
@@ -319,9 +327,18 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   sign-out or a change has begun is done to its end, with its entry, also when whoever asked does
   not wait for the answer; a core that stops waits a few seconds for what is left, and no longer. A
   failed sign-in is answered the same way, and as quickly, whether or not the account exists.
-- Nobody changes an entry, and the record cannot be switched off. It is read in Administration by an
-  agent whose role allows it and who has access to all customers. Only the Administrator role allows it
-  until it is given to another one.
+- Nobody changes an entry, and the record cannot be switched off. It is read and exported in
+  Administration by an agent whose role allows it and who has access to all customers. Only the
+  Administrator role allows it until it is given to another one.
+- The record is filtered by period, by who acted, by whom or what an entry concerns and by kind, all
+  together. The period is of whole days of the installation's time zone, both ends included, and may be
+  open on either. Who acted is one agent, any agent, the command line, the core or nobody known. Agents
+  and roles are chosen by the name they have now, deactivated and removed ones too, and filtered on by
+  identifier, so also when they were called something else.
+- An export of the record has every entry of the filters, not only those the page shows, under the limits
+  and the rules of the other exports: its size, its turns, how long it may take, and texts that a
+  spreadsheet would take for a formula (see Statistics). It names a customer as it is called when the
+  file is made, and one that is no longer there by its identifier. It does not have its own entry.
 - An entry is kept for the record's retention time and then removed by the core, for good: 12 months
   unless changed, from 6 to 120. The months are the calendar's, by UTC: an entry's time passes on the
   same day and hour that many months later, or on the last day of a month that has no such day, so that
@@ -980,7 +997,7 @@ Decided in [ADR 0021](adr/0021-figures-per-agent-are-off-until-the-help-desk-tur
   fewer says nothing. The table that stands beside a chart has every row. The report for a customer goes
   by the same rule, and names its own CSV file.
 - An export is made by the core, one row per ticket, under the same rules as the page it comes
-  from: the customers of the agent's customer access.
+  from: the customers of the agent's customer access. It has an entry in the security record.
 - No export names a ticket's assignee beside its times and deadlines. Made without the filter by agent it
   has no column for the assignee, whoever makes it and whether figures per agent are on or off.
 - An export filtered on an agent has every column of one made without that filter and, for an agent who

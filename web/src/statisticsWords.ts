@@ -273,13 +273,19 @@ export const hourWords = (hour: number) =>
  */
 export const beingTyped = (day: string) => day < '1000'
 
+/** Why the core would refuse a period that may be open on either side, with '' there; null when it does not. */
+export function daysProblem({ from, to }: { from: string; to: string }): 'order' | 'years' | null {
+  if ([from, to].some((day) => day && (day < '2000' || day >= '3000'))) return 'years'
+  return from && to && to < from ? 'order' : null
+}
+
 /**
  * Why the core would refuse a period from a day to another, each a day of the calendar: it ends
  * before it starts, is longer than three years or is out of the years it counts; null when it is one.
  */
 export function periodProblem({ from, to }: { from: string; to: string }): 'order' | 'length' | 'years' | null {
-  if (from < '2000' || to < '2000' || from >= '3000' || to >= '3000') return 'years'
-  if (to < from) return 'order'
+  const problem = from && to ? daysProblem({ from, to }) : 'years'
+  if (problem) return problem
   // Compared as they are written: 29 February three years later is after 28 February.
   return to >= `${Number(from.slice(0, 4)) + 3}${from.slice(4)}` ? 'length' : null
 }

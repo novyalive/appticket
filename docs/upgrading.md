@@ -33,8 +33,8 @@ the one before may not run on the database they leave: going back then means res
   in **Your account** ([the guide](guide/README.md#your-single-key-shortcuts)). They stay on for
   everyone until then.
 - The core keeps a [security record](guide/administration.md#security-record) of agents' sign-ins,
-  failed ones and sign-outs, and of every change to agents, roles and customer access, also from the
-  command line, which Administration shows. It starts empty: nothing from before the upgrade is in it.
+  failed ones and sign-outs, of every change to agents, roles and customer access, also from the
+  command line, and of every CSV file agents export, which Administration shows. It starts empty: nothing from before the upgrade is in it.
   The permission to read it (`security_record.view`) goes to no role there before; the Administrator
   role allows it, as it allows every other. Each entry also goes to the core's log, at the level
   `info` that `HD_LOG` has unless you set it. Its line `security record` takes the place of `signed in
@@ -49,7 +49,12 @@ the one before may not run on the database they leave: going back then means res
 ### Scripts that use the API
 
 - `GET /api/admin/security-record` reads the security record, 50 entries at a time. It needs the
-  permission `security_record.view` and access to all customers.
+  permission `security_record.view` and access to all customers. It is filtered with `from`, `to`, `by`,
+  `concerns` and `kind`, and `GET /api/admin/security-record/export` gives every entry of the same
+  filters as a CSV file.
+- **Each `GET /api/statistics/export` leaves an entry in the security record,** with its period and its
+  filters. A script that exports often adds as many. When the entry cannot be written there is no file
+  (500).
 - `GET /api/admin/security-record/retention` reads how many months its entries are kept, with the same
   permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`.
   A shorter time also takes `removes`, how many entries it removes, which

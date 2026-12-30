@@ -16,23 +16,21 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::times::{Change, Counters, Hours, TicketRow, counting_in, to_solution};
-use super::{Asked, CountedFrom, Filters, Reader, begin_read};
+use super::{Asked, CountedFrom, Filters, Period, Reader, begin_read};
 use crate::error::{Result, rule};
 use crate::migrations;
 use crate::parents::ticket_is_parent;
-use crate::spreadsheet::{BYTE_ORDER_MARK, as_text};
-use crate::tickets::{Priority, TicketState, is_a_reply};
+use crate::security_record::Exported;
+use crate::sentences::PerLanguage;
+use crate::spreadsheet::{CsvFile, Saved, as_text};
+use crate::tickets::{Priority, TicketOrigin, TicketState, is_a_reply};
 // `ticket_counts!` expands to the last.
 use crate::topics::{self, TicketTopic, topic_or_under};
 use crate::waiting::WaitingReason;
 use crate::working_time::TimeZone;
 
-/// The largest file, in bytes: over a hundred thousand tickets. It is made in memory, so that the
-/// connection to the database goes back before the agent's browser reads any of it, however slowly.
-const MAX_BYTES: usize = 32 * 1024 * 1024;
-
 /// How the database says that it gave up a query over its time limit.
-pub(super) const GIVEN_UP: &str = "57014";
+pub(crate) const GIVEN_UP: &str = "57014";
 
 /// The columns, the assignee's apart. They are named, as the values with a name of their own are, with
 /// the words of the API whatever the agent's language, as the columns of an import are, so that what is
@@ -102,11 +100,23 @@ impl Language {
     }
 }
 
-/// A file to save.
-pub struct TicketsFile {
-    /// Of letters, digits and `-_.` alone.
-    pub name: String,
-    pub content: Vec<u8>,
+/// What the file covered, for its entry in the security record (docs/domain-rules.md, "Security
+/// record"): the period and what it was asked for with. The customer is there by its identifier only;
+/// the topic and the agent also have the name of that moment, when there are any.
+#[derive(Debug, Serialize)]
+pub struct TicketsCovered {
+    #[serde(flatten)]
+    period: Period,
+    customer_id: Option<Uuid>,
+    topic_id: Option<Uuid>,
+    topic_path: Option<PerLanguage>,
+    priority: Option<Priority>,
+    origin: Option<TicketOrigin>,
+    agent_id: Option<Uuid>,
+    agent_name: Option<String>,
+    hours: Hours,
+    /// `true`, or none: whether it is the file for the customer.
+    for_customer: Option<bool>,
 }
 
 /// A ticket of the file.
@@ -223,7 +233,7 @@ pub struct Making {
 }
 
 /// How long the database may take over each query of the transaction from here on.
-pub(super) async fn limit_each_query(
+pub(crate) async fn limit_each_query(
     tx: &mut PgConnection,
     limit: std::time::Duration,
 ) -> sqlx::Result<()> {
@@ -251,7 +261,7 @@ pub async fn tickets_file(
     filters: Filters,
     making: Making,
     now: OffsetDateTime,
-) -> Result<TicketsFile> {
+) -> Result<Saved> {
     let (mut tx, span) =
         begin_read(db, reader, asked, filters, CountedFrom::AlwaysKept, now).await?;
     let times_told = span.covered.times_told;
@@ -271,13 +281,8 @@ pub async fn tickets_file(
         counters,
         times_told,
         with_assignee,
-        csv: csv::WriterBuilder::new()
-            .delimiter(b';')
-            .terminator(csv::Terminator::CRLF)
-            .from_writer(BYTE_ORDER_MARK.to_vec()),
+        csv: CsvFile::new(COLUMNS.into_iter().chain(with_assignee.then_some(ASSIGNEE)))?,
     };
-    let assignee = with_assignee.then_some(ASSIGNEE);
-    file.csv.write_record(COLUMNS.into_iter().chain(assignee))?;
     let query = sqlx::query_as(concat!(
         "SELECT s.*, e.changed_at, e.new_state, e.new_waiting_reason
          FROM (
@@ -385,6 +390,15 @@ pub async fn tickets_file(
         }
         None => None,
     };
+    let agent_name: Option<String> = match filters.agent {
+        Some(id) => {
+            sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+        None => None,
+    };
     tx.commit().await?;
     let days = span.covered.period;
     // Two files of one period differ by the hours their times are counted in. One without times says so,
@@ -400,12 +414,27 @@ pub async fn tickets_file(
     } else {
         String::new()
     };
-    Ok(TicketsFile {
+    Ok(Saved {
         name: format!(
             "tickets_{}_{}{of_times}{for_customer}.csv",
             days.from, days.to
         ),
-        content: file.content()?,
+        covered: Exported::Statistics(TicketsCovered {
+            period: days,
+            customer_id: filters.customer,
+            topic_id: filters.topic,
+            topic_path: filters
+                .topic
+                .and_then(|id| file.topics.remove(&id))
+                .map(|topic| topic.path),
+            priority: filters.priority,
+            origin: filters.origin,
+            agent_id: filters.agent,
+            agent_name,
+            hours: hours.counted,
+            for_customer: making.for_customer.then_some(true),
+        }),
+        content: file.csv.content()?,
     })
 }
 
@@ -437,7 +466,7 @@ struct File {
     /// its opening tell how long they took.
     times_told: bool,
     with_assignee: bool,
-    csv: csv::Writer<Vec<u8>>,
+    csv: CsvFile,
 }
 
 impl File {
@@ -498,15 +527,7 @@ impl File {
         if self.with_assignee {
             cells.push(as_text(ticket.assignee.as_deref().unwrap_or("")));
         }
-        self.csv.write_record(&cells)?;
-        if self.csv.get_ref().len() > MAX_BYTES {
-            return rule(format!(
-                "the file would be larger than {} MB, the most the help desk makes: choose a shorter \
-                 period, or filter the tickets",
-                MAX_BYTES / (1024 * 1024)
-            ));
-        }
-        Ok(())
+        self.csv.write(&cells, "filter the tickets")
     }
 
     /// An instant by the installation's clock, with what that is ahead of UTC by, to the second.
@@ -533,13 +554,6 @@ impl File {
             self.language.decimal_separator(),
             ten_thousandths % 10_000
         )
-    }
-
-    fn content(self) -> Result<Vec<u8>> {
-        Ok(self
-            .csv
-            .into_inner()
-            .map_err(csv::IntoInnerError::into_error)?)
     }
 }
 

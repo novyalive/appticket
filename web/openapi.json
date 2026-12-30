@@ -2622,9 +2622,83 @@
         "tags": [
           "admin"
         ],
-        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before\nand after, and those of how long the record is kept. The most recent first, 50 at a time. Nobody\nchanges them, and each is removed once its retention time has passed. Needs the permission to read\nit (`security_record.view`) and access to all customers.",
+        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before\nand after, those of how long the record is kept, and the files that agents exported. The most recent\nfirst, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same\nones. Nobody changes them, and each is removed once its retention time has passed. Needs the\npermission to read it (`security_record.view`) and access to all customers.",
         "operationId": "list",
         "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, `2026-11-27`, in the installation's time zone, within the years 2000 to 2999. With\nneither `from` nor `to`, the whole record.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, included.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,\n`command_line`, `core` or `nobody`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "concerns",
+            "in": "query",
+            "description": "Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has\nin an entry, such as `agent` for any agent or `unknown_account`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "What an entry tells of.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "What an entry tells of. The names are part of the API: they start with what the entry is about,\nand are never given another meaning.",
+              "enum": [
+                "agent.signed_in",
+                "agent.sign_in_failed",
+                "agent.sign_in_refused",
+                "agent.signed_out",
+                "agent.added",
+                "agent.edited",
+                "agent.role_changed",
+                "agent.customer_access_changed",
+                "agent.password_changed",
+                "agent.password_reset",
+                "agent.password_removed",
+                "agent.identity_linked",
+                "agent.identity_unlinked",
+                "agent.deactivated",
+                "agent.reactivated",
+                "role.created",
+                "role.renamed",
+                "role.permissions_changed",
+                "role.made_default",
+                "role.removed",
+                "new_agents.customer_access_changed",
+                "security_record.retention_changed",
+                "security_record.exported",
+                "statistics.exported"
+              ]
+            }
+          },
           {
             "name": "before",
             "in": "query",
@@ -2664,6 +2738,230 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A period that ends before it starts or is not within the years 2000 to 2999, or a time zone of the installation that the core does not know",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security-record/choices": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The agents and the roles that the security record can be filtered on, by name, for who reads it\nwithout managing either. Needs what reading the record does.",
+        "operationId": "choices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityRecordChoices"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security-record/export": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The entries of the security record that the filters leave, all of them, as a CSV file to go on with\nin a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its\ncolumns named in the first row with the words of the API. Its instants are in the installation's time\nzone. In `before` and `after` the values are told as `name: value`, a customer by the name it has now,\nor by its identifier once it is no longer there.\nIn a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.\nThe export has an entry in the record, with its period and its filters, which the file itself does not\nhave; when that cannot be written, there is no file. Needs what reading the record does.",
+        "operationId": "export_record",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, `2026-11-27`, in the installation's time zone, within the years 2000 to 2999. With\nneither `from` nor `to`, the whole record.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, included.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,\n`command_line`, `core` or `nobody`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "concerns",
+            "in": "query",
+            "description": "Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has\nin an entry, such as `agent` for any agent or `unknown_account`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "What an entry tells of.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "What an entry tells of. The names are part of the API: they start with what the entry is about,\nand are never given another meaning.",
+              "enum": [
+                "agent.signed_in",
+                "agent.sign_in_failed",
+                "agent.sign_in_refused",
+                "agent.signed_out",
+                "agent.added",
+                "agent.edited",
+                "agent.role_changed",
+                "agent.customer_access_changed",
+                "agent.password_changed",
+                "agent.password_reset",
+                "agent.password_removed",
+                "agent.identity_linked",
+                "agent.identity_unlinked",
+                "agent.deactivated",
+                "agent.reactivated",
+                "role.created",
+                "role.renamed",
+                "role.permissions_changed",
+                "role.made_default",
+                "role.removed",
+                "new_agents.customer_access_changed",
+                "security_record.retention_changed",
+                "security_record.exported",
+                "statistics.exported"
+              ]
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "The language of the agent who asks: that of the topics' names. `en` when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "A language of the agents' UI.",
+              "enum": [
+                "en",
+                "it"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "headers": {
+              "content-disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`attachment`, with the name of the file, which says the period"
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A period that ends before it starts or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a file larger than the core makes, or one that takes it too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Other exports are being made, or read, and the turn of this one did not come in time",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before trying again"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8628,7 +8926,7 @@
         "tags": [
           "statistics"
         ],
-        "summary": "The tickets opened in the period as a CSV file to go on with in a spreadsheet, one row for each by\nnumber: separated by semicolons, in UTF-8 with a byte order mark, its columns named in the first row.\nA ticket's times are in hours and counted as on the Times tab, in the hours asked for; those of its\ndeadlines are of the last of each kind that did not end as neither met nor missed, or else the last;\nof one from before the ticket moved to another customer the time the SLA gave is left out.\nFiltered on an agent, those columns, `first_response_at` and `solution_at` are empty, and the name of the file says so.\nOnly then, and for an agent who may see the figures of others, a last column, `assignee`, names who\neach ticket is assigned to: no file has it beside the times.\nThe file of a report for the customer leaves out the due instant of a deadline with no outcome yet, or\nthat another customer's SLA gave, and the title of a parent ticket.\nIn a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.\nOnly tickets of customers within the agent's customer access are in it: a filter on another customer\nfinds none, as one on a customer that does not exist.",
+        "summary": "The tickets opened in the period as a CSV file to go on with in a spreadsheet, one row for each by\nnumber: separated by semicolons, in UTF-8 with a byte order mark, its columns named in the first row.\nA ticket's times are in hours and counted as on the Times tab, in the hours asked for; those of its\ndeadlines are of the last of each kind that did not end as neither met nor missed, or else the last;\nof one from before the ticket moved to another customer the time the SLA gave is left out.\nFiltered on an agent, those columns, `first_response_at` and `solution_at` are empty, and the name of the file says so.\nOnly then, and for an agent who may see the figures of others, a last column, `assignee`, names who\neach ticket is assigned to: no file has it beside the times.\nThe file of a report for the customer leaves out the due instant of a deadline with no outcome yet, or\nthat another customer's SLA gave, and the title of a parent ticket.\nIn a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.\nOnly tickets of customers within the agent's customer access are in it: a filter on another customer\nfinds none, as one on a customer that does not exist.\nEach file made has an entry in the security record, with its period and its filters; when that cannot\nbe written, there is no file.",
         "operationId": "statistics_export",
         "parameters": [
           {
@@ -13323,7 +13621,8 @@
           "unknown_account",
           "role",
           "new_agents",
-          "security_record"
+          "security_record",
+          "statistics"
         ]
       },
       "Conflict": {
@@ -15016,7 +15315,9 @@
           "role.made_default",
           "role.removed",
           "new_agents.customer_access_changed",
-          "security_record.retention_changed"
+          "security_record.retention_changed",
+          "security_record.exported",
+          "statistics.exported"
         ]
       },
       "KnownUnit": {
@@ -17580,6 +17881,50 @@
           }
         }
       },
+      "SecurityRecordAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "deactivated"
+        ],
+        "properties": {
+          "deactivated": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SecurityRecordChoices": {
+        "type": "object",
+        "description": "The agents and the roles that the security record can be filtered on.",
+        "required": [
+          "agents",
+          "roles"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecurityRecordAgent"
+            },
+            "description": "By the name they have now, deactivated ones included."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecurityRecordRole"
+            },
+            "description": "By the name they have now, and the removed ones whose removal is in the record by the last they\nhad."
+          }
+        }
+      },
       "SecurityRecordEntry": {
         "type": "object",
         "description": "An entry of the security record.",
@@ -17604,7 +17949,7 @@
               "object",
               "null"
             ],
-            "description": "The values after a change, by the same names; null for the entries of sign-ins and sign-outs,\nand when nothing is there any more.",
+            "description": "The values after a change, by the same names; null for the entries of sign-ins and sign-outs,\nand when nothing is there any more. Those of an export are what it was asked for with.",
             "additionalProperties": {},
             "propertyNames": {
               "type": "string"
@@ -17652,14 +17997,14 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The agent or the role it concerns; null for an account that no agent has, for new agents and for\nthe record."
+            "description": "The agent or the role it concerns; null for an account that no agent has, for new agents, for the\nrecord and for the statistics."
           },
           "concerns_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it; new agents and the record have no name."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it; new agents, the record and the statistics have no name."
           },
           "customers": {
             "type": "array",
@@ -17689,7 +18034,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SignInMethod",
-                "description": "How the sign-in was made or tried; null for a sign-out and for a change."
+                "description": "How the sign-in was made or tried; null for what is no sign-in."
               },
               {
                 "type": "null"
@@ -17746,6 +18091,26 @@
             "type": "integer",
             "format": "int32",
             "description": "In calendar months, from 6 to 120: 12 unless an Administrator changed it. An entry's time\npasses on the same day and hour, by UTC, so many months later, or on the last day of a month\nthat has no such day."
+          }
+        }
+      },
+      "SecurityRecordRole": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "removed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
           }
         }
       },

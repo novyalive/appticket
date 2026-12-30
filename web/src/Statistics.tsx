@@ -1,9 +1,8 @@
 // Statistics: one page with a tab for each group of figures (statisticsTabs.tsx), all read for the
 // period and the filters on top, which the address keeps. The core counts every figure; the page
 // draws what it is answered.
-import { useCallback, useId, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { listAllCustomers, listTopics, Refused, statisticsAgents, statisticsExport, type CustomerSummary, type StatisticsAgent, type Topic } from './api/client'
-import { CompactDate } from './CompactDate'
 import { CompactSelect } from './CompactSelect'
 import { CustomerReportMenu } from './CustomerReportMenu'
 import { download } from './download'
@@ -14,6 +13,7 @@ import { GivenUp, whileWanted } from './everyTab'
 import { useI18n } from './i18n/context'
 import { PageHead } from './PageHead'
 import { PerAgentAsItIs, PerAgentOn } from './PerAgentNotice'
+import { PeriodDays } from './PeriodDays'
 import { PrintedTabs } from './PrintedTabs'
 import { Problem } from './Problem'
 import {
@@ -30,7 +30,7 @@ import {
 import { Segmented } from './Segmented'
 import { priorities } from './slaWords'
 import { mayStay, shownStatisticsTab, statisticsTabs, type TabAnswer } from './statisticsTabs'
-import { beingTyped, dayWords, filterWords, periodProblem, periodWords } from './statisticsWords'
+import { dayWords, filterWords, periodProblem, periodWords } from './statisticsWords'
 import { Tabs } from './Tabs'
 import { useLoad } from './useAction'
 import { useExport, useStillAsked } from './useExport'
@@ -142,7 +142,7 @@ export function Statistics({ tab: named, filters, onSignedOut }: {
           }} />
         {filters.period === 'dates' && (
           // Days changed one after the other are one step for the browser's back.
-          <PeriodDays from={filters.from} to={filters.to} onChange={(period) => replace(href(period))} />
+          <PeriodDays from={filters.from} to={filters.to} problemOf={periodProblem} onChange={(period) => replace(href(period))} />
         )}
         <CompactSelect label={t('filters.customer')} value={filters.customer} onChange={(customer) => go(href({ customer }))}>
           <option value="">{t('statistics.all')}</option>
@@ -203,39 +203,5 @@ export function Statistics({ tab: named, filters, onSignedOut }: {
       {figures && <div className="statistics-figures" aria-busy={loading}>{figures}</div>}
       {printing.sheet && <PrintedTabs printed={printing.sheet.printed} />}
     </div>
-  )
-}
-
-/** The first and the last day of a period: asked for once the two make one, and why they do not. */
-function PeriodDays({ from, to, onChange }: {
-  from: string
-  to: string
-  onChange: (days: { from: string; to: string }) => void
-}) {
-  const { t } = useI18n()
-  const [days, setDays] = useState({ from, to })
-  const [asked, setAsked] = useState({ from, to })
-  if (asked.from !== from || asked.to !== to) {
-    // The address changed: show what it asks for.
-    setAsked({ from, to })
-    setDays({ from, to })
-  }
-  const problemId = useId()
-  // Nothing is said against a day while it is typed; one the address asks for is as it is.
-  const typing = (days.from !== from && beingTyped(days.from)) || (days.to !== to && beingTyped(days.to))
-  const problem = typing ? null : periodProblem(days)
-  const change = (part: Partial<typeof days>) => {
-    const next = { ...days, ...part }
-    setDays(next)
-    if (periodProblem(next) === null) onChange(next)
-  }
-  return (
-    <>
-      <CompactDate label={t('statistics.from')} value={days.from} invalid={problem !== null}
-        describedBy={problem ? problemId : undefined} onChange={(from) => change({ from })} />
-      <CompactDate label={t('statistics.to')} value={days.to} invalid={problem !== null}
-        describedBy={problem ? problemId : undefined} onChange={(to) => change({ to })} />
-      {problem && <p id={problemId} className="error" role="alert">{t(`statistics.periodProblem.${problem}`)}</p>}
-    </>
   )
 }
