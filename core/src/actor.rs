@@ -16,12 +16,13 @@ pub enum Who {
     Agent(Uuid),
     /// Whoever runs the server, with an `hd` command.
     CommandLine,
-    /// The core itself, which nobody told to.
+    /// The core itself: no agent is signed in and no command was given.
     Core,
 }
 
 /// Who makes a change, with what they are allowed and the address they ask from. There is no
-/// default: each way to make one says who acts.
+/// default: each way to make one says who acts. An agent's customer access is not in it (ADR 0012):
+/// the caller checks it.
 #[derive(Debug, Clone)]
 pub struct Actor {
     who: Who,
@@ -60,10 +61,15 @@ impl Actor {
 
     /// The core by itself, on a request from `address` that no agent is signed in with: a sign-in
     /// through the identity provider, which links an agent or makes one before anybody is signed in.
+    /// Allowed nothing: such a sign-in follows its own rules, not a role's.
     pub fn core_on_request(address: IpAddr) -> Actor {
         Actor {
+            who: Who::Core,
+            grant: Grant {
+                administrator: false,
+                permissions: Vec::new(),
+            },
             address: Some(address),
-            ..Actor::core()
         }
     }
 
@@ -77,8 +83,20 @@ impl Actor {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the entries of the security record will hold it")
+    )]
     pub fn who(&self) -> Who {
         self.who
+    }
+
+    /// The agent who acts, if one does.
+    pub fn agent_id(&self) -> Option<Uuid> {
+        match self.who {
+            Who::Agent(id) => Some(id),
+            Who::CommandLine | Who::Core => None,
+        }
     }
 
     /// What whoever acts is allowed.
@@ -104,12 +122,8 @@ impl Actor {
     /// The agent who acts, for `what` only an agent can do: it is about themselves, or is kept with
     /// who did it.
     pub fn require_agent(&self, what: &str) -> Result<Uuid> {
-        match self.who {
-            Who::Agent(id) => Ok(id),
-            Who::CommandLine | Who::Core => {
-                Err(Error::Forbidden(format!("only an agent can {what}")))
-            }
-        }
+        self.agent_id()
+            .ok_or_else(|| Error::Forbidden(format!("only an agent can {what}")))
     }
 }
 
@@ -128,6 +142,13 @@ mod tests {
         let signing_in = Actor::core_on_request(address);
         assert_eq!(signing_in.who(), Who::Core);
         assert_eq!(signing_in.address(), Some(address));
+    }
+
+    #[test]
+    fn a_request_nobody_is_signed_in_with_is_allowed_nothing() {
+        let signing_in = Actor::core_on_request(IpAddr::from([203, 0, 113, 7]));
+        assert!(!signing_in.grant().administrator);
+        assert_eq!(signing_in.grant().effective(), []);
     }
 
     #[test]
