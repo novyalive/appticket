@@ -35,7 +35,8 @@ pub struct Volume {
     pub used: u64,
     /// The bytes people can use of it, used or not, above 0, which the share used is counted
     /// from: its size on Windows; on Linux those used and those available, without the ones the
-    /// file system keeps for root. None when its agent does not say.
+    /// file system keeps for root. None when its agent does not say, when none is used nor
+    /// available, or when the two add up to more than can be counted.
     pub usable: Option<u64>,
 }
 

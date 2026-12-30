@@ -390,9 +390,8 @@ pub fn describe(
 
 /// The local volumes of `system`, as of `as_of`: each a bar of the bytes used out of its size,
 /// coloured by its [`volume_state`], the standard measure of its name, in the order of those
-/// names, once each. A name the contract
-/// does not take, longer than 200 characters, is left out, and so are the volumes beyond the 30
-/// measures an answer may have.
+/// names, once each. A name the contract does not take, longer than 200 characters, is left out,
+/// and so are the volumes beyond the 30 measures an answer may have.
 fn volumes(system: &SystemInfo, as_of: OffsetDateTime) -> Vec<Measure> {
     let mut named: Vec<(StandardMeasure, &Volume)> = system
         .volumes
@@ -2617,9 +2616,11 @@ mod tests {
                "type": "ext4"})
     }
 
-    /// The value, the maximum and the state of the one volume of `details`; none when it is left
-    /// out.
-    fn only_volume(details: &TypedDetails) -> Option<(f64, f64, Option<DetailState>)> {
+    /// A volume as the live details show it: its value, its maximum and its state.
+    type Bar = (f64, f64, Option<DetailState>);
+
+    /// The one volume of `details`; none when it is left out.
+    fn only_volume(details: &TypedDetails) -> Option<Bar> {
         assert!(details.measures.len() <= 1, "{:?}", details.measures);
         let measure = details.measures.first()?;
         Some((measure.value, measure.max.unwrap(), measure.state))
@@ -2662,11 +2663,7 @@ mod tests {
 
     /// The one volume of a Linux device, as [`only_volume`], of `size` KiB with `used` and, when
     /// its agent says it, `available`.
-    fn linux_volume(
-        size: Value,
-        used: Value,
-        available: Option<Value>,
-    ) -> Option<(f64, f64, Option<DetailState>)> {
+    fn linux_volume(size: Value, used: Value, available: Option<Value>) -> Option<Bar> {
         let mut listed = json!({"size": size, "used": used, "mount_point": "/", "type": "ext4"});
         if let Some(available) = available {
             listed["available"] = available;
