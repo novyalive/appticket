@@ -8,7 +8,7 @@ use sqlx::{PgExecutor, PgPool};
 use crate::actor::Actor;
 use crate::error::{Result, rule};
 
-/// What only the command line can do, as its refusal to anyone short of an Administrator says it.
+/// What only an Administrator can do, or the command line, as its refusal says it; no route reaches it.
 const SWITCH: &str = "switch local sign-in on or off";
 
 /// A session opened with a local password, refused because local sign-in is off.

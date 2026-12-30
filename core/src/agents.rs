@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::actor::{Actor, Who};
+use crate::actor::Actor;
 use crate::auth;
 use crate::clock::Clock;
 use crate::customer_access::{
@@ -369,7 +369,7 @@ pub async fn set_customer_access(
     access: &CustomerAccessChange,
 ) -> Result<u64> {
     by.grant().require(Permission::ManageAgents)?;
-    let actor = by.require_agent("change the customer access of an agent")?;
+    let acting_agent = by.require_agent("change the customer access of an agent")?;
     if by.is(agent) {
         return rule(
             "you cannot change your own customer access: another agent who manages agents can",
@@ -381,7 +381,7 @@ pub async fn set_customer_access(
         // a customer that then records the agent who makes it.
         crate::customers::lock_to_refer_to(&mut tx, customer_ids).await?;
     }
-    lock_acting_on(&mut tx, actor, agent).await?;
+    lock_acting_on(&mut tx, acting_agent, agent).await?;
     let role = lock_for_change(
         &mut tx,
         by,
@@ -432,7 +432,7 @@ pub async fn set_customer_access(
             .bind(&wanted)
             .execute(&mut *tx)
             .await?;
-            let lost = NewAssignee::CustomerAccessChanged { by: actor };
+            let lost = NewAssignee::CustomerAccessChanged { by: acting_agent };
             unassign(&mut tx, clock, agent, &wanted, lost).await?
         }
     };
@@ -471,18 +471,18 @@ async fn unassign(
     )
 }
 
-/// Locks `actor`, who makes a change to `agent` that the history of tickets records them for, and
-/// `agent`, in the one order of agents, after the Administrator role as [`lock_for_change`] does, which
-/// then finds them locked. The actor's session has ended when they were deactivated meanwhile, and they
-/// may no longer manage agents without access to all customers.
+/// Locks `acting_agent`, who makes a change to `agent` that the history of tickets records them for,
+/// and `agent`, in the one order of agents, after the Administrator role as [`lock_for_change`] does,
+/// which then finds them locked. The session of `acting_agent` has ended when they were deactivated
+/// meanwhile, and they may no longer manage agents without access to all customers.
 async fn lock_acting_on(
     tx: &mut Transaction<'_, Postgres>,
-    actor: Uuid,
+    acting_agent: Uuid,
     agent: Uuid,
 ) -> Result<()> {
     roles::lock_administrator_role(tx).await?;
     // Only the one who changes is held against what merely refers to them.
-    for id in [actor.min(agent), actor.max(agent)] {
+    for id in [acting_agent.min(agent), acting_agent.max(agent)] {
         if id == agent {
             sqlx::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
                 .bind(id)
@@ -492,7 +492,7 @@ async fn lock_acting_on(
             crate::tickets::lock_agents(tx, &[id]).await?;
         }
     }
-    lock_signed_in(tx, actor)
+    lock_signed_in(tx, acting_agent)
         .await?
         .require_all("manage agents")
 }
@@ -634,12 +634,9 @@ pub async fn change_own_password(
 pub async fn deactivate(db: &PgPool, clock: &Clock, by: &Actor, agent: Uuid) -> Result<u64> {
     by.grant().require(Permission::ManageAgents)?;
     let mut tx = db.begin().await?;
-    let actor = match by.who() {
-        Who::Agent(actor) => Some(actor),
-        Who::CommandLine | Who::Core => None,
-    };
-    if let Some(actor) = actor {
-        lock_acting_on(&mut tx, actor, agent).await?;
+    let acting_agent = by.agent_id();
+    if let Some(acting_agent) = acting_agent {
+        lock_acting_on(&mut tx, acting_agent, agent).await?;
     }
     lock_for_change(&mut tx, by, agent, "deactivate this agent").await?;
     sqlx::query("UPDATE agents SET deactivated_at = coalesce(deactivated_at, now()) WHERE id = $1")
@@ -650,7 +647,7 @@ pub async fn deactivate(db: &PgPool, clock: &Clock, by: &Actor, agent: Uuid) -> 
         .bind(agent)
         .execute(&mut *tx)
         .await?;
-    let lost = NewAssignee::AgentDeactivated { by: actor };
+    let lost = NewAssignee::AgentDeactivated { by: acting_agent };
     let unassigned = unassign(&mut tx, clock, agent, &[], lost).await?;
     an_administrator_remains(&mut tx).await?;
     tx.commit().await?;

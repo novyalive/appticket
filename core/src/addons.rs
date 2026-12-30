@@ -126,7 +126,7 @@ fn read_the_same(one: &str, other: &str) -> bool {
 }
 
 /// Registers an add-on, unless its name is that of another or reads as the display name another
-/// one shows. Only the command line does it.
+/// one shows. Only an Administrator does it, or the command line; no route reaches it.
 pub async fn register(
     db: &PgPool,
     by: &Actor,
@@ -331,7 +331,8 @@ pub async fn read_shown_name<'e>(db: impl sqlx::PgExecutor<'e>, name: &str) -> R
 
 /// Issues an add-on a new token and a new event secret, shown once: its old token is refused
 /// from then on, and its undelivered events, retried at once, go out signed with the new event
-/// secret, as do the core's reads of its live details. Only the command line does it.
+/// secret, as do the core's reads of its live details. Only an Administrator does it, or the command
+/// line; no route reaches it.
 pub async fn new_token(db: &PgPool, by: &Actor, name: &str) -> Result<Registered> {
     by.grant()
         .require_administrator("issue an add-on a new token")?;
