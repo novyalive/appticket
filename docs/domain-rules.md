@@ -202,17 +202,23 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   group, only existing agents can sign in. A deactivated agent cannot sign in through an identity
   provider either, and signing in never reactivates or recreates them.
 - An identity is linked to an existing agent by e-mail the first time, only when the identity
-  provider says the address is verified; from then on by the identity provider's stable
-  identifier. A linked agent's name and e-mail come from the identity provider at every sign-in
-  and are not edited in the product; a sign-in whose e-mail belongs to another agent is refused.
+  provider says the address is verified; from then on by the identity provider's stable identifier.
+  An LDAP directory has no such word: its addresses count as verified, so only those who administer
+  the directory may be able to change them. A linked agent's name and e-mail come from the identity
+  provider at every sign-in and are not edited in the product; a sign-in whose e-mail belongs to
+  another agent is refused.
 - Agents created through an identity provider have no local password; existing agents keep
   theirs. Local sign-in can be switched off for the installation, which ends every session opened
   with a local password; the command line can always switch it back on and set a password.
   Whether local sign-in is on is kept by the product, not in the deployment, and changed with the
   command line, so that switching it back on needs nothing but the command line. It cannot be
   switched off while no identity provider is configured.
-- A password is checked by one system only: a linked agent's against the directory, an agent
-  without a link against the local password, an unknown name against the directory.
+- A password is checked by one system only. With an LDAP directory configured, the e-mail of an
+  agent who is not linked to it and has a local password is checked against the local password;
+  everything else against the directory: a linked agent's, that of an agent without a local
+  password, a username, a name no agent has. So an agent with a local password is linked by signing
+  in once with their username in the directory. While local sign-in is off, every password is
+  checked against the directory.
 - A session ends at the first of: the browser closing; a time without activity of the agent's
   (60 minutes unless the installation says otherwise); a maximum from sign-in (10 hours unless
   the installation says otherwise), the same for a local password and an identity provider
@@ -227,19 +233,21 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - Signing out ends the product's session and, for a session opened through an identity provider
   that offers it, the provider's session too. A session that ends on its own ends only the
   product's.
-- Repeated failed sign-ins, local or LDAP, are slowed and then refused for a while, per account
-  and per address, before a directory's own lockout would trigger. The address is that of the
-  connection; behind a reverse proxy it is taken from the forwarded headers only when the
-  connection comes from a proxy the installation lists as trusted, so that a client cannot
-  choose the address it is counted under. After a number of failures within a window (5 in 15
-  minutes unless the installation says otherwise), for the account or from the address, the next
-  four attempts wait 1, 2, 4 and 8 seconds before the password is checked; attempts after those
-  are refused, without checking the password, until a window has passed since the last failure.
-  So at most that number plus four passwords are checked per account within a window. A refused
-  attempt is answered the same way whether or not the account exists, and is not counted. A
-  password that could not be checked is no failure. Signing in clears the account's failures,
-  not the address's. The account is what was typed in, trimmed and in lower case, whether or not
-  an agent has it; an IPv6 address counts by its /64 network.
+- Repeated failed sign-ins, local or LDAP, are slowed and then refused for a while, per account and
+  per address, before a directory's own lockout would trigger. The address is that of the
+  connection; behind a reverse proxy it is taken from the forwarded headers only when the connection
+  comes from a proxy the installation lists as trusted, so that a client cannot choose the address
+  it is counted under. At most 5 passwords are checked per account within a window of 15 minutes,
+  unless the installation says otherwise: the first at once, the next ones after 1, 2, 4 and 8
+  seconds. From an address, which many people may share, the wait starts after 5 failures within the
+  window, unless the installation says otherwise, and holds for the next four attempts. Attempts
+  after those are refused, without checking the password, until a window has passed since the last
+  failure. A refused attempt is answered the same way whether or not the account exists, and is not
+  counted. A password that could not be checked is no failure. Signing in clears the account's
+  failures, not the address's. The account is what was typed in, trimmed and in lower case, whether
+  or not an agent has it; a password for the directory counts also for the person it finds, by their
+  stable identifier, so that their username and their e-mail share one count. An IPv6 address counts
+  by its /64 network.
 - An agent who changes their own password gives the current one, under the same limits and the same
   count as signing in with it: a wrong one is a failed sign-in of the agent's account, failed
   sign-ins hold back the change too, and past the limit the change is refused, also with the right
