@@ -365,6 +365,11 @@ async fn main() -> anyhow::Result<()> {
                 session_limits.clone(),
                 Duration::from_secs(60),
             ));
+            tokio::spawn(security_record::retention::remove_past_every(
+                db.clone(),
+                clock::Clock::system(),
+                Duration::from_secs(60),
+            ));
             if trusted_proxies.is_empty() {
                 let consequence = "HD_TRUSTED_PROXIES is not set: X-Forwarded-For is ignored, so \
                     behind a reverse proxy everyone counts under the proxy's one address, and a \

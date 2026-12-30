@@ -1730,7 +1730,8 @@ tr.addon-state p { margin: 0.2rem 0; }
 .figures-notice { display: grid; gap: 0.6rem; }
 .figures-notice h3 { margin: 0; color: var(--text); font-size: 1rem; font-weight: 700; }
 .figures-record { margin: 0.4rem 0 0; padding-left: 1.2rem; }
-/* The inbox time limit where it is set: the sentence with its two fields, then what is done. */
+/* The inbox time limit, and the retention time of the security record, where they are set: the sentence
+   with its fields, then what is done. */
 .inbox-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; }
 .inbox-limit :is(input, select) { width: auto; height: 2.4rem; margin: 0.15rem; }
 .inbox-limit input { width: 5rem; }

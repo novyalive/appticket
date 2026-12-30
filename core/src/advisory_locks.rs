@@ -18,7 +18,9 @@
 //!    conflicts, taken with nothing else.
 //! 2. The settings of the installation (`installation_settings`): whoever changes them takes after
 //!    them only the sessions and portal links that end with the change, so that a session being
-//!    opened reads them when it is written, after whose it is.
+//!    opened reads them when it is written, after whose it is. The retention time of the security
+//!    record is changed as a session is opened: the agent who changes it is taken first, and nothing
+//!    after the settings.
 //! 3. The message of the inbox an agent sorts.
 //! 4. Customers, the one the message is attributed to included: one, or several after
 //!    [`SEVERAL_CUSTOMERS`], by id, or in its files' order for an import, which takes that turn before
@@ -52,7 +54,8 @@
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.
 //!
 //! An entry of the security record refers to nothing and waits for nobody: it is written wherever what
-//! it tells of is.
+//! it tells of is. Those whose retention time has passed are removed under a shared lock on the
+//! settings, which say it, with nothing else; an entry another core is removing is left to it.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before

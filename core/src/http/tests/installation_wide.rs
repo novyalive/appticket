@@ -1,10 +1,11 @@
 //! What belongs to the whole installation needs access to all customers, whatever the role allows
 //! (ADR 0012): add-ons and their conflicts, the state of the mail and of signing in, the record of
-//! remote sessions, the security record, imports, asset kinds, topics, SLAs, the settings that go
-//! with them and the inbox time limit, turning figures per agent on and off and the record of it,
-//! creating, changing and retiring services, creating, offboarding and bringing back customers,
-//! registering their mail domains, and sending announcements from a parent ticket and resolving its
-//! children. Managing agents and roles, which need it too, are walked in `customer_access`.
+//! remote sessions, the security record and its retention time, imports, asset kinds, topics, SLAs,
+//! the settings that go with them and the inbox time limit, turning figures per agent on and off
+//! and the record of it, creating, changing and retiring services, creating, offboarding and
+//! bringing back customers, registering their mail domains, and sending announcements from a parent
+//! ticket and resolving its children. Managing agents and roles, which need it too, are walked in
+//! `customer_access`.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -25,7 +26,12 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             Some("view the state of the mail and of signing in")
         }
         ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
-        ("GET", "/api/admin/security-record") => Some("read the security record"),
+        ("GET", path) if path.starts_with("/api/admin/security-record") => {
+            Some("read the security record")
+        }
+        ("PUT", "/api/admin/security-record/retention") => {
+            Some("change how long the security record is kept")
+        }
         ("POST", "/api/imports" | "/api/imports/preview") => Some("import"),
         ("POST" | "PUT", path) if path.starts_with("/api/asset-kinds") => {
             Some("manage asset kinds")
@@ -61,7 +67,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 9] {
+async fn installation(admin: &Client) -> [Value; 10] {
     [
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
@@ -70,6 +76,7 @@ async fn installation(admin: &Client) -> [Value; 9] {
         admin.get("/api/sla-settings").await,
         admin.get("/api/inbox-time-limit").await,
         admin.get("/api/figures-per-agent/record").await,
+        admin.get("/api/admin/security-record/retention").await,
         admin.get("/api/services").await,
         admin.get("/api/customers/all").await,
     ]
@@ -166,6 +173,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             };
             let uri = path
                 .replace("{name}", "watchtower")
+                .replace("{months}", "6")
                 .replace("{number}", &brightfield_ticket.to_string())
                 .replace(
                     "{id}",
@@ -224,6 +232,8 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/mail",
             "GET /api/admin/remote-sessions",
             "GET /api/admin/security-record",
+            "GET /api/admin/security-record/retention",
+            "GET /api/admin/security-record/retention/{months}",
             "GET /api/figures-per-agent/record",
             "POST /api/asset-kinds",
             "POST /api/customers/all",
@@ -247,6 +257,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/admin/addons/live-details-order",
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
+            "PUT /api/admin/security-record/retention",
             "PUT /api/asset-kinds/{id}",
             "PUT /api/figures-per-agent",
             "PUT /api/inbox-time-limit",

@@ -1,12 +1,13 @@
-// The security record: agents' sign-ins, the failed and refused ones, and their sign-outs, which
-// nobody changes or deletes, for agents whose role allows reading it. The most recent first, 50 at a
-// time: Refresh starts again from the most recent.
+// The security record: agents' sign-ins, the failed and refused ones, their sign-outs, and the changes
+// of how long it is kept, for agents whose role allows reading it. The most recent first, 50 at a time:
+// Refresh starts again from the most recent. Above it, how long it is kept.
 import { useState } from 'react'
 import { listSecurityRecord, type SecurityRecordEntry, type SecurityRecordPage } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { LoadingOver } from './LoadingOver'
 import { Problem } from './Problem'
+import { SecurityRecordRetentionCard } from './SecurityRecordRetention'
 import { byWhomWords, concernsWords, detailWords, kindWords } from './securityRecordWords'
 import { useAction, useLoad } from './useAction'
 
@@ -46,37 +47,40 @@ export function AdminSecurityRecord({ onSignedOut }: { onSignedOut: () => void }
   }
 
   return (
-    <Card title={t('securityRecord.title')} actions={(
-      <button type="button" className="link" onClick={refresh}>{t('admin.refresh')}</button>
-    )}>
-      <p className="hint">{t('securityRecord.hint')}</p>
-      <Problem error={newest.error} />
-      <LoadingOver table={false}
-        words={newest.data === null && newest.error === null ? t('securityRecord.loading') : ''} />
-      {entries?.length === 0 && <p className="empty">{t('securityRecord.empty')}</p>}
-      {entries && entries.length > 0 && (
-        <div className="table-scroll">
-          <table className="data security-record">
-            <thead>
-              <tr>
-                <th>{t('securityRecord.at')}</th><th>{t('securityRecord.what')}</th>
-                <th>{t('securityRecord.byWhom')}</th><th>{t('securityRecord.concerns')}</th>
-                <th>{t('securityRecord.address')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => <Row key={entry.id} entry={entry} />)}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <Problem error={more.error} />
-      {next && (
-        <button type="button" className="link" disabled={more.busy} onClick={() => void showMore()}>
-          {t('securityRecord.more', { count: pageSize })}
-        </button>
-      )}
-    </Card>
+    <>
+      <SecurityRecordRetentionCard onChanged={refresh} onSignedOut={onSignedOut} />
+      <Card title={t('securityRecord.title')} actions={(
+        <button type="button" className="link" onClick={refresh}>{t('admin.refresh')}</button>
+      )}>
+        <p className="hint">{t('securityRecord.hint')}</p>
+        <Problem error={newest.error} />
+        <LoadingOver table={false}
+          words={newest.data === null && newest.error === null ? t('securityRecord.loading') : ''} />
+        {entries?.length === 0 && <p className="empty">{t('securityRecord.empty')}</p>}
+        {entries && entries.length > 0 && (
+          <div className="table-scroll">
+            <table className="data security-record">
+              <thead>
+                <tr>
+                  <th>{t('securityRecord.at')}</th><th>{t('securityRecord.what')}</th>
+                  <th>{t('securityRecord.byWhom')}</th><th>{t('securityRecord.concerns')}</th>
+                  <th>{t('securityRecord.address')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((entry) => <Row key={entry.id} entry={entry} />)}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Problem error={more.error} />
+        {next && (
+          <button type="button" className="link" disabled={more.busy} onClick={() => void showMore()}>
+            {t('securityRecord.more', { count: pageSize })}
+          </button>
+        )}
+      </Card>
+    </>
   )
 }
 

@@ -9,13 +9,19 @@ export const kindWords = (t: T, { kind }: Pick<SecurityRecordEntry, 'kind'>): st
   t(`securityRecord.kind.${kind}`)
 
 /**
- * What stands under it: for which limits attempts began to be refused, or how the sign-in was made or
- * tried; nothing for a sign-out.
+ * What stands under it: for which limits attempts began to be refused, how the sign-in was made or
+ * tried, or the retention time before and after; nothing for a sign-out.
  */
 export function detailWords(
   t: T,
-  { refused_for, sign_in_method }: Pick<SecurityRecordEntry, 'refused_for' | 'sign_in_method'>,
+  { kind, refused_for, sign_in_method, before, after }:
+    Pick<SecurityRecordEntry, 'kind' | 'refused_for' | 'sign_in_method' | 'before' | 'after'>,
 ): string | null {
+  if (kind === 'security_record.retention_changed') {
+    return t('securityRecord.retention.changed', {
+      before: String(before?.retention_months), after: String(after?.retention_months),
+    })
+  }
   if (refused_for?.length) {
     const limit = refused_for.length > 1 ? 'both' : refused_for[0]
     return t(`securityRecord.refusedFor.${limit}`)
@@ -27,7 +33,7 @@ export function detailWords(
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>
   by_name ?? t(`securityRecord.by.${by_whom}`)
 
-/** What it concerns, by the name it had; an account that no agent has is only said to be one. */
+/** What it concerns, by the name it had; an account that no agent has, and the record, are only said to be so. */
 export const concernsWords = (
   t: T,
   { concerns, concerns_name }: Pick<SecurityRecordEntry, 'concerns' | 'concerns_name'>,

@@ -2622,7 +2622,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, and sign-outs, the most recent first, 50 at a time. Nobody changes or deletes\nthem. Needs the permission to read it (`security_record.view`) and access to all customers.",
+        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, sign-outs, and the changes of how long the record is kept, the most recent first,\n50 at a time. Nobody changes them, and each is removed once its retention time has passed. Needs the\npermission to read it (`security_record.view`) and access to all customers.",
         "operationId": "list",
         "parameters": [
           {
@@ -2664,6 +2664,150 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security-record/retention": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "How long the entries of the security record are kept before the core removes them. Needs what\nreading the record does.",
+        "operationId": "retention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityRecordRetention"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Changes how long the entries of the security record are kept, and records it with the time before\nand after. Only an Administrator can. A shorter time is refused, with the code\n`retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that\nmoment; the core removes them soon after. The same time as now changes nothing, and is not recorded.",
+        "operationId": "change_retention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSecurityRecordRetention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security-record/retention/{months}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "How many entries of the security record a retention time would remove, were it set now: what to\nconfirm a shorter one with. Nothing changes. Needs what reading the record does.",
+        "operationId": "removal",
+        "parameters": [
+          {
+            "name": "months",
+            "in": "path",
+            "description": "The retention time, from 6 to 120 months",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityRecordRemoval"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -13078,6 +13222,27 @@
           "nobody"
         ]
       },
+      "ChangeSecurityRecordRetention": {
+        "type": "object",
+        "required": [
+          "months"
+        ],
+        "properties": {
+          "months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The retention time, in calendar months, from 6 to 120."
+          },
+          "removes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a shorter time than now: how many entries whoever asks knows that it removes, as\n`GET /api/admin/security-record/retention/{months}` says. Not needed for a longer one."
+          }
+        }
+      },
       "ChangedCustomer": {
         "type": "object",
         "description": "A customer a ticket moved from or to, by the name it has now.",
@@ -13155,7 +13320,8 @@
         "description": "What an entry concerns.",
         "enum": [
           "agent",
-          "unknown_account"
+          "unknown_account",
+          "security_record"
         ]
       },
       "Conflict": {
@@ -14830,7 +14996,8 @@
           "agent.signed_in",
           "agent.sign_in_failed",
           "agent.sign_in_refused",
-          "agent.signed_out"
+          "agent.signed_out",
+          "security_record.retention_changed"
         ]
       },
       "KnownUnit": {
@@ -16449,6 +16616,7 @@
           "unknown_time_zone",
           "share_to_respect_out_of_range",
           "at_risk_out_of_range",
+          "retention_not_confirmed",
           "not_from_own_pages",
           "local_sign_in_off",
           "sign_in_links_unavailable",
@@ -17416,7 +17584,11 @@
               "object",
               "null"
             ],
-            "description": "The values after a change, by name; null for the entries of sign-ins and sign-outs."
+            "description": "The values after a change, by name; null for the entries of sign-ins and sign-outs.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "at": {
             "type": "string",
@@ -17427,7 +17599,11 @@
               "object",
               "null"
             ],
-            "description": "The values before a change, by name; null for the entries of sign-ins and sign-outs."
+            "description": "The values before a change, by name; null for the entries of sign-ins and sign-outs.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "by_agent_id": {
             "type": [
@@ -17456,14 +17632,14 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The agent it concerns; null for an account that no agent has."
+            "description": "The agent it concerns; null for an account that no agent has and for the record."
           },
           "concerns_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns. An account that no agent has is only said to be\nunknown, without what was typed for it."
+            "description": "The name, then, of what it concerns. An account that no agent has is only said to be\nunknown, without what was typed for it; the record has no name."
           },
           "id": {
             "type": "string",
@@ -17486,7 +17662,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SignInMethod",
-                "description": "How the sign-in was made or tried; null for a sign-out."
+                "description": "How the sign-in was made or tried; null for what is no sign-in."
               },
               {
                 "type": "null"
@@ -17515,6 +17691,34 @@
               "null"
             ],
             "description": "What to read the next 50 with, as `before`; null when there are no older ones."
+          }
+        }
+      },
+      "SecurityRecordRemoval": {
+        "type": "object",
+        "description": "What keeping the entries for a time would remove.",
+        "required": [
+          "removes"
+        ],
+        "properties": {
+          "removes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries there are now whose time would have passed."
+          }
+        }
+      },
+      "SecurityRecordRetention": {
+        "type": "object",
+        "description": "How long the entries of the security record are kept.",
+        "required": [
+          "months"
+        ],
+        "properties": {
+          "months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In calendar months, from 6 to 120: 12 unless an Administrator changed it. An entry's time\npasses on the same day and hour, by UTC, so many months later, or on the last day of a month\nthat has no such day."
           }
         }
       },

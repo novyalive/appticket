@@ -138,6 +138,8 @@ Each entry says when it happened, who did it, what it concerns and the address i
   identity provider said who it was and the help desk did not let them in. A wrong current password, when
   an agent changes theirs, is one too. Nobody is known to have done it, unless an agent was already
   signed in; the entry says whose account was tried.
+- **Retention time changed**: an Administrator changed how long the record is kept, from how many months
+  to how many.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.
@@ -149,7 +151,21 @@ while local sign-in is off, which is not checked; a sign-in through the identity
 sets out, because too many from its address are under way; and a return from the identity provider that
 does not say who signed in.
 
-Nobody changes or deletes an entry, and the record cannot be switched off in the product; when an entry
-cannot be written, nobody signs in. Whoever controls the database itself is beyond what the product can
+Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
+written, nobody signs in. Whoever controls the database itself is beyond what the product can
 hold back, so give that access to few people. Each entry also goes to the core's own log, with the
-message `security record`: a platform that collects the logs of the installation has a copy.
+message `security record`: a platform that collects the logs of the installation has a copy, which the
+retention time does not touch.
+
+### How long it is kept
+
+Each entry is kept for the **retention time** and then removed by itself, for good: 12 months unless you
+change it, from 6 to 120. It cannot be switched off, and there is no other way to remove an entry. The
+months are the calendar's: an entry of 10 March kept for 12 months goes on 10 March of the next year, and
+where the month has no such day, on its last one.
+
+Whoever reads the record sees the time above it. Only an agent with the Administrator role changes it:
+write the months and **Save**. A longer time holds from then on, also for the entries there are, and
+brings back none of those removed. A shorter one asks first, saying how many entries are older than that
+and will be removed shortly: this cannot be undone. The change is in the record, with who made it and the
+time before and after.

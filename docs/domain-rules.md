@@ -141,11 +141,11 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions and the
-  security record, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures
-  per agent on and off and reading the record of it, creating, changing and removing services,
-  creating, offboarding and bringing back customers, mapping a name of an add-on's system that no
-  customer has yet, registering a customer's mail domain, sending an announcement from a parent
-  ticket and resolving its children.
+  security record, changing how long the latter is kept, importing, asset kinds, topics, SLAs and
+  the inbox time limit, turning figures per agent on and off and reading the record of it, creating,
+  changing and removing services, creating, offboarding and bringing back customers, mapping a name
+  of an add-on's system that no customer has yet, registering a customer's mail domain, sending an
+  announcement from a parent ticket and resolving its children.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -271,9 +271,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 ## Security record
 
 - The core keeps an entry for each sign-in of an agent, with whether it used a local password or the
-  identity provider, for each failed one and for each sign-out. A session that ends on its own is no
-  sign-out. Requesters' sign-ins to the portal are no part of it. The record starts empty: nothing
-  from before the upgrade that brings it is in it.
+  identity provider, for each failed one, for each sign-out, and for each change of how long the
+  record itself is kept. A session that ends on its own is no sign-out. Requesters' sign-ins to the
+  portal are no part of it. The record starts empty: nothing from before the upgrade that brings it
+  is in it.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs, or a person the identity provider names whom the
   help desk refuses. Three things are none: a password while local sign-in is off, which is not
@@ -295,9 +296,23 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   asked does not wait for the answer; a core that stops waits a few seconds for what is left, and no
   longer. A failed sign-in is answered the same way, and as quickly, whether or not the account
   exists.
-- Nobody changes or deletes an entry, and the record cannot be switched off. It is read in
-  Administration by an agent whose role allows it and who has access to all customers. Only the
-  Administrator role allows it until it is given to another one.
+- Nobody changes an entry, and the record cannot be switched off. It is read in Administration by an
+  agent whose role allows it and who has access to all customers. Only the Administrator role allows it
+  until it is given to another one.
+- An entry is kept for the record's retention time and then removed by the core, for good: 12 months
+  unless changed, from 6 to 120. The months are the calendar's, by UTC: an entry's time passes on the
+  same day and hour that many months later, or on the last day of a month that has no such day, so that
+  one of 31 August kept for 6 months goes on 28 February, or on the 29th. The core removes the entries
+  within about a minute, the oldest first and a few hundred at a time; what stops it leaves the others
+  for later.
+- Whatever writes to the database, it refuses to change an entry, or to delete one whose time has not
+  passed. It judges by its own clock and by the retention time it holds, which it keeps within the
+  limits. An entry goes once its time has passed by the core's clock and by the database's.
+- Whoever reads the record reads its retention time, and only an agent with the Administrator role
+  changes it, in Administration. To shorten it they confirm how many entries that removes; when it
+  removes more by then, or nothing was confirmed, nothing changes and they are told how many. A longer
+  time takes no confirmation, and brings back nothing. The change has an entry, with the time before and
+  after; giving the time there is already changes nothing and has none.
 - Each entry goes to the core's own log too.
 
 ## Tickets

@@ -862,10 +862,57 @@ export interface paths {
         };
         /**
          * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
-         *     failed sign-ins, and sign-outs, the most recent first, 50 at a time. Nobody changes or deletes
-         *     them. Needs the permission to read it (`security_record.view`) and access to all customers.
+         *     failed sign-ins, sign-outs, and the changes of how long the record is kept, the most recent first,
+         *     50 at a time. Nobody changes them, and each is removed once its retention time has passed. Needs the
+         *     permission to read it (`security_record.view`) and access to all customers.
          */
         get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security-record/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How long the entries of the security record are kept before the core removes them. Needs what
+         *     reading the record does.
+         */
+        get: operations["retention"];
+        /**
+         * Changes how long the entries of the security record are kept, and records it with the time before
+         *     and after. Only an Administrator can. A shorter time is refused, with the code
+         *     `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
+         *     moment; the core removes them soon after. The same time as now changes nothing, and is not recorded.
+         */
+        put: operations["change_retention"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security-record/retention/{months}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many entries of the security record a retention time would remove, were it set now: what to
+         *     confirm a shorter one with. Nothing changes. Needs what reading the record does.
+         */
+        get: operations["removal"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4330,6 +4377,19 @@ export interface components {
          * @enum {string}
          */
         ByWhom: "agent" | "command_line" | "core" | "nobody";
+        ChangeSecurityRecordRetention: {
+            /**
+             * Format: int32
+             * @description The retention time, in calendar months, from 6 to 120.
+             */
+            months: number;
+            /**
+             * Format: int64
+             * @description For a shorter time than now: how many entries whoever asks knows that it removes, as
+             *     `GET /api/admin/security-record/retention/{months}` says. Not needed for a longer one.
+             */
+            removes?: number | null;
+        };
         /** @description A customer a ticket moved from or to, by the name it has now. */
         ChangedCustomer: {
             /** Format: uuid */
@@ -4353,7 +4413,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account";
+        Concerns: "agent" | "unknown_account" | "security_record";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -4985,7 +5045,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "security_record.retention_changed";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -5607,7 +5667,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "retention_not_confirmed" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -6001,11 +6061,15 @@ export interface components {
              */
             address?: string | null;
             /** @description The values after a change, by name; null for the entries of sign-ins and sign-outs. */
-            after?: Record<string, never> | null;
+            after?: {
+                [key: string]: unknown;
+            } | null;
             /** Format: date-time */
             at: string;
             /** @description The values before a change, by name; null for the entries of sign-ins and sign-outs. */
-            before?: Record<string, never> | null;
+            before?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Format: uuid
              * @description The agent who did it; null when it was no agent.
@@ -6017,12 +6081,12 @@ export interface components {
             concerns: components["schemas"]["Concerns"];
             /**
              * Format: uuid
-             * @description The agent it concerns; null for an account that no agent has.
+             * @description The agent it concerns; null for an account that no agent has and for the record.
              */
             concerns_id?: string | null;
             /**
              * @description The name, then, of what it concerns. An account that no agent has is only said to be
-             *     unknown, without what was typed for it.
+             *     unknown, without what was typed for it; the record has no name.
              */
             concerns_name?: string | null;
             /** Format: uuid */
@@ -6041,6 +6105,24 @@ export interface components {
             entries: components["schemas"]["SecurityRecordEntry"][];
             /** @description What to read the next 50 with, as `before`; null when there are no older ones. */
             next?: string | null;
+        };
+        /** @description What keeping the entries for a time would remove. */
+        SecurityRecordRemoval: {
+            /**
+             * Format: int64
+             * @description How many entries there are now whose time would have passed.
+             */
+            removes: number;
+        };
+        /** @description How long the entries of the security record are kept. */
+        SecurityRecordRetention: {
+            /**
+             * Format: int32
+             * @description In calendar months, from 6 to 120: 12 unless an Administrator changed it. An entry's time
+             *     passes on the same day and hour, by UTC, so many months later, or on the last day of a month
+             *     that has no such day.
+             */
+            months: number;
         };
         /** @description Sentences as an add-on sends them. */
         SentenceInput: components["schemas"]["BTreeMap"] | string;
@@ -9907,6 +9989,132 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityRecordRetention"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    change_retention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSecurityRecordRetention"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The retention time, from 6 to 120 months */
+                months: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityRecordRemoval"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
