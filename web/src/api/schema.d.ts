@@ -672,7 +672,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Gives the agent a new, generated password and ends their sessions. */
+        /**
+         * Gives another agent a new, generated password and ends their sessions. Refused for one's own:
+         *     an agent changes it with the current one.
+         */
         post: operations["reset_password"];
         /**
          * Removes the agent's local password and ends the sessions opened with it; refused unless they
@@ -9187,6 +9190,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

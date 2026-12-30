@@ -221,18 +221,21 @@ async fn set_customer_access(
     Ok(Json(CustomerAccessSet { unassigned }))
 }
 
-/// Gives the agent a new, generated password and ends their sessions.
+/// Gives another agent a new, generated password and ends their sessions. Refused for one's own:
+/// an agent changes it with the current one.
 #[utoipa::path(post, path = "/api/admin/agents/{id}/password", tag = "admin",
     params(("id" = Uuid, Path, description = "The agent")),
     responses((status = OK, body = GeneratedPassword), (status = NOT_FOUND, body = Problem),
-        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
 async fn reset_password(
     State(state): State<AppState>,
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<GeneratedPassword>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let password = agents::reset_password(&state.db, &agent.grant, id, None).await?;
+    let password =
+        agents::reset_password(&state.db, &agent.grant, Some(agent.id), id, None).await?;
     Ok(Json(GeneratedPassword {
         password: password.unwrap_or_default(),
     }))

@@ -8,7 +8,8 @@ managed from the [command line](../deploy.md#agents-and-roles).
 
 Whoever manages agents adds them, changes their role, resets their password, deactivates and
 reactivates them. The first password is shown once, to pass on. You act only on agents whose role
-allows nothing beyond your own, and only an Administrator acts on Administrators.
+allows nothing beyond your own, and only an Administrator acts on Administrators. You do not reset
+your own password: you change it in **Your account**, giving the current one.
 
 A deactivated agent is signed out and cannot sign in. Their history stays, and their tickets that are
 not closed lose their assignee.

@@ -527,14 +527,23 @@ pub(crate) async fn lock_signed_in(
 }
 
 /// Sets another agent's password, the given one or a generated one (returned), and ends all of
-/// that agent's sessions.
+/// that agent's sessions. `actor` is the agent who makes the change, who changes their own
+/// password with [`change_own_password`] instead; `None` from the command line, which sets
+/// anyone's.
 pub async fn reset_password(
     db: &PgPool,
     by: &Grant,
+    actor: Option<Uuid>,
     agent: Uuid,
     password: Option<&str>,
 ) -> Result<Option<String>> {
     by.require(Permission::ManageAgents)?;
+    if actor == Some(agent) {
+        return rule(
+            "you cannot reset your own password: change it from your account, giving the current \
+             one, or another agent who manages agents can reset it",
+        );
+    }
     if let Some(password) = password {
         check_password(password)?;
     }
@@ -869,14 +878,14 @@ mod tests {
         ));
         let ada = id_by_email(&db, "ada@helpdesk.test").await.unwrap();
         assert!(matches!(
-            reset_password(&db, &manager, ada, None).await,
+            reset_password(&db, &manager, None, ada, None).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
             deactivate(&db, &Clock::system(), &manager, None, ada).await,
             Err(Error::Forbidden(_))
         ));
-        reset_password(&db, &manager, bo, None).await.unwrap();
+        reset_password(&db, &manager, None, bo, None).await.unwrap();
         assert!(matches!(
             deactivate(
                 &db,
@@ -1050,7 +1059,7 @@ mod tests {
         );
         assert!(list(&db).await.unwrap().iter().any(|a| a.id == vera));
 
-        reset_password(&db, &cli, vera, Some("vera's own password"))
+        reset_password(&db, &cli, None, vera, Some("vera's own password"))
             .await
             .unwrap();
         assert!(
@@ -1273,7 +1282,7 @@ mod tests {
         assert!(listed(&list(&db).await.unwrap(), lena).has_linked_identity);
         // With a password again, she can be unlinked; she links again by her verified address at
         // her next sign-in.
-        reset_password(&db, &cli, lena, Some("lena's new password"))
+        reset_password(&db, &cli, None, lena, Some("lena's new password"))
             .await
             .unwrap();
         unlink_identity(&db, &cli, ada, lena).await.unwrap();
@@ -1352,7 +1361,8 @@ mod tests {
         remove_local_password(&db, &manager, manager_id, piet, Some(ISSUER))
             .await
             .unwrap();
-        reset_password(&db, &manager, piet, Some("piet's new password"))
+        let new = Some("piet's new password");
+        reset_password(&db, &manager, Some(manager_id), piet, new)
             .await
             .unwrap();
         unlink_identity(&db, &manager, manager_id, piet)

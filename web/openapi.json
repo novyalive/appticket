@@ -1889,7 +1889,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Gives the agent a new, generated password and ends their sessions.",
+        "summary": "Gives another agent a new, generated password and ends their sessions. Refused for one's own:\nan agent changes it with the current one.",
         "operationId": "reset_password",
         "parameters": [
           {
@@ -1932,6 +1932,15 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
