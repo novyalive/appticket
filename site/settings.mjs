@@ -33,6 +33,7 @@ export const groups = [
       { file: 'docs/guide/slas.md', slug: 'guide/slas' },
       { file: 'docs/guide/statistics.md', slug: 'guide/statistics' },
       { file: 'docs/guide/administration.md', slug: 'guide/administration' },
+      { file: 'docs/guide/syslog.md', slug: 'guide/syslog' },
     ],
   },
   {

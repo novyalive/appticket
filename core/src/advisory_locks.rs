@@ -56,7 +56,10 @@
 //! An entry of the security record refers to nothing and waits for nobody: it is written wherever what
 //! it tells of is. Those whose retention time has passed are removed by one core at a time, which
 //! takes [`SECURITY_RECORD_REMOVAL`], without waiting for it, then a shared lock on the settings, which
-//! say that time, and nothing else.
+//! say that time, and nothing else. The syslog server they go to is set up, changed and removed by one
+//! agent at a time: the agent is taken first, then [`SYSLOG_SERVER`], then its row, and nothing after
+//! it. Writing an entry reads that row without a lock. The core that sends the entries takes its turn in
+//! the same row, in a statement of its own, and holds nothing while it sends them.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before
@@ -112,6 +115,8 @@ pub const FIGURES_PER_AGENT: i32 = 12;
 /// Removing the entries of the security record whose retention time has passed: a core that finds
 /// another at it leaves it to that one ([`try_the_turn`]).
 pub const SECURITY_RECORD_REMOVAL: i32 = 13;
+/// Setting up, changing and removing the syslog server, so that each finds it as the one before left it.
+pub const SYSLOG_SERVER: i32 = 14;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`
 /// ends.

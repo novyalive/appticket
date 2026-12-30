@@ -401,6 +401,11 @@ with its retention time.
 Not the Ticket history, which tells the work on a ticket.
 _Avoid_: Audit log, audit trail, security log, event log
 
+**Syslog server**:
+The help desk's own server, outside the product, that a copy of each entry of the Security record is sent
+to, as one that whoever runs the product cannot change.
+_Avoid_: SIEM, log collector, remote log
+
 ## AI
 
 **Assistant**:

@@ -125,11 +125,11 @@ deletes this record.
 
 ## Security record
 
-Who signed in to the help desk and who tried to, who changed agents, roles, customer access or how long
-the record itself is kept, and who exported data, the most recent first. Reading it takes the
-permission to read the security record, which only the Administrator role has until you give it to
-another one: a role with that permission alone lets someone check without managing agents or roles. The
-record starts empty: nothing from before the upgrade that brings it is in it.
+Who signed in to the help desk and who tried to, who changed agents, roles, customer access, how long
+the record itself is kept or where it is sent, and who exported data, the most recent first. Reading it
+takes the permission to read the security record, which only the Administrator role has until you give it
+to another one: a role with that permission alone lets someone check without managing agents or roles.
+The record starts empty: nothing from before the upgrade that brings it is in it.
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
@@ -141,6 +141,8 @@ Each entry says when it happened, who did it, what it concerns and the address i
   signed in; the entry says whose account was tried.
 - **Retention time changed**: an Administrator changed how long the record is kept, from how many months
   to how many.
+- **Syslog server set up, changed or removed**: an Administrator changed
+  [where the entries are sent](#a-copy-on-a-syslog-server), with what it was before and after.
 - **Statistics exported** and **Security record exported**: an agent exported them, the statistics as a
   CSV file or as a PDF, for themselves or for the customer. The entry says which days it covers and with
   which filters and, of the statistics, which customers the agent had access to unless they chose one of
@@ -176,13 +178,14 @@ sets out, because too many from its address are under way; and a return from the
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in, nothing is exported, and changes to agents, roles, customer access and the
-retention time fail, those made from the command line as well. Whoever controls the database itself is
-beyond what the product can hold back, so give that access to few people. Each entry also goes to the
-core's own log, with the message `security record`: a platform that collects the logs of the
-installation has a copy, which the retention time does not touch. A customer is there by its internal
-identifier. An `hd` command writes its entries' lines where it is run, on standard error: the copy of
-those may not be in the log that the platform collects, while the record has them all.
+written, nobody signs in, nothing is exported, and changes to agents, roles, customer access, the
+retention time and the syslog server fail, those made from the command line as well. Whoever controls the
+database itself is beyond what the product can hold back, so give that access to few people, and
+[send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry also goes to the core's own log, with the
+message `security record`: a platform that collects the logs of the installation has a copy, which the
+retention time does not touch. A customer is there by its internal identifier. An `hd` command writes its
+entries' lines where it is run, on standard error: the copy of those may not be in the log that the
+platform collects, while the record has them all.
 
 ### Filter it
 
@@ -233,3 +236,9 @@ write the months and **Save**. A longer time holds from then on, also for the en
 brings back none of those removed. A shorter one asks first, saying how many entries are older than that
 and will be removed shortly: this cannot be undone. The change is in the record, with who made it and the
 time before and after.
+
+### A copy on a syslog server
+
+An agent with the Administrator role can have each entry sent to a syslog server, over an encrypted
+connection: whoever reads the record sees which one. [Sending the security record to a syslog
+server](syslog.md) says how to set it up, what the server needs and what each message says.

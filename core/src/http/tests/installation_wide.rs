@@ -32,6 +32,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         ("PUT", "/api/admin/security-record/retention") => {
             Some("change how long the security record is kept")
         }
+        ("PUT" | "DELETE", "/api/admin/security-record/syslog-server") => {
+            Some("set up, change or remove the syslog server")
+        }
         ("POST", "/api/imports" | "/api/imports/preview") => Some("import"),
         ("POST" | "PUT", path) if path.starts_with("/api/asset-kinds") => {
             Some("manage asset kinds")
@@ -67,7 +70,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 10] {
+async fn installation(admin: &Client) -> [Value; 11] {
     [
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
@@ -77,6 +80,7 @@ async fn installation(admin: &Client) -> [Value; 10] {
         admin.get("/api/inbox-time-limit").await,
         admin.get("/api/figures-per-agent/record").await,
         admin.get("/api/admin/security-record/retention").await,
+        admin.get("/api/admin/security-record/syslog-server").await,
         admin.get("/api/services").await,
         admin.get("/api/customers/all").await,
     ]
@@ -226,6 +230,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
     assert_eq!(
         refused,
         [
+            "DELETE /api/admin/security-record/syslog-server",
             "GET /api/admin/addons",
             "GET /api/admin/addons/live-details-order",
             "GET /api/admin/identity-provider",
@@ -236,6 +241,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/security-record/export",
             "GET /api/admin/security-record/retention",
             "GET /api/admin/security-record/retention/{months}",
+            "GET /api/admin/security-record/syslog-server",
             "GET /api/figures-per-agent/record",
             "POST /api/asset-kinds",
             "POST /api/customers/all",
@@ -260,6 +266,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
             "PUT /api/admin/security-record/retention",
+            "PUT /api/admin/security-record/syslog-server",
             "PUT /api/asset-kinds/{id}",
             "PUT /api/figures-per-agent",
             "PUT /api/inbox-time-limit",

@@ -1,6 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
 # Ingress only, but for the Zabbix and MeshCentral add-ons. Egress stays open: the core reaches
-# the database, mail servers and add-ons, the Assistant reaches the core and its model service.
+# the database, mail servers, add-ons and the syslog server an Administrator sets up, the Assistant
+# reaches the core and its model service.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -141,7 +141,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
-  exporting the security record, changing how long the latter is kept, importing, asset kinds, topics, SLAs and
+  exporting the security record, changing how long the latter is kept and the syslog server it is sent
+  to, importing, asset kinds, topics, SLAs and
   the inbox time limit, turning figures per agent on and off and reading the record of it, creating,
   changing and removing services, creating, offboarding and bringing back customers, mapping a name
   of an add-on's system that no customer has yet, registering a customer's mail domain, sending an
@@ -272,9 +273,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 - The core keeps an entry for each sign-in of an agent, with whether it used a local password or the
   identity provider, for each failed one, for each sign-out, and for each change of how long the
-  record itself is kept. A session that ends on its own is no sign-out. Requesters' sign-ins to the
-  portal are no part of it. The record starts empty: nothing from before the upgrade that brings it
-  is in it.
+  record itself is kept and of the syslog server it is sent to. A session that ends on its own is no
+  sign-out. Requesters' sign-ins to the portal are no part of it. The record starts empty: nothing from
+  before the upgrade that brings it is in it.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs, or a person the identity provider names whom the
   help desk refuses. Three things are none: a password while local sign-in is off, which is not
@@ -360,6 +361,27 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   after; setting the same retention time changes nothing and has no entry.
 - Each entry goes to the core's own log too. That of a change made with an `hd` command goes to the
   command's standard error, as all it logs.
+- The entries are also sent to one syslog server, if one is set up: as RFC 5424 messages over TLS (RFC
+  5425), with the entry as structured data. Only an agent with the Administrator role sets it up,
+  changes or removes it, in Administration, and whoever reads the record sees it. Each of the three has an
+  entry, with the server before and after and the authority of its certificate by fingerprint; setting
+  the same server changes nothing and has none.
+- The server's certificate must be for the name or the address the server is given by, and of a public
+  authority or, when certificates of authorities are given with the server, of one of those and no
+  other. A private key given in their place is refused, and nothing of it is kept.
+- Each kind of entry has one severity: critical, error, warning, notice or informational. Entries less
+  severe than the lowest one chosen, which is informational unless changed, are not sent and do not wait:
+  a change of it holds for the entries made from then on.
+- Forwarding starts with the entry of the setting up. When the server is changed, the entries that wait
+  go to the new one, and so does the entry of the change. When it is removed nothing more is sent, not the
+  entries that wait nor the one of the removal, and a server set up later gets the entries from then on.
+- Entries are sent in the order of the record, one core at a time, and wait while the server does not
+  take them, whatever becomes of the core meanwhile. One committed after a later one was sent goes after
+  it. An entry counts as sent once the server has closed the connection that carried it; one that may not
+  have arrived is sent again, so that a server may have an entry twice, with the same identifier. No
+  sign-in and no change waits for any of this. An entry whose retention time passes before it was sent is
+  removed as any other, and is not sent.
+- An entry too long for one message goes in several, numbered, that together have all of it: none is cut.
 
 ## Tickets
 

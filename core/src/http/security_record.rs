@@ -1,6 +1,6 @@
 //! The security record in Administration, for agents whose role allows reading it and who have
-//! access to all customers, page by page or as a file, and how long it is kept, which an Administrator
-//! changes. Nothing in the API changes or removes an entry.
+//! access to all customers, page by page or as a file, how long it is kept and the syslog server it is
+//! sent to, which an Administrator changes. Nothing in the API changes or removes an entry.
 
 use axum::{
     Json,
@@ -20,6 +20,8 @@ use super::{ApiError, AppState, Problem, asked_language, day, given};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
 use crate::security_record::retention::{self, SecurityRecordRemoval, SecurityRecordRetention};
+use crate::security_record::severity::SyslogSeverity;
+use crate::security_record::syslog_server::{self, SecurityRecordForwarding, SyslogServer};
 use crate::security_record::{
     self, About, By, Filters, Kind, SecurityRecordChoices, SecurityRecordPage,
 };
@@ -32,9 +34,10 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(export_record))
         .routes(routes!(retention, change_retention))
         .routes(routes!(removal))
+        .routes(routes!(forwarding, set_syslog_server, remove_syslog_server))
 }
 
-/// Fails unless `agent` may read the record, and so how long it is kept.
+/// Fails unless `agent` may read the record, and so how long it is kept and where it is sent.
 fn require_reader(agent: &SignedIn) -> Result<(), ApiError> {
     agent
         .customer_access
@@ -112,9 +115,9 @@ struct SecurityRecordQuery {
 
 /// The security record: agents' sign-ins, the failed ones, the first refused by the limits on
 /// failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-/// and after, those of how long the record is kept, and what agents exported. The most recent
-/// first, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same
-/// ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
+/// and after, those of how long the record is kept and where it is sent, and what agents exported. The
+/// most recent first, 50 at a time. With filters, only the entries they leave: `next` then goes on under
+/// the same ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
 /// permission to read it (`security_record.view`) and access to all customers.
 #[utoipa::path(get, path = "/api/admin/security-record", tag = "admin",
     params(SecurityRecordFilter, SecurityRecordQuery),
@@ -260,5 +263,91 @@ async fn change_retention(
         retention::change(&core.db, recording, months, removes).await
     });
     changed.await??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The syslog server that the entries of the security record are sent to. Needs what reading the
+/// record does.
+#[utoipa::path(get, path = "/api/admin/security-record/syslog-server", tag = "admin",
+    responses((status = OK, body = SecurityRecordForwarding), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn forwarding(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<SecurityRecordForwarding>, ApiError> {
+    require_reader(&agent)?;
+    Ok(Json(syslog_server::current(&state.db).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SetSyslogServer {
+    /// The server's name, such as `logs.example.com`, or its IP address, without a scheme or a port.
+    /// Its certificate must be for it.
+    host: String,
+    /// The port of syslog over TLS, 6514 unless given.
+    #[serde(default = "default_port")]
+    port: u16,
+    /// The certificate of the authority that the server's own is checked against, in PEM; several one
+    /// after the other. Left out or null for the public authorities. A private key is refused.
+    certificate_authority: Option<String>,
+    /// The entries sent are those of this severity and of the more severe ones; `informational`, which
+    /// is all of them, unless given.
+    #[serde(default = "every_severity")]
+    lowest_severity: SyslogSeverity,
+}
+
+fn default_port() -> u16 {
+    syslog_server::DEFAULT_PORT
+}
+
+fn every_severity() -> SyslogSeverity {
+    SyslogSeverity::Informational
+}
+
+/// Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
+/// the security record made from then on are sent to it over TLS (RFC 5424 and RFC 5425), the one of the
+/// setting up first, and those that still waited for the server before. Nothing is tried now. The same
+/// server as there is changes nothing, and is not recorded.
+#[utoipa::path(put, path = "/api/admin/security-record/syslog-server", tag = "admin",
+    request_body = SetSyslogServer,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn set_syslog_server(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Json(asked): Json<SetSyslogServer>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all(syslog_server::CHANGE)?;
+    agent.grant.require_administrator(syslog_server::CHANGE)?;
+    let server = SyslogServer::checked(
+        &asked.host,
+        asked.port,
+        asked.certificate_authority.as_deref(),
+        asked.lowest_severity,
+    )?;
+    let core = state.clone();
+    let changed = state.to_its_end(async move {
+        syslog_server::set(&core.db, core.recording(&actor), &server).await
+    });
+    changed.await??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Removes the syslog server, and records it. Only an Administrator can. No entry is sent any more, not
+/// those that still wait either: they stay in the record. Without a server it changes nothing, and is
+/// not recorded.
+#[utoipa::path(delete, path = "/api/admin/security-record/syslog-server", tag = "admin",
+    responses((status = NO_CONTENT), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn remove_syslog_server(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all(syslog_server::CHANGE)?;
+    agent.grant.require_administrator(syslog_server::CHANGE)?;
+    let core = state.clone();
+    let removed = state
+        .to_its_end(async move { syslog_server::remove(&core.db, core.recording(&actor)).await });
+    removed.await??;
     Ok(StatusCode::NO_CONTENT)
 }

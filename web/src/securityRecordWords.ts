@@ -1,5 +1,5 @@
 // How an entry of the security record reads in Administration.
-import type { SecurityRecordEntry } from './api/client'
+import type { SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
 import { inLocale } from './i18n/locale'
@@ -40,6 +40,9 @@ const subjects = {
   'role.made_default': 'roles',
   'role.removed': 'roles',
   'security_record.retention_changed': 'record',
+  'syslog_server.set_up': 'record',
+  'syslog_server.changed': 'record',
+  'syslog_server.removed': 'record',
   'security_record.exported': 'exports',
   'statistics.exported': 'exports',
 } as const satisfies Record<Kind, string>
@@ -61,6 +64,10 @@ interface Values {
   customer_access?: { kind: 'all' | 'none' } | { kind: 'list'; customer_ids: string[] }
   has_local_password?: boolean
   identity_providers?: string[]
+  host?: string
+  port?: number
+  authority_fingerprints?: string[]
+  lowest_severity?: SyslogSeverity
 }
 
 type Detailed = Pick<SecurityRecordEntry,
@@ -142,6 +149,16 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
     ]
     value(t('agents.signIn.identityProvider'), undefined, changed.join(', '))
   }
+
+  value(t('syslogServer.host'), old.host, now.host)
+  value(t('syslogServer.port'), old.port?.toString(), now.port?.toString())
+  const authority = (fingerprints: string[] | undefined) => fingerprints && (
+    fingerprints.join(', ') || t('syslogServer.publicAuthorities')
+  )
+  value(t('syslogServer.authority'), authority(old.authority_fingerprints), authority(now.authority_fingerprints))
+  const severity = (lowest: SyslogSeverity | undefined) => lowest && t(`syslogServer.severity.${lowest}`)
+  value(t('syslogServer.lowest'), severity(old.lowest_severity), severity(now.lowest_severity))
+
   // The core changes an agent by itself only as they sign in through the identity provider.
   if (by_whom === 'core' && kind.startsWith('agent.')) lines.push(t('securityRecord.atSignIn'))
   return lines
@@ -228,13 +245,14 @@ export const byWhom = Object.keys({
 } satisfies Record<Schemas['ByWhom'], true>) as Schemas['ByWhom'][]
 export const concerned = Object.keys({
   agent: true, unknown_account: true, role: true, new_agents: true, security_record: true, statistics: true,
+  syslog_server: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Who did it: an agent by the name they had, or whoever was no agent. */
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>
   by_name ?? t(`securityRecord.by.${by_whom}`)
 
-/** What it concerns, by the name it had; an account that no agent has, and the record, are only said to be so. */
+/** What it concerns, by the name it had; an account that no agent has, the record and the syslog server are only said to be so. */
 export const concernsWords = (
   t: T,
   { concerns, concerns_name }: Pick<SecurityRecordEntry, 'concerns' | 'concerns_name'>,
