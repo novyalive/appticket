@@ -5,6 +5,9 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 This repository is public: issue titles, bodies and comments follow the *Clean repository* rules in
 `AGENTS.md` (documentation IP ranges, reserved domains, invented names, no private data).
 
+novyadev writes them, and none says that an AI or a coding assistant made it (*Commits* in
+`AGENTS.md`): leave out the disclaimer that `/triage` puts at the start of its comments and issues.
+
 ## Conventions
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
