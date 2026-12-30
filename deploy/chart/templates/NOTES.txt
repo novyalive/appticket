@@ -11,6 +11,14 @@ and Firefox accept over plain HTTP and Safari may not:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "hd.coreName" . }} 8080:{{ .Values.service.port }}
   then open http://localhost:8080/
 {{- end }}
+{{- if and .Values.ingress.enabled (not (.Values.core.signIn | default dict).trustedProxies) }}
+
+WARNING: core.signIn.trustedProxies is empty. Behind the Ingress every sign-in and every request
+for a link to the portal then counts under the one address of the ingress controller, so that a few
+failed sign-ins hold back everybody's, and a few requests for links every requester's link. List
+the addresses the controller's pods connect from in core.signIn.trustedProxies
+(docs/kubernetes.md, "Failed sign-ins").
+{{- end }}
 
 First steps, with the `hd` command inside the core's pod (docs/deploy.md has the details):
 

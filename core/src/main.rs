@@ -362,7 +362,14 @@ async fn main() -> anyhow::Result<()> {
                 Duration::from_secs(60),
             ));
             if trusted_proxies.is_empty() {
-                tracing::info!("HD_TRUSTED_PROXIES is not set: X-Forwarded-For is ignored");
+                let consequence = "HD_TRUSTED_PROXIES is not set: X-Forwarded-For is ignored, so \
+                    behind a reverse proxy everyone counts under the proxy's one address, and a \
+                    few failed sign-ins hold back everybody's";
+                if behind_a_proxy(public_url.as_deref()) {
+                    tracing::warn!("{consequence}: set it to the proxy's addresses");
+                } else {
+                    tracing::info!("{consequence}");
+                }
             }
             let state = http::AppState {
                 db,
@@ -390,6 +397,14 @@ async fn main() -> anyhow::Result<()> {
             http::serve(state, listen, web_dir, frame_ancestors).await
         }
     }
+}
+
+/// Whether a reverse proxy stands in front of the core for certain: the core itself serves plain
+/// HTTP, so that something else serves a `public_url` (HD_PUBLIC_URL) that is https://.
+fn behind_a_proxy(public_url: Option<&str>) -> bool {
+    public_url
+        .and_then(|url| url::Url::parse(url.trim()).ok())
+        .is_some_and(|url| url.scheme() == "https")
 }
 
 /// Where requesters' sign-in links to the portal lead and who sends them: under `public_url`
@@ -471,6 +486,27 @@ mod tests {
         let public = Some("https://helpdesk.example.com");
         assert!(super::portal_links(public, None, true).is_none());
         assert!(super::portal_links(public, Some(&sender), false).is_none());
+    }
+
+    /// The core serves plain HTTP: something in front of it serves an https:// address, and it
+    /// cannot tell about any other.
+    #[test]
+    fn a_proxy_stands_in_front_of_the_core_when_its_address_is_https() {
+        for url in [
+            "https://helpdesk.example.com",
+            " HTTPS://helpdesk.example.com/ ",
+        ] {
+            assert!(super::behind_a_proxy(Some(url)), "{url}");
+        }
+        for url in [
+            "http://localhost:5173",
+            "http://192.0.2.10",
+            "not a url",
+            "",
+        ] {
+            assert!(!super::behind_a_proxy(Some(url)), "{url}");
+        }
+        assert!(!super::behind_a_proxy(None));
     }
 
     /// The command line `args` give, with the environment of the tests (such as CI's

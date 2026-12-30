@@ -183,7 +183,9 @@ affected by it. The chart trusts no proxy unless `core.signIn.trustedProxies` is
 install whose requesters use the portal must set it
 ([Failed sign-ins](kubernetes.md#failed-sign-ins)); Compose trusts its own network by default.
 `HD_TRUSTED_PROXIES` lists the proxies whose `X-Forwarded-For` the core believes, as addresses or
-networks separated by commas (`192.0.2.10, 198.51.100.0/24`); empty, it believes none.
+networks separated by commas (`192.0.2.10, 198.51.100.0/24`); empty, it believes none, and the core
+says so in its log at every start, as a warning when `HD_PUBLIC_URL` is `https://`: the core serves
+plain HTTP, so a proxy is then in front of it.
 
 The core reads the header from the right and takes the first address that is not a trusted
 proxy; what the browser itself wrote on the left is never believed. With a load balancer in front
