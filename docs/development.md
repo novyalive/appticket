@@ -470,6 +470,40 @@ keeps whether its latest read was its own in a ref, `ownLatest` (`web/src/AssetP
 through `npx` with its own TypeScript 5, because it does not support the TypeScript 7 the UI is
 built with.
 
+## Releasing a version
+
+A version is released by pushing its tag, `v1.2.3`, on the commit of `main` that sets the version.
+`.github/workflows/release.yml` then publishes the images, the chart and the GitHub release, whose
+title and notes are the tag's description. Write the description first, in a file outside the
+repository:
+
+```markdown
+v1.2.3: What the version brings, in one line
+
+### An area of the product
+- What changes, for whom, and what they do differently
+
+### For add-ons and API clients
+- ...
+
+### Upgrading from 1.1
+- What to check or change before and after the upgrade
+```
+
+The first line starts with the tag and becomes the release's title. Link to pages of the repository
+with their whole address at the tag, as relative links do not work there. Then make the tag and push
+it:
+
+```sh
+git tag -a --cleanup=whitespace -F notes.md v1.2.3
+git push origin v1.2.3
+```
+
+Without `--cleanup=whitespace` git takes the lines that start with `#` for comments and drops the
+headings. A tag without a description, without the title or without notes publishes nothing
+(`scripts/release-notes.sh`). A release already published keeps its notes when the workflow runs
+again; `gh release edit v1.2.3 --notes-file` changes them.
+
 ## The documentation site
 
 `site/` makes a site of the repository's Markdown files with

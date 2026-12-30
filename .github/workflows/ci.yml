@@ -244,6 +244,9 @@ jobs:
       # No test listens on a fixed port that Linux may have given to an outgoing connection.
       - name: The fixed ports
         run: bash scripts/fixed-ports.sh
+      # A release takes its title and notes from the tag's description.
+      - name: The release notes' script, tested
+        run: bash scripts/test-release-notes.sh
 
   # The deployment artifacts: the Helm chart lints and renders, with and without the Zabbix and
   # MeshCentral add-ons, and refuses a key it does not know, the four images build (nothing is

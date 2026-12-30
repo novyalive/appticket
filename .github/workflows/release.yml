@@ -8,13 +8,14 @@ name: Release
 # pre-release for a pre-release version, with the Compose install's archive attached,
 # hd-compose-1.2.3.tar.gz and its SHA-256 checksum, whose compose.yaml names the images of the
 # version (scripts/package-compose.sh, whose archive CI tests and installs on every pull request).
+# The release's title and notes are the tag's description (scripts/release-notes.sh).
 #
 # After a final version's release it starts docs-site.yml, which publishes the documentation site.
 #
 # Nothing is published unless the tag agrees with the chart's version in deploy/chart/Chart.yaml:
 # v1.2.3 needs 1.2.3 there, and a pre-release such as v1.2.3-rc.1 needs 1.2.3-rc.1 or 1.2.3
 # (scripts/publish-chart.sh, which CI runs against a throwaway registry on every pull request),
-# and unless the Compose archive is built.
+# unless the tag has a description to make the notes of, and unless the Compose archive is built.
 on:
   push:
     tags: ["v*"]
@@ -38,6 +39,25 @@ jobs:
       - name: The tag agrees with the chart's version
         run: bash scripts/publish-chart.sh --check "${GITHUB_REF_NAME#v}"
 
+  # The release's title and notes, read from the tag's description before anything is published:
+  # a tag without one stops here.
+  release-notes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      # The checkout keeps the tag's commit and may leave out the tag itself, with its description.
+      - name: The tag with its description
+        run: git fetch --force --depth=1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+      - name: Write the release's title and notes
+        run: bash scripts/release-notes.sh "$GITHUB_REF_NAME" notes
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes/
+          if-no-files-found: error
+
   # Built before anything is published, and kept for the release, which is created last.
   compose-archive:
     runs-on: ubuntu-latest
@@ -56,7 +76,7 @@ jobs:
   # Each image for amd64 and arm64, under one tag: the binaries are cross-compiled on the
   # runner (deploy/Dockerfile), and QEMU runs only the arm64 image's last steps.
   images:
-    needs: [tag-agrees-with-chart, compose-archive]
+    needs: [tag-agrees-with-chart, release-notes, compose-archive]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -200,7 +220,7 @@ jobs:
   # archive is uploaded to it again, replacing the one of the same name, and the release is left
   # as it is: a re-run succeeds.
   release:
-    needs: [compose-archive, chart]
+    needs: [compose-archive, release-notes, chart]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -209,6 +229,10 @@ jobs:
         with:
           name: compose-archive
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: notes
       - name: Create the GitHub release, or upload the archive to it
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null; then
@@ -218,7 +242,7 @@ jobs:
           prerelease=()
           case "${GITHUB_REF_NAME#v}" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --generate-notes "${prerelease[@]}"
+            --title "$(cat notes/title)" --notes-file notes/notes.md "${prerelease[@]}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
