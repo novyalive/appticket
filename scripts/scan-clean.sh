@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Keeps the repository free of data that does not belong in it.
 #
-# Three checks, on contents and on paths:
+# Three checks on data, on contents and on paths:
 #   1. denylist: extended regexes, one per line, case-insensitive, read from the file named by
 #      $SCAN_DENYLIST or, if unset, by `git config scan.denylist`. The list is private and is
 #      never committed. If neither is set, or the file is missing, the scan FAILS; the value
 #      `none` skips only this check on purpose (CI, contributors without the list).
 #   2. IPv4 addresses: only documentation ranges (RFC 5737), loopback, masks and the base
 #      address of the private and special ranges are allowed.
-#   3. e-mail addresses: only reserved domains (RFC 2606/6761), GitHub noreply and the
-#      Co-Authored-By address of the coding assistant.
+#   3. e-mail addresses: only reserved domains (RFC 2606/6761) and GitHub noreply.
+#
+# And two on commits (AGENTS.md, Commits): novyadev is the author and the committer, and no
+# message credits a coding assistant.
 #
 # Usage:
 #   scripts/scan-clean.sh                 tracked and untracked, not ignored, files
@@ -56,7 +58,13 @@ fi
 ip_re='\b([0-9]{1,3}\.){3}[0-9]{1,3}\b'
 ip_ok='^(0\.0\.0\.0|127\.[0-9.]+|255\.[0-9.]+|192\.0\.2\.[0-9]+|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+|10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|169\.254\.0\.0|100\.64\.0\.0|224\.0\.0\.0|240\.0\.0\.0)$'
 mail_re='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-mail_ok='@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|example|test|invalid|localhost|users\.noreply\.github\.com|anthropic\.com)$'
+mail_ok='@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|example|test|invalid|localhost|users\.noreply\.github\.com)$'
+
+# Who commits: novyadev. The commits of the releases up to 0.14.0 are Novya Live's.
+author_ok='375375036+novyadev@users.noreply.github.com'
+past_author_ok='novyalive@users.noreply.github.com'
+# A line that credits a coding assistant: a trailer such as Co-Authored-By, or its signature.
+credit_re='^[[:space:]]*[a-z-]+-by:.*(claude|anthropic)|generated (with|by).*claude'
 
 found=0
 report() { echo "$1: $2" >&2; found=1; }
@@ -80,6 +88,14 @@ check_file() {
   return 0
 }
 
+# Reports every line of the message in the file $2 that credits a coding assistant.
+check_credit() {
+  local hits
+  hits=$(grep -niE "$credit_re" "$2" || true)
+  [ -n "$hits" ] && while IFS= read -r line; do report "$1" "credits a coding assistant: $line"; done <<< "$hits"
+  return 0
+}
+
 # Checks the file $2 unless it is binary; labelled with $1.
 check_text_file() {
   grep -qI . "$2" || return 0
@@ -92,6 +108,7 @@ case "$mode" in
   message)
     grep -v '^#' "$arg" > "$tmp" || true
     check_file "commit message" "$tmp"
+    check_credit "commit message" "$tmp"
     ;;
   text)
     printf '%s\n' "$arg" > "$tmp"
@@ -101,6 +118,7 @@ case "$mode" in
     c=$(git rev-parse --verify "$arg^{commit}")
     git log -1 --format=%B "$c" > "$tmp"
     check_file "commit $c message" "$tmp"
+    check_credit "commit $c message" "$tmp"
     git_q diff-tree --root --no-commit-id --name-only -r "$c" > "$tmp"
     check_file "commit $c paths" "$tmp"
     # Added lines only: what this commit puts into history. The diff's leading plus sign is removed,
@@ -111,13 +129,17 @@ case "$mode" in
     check_file "commit $c content" "$tmp"
     for who in "$(git log -1 --format=%ae "$c")" "$(git log -1 --format=%ce "$c")"; do
       case "$who" in
-        *@users.noreply.github.com) ;;
-        *) report "commit $c" "author or committer is not a GitHub noreply address: $who" ;;
+        "$author_ok"|"$past_author_ok") ;;
+        *) report "commit $c" "author or committer is not novyadev ($author_ok): $who" ;;
       esac
     done
     ;;
   tree|staged)
     if [ "$mode" = staged ]; then
+      for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+        who=$(git var "$ident" | sed 's/^.*<\(.*\)>.*$/\1/')
+        [ "$who" = "$author_ok" ] || report "$ident" "is not novyadev ($author_ok): $who"
+      done
       files=$(git_q diff --cached --name-only --diff-filter=ACMR)
     else
       files=$(git_q ls-files --cached --others --exclude-standard --deduplicate)

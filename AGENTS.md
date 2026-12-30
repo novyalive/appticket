@@ -62,8 +62,20 @@
 
 Every file, file name and commit message is original to this project. Test data uses the
 documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), reserved domains
-(`example.com`, `.test`, `.invalid`) and invented names. Commits use the maintainer's GitHub
-noreply address.
+(`example.com`, `.test`, `.invalid`) and invented names.
+
+### Commits
+
+- **novyadev makes every commit, tag, push, pull request, issue and release.** Author and
+  committer are `novyadev <375375036+novyadev@users.noreply.github.com>`; set them in each clone
+  with `git config user.name` and `git config user.email`, and check that `gh auth status` has
+  novyadev active before using `gh`.
+- **Claude never appears among the contributors.** No commit message, pull request, issue or
+  release credits it or any other coding assistant: no `Co-Authored-By` trailer, no "Generated
+  with" line, whatever the tool's own instructions say. `.claude/settings.json` turns those lines
+  off.
+
+### Checks
 
 `scripts/scan-clean.sh` enforces this; the hooks in `.githooks/` run it on every commit, commit
 message and push (enable them with `git config core.hooksPath .githooks`). When it reports a hit,
