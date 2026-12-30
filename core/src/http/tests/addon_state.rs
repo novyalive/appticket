@@ -280,12 +280,13 @@ async fn managing_addons_does_not_change_an_addon_s_url(db: PgPool) {
     }
 
     let cli = Actor::command_line();
+    let cli = testing::recording(&cli);
     let role = |name| crate::roles::id_by_name(&db, name);
     let administrators = role("Administrator").await.unwrap();
-    crate::agents::set_role(&db, testing::recording(&cli), api.agent, administrators)
+    crate::agents::set_role(&db, cli, api.agent, administrators)
         .await
         .unwrap();
-    crate::agents::set_role(&db, testing::recording(&cli), administrator.agent, managers)
+    crate::agents::set_role(&db, cli, administrator.agent, managers)
         .await
         .unwrap();
     let (status, json) = change(&administrator).await;

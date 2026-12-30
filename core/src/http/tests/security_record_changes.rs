@@ -54,8 +54,8 @@ async fn role_called(api: &Client, name: &str) -> Uuid {
     crate::roles::id_by_name(&api.state.db, name).await.unwrap()
 }
 
-/// The routes that change something other than agents, roles and customer access, with why no entry
-/// of theirs is looked for here.
+/// The routes that do not change agents, roles or customer access, and the one tested apart, with why
+/// no entry of theirs is looked for here.
 const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
     (
         "signing in and out, which have their own entries",
@@ -192,6 +192,103 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
             "PUT /api/topics/{id}/seen-by-requesters",
         ],
     ),
+    (
+        "the return from the identity provider, which makes, links and edits agents: \
+         `a_first_sign_in_through_the_identity_provider_is_recorded_whole` and, through the route \
+         itself, `a_first_sign_in_in_the_keycloak_group_makes_an_agent`",
+        &["GET /api/session/identity-provider/callback"],
+    ),
+    (
+        "setting out for an identity provider, and the return of a requester, who is no agent",
+        &[
+            "GET /api/portal/identity-provider",
+            "GET /api/portal/identity-provider/callback",
+            "GET /api/session/identity-provider",
+        ],
+    ),
+    (
+        "reading, which changes nothing of agents, roles and customer access",
+        &[
+            "GET /api/addon/customers",
+            "GET /api/addon/customers/{id}/assets",
+            "GET /api/addon/customers/{id}/services",
+            "GET /api/addon/external-references/offboarded",
+            "GET /api/addon/tickets",
+            "GET /api/addon/tickets/by-reference",
+            "GET /api/addon/tickets/opened",
+            "GET /api/addon/tickets/{number}",
+            "GET /api/addon/topics",
+            "GET /api/addon/whoami",
+            "GET /api/admin/addons",
+            "GET /api/admin/addons/live-details-order",
+            "GET /api/admin/agents",
+            "GET /api/admin/agents/default-customer-access",
+            "GET /api/admin/identity-provider",
+            "GET /api/admin/mail",
+            "GET /api/admin/permissions",
+            "GET /api/admin/remote-sessions",
+            "GET /api/admin/roles",
+            "GET /api/admin/security-record",
+            "GET /api/admin/security-record/retention",
+            "GET /api/admin/security-record/retention/{months}",
+            "GET /api/agents",
+            "GET /api/asset-kinds",
+            "GET /api/assets",
+            "GET /api/assets/problem-count",
+            "GET /api/assets/{id}",
+            "GET /api/assets/{id}/live-details",
+            "GET /api/assets/{id}/remote-sessions",
+            "GET /api/customers",
+            "GET /api/customers/all",
+            "GET /api/customers/{id}",
+            "GET /api/customers/{id}/asset-link-proposals",
+            "GET /api/customers/{id}/assets",
+            "GET /api/customers/{id}/assets/live-details",
+            "GET /api/customers/{id}/services",
+            "GET /api/external-references/names",
+            "GET /api/external-references/systems",
+            "GET /api/figures-per-agent",
+            "GET /api/figures-per-agent/record",
+            "GET /api/health",
+            "GET /api/inbox",
+            "GET /api/inbox-time-limit",
+            "GET /api/inbox/count",
+            "GET /api/inbox/{id}",
+            "GET /api/portal/assets",
+            "GET /api/portal/session",
+            "GET /api/portal/session/options",
+            "GET /api/portal/session/time-left",
+            "GET /api/portal/tickets",
+            "GET /api/portal/tickets/{number}",
+            "GET /api/portal/topics",
+            "GET /api/requesters",
+            "GET /api/requesters/{id}",
+            "GET /api/requesters/{id}/move-preview",
+            "GET /api/services",
+            "GET /api/services/{id}",
+            "GET /api/session",
+            "GET /api/session/options",
+            "GET /api/session/time-left",
+            "GET /api/sla-settings",
+            "GET /api/slas",
+            "GET /api/statistics/agents",
+            "GET /api/statistics/customers",
+            "GET /api/statistics/export",
+            "GET /api/statistics/overview",
+            "GET /api/statistics/sla",
+            "GET /api/statistics/team",
+            "GET /api/statistics/times",
+            "GET /api/tickets",
+            "GET /api/tickets/at-risk-count",
+            "GET /api/tickets/my-open-count",
+            "GET /api/tickets/{number}",
+            "GET /api/tickets/{number}/assets/live-details",
+            "GET /api/tickets/{number}/assignable-agents",
+            "GET /api/tickets/{number}/draft",
+            "GET /api/tickets/{number}/history",
+            "GET /api/topics",
+        ],
+    ),
 ];
 
 /// A request to a route that changes agents, roles or customer access.
@@ -208,7 +305,7 @@ struct Change {
 
 /// What agents, roles and customer access are in the database, passwords and sessions included, which
 /// the API does not show.
-async fn access(db: &PgPool) -> Value {
+pub(super) async fn access(db: &PgPool) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(
              'agents', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM agents a),
@@ -226,10 +323,8 @@ async fn access(db: &PgPool) -> Value {
 
 /// Every route of the API that changes agents, roles or customer access leaves the entries of what it
 /// changed, and none when it is asked for what is so already; when the entry cannot be written,
-/// nothing changes. The routes are those of the specification: one added later fails here until it is
-/// among those walked, or among [`NOT_OF_ACCESS`] with why. The one that changes access with a GET,
-/// the return from the identity provider, is
-/// `a_first_sign_in_through_the_identity_provider_is_recorded_whole`.
+/// nothing changes. The routes are all those of the specification, whatever their method: one added
+/// later fails here until it is among those walked, or among [`NOT_OF_ACCESS`] with why.
 #[sqlx::test]
 async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
     let api = Client::new(&db)
@@ -355,9 +450,7 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
     let mut routes: Vec<String> = Vec::new();
     for (path, operations) in spec["paths"].as_object().unwrap() {
         for method in operations.as_object().unwrap().keys() {
-            if !matches!(method.as_str(), "get" | "head" | "options") {
-                routes.push(format!("{} {path}", method.to_uppercase()));
-            }
+            routes.push(format!("{} {path}", method.to_uppercase()));
         }
     }
     let mut known: Vec<&str> = walked.iter().map(|change| change.route).collect();
@@ -1131,6 +1224,77 @@ async fn the_values_of_a_change_go_to_the_core_s_own_log(db: PgPool) {
         lines[1].contains(r#"after="{\"name\":\"Reception\"}""#),
         "{log}"
     );
+}
+
+/// An entry, and its line of the core's log, hold the first 255 characters of a name, an address or an
+/// issuer, whole ones and with a sign that there were more; what has them keeps them all.
+#[sqlx::test]
+async fn what_is_very_long_is_cut_in_the_record_only(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let long = |character: &str| character.repeat(256);
+    let kept = |character: &str| format!("{}…", character.repeat(255));
+    let ok = StatusCode::NO_CONTENT;
+    // One of 255 characters is whole, however many bytes they take.
+    let role = |name: String| json!({"name": name, "permissions": []});
+    let created = api
+        .does(
+            "POST",
+            "/api/admin/roles",
+            role("ù".repeat(255)),
+            StatusCode::OK,
+        )
+        .await;
+    let role_uri = format!("/api/admin/roles/{}", created["id"].as_str().unwrap());
+    api.does("PUT", &role_uri, role(long("è")), ok).await;
+    let me = format!("/api/admin/agents/{}", api.agent);
+    let details = |name: String| json!({"email": "marco@northgate.test", "name": name});
+    api.does("PUT", &me, details(long("ì")), ok).await;
+    let email = format!("{}@northgate.test", long("a"));
+    let new = json!({"email": email, "name": long("ò"), "role_id": created["id"]});
+    api.does("POST", "/api/admin/agents", new, StatusCode::OK)
+        .await;
+    let ada = add_ada(&db).await;
+    let issuer = format!("https://login.example.com/{}", long("r"));
+    let at_provider = Identity {
+        issuer: issuer.clone(),
+        name: None,
+        ..identity("sub-ada", ADA, true)
+    };
+    through_the_provider(&api, &at_provider).await.unwrap();
+
+    let entries = all_entries(&api).await;
+    assert_eq!(entries[0]["concerns_name"], json!("ù".repeat(255)));
+    assert_eq!(entries[1]["before"], json!({"name": "ù".repeat(255)}));
+    assert_eq!(entries[1]["after"], json!({"name": kept("è")}));
+    assert_eq!(entries[2]["after"], json!({"name": kept("ì")}));
+    assert_eq!(entries[3]["by_name"], json!(kept("ì")));
+    assert_eq!(entries[3]["concerns_name"], json!(kept("ò")));
+    assert_eq!(entries[3]["after"]["email"], json!(kept("a")));
+    assert_eq!(entries[3]["after"]["role_name"], json!(kept("è")));
+    assert_eq!(entries[5]["concerns_id"], json!(ada));
+    let provider: String = issuer.chars().take(255).chain(['…']).collect();
+    assert_eq!(
+        entries[5]["after"],
+        json!({"identity_providers": [provider]})
+    );
+    let log = logs.text();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("security record"))
+        .collect();
+    assert_eq!(lines.len(), entries.len(), "{log}");
+    for line in lines {
+        for character in ["è", "ì", "ò", "a", "r"] {
+            assert!(!line.contains(&long(character)), "{line}");
+        }
+    }
+    let agents = api.get("/api/admin/agents").await;
+    let agents = agents.as_array().unwrap();
+    let added = agents.iter().find(|agent| agent["email"] == json!(email));
+    assert_eq!(added.unwrap()["name"], json!(long("ò")));
+    assert_eq!(added.unwrap()["role_name"], json!(long("è")));
 }
 
 /// The entries there before the upgrade stay, and changes add theirs after them.

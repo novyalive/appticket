@@ -17659,7 +17659,7 @@
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. An account\nthat no agent has is only said to be unknown, without what was typed for it; new agents\nand the record have no name."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it; new agents and the record have no name."
           },
           "customers": {
             "type": "array",

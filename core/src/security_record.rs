@@ -5,12 +5,12 @@
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
-//! or by the statement that makes it, and one that changes nothing has no entry. So are in one
-//! transaction the refusals that begin and the mark that they have their entry. A
-//! failed sign-in with a password is counted before the password is checked, and its entry written
-//! after: a failure whose entry cannot be written stays counted, and is answered as an error. Whoever
-//! asks may go away in between, so the requests that write entries are carried to their end without
-//! them (`http::AppState::to_its_end`).
+//! or by the statement that makes it, and one that changes nothing has no entry. The entry
+//! of refusals that begin and the mark that they have it are in one transaction too. A failed sign-in
+//! with a password is counted before the password is checked, and its entry written after: a failure
+//! whose entry cannot be written stays counted, and is answered as an error. Whoever asks may go away
+//! in between, so the requests that write entries are carried to their end without them
+//! (`http::AppState::to_its_end`).
 //!
 //! An entry never holds a password, a token, or what was typed for an account that no agent has, and
 //! has a customer by its identifier only: entries never change, while a customer's name may have to.
@@ -171,8 +171,8 @@ pub enum What<'a> {
         has_local_password: bool,
     },
     AgentEdited {
-        before: AgentDetails<'a>,
-        after: AgentDetails<'a>,
+        before: NameAndEmail<'a>,
+        after: NameAndEmail<'a>,
     },
     AgentRoleChanged {
         before: &'a NamedRole,
@@ -229,7 +229,7 @@ pub enum What<'a> {
 
 /// The name and the e-mail address of an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgentDetails<'a> {
+pub struct NameAndEmail<'a> {
     pub name: &'a str,
     pub email: &'a str,
 }
@@ -393,7 +393,8 @@ pub enum Concerned {
     Agent { id: Uuid, name: String },
     /// An account no agent has. What was typed or claimed for it is not kept: it may be a password.
     Unknown,
-    /// A role, by the name it had before the change.
+    /// A role, by the name it had before the change; when it is renamed and given other permissions at
+    /// once, the entry of the permissions has the new name.
     Role(NamedRole),
     /// The agents to come, for what they get when nobody says otherwise.
     NewAgents,
@@ -484,9 +485,10 @@ pub struct SecurityRecordEntry {
     /// The agent or the role it concerns; null for an account that no agent has, for new agents and for
     /// the record.
     pub concerns_id: Option<Uuid>,
-    /// The name, then, of what it concerns: the one before the change, when it is renamed. An account
-    /// that no agent has is only said to be unknown, without what was typed for it; new agents
-    /// and the record have no name.
+    /// The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
+    /// address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
+    /// the place of the rest. An account that no agent has is only said to be unknown, without what was
+    /// typed for it; new agents and the record have no name.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for a sign-out and for a change.
     pub sign_in_method: Option<SignInMethod>,
@@ -565,6 +567,31 @@ pub struct Recording<'a> {
     pub clock: &'a Clock,
 }
 
+/// How many characters of a name, an address or an issuer an entry holds, whatever their own length:
+/// entries stay for long, and nobody shortens them later.
+const LONGEST: usize = 255;
+
+/// `text` as an entry holds it: whole, or its first [`LONGEST`] characters and `…`.
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// The values of an entry with each text in them [`cut`].
+fn cut_all(values: Value) -> Value {
+    match values {
+        Value::String(text) => Value::String(cut(&text)),
+        Value::Array(values) => values.into_iter().map(cut_all).collect(),
+        Value::Object(values) => values
+            .into_iter()
+            .map(|(name, value)| (name, cut_all(value)))
+            .collect(),
+        other => other,
+    }
+}
+
 /// Writes the entry of `what`, done to `concerned`. `db` is the transaction of what it tells of, if
 /// that changes anything.
 pub async fn write(
@@ -585,8 +612,10 @@ pub async fn write(
         "INSERT INTO security_record
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
               concerns_name, sign_in_method, refused_for, before, after)
-         VALUES ($1, $2, $3, $4, $5, (SELECT name FROM agents WHERE id = $5), $6, $7, $8, $9, $10,
-                 $11, $12, $13)
+         VALUES ($1, $2, $3, $4, $5,
+                 (SELECT CASE WHEN length(name) > $14 THEN left(name, $14) || '…' ELSE name END
+                  FROM agents WHERE id = $5),
+                 $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING ",
         entry_columns!()
     ))
@@ -598,11 +627,12 @@ pub async fn write(
     .bind(by.address().map(|address| address.to_string()))
     .bind(concerns)
     .bind(concerned.map(|(id, _)| id))
-    .bind(concerned.map(|(_, name)| name))
+    .bind(concerned.map(|(_, name)| cut(name)))
     .bind(what.sign_in_method())
     .bind(what.refused_for())
-    .bind(before)
-    .bind(after)
+    .bind(before.map(cut_all))
+    .bind(after.map(cut_all))
+    .bind(LONGEST as i32)
     .fetch_one(db)
     .await
     .map(Written)

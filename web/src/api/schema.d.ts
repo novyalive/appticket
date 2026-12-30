@@ -6094,9 +6094,10 @@ export interface components {
              */
             concerns_id?: string | null;
             /**
-             * @description The name, then, of what it concerns: the one before the change, when it is renamed. An account
-             *     that no agent has is only said to be unknown, without what was typed for it; new agents
-             *     and the record have no name.
+             * @description The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
+             *     address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
+             *     the place of the rest. An account that no agent has is only said to be unknown, without what was
+             *     typed for it; new agents and the record have no name.
              */
             concerns_name?: string | null;
             /**

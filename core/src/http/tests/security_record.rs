@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::own_password::{ADA, ADAS_PASSWORD, MARCO, add_ada, another_session};
+use super::security_record_changes::access;
 use super::ticket_turns::instant;
 use super::{
     Client, Logs, addon, agent_with, assert_refused, before_the_upgrade, post_from, sign_in_from,
@@ -534,14 +535,17 @@ async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
         clock: &state.clock,
     };
     let now = crate::auth::tests::now();
-    for identity in [
-        identity("sub-ada", ADA, true),
-        identity("sub-nadia", "nadia.quist@example.com", true),
-    ] {
-        let answer = crate::identities::sign_in(&db, recording, &identity, now).await;
+    // In the authorized group, she becomes an agent as she signs in.
+    let nadia = Identity {
+        authorized_group: AuthorizedGroup::Member,
+        ..identity("sub-nadia", "nadia.quist@example.com", true)
+    };
+    let as_it_was = access(&db).await;
+    for identity in [&identity("sub-ada", ADA, true), &nadia] {
+        let answer = crate::identities::sign_in(&db, recording, identity, now).await;
         assert!(answer.is_err());
+        assert_eq!(access(&db).await, as_it_was);
     }
-    assert_eq!(sessions().await, before);
     let (status, _) = api.call("DELETE", "/api/session", None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(sessions().await, before);
@@ -564,6 +568,8 @@ async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
     // The refusals still have their entry to write.
     assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS_PASSWORD).await);
     assert_eq!(refusals(&entries(&api).await).len(), 1);
+    let answer = crate::identities::sign_in(&db, recording, &nadia, now).await;
+    assert!(answer.unwrap().is_ok(), "it was only the entry that failed");
 }
 
 /// A failed sign-in waits for no change of the agent under way, which would tell that the account
