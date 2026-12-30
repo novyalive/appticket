@@ -13,8 +13,8 @@ export interface Session {
   allCustomers: boolean
   /** Asks the core again, after a change that may touch the agent's own role. */
   refresh: () => Promise<void>
-  /** Shows at once what the agent changed of their own, once the core has it. */
-  changed: (own: Partial<Agent>) => void
+  /** Shows at once a choice of the agent's own that they changed, once the core has it. */
+  ownChanged: (own: Pick<Agent, 'single_key_shortcuts'>) => void
 }
 
 export const SessionContext = createContext<Session | null>(null)

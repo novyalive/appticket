@@ -88,7 +88,8 @@ export function Find({ open, setOpen, sections, onAction, onOpen, onSignedOut }:
       )}
       {open === 'shortcuts' && (
         <Dialog label={t('shortcuts.title')} className="shortcuts" onClose={close} fallback={button}>
-          {/* The address leads the keyboard to the switch, but where it is on the page already. */}
+          {/* Pressed on the switch's own address, the link changes nothing, so the focus is moved here;
+              from another page the switch takes it as it is drawn. */}
           <Shortcuts onClose={close} onSwitch={() => run(() => document.getElementById(singleKeysSwitchId)?.focus())} />
         </Dialog>
       )}

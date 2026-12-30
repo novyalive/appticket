@@ -1946,7 +1946,7 @@
   "account.singleKeys": "Scorciatoie a tasto singolo",
   "account.singleKeys.on": "Attive",
   "account.singleKeys.off": "Disattivate",
-  "account.singleKeys.hint": "{keys} agiscono premendo un solo tasto, quando non scrivi. Disattivale se detti al computer o se ti capita di premerle senza volerlo: {find} e {send} continuano a funzionare. La scelta vale in ogni browser da cui accedi.",
+  "account.singleKeys.hint": "Per {keys} basta premere un solo tasto, quando non stai scrivendo. Disattiva queste scorciatoie se usi la dettatura vocale o se ti capita di premere quei tasti senza volerlo: {find} e {send} continuano a funzionare. La scelta vale in ogni browser da cui accedi.",
   "admin.title": "Amministrazione",
   "admin.agents": "Operatori",
   "admin.roles": "Ruoli",

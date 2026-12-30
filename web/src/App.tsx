@@ -293,7 +293,7 @@ function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
     allCustomers: agent.customer_access.kind === 'all',
     refresh: () => refreshAgent(),
     // On the agent as they are by now: signed out meanwhile, they stay so.
-    changed: (own) => onAgent((now) => now && { ...now, ...own }),
+    ownChanged: (own) => onAgent((now) => now && { ...now, ...own }),
   }), [agent, onAgent, refreshAgent])
   // The filters of the list last shown, kept while a ticket or another screen is open, so that the
   // way back finds the list as it was.
