@@ -1,0 +1,43 @@
+# Personal data is anonymised, not deleted, and the texts go with it
+
+A help desk must be able to remove what it keeps of a person when they ask for it, of a customer
+when it stops serving them, and of anyone once it no longer needs it. Until now the product never
+removed anything: a departed requester and an offboarded customer keep their history, a closed
+ticket changes no more, a ticket's history is never changed, and an announcement stays as it was
+sent.
+
+The product anonymises instead of deleting. A ticket keeps its number, dates, states, priority,
+topic, customer, assignee and deadlines, which the statistics count and which other tickets refer
+to, and loses every text: its title, messages, notes, drafts and proposals. The requester's name,
+addresses and details go too. Afterwards nobody can tell who the person was, the help desk
+included, and it cannot be undone.
+
+It happens to one requester, to one customer with all its requesters and tickets, or by itself to
+each ticket whose retention time has passed since it was closed. The help desk chooses the
+retention time and can switch the automatic part off. It starts on in a new installation; in one
+that is upgraded nothing is removed until someone answerable has seen how much it concerns and
+chosen.
+
+This is the one exception to the rules that keep a closed ticket and an announcement as they are.
+The ticket's history holds no text of a person, and stays unchanged.
+
+## Considered options
+
+- **Deleting tickets with their requester.** Simple to explain, but past statistics would change
+  each time someone asked, and tickets that follow or refer to a deleted one would point nowhere.
+- **Removing only names and addresses from the texts.** It would keep how a problem was solved,
+  but a name, a phone number or a detail about someone's health written in passing would stay, and
+  the ticket would pass for anonymous without being so.
+- **A mark that hides the data.** It could be undone, which is what it must not be: hidden data is
+  still kept.
+- **Remembering the addresses of who was anonymised**, to recognise them when they write again. It
+  would keep the very data that was to go; they are a new requester.
+
+## Consequences
+
+- How a problem was solved is lost with the ticket's texts. What is worth keeping for longer has to
+  be written elsewhere, without personal data, before then.
+- What someone else wrote on the requester's own tickets goes as well. On the tickets of others only
+  the requester's own messages go, and whoever anonymises them is shown those tickets to check.
+- A restored backup brings back what was removed since it was made, so anonymising has to be
+  repeated after a restore, and backups need an end of their own.
