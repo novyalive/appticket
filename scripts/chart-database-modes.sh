@@ -607,6 +607,26 @@ expect_kind Secret 0
 finish "cloudnativepg and external: no PostgreSQL of the chart's own, no Secret"
 
 # ---------------------------------------------------------------------------------------------
+# The notes on core.signIn.trustedProxies, which is a warning and never stops an install
+# ---------------------------------------------------------------------------------------------
+
+no_proxy_trusted='WARNING: core.signIn.trustedProxies is empty.'
+with_ingress=(--set ingress.enabled=true --set ingress.host=helpdesk.example.com)
+
+notes "${with_ingress[@]}"
+expect_note "$no_proxy_trusted"
+expect_note 'hold back everybody'
+finish "the notes with the Ingress and no trusted proxy: a warning naming core.signIn.trustedProxies"
+
+notes "${with_ingress[@]}" --set 'core.signIn.trustedProxies={10.0.0.0/8}'
+expect_note 'Agents sign in at https://helpdesk.example.com/'
+expect_no_note "$no_proxy_trusted"
+notes
+expect_note 'Agents sign in through a port-forward.'
+expect_no_note "$no_proxy_trusted"
+finish "the notes with a trusted proxy, or without the Ingress: no such warning"
+
+# ---------------------------------------------------------------------------------------------
 # Dumps: pg_dump reaches the same database as the core
 # ---------------------------------------------------------------------------------------------
 

@@ -512,7 +512,9 @@ every connection comes from the ingress controller, which passes the browser's a
 `core.signIn.trustedProxies` (`HD_TRUSTED_PROXIES`, addresses or networks separated by commas).
 With the list empty, the header is ignored and every agent is counted under the controller's
 address, so that a handful of failures by anyone (nine with the defaults) refuse everyone for a
-while.
+while. The chart's notes, which `helm install` and `helm upgrade` print, warn about it while the
+Ingress is enabled and the list is empty, and so does the core's log at every start when the help
+desk's public address is `https://`.
 
 **The chart's default list is empty: an install whose requesters use the portal must set it.**
 Every request for a link to the [requesters' portal](deploy.md#the-requesters-portal) is limited

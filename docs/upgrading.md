@@ -17,6 +17,10 @@ the one before may not run on the database they leave: going back then means res
   its place: that of the core (`HD_ASSISTANT_CORE_URL`, `core.url`), of the model's service
   (`HD_ASSISTANT_MODEL_URL`) and of Zabbix (`zabbix.url`). Otherwise the add-on's calls fail, and its log
   says that it met a redirect. The same holds for add-ons of your own built on the Rust SDK.
+- **Check the trusted proxies.** Behind a reverse proxy the core does not know
+  ([Trusted proxies](deploy.md#trusted-proxies)), everyone's failed sign-ins count under the proxy's one
+  address. The chart's notes now warn when the Ingress is enabled and `core.signIn.trustedProxies` is
+  empty, and the core's log when `HD_PUBLIC_URL` is `https://` and `HD_TRUSTED_PROXIES` is not set.
 
 ### What the upgrade does
 
