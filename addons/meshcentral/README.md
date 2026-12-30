@@ -222,8 +222,8 @@ nor its summary:
 - The state of a value is apart from the asset's
   ([ADR 0018](../../docs/adr/0018-live-details-carry-typed-values-and-one-add-on-speaks-for-each-standard-measure.md)).
 - The volumes are as of when the agent last sent its system information, which may be months ago: an
-  asset would stay marked for a disk freed since. A volume read long ago keeps its state, with its
-  date beside it.
+  asset would stay marked for a disk freed since. A volume read long ago keeps its state, and
+  is dated as before.
 
 ## Asset states
 
