@@ -389,7 +389,8 @@ pub fn describe(
 }
 
 /// The local volumes of `system`, as of `as_of`: each a bar of the bytes used out of its size,
-/// the standard measure of its name, in the order of those names, once each. A name the contract
+/// coloured by its [`volume_state`], the standard measure of its name, in the order of those
+/// names, once each. A name the contract
 /// does not take, longer than 200 characters, is left out, and so are the volumes beyond the 30
 /// measures an answer may have.
 fn volumes(system: &SystemInfo, as_of: OffsetDateTime) -> Vec<Measure> {
@@ -410,12 +411,35 @@ fn volumes(system: &SystemInfo, as_of: OffsetDateTime) -> Vec<Measure> {
         .map(|(measure, volume)| {
             let named = at_most(&format!("Volume {}", volume.name.trim()), MAX_LABEL);
             // Sizes up to 8 PiB are exact as the contract's numbers.
-            Measure::new(label(&named, &named), volume.used as f64, Unit::Bytes)
+            let mut bar = Measure::new(label(&named, &named), volume.used as f64, Unit::Bytes)
                 .max(volume.size as f64)
                 .standard_measure(measure)
-                .as_of(as_of)
+                .as_of(as_of);
+            bar.state = volume_state(volume);
+            bar
         })
         .collect()
+}
+
+/// The share used, in percent, from which a volume is a warning.
+const VOLUME_WARNING_PERCENT: u128 = 90;
+
+/// The share used, in percent, from which a volume is a problem.
+const VOLUME_PROBLEM_PERCENT: u128 = 95;
+
+/// How full `volume` is, by the share used of the bytes people can use, compared in whole numbers
+/// so that it is exact at the bounds; none when those are not known. It is the volume's alone,
+/// never the device's ([`detail_state`]).
+fn volume_state(volume: &Volume) -> Option<DetailState> {
+    let usable = u128::from(volume.usable?);
+    let used_from = |percent: u128| u128::from(volume.used) * 100 >= usable * percent;
+    Some(if used_from(VOLUME_PROBLEM_PERCENT) {
+        DetailState::Problem
+    } else if used_from(VOLUME_WARNING_PERCENT) {
+        DetailState::Warning
+    } else {
+        DetailState::Ok
+    })
 }
 
 /// `details` within the contract's 64 KiB. Its other limits count characters, so that the names
@@ -2129,10 +2153,11 @@ mod tests {
     /// When the agents sent their system information, as `as_of`.
     const SENT: &str = "2026-11-27T17:45:16Z";
 
+    /// A volume less than 90% full, as the live details say it.
     fn volume(name: &str, used: u64, size: u64, as_of: &str) -> Value {
         let label = format!("Volume {name}");
         json!({"label": json_label(&label, &label), "value": used, "unit": "bytes",
-               "max": size, "measure": format!("volume:{name}"), "as_of": as_of})
+               "max": size, "state": "ok", "measure": format!("volume:{name}"), "as_of": as_of})
     }
 
     #[test]
@@ -2573,9 +2598,13 @@ mod tests {
     /// The live details of a Linux device of [`NODE`] whose agent reported `volumes`, as `df`
     /// lists them, in KiB.
     fn with_volumes(volumes: Value) -> TypedDetails {
+        with_hardware(json!({"linux": {"volumes": volumes}}))
+    }
+
+    /// The live details of a device of [`NODE`] whose agent reported `hardware`.
+    fn with_hardware(hardware: Value) -> TypedDetails {
         let node = json!({"_id": NODE, "mtype": 2, "agent": {"ver": 0, "id": 6}, "conn": 1});
-        let reply = json!({"nodeid": NODE, "time": CONNECTED,
-                           "hardware": {"linux": {"volumes": volumes}}});
+        let reply = json!({"nodeid": NODE, "time": CONNECTED, "hardware": hardware});
         let reported = Reported {
             system: SystemInfo::of(&reply),
             network: None,
@@ -2586,6 +2615,188 @@ mod tests {
     fn mounted(mount_point: &str) -> Value {
         json!({"size": "1024", "used": "512", "available": "512", "mount_point": mount_point,
                "type": "ext4"})
+    }
+
+    /// The value, the maximum and the state of the one volume of `details`; none when it is left
+    /// out.
+    fn only_volume(details: &TypedDetails) -> Option<(f64, f64, Option<DetailState>)> {
+        assert!(details.measures.len() <= 1, "{:?}", details.measures);
+        let measure = details.measures.first()?;
+        Some((measure.value, measure.max.unwrap(), measure.state))
+    }
+
+    /// The state of the Windows drive of `size` bytes with `free` of them left.
+    fn windows_state(size: u64, free: u64) -> Option<DetailState> {
+        let details = with_hardware(json!({"windows": {"volumes": {
+            "C": {"size": size, "sizeremaining": free, "dType": 3}}}}));
+        let (value, max, state) = only_volume(&details).unwrap();
+        // The bar is the bytes used out of the size.
+        assert_eq!((value, max), ((size - free) as f64, size as f64));
+        state
+    }
+
+    #[test]
+    fn a_windows_volume_is_a_warning_from_90_percent_of_its_size_and_a_problem_from_95() {
+        for (free, state) in [
+            (1000, DetailState::Ok),
+            (101, DetailState::Ok),
+            (100, DetailState::Warning),
+            (51, DetailState::Warning),
+            (50, DetailState::Problem),
+            (0, DetailState::Problem),
+        ] {
+            assert_eq!(windows_state(1000, free), Some(state), "{free} free");
+        }
+        // One byte apart, which floating point would round to the bound.
+        const EXABYTE: u64 = 1_000_000_000_000_000_000;
+        for (free, state) in [
+            (EXABYTE / 10 + 1, DetailState::Ok),
+            (EXABYTE / 10, DetailState::Warning),
+            (EXABYTE / 20 + 1, DetailState::Warning),
+            (EXABYTE / 20, DetailState::Problem),
+        ] {
+            assert_eq!(windows_state(EXABYTE, free), Some(state), "{free} free");
+        }
+        assert_eq!(windows_state(u64::MAX, 0), Some(DetailState::Problem));
+    }
+
+    /// The one volume of a Linux device, as [`only_volume`], of `size` KiB with `used` and, when
+    /// its agent says it, `available`.
+    fn linux_volume(
+        size: Value,
+        used: Value,
+        available: Option<Value>,
+    ) -> Option<(f64, f64, Option<DetailState>)> {
+        let mut listed = json!({"size": size, "used": used, "mount_point": "/", "type": "ext4"});
+        if let Some(available) = available {
+            listed["available"] = available;
+        }
+        only_volume(&with_volumes(json!([listed])))
+    }
+
+    #[test]
+    fn a_linux_volume_s_state_is_by_the_space_used_out_of_used_and_available() {
+        // Of 1050 KiB, 50 are kept for root.
+        for (used, available, state) in [
+            (0, 1000, DetailState::Ok),
+            (899, 101, DetailState::Ok),
+            (900, 100, DetailState::Warning),
+            (949, 51, DetailState::Warning),
+            (950, 50, DetailState::Problem),
+            // Full for everyone but root, with its bar at 95.2%, and then for root too.
+            (1000, 0, DetailState::Problem),
+            (1050, 0, DetailState::Problem),
+        ] {
+            assert_eq!(
+                linux_volume(
+                    json!("1050"),
+                    json!(used.to_string()),
+                    Some(json!(available.to_string()))
+                ),
+                // The bar is out of the size.
+                Some((f64::from(used) * 1024.0, 1_075_200.0, Some(state))),
+                "{used} used, {available} available"
+            );
+        }
+        // A problem with its bar at 90%, as 10% is kept for root.
+        assert_eq!(
+            linux_volume(json!("1000"), json!("900"), Some(json!("0"))),
+            Some((921_600.0, 1_024_000.0, Some(DetailState::Problem)))
+        );
+    }
+
+    #[test]
+    fn a_linux_volume_whose_available_space_is_not_known_has_no_state() {
+        for available in [
+            None,
+            Some(json!(null)),
+            Some(json!("")),
+            Some(json!("-")),
+            Some(json!("12M")),
+            Some(json!("-4")),
+            Some(json!(-4)),
+            Some(json!(0.5)),
+            Some(json!({})),
+            // More bytes than can be counted, alone or with those used.
+            Some(json!(u64::MAX.to_string())),
+            Some(json!((u64::MAX / 1024).to_string())),
+        ] {
+            assert_eq!(
+                linux_volume(json!("1000"), json!("990"), available.clone()),
+                Some((1_013_760.0, 1_024_000.0, None)),
+                "{available:?}"
+            );
+        }
+        // Nothing used and nothing available.
+        assert_eq!(
+            linux_volume(json!("1000"), json!("0"), Some(json!("0"))),
+            Some((0.0, 1_024_000.0, None))
+        );
+    }
+
+    #[test]
+    fn a_volume_whose_size_or_used_space_is_not_known_is_left_out() {
+        for (size, used) in [
+            (json!(null), json!("990")),
+            (json!("-"), json!("990")),
+            (json!("0"), json!("0")),
+            (json!("-1000"), json!("990")),
+            (json!("1000"), json!(null)),
+            (json!("1000"), json!("-990")),
+            (json!("1000"), json!("1001")),
+        ] {
+            assert_eq!(
+                linux_volume(size.clone(), used.clone(), Some(json!("10"))),
+                None,
+                "{used} of {size}"
+            );
+        }
+        for drive in [
+            json!({"sizeremaining": 10, "dType": 3}),
+            json!({"size": "many", "sizeremaining": 10, "dType": 3}),
+            json!({"size": 0, "sizeremaining": 0, "dType": 3}),
+            json!({"size": 1000, "dType": 3}),
+            json!({"size": 1000, "sizeremaining": -10, "dType": 3}),
+            json!({"size": 1000, "sizeremaining": 1001, "dType": 3}),
+        ] {
+            let details = with_hardware(json!({"windows": {"volumes": {"C": drive}}}));
+            assert_eq!(only_volume(&details), None, "{drive}");
+        }
+    }
+
+    #[test]
+    fn a_full_volume_colours_its_own_bar_alone_not_the_device() {
+        let cache = reported_cache();
+        let states_before = entries(&cache);
+        // Full when its agent last sent its system information, two months before it connected.
+        let mut full = fixture(WINDOWS_SYSTEM);
+        full["time"] = json!(1_790_531_116_000_i64);
+        full["hardware"]["windows"]["volumes"]["C"]["sizeremaining"] = json!(0);
+        cache.reported(Info::System, &full);
+
+        let details = read_details(&cache, WINDOWS);
+        let (c, d) = (&details["measures"][0], &details["measures"][1]);
+        assert_eq!(
+            (&c["value"], &c["max"]),
+            (&c["max"], &json!(509_722_226_688_u64))
+        );
+        // An old value keeps its state, and says how old it is.
+        assert_eq!(
+            (&c["state"], &c["as_of"]),
+            (&json!("problem"), &json!("2026-09-27T17:45:16Z"))
+        );
+        assert_eq!(d["state"], "ok");
+        assert_eq!(details["state"], "ok");
+        assert_eq!(details.get("problems"), None, "{details}");
+
+        let states = entries(&cache);
+        assert_eq!(states, states_before);
+        let entry = &states[&reference(WINDOWS)];
+        assert_eq!(entry.state, DetailState::Ok);
+        assert_eq!(
+            entry.summary,
+            Some(label("online for 1 hour", "online da 1 ora"))
+        );
     }
 
     #[test]

@@ -25,6 +25,9 @@ the one before may not run on the database they leave: going back then means res
 ### What the upgrade does
 
 - The e-mail with a link to sign in to the portal greets every requester alike, without their name.
+- The MeshCentral add-on colours the volumes that are nearly full in an asset's live details: a warning
+  from 90% used, a problem from 95%. The asset's own state stays as it was, by whether the device is
+  online ([how they are counted](../addons/meshcentral/README.md#how-full-a-volume-is)).
 
 ### Scripts that use the API
 

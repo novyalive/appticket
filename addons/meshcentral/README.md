@@ -105,7 +105,7 @@ answers that it has none ([research](../../docs/research/meshcentral.md#2-least-
 
 | What | Shows |
 |---|---|
-| State | *ok* when the device is online, *warning* when it is offline; never *problem*: MeshCentral is not monitoring. A local device, which MeshCentral never connects to, is always a warning. A security center that is not OK colours its own line, never the state. |
+| State | *ok* when the device is online, *warning* when it is offline; never *problem*: MeshCentral is not monitoring. A local device, which MeshCentral never connects to, is always a warning. A security center that is not OK colours its own line, and a full volume its own bar, never the state. |
 | Online since / Offline since | When its agent (or Intel AMT) connected, or since when it is offline, as `2026-11-27 17:45:16 UTC`. When MeshCentral gives no time, as for a local device, *Connection* (*Connessione*) says *Online* or *Offline* alone, in Italian too. |
 | Started (*Avviato*) | When the device last started, as its agent says (`lastbootuptime`), which agents see as how long ago, while its agent is connected; the standard measure `boot`. |
 | Address of the last connection | The address its agent last connected from, as MeshCentral saw it (`ip`), without the port. |
@@ -119,7 +119,7 @@ answers that it has none ([research](../../docs/research/meshcentral.md#2-least-
 | Installed memory (*Memoria installata*) | The memory installed, in the largest unit that holds it whole, as `16 GB` or `1536 MB`: on Windows the sum of its modules; on Linux of what DMI gives each slot, and on macOS of what `system_profiler` does, empty slots left out. |
 | Local IPv4 addresses (*Indirizzi IPv4 locali*) | The IPv4 addresses of its network interfaces that are up, as `192.0.2.114, 192.0.2.129`, without loopback (`127.0.0.0/8`) and link-local (`169.254.0.0/16`) ones. |
 | Pending reboot (*Riavvio in sospeso*) | Why Windows waits for a reboot, as `File Rename`, a *warning*; only when it does. |
-| Volume `C:`, Volume `/srv` | Each local volume a bar of the bytes used out of its size, the standard measure `volume:<name>`: on Windows its drives of a local disk, by drive letter, not CD drives, removable or network drives; on Linux the file systems `df` lists, by mount point, but snap images (`squashfs`), container layers (`overlay`), memory (`tmpfs`, `devtmpfs`, `ramfs`), CDs and network shares (NFS, SMB, FUSE). None on macOS, whose agent gives sizes rounded for people. |
+| Volume `C:`, Volume `/srv` | Each local volume a bar of the bytes used out of its size, coloured by [how full it is](#how-full-a-volume-is), the standard measure `volume:<name>`: on Windows its drives of a local disk, by drive letter, not CD drives, removable or network drives; on Linux the file systems `df` lists, by mount point, but snap images (`squashfs`), container layers (`overlay`), memory (`tmpfs`, `devtmpfs`, `ramfs`), CDs and network shares (NFS, SMB, FUSE). None on macOS, whose agent gives sizes rounded for people. |
 
 The security center's lines are in MeshCentral's words, `OK`, `WARNING`, `PROBLEM` or `UNKNOWN`
 (Linux's firewall may say `BAD`): *ok* when `OK`, a *warning* otherwise. Each line, as each value,
@@ -197,6 +197,33 @@ it answers what the add-on cannot read. The rounds and the session wait out a re
 once MeshCentral refuses the login, wants a second factor, or the domain is one the add-on does
 not work on, neither signs in again for 15 minutes, and the session opens again as soon as a
 round is let in.
+
+### How full a volume is
+
+Each volume has a state of its own, by the share used of the space people can use, which colours
+its bar: *ok* below 90%, a *warning* from 90% and a *problem* from 95%. The two shares are the same
+for every volume.
+
+- **On Windows** the share is the bytes used out of the volume's size.
+- **On Linux** it is used / (used + available), as `df` counts it. A file system such as ext4
+  usually keeps about 5% of its size for root, so by its size alone it would reach 95% only when it
+  is already full for everyone else.
+
+The bar is the bytes used out of the size on both, so on Linux a volume may be a *problem* with its
+bar at about 90%: part of what is left of it is kept for root. A Linux volume whose available
+space MeshCentral does not give, or with nothing used and nothing available, has no state; one whose
+size or used space is not known is left out, as is a Windows one without its free space.
+
+A full volume does not change the asset's state, in its live details and in the asset list alike,
+nor its summary:
+
+- MeshCentral is not monitoring, and the add-on never gives a device the state *problem*: what the
+  security center says colours its own line only, too.
+- The state of a value is apart from the asset's
+  ([ADR 0018](../../docs/adr/0018-live-details-carry-typed-values-and-one-add-on-speaks-for-each-standard-measure.md)).
+- The volumes are as of when the agent last sent its system information, which may be months ago: an
+  asset would stay marked for a disk freed since. A volume read long ago keeps its state, with its
+  date beside it.
 
 ## Asset states
 
