@@ -124,7 +124,8 @@ async fn a_requester_signs_in_with_the_link_sent_to_their_address(db: PgPool) {
     assert_eq!(mail.len(), 1);
     let (subject, text) = &mail[0];
     assert_eq!(subject, "Your link to sign in to the Help desk portal");
-    assert!(text.starts_with("Hello Ada Fenwright,"), "{text}");
+    assert!(text.starts_with("Hello,\n"), "{text}");
+    assert!(!text.contains("Fenwright"), "{text}");
     assert!(text.contains("15 minutes"), "{text}");
 
     let (status, cookie, body) = follow(&portal, &link_in(text), "en").await;
@@ -608,7 +609,8 @@ async fn the_e_mail_speaks_the_requester_s_language(db: PgPool) {
     let mail = queued_mail(&db, "ada@brightfield.test").await;
     let (subject, text) = &mail[0];
     assert_eq!(subject, "Il tuo link per accedere al portale Help desk");
-    assert!(text.starts_with("Ciao Ada Fenwright,"), "{text}");
+    assert!(text.starts_with("Ciao,\n"), "{text}");
+    assert!(!text.contains("Fenwright"), "{text}");
     assert!(text.contains("entro 15 minuti"), "{text}");
 
     let (_, _, session) = follow(&portal, &link_in(text), "it").await;

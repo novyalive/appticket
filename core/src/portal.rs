@@ -101,7 +101,7 @@ pub async fn send_link(
     // Requests for the same address take their turn, so that the last one voids the others'
     // links, also for an address of nobody, which has no requester.
     take_turn(&mut tx, address).await?;
-    let (requester, name, portal_language) = match requesters::recognise(&mut tx, address).await? {
+    let (requester, portal_language) = match requesters::recognise(&mut tx, address).await? {
         Recognised::Requester { id, .. } => {
             // And so do requests for any of the requester's addresses.
             take_turn(&mut tx, &id.to_string()).await?;
@@ -118,12 +118,12 @@ pub async fn send_link(
             if !theirs {
                 return Ok(());
             }
-            let (name, portal_language): (Option<String>, Option<Language>) =
-                sqlx::query_as("SELECT name, portal_language FROM requesters WHERE id = $1")
+            let portal_language: Option<Language> =
+                sqlx::query_scalar("SELECT portal_language FROM requesters WHERE id = $1")
                     .bind(id)
                     .fetch_one(&mut *tx)
                     .await?;
-            (Some(id), name, portal_language)
+            (Some(id), portal_language)
         }
         Recognised::Domain { .. } => {
             // Made-up addresses of the domain, asked for from many network addresses, must not
@@ -134,7 +134,7 @@ pub async fn send_link(
             if !limits.count_domain_link(&mut tx, domain).await? {
                 return Ok(());
             }
-            (None, None, None)
+            (None, None)
         }
         Recognised::Excluded | Recognised::Unknown => return Ok(()),
     };
@@ -164,7 +164,6 @@ pub async fn send_link(
     .await?;
     let (subject, body) = link_mail(
         portal_language.unwrap_or(language),
-        name.as_deref(),
         &links.sender.name,
         &links.link(&token),
     );
@@ -193,16 +192,10 @@ async fn take_turn(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<()> 
     Ok(())
 }
 
-/// The subject and text of the e-mail with a sign-in link, in `language`, to the requester called
-/// `name`, from the help desk whose sender is called `help_desk`.
-fn link_mail(
-    language: Language,
-    name: Option<&str>,
-    help_desk: &str,
-    link: &str,
-) -> (String, String) {
+/// The subject and text of the e-mail with a sign-in link, in `language`, from the help desk whose
+/// sender is called `help_desk`. It greets everyone alike, without the requester's name.
+fn link_mail(language: Language, help_desk: &str, link: &str) -> (String, String) {
     let minutes = LINK_LIFETIME.whole_minutes();
-    let name = name.map(str::trim).filter(|n| !n.is_empty());
     let help_desk = help_desk.trim();
     match language {
         Language::En => {
@@ -211,11 +204,10 @@ fn link_mail(
             } else {
                 format!("the {help_desk} portal")
             };
-            let greeting = name.map_or_else(|| "Hello,".to_owned(), |n| format!("Hello {n},"));
             (
                 format!("Your link to sign in to {portal}"),
                 format!(
-                    "{greeting}\n\nto sign in to {portal}, open this link:\n\n{link}\n\n\
+                    "Hello,\n\nto sign in to {portal}, open this link:\n\n{link}\n\n\
                      It works once, within {minutes} minutes. If you did not ask for it, ignore \
                      this e-mail: without the link nobody signs in as you.\n"
                 ),
@@ -227,11 +219,10 @@ fn link_mail(
             } else {
                 format!("al portale {help_desk}")
             };
-            let greeting = name.map_or_else(|| "Ciao,".to_owned(), |n| format!("Ciao {n},"));
             (
                 format!("Il tuo link per accedere {portal}"),
                 format!(
-                    "{greeting}\n\nper accedere {portal}, apri questo link:\n\n{link}\n\n\
+                    "Ciao,\n\nper accedere {portal}, apri questo link:\n\n{link}\n\n\
                      Funziona una volta sola, entro {minutes} minuti. Se non l'hai chiesto tu, \
                      ignora questa e-mail: senza il link nessuno accede al tuo posto.\n"
                 ),
