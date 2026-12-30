@@ -863,9 +863,9 @@ export interface paths {
         /**
          * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
          *     failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-         *     and after, those of how long the record is kept, and what agents exported. The most recent
-         *     first, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same
-         *     ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
+         *     and after, those of how long the record is kept and where it is sent, and what agents exported. The
+         *     most recent first, 50 at a time. With filters, only the entries they leave: `next` then goes on under
+         *     the same ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
          *     permission to read it (`security_record.view`) and access to all customers.
          */
         get: operations["list"];
@@ -965,6 +965,37 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security-record/syslog-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The syslog server that the entries of the security record are sent to. Needs what reading the
+         *     record does.
+         */
+        get: operations["forwarding"];
+        /**
+         * Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
+         *     the security record made from then on are sent to it over TLS (RFC 5424 and RFC 5425), the one of the
+         *     setting up first, and those that still waited for the server before. Nothing is tried now. The same
+         *     server as there is changes nothing, and is not recorded.
+         */
+        put: operations["set_syslog_server"];
+        post?: never;
+        /**
+         * Removes the syslog server, and records it. Only an Administrator can. No entry is sent any more, not
+         *     those that still wait either: they stay in the record. Without a server it changes nothing, and is
+         *     not recorded.
+         */
+        delete: operations["remove_syslog_server"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4486,7 +4517,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "security_record" | "statistics";
+        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "security_record" | "statistics" | "syslog_server";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -5118,7 +5149,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -6179,14 +6210,14 @@ export interface components {
             /**
              * Format: uuid
              * @description The agent or the role it concerns; null for an account that no agent has, for new agents, for the
-             *     record and for the statistics.
+             *     record, for the statistics and for the syslog server.
              */
             concerns_id?: string | null;
             /**
              * @description The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
              *     address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
              *     the place of the rest. An account that no agent has is only said to be unknown, without what was
-             *     typed for it; new agents, the record and the statistics have no name.
+             *     typed for it; new agents, the record, the statistics and the syslog server have no name.
              */
             concerns_name?: string | null;
             /**
@@ -6203,6 +6234,10 @@ export interface components {
              */
             refused_for?: components["schemas"]["RefusedFor"][] | null;
             sign_in_method?: components["schemas"]["SignInMethod"] | null;
+        };
+        /** @description Where the entries of the security record are sent. */
+        SecurityRecordForwarding: {
+            syslog_server?: components["schemas"]["SyslogServer"] | null;
         };
         /** @description A page of the security record, the most recent first. */
         SecurityRecordPage: {
@@ -6256,6 +6291,28 @@ export interface components {
             runs_on: components["schemas"]["Asset"][];
             /** @description The customers that use it, those within the agent's customer access. */
             used_by: components["schemas"]["CustomerRef"][];
+        };
+        SetSyslogServer: {
+            /**
+             * @description The certificate of the authority that the server's own is checked against, in PEM; several one
+             *     after the other. Left out or null for the public authorities. A private key is refused.
+             */
+            certificate_authority?: string | null;
+            /**
+             * @description The server's name, such as `logs.example.com`, or its IP address, without a scheme or a port.
+             *     Its certificate must be for it.
+             */
+            host: string;
+            /**
+             * @description The entries sent are those of this severity and of the more severe ones; `informational`, which
+             *     is all of them, unless given.
+             */
+            lowest_severity?: components["schemas"]["SyslogSeverity"];
+            /**
+             * Format: int32
+             * @description The port of syslog over TLS, 6514 unless given.
+             */
+            port?: number;
         };
         /** @description An address to send a sign-in link to. */
         SignInLinkRequest: {
@@ -7379,6 +7436,31 @@ export interface components {
             /** @description Whether to switch them on, or off. */
             on: boolean;
         };
+        /** @description The syslog server that the entries of the security record are sent to, over TLS. */
+        SyslogServer: {
+            /**
+             * @description The fingerprint of each of those certificates, such as `sha-256:4F:0A:…`; none for the public
+             *     authorities. Entries of the record have these in the place of the certificates.
+             */
+            authority_fingerprints: string[];
+            /**
+             * @description The certificates of the authorities that its own is checked against, in PEM; null for the
+             *     public authorities. When there are some, no other authority is taken.
+             */
+            certificate_authority?: string | null;
+            /** @description Its name, such as `logs.example.com`, or its IP address: its certificate must be for it. */
+            host: string;
+            /** @description The entries sent are those of this severity and of the more severe ones. */
+            lowest_severity: components["schemas"]["SyslogSeverity"];
+            /** Format: int32 */
+            port: number;
+        };
+        /**
+         * @description The severities an entry can have, of those RFC 5424 names, with their numbers there: a lower number
+         *     is more severe.
+         * @enum {string}
+         */
+        SyslogSeverity: "critical" | "error" | "warning" | "notice" | "informational";
         /**
          * @description A name of the add-on's system as the add-on sends it, such as a host group of a monitoring
          *     tool: trimmed, it is not blank, holds no control character, is no longer than the core takes
@@ -10084,7 +10166,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed";
                 /** @description The `next` of the page read last, to read the 50 before it; left out for the most recent. */
                 before?: string;
             };
@@ -10193,7 +10275,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed";
                 /** @description The language of the agent who asks: that of the topics' names. `en` when it is left out. */
                 language?: "en" | "it";
             };
@@ -10377,6 +10459,119 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    forwarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityRecordForwarding"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_syslog_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSyslogServer"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_syslog_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

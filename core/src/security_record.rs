@@ -1,7 +1,7 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, their sign-outs, the changes to agents, roles and customer access and of how long the
-//! record itself is kept, and what agents export. Nobody changes an entry, and only the core
-//! removes it, once its retention time has passed ([`retention`]).
+//! refused ones, their sign-outs, the changes to agents, roles and customer access, of how long the
+//! record itself is kept and of the syslog server it is sent to, and what agents export. Nobody changes
+//! an entry, and only the core removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -16,7 +16,8 @@
 //!
 //! An entry never holds a password, a token, or what was typed for an account that no agent has, and
 //! has a customer by its identifier only: entries never change, while a customer's name may have to.
-//! Each goes to the core's own log too, once it is committed.
+//! Each goes to the core's own log too, once it is committed, and to the syslog server if there is one
+//! ([`forwarding`]).
 
 use std::collections::HashSet;
 
@@ -47,7 +48,13 @@ macro_rules! entry_columns {
 // After the macro above, which they use too.
 mod export;
 mod filters;
+pub mod forwarding;
 pub mod retention;
+pub mod severity;
+mod syslog_message;
+pub mod syslog_server;
+
+use syslog_server::SyslogServer;
 
 use export::RecordCovered;
 pub use export::file;
@@ -162,6 +169,19 @@ pub enum Kind {
     #[serde(rename = "statistics.exported")]
     #[sqlx(rename = "statistics.exported")]
     StatisticsExported,
+    /// A syslog server was set up, where there was none: from this entry on, the entries go to it.
+    #[serde(rename = "syslog_server.set_up")]
+    #[sqlx(rename = "syslog_server.set_up")]
+    SyslogServerSetUp,
+    /// The syslog server's address, the authority its certificate is checked against or the lowest
+    /// severity sent changed.
+    #[serde(rename = "syslog_server.changed")]
+    #[sqlx(rename = "syslog_server.changed")]
+    SyslogServerChanged,
+    /// The syslog server was removed: no entry goes to it any more, this one included.
+    #[serde(rename = "syslog_server.removed")]
+    #[sqlx(rename = "syslog_server.removed")]
+    SyslogServerRemoved,
 }
 
 /// How an agent signs in.
@@ -255,6 +275,12 @@ pub enum What<'a> {
         after: i32,
     },
     Exported(&'a Exported),
+    SyslogServerSetUp(&'a SyslogServer),
+    SyslogServerChanged {
+        before: &'a SyslogServer,
+        after: &'a SyslogServer,
+    },
+    SyslogServerRemoved(&'a SyslogServer),
 }
 
 /// What an export covers.
@@ -345,6 +371,9 @@ impl What<'_> {
             What::RetentionChanged { .. } => Kind::RetentionChanged,
             What::Exported(Exported::Record(_)) => Kind::RecordExported,
             What::Exported(Exported::Statistics(_)) => Kind::StatisticsExported,
+            What::SyslogServerSetUp(_) => Kind::SyslogServerSetUp,
+            What::SyslogServerChanged { .. } => Kind::SyslogServerChanged,
+            What::SyslogServerRemoved(_) => Kind::SyslogServerRemoved,
         }
     }
 
@@ -434,6 +463,21 @@ impl What<'_> {
                 json!({"retention_months": after}),
             ),
             What::Exported(exported) => (None, Some(exported.value())),
+            What::SyslogServerSetUp(server) => (None, Some(server.recorded())),
+            What::SyslogServerChanged { before, after } => {
+                let (mut old, mut new) = (before.recorded(), after.recorded());
+                if let (Some(old), Some(new)) = (old.as_object_mut(), new.as_object_mut()) {
+                    // Only what changed.
+                    let same: Vec<String> =
+                        old.keys().filter(|v| old[*v] == new[*v]).cloned().collect();
+                    for value in same {
+                        old.remove(&value);
+                        new.remove(&value);
+                    }
+                }
+                both(old, new)
+            }
+            What::SyslogServerRemoved(server) => (Some(server.recorded()), None),
         }
     }
 
@@ -461,6 +505,8 @@ pub enum Concerned {
     SecurityRecord,
     /// The statistics.
     Statistics,
+    /// The syslog server the entries are sent to.
+    SyslogServer,
 }
 
 impl Concerned {
@@ -495,6 +541,7 @@ impl Concerned {
             Concerned::NewAgents => (Concerns::NewAgents, None),
             Concerned::SecurityRecord => (Concerns::SecurityRecord, None),
             Concerned::Statistics => (Concerns::Statistics, None),
+            Concerned::SyslogServer => (Concerns::SyslogServer, None),
         }
     }
 }
@@ -528,6 +575,8 @@ pub enum Concerns {
     SecurityRecord,
     /// The statistics.
     Statistics,
+    /// The syslog server the entries are sent to.
+    SyslogServer,
 }
 
 /// An entry of the security record.
@@ -547,12 +596,12 @@ pub struct SecurityRecordEntry {
     pub address: Option<String>,
     pub concerns: Concerns,
     /// The agent or the role it concerns; null for an account that no agent has, for new agents, for the
-    /// record and for the statistics.
+    /// record, for the statistics and for the syslog server.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
     /// address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
     /// the place of the rest. An account that no agent has is only said to be unknown, without what was
-    /// typed for it; new agents, the record and the statistics have no name.
+    /// typed for it; new agents, the record, the statistics and the syslog server have no name.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
@@ -649,8 +698,8 @@ fn cut_all(values: Value) -> Value {
     }
 }
 
-/// Writes the entry of `what`, done to `concerned`. `db` is the transaction of what it tells of, if
-/// that changes anything.
+/// Writes the entry of `what`, done to `concerned`, and keeps it to be sent when there is a syslog
+/// server that takes its severity. `db` is the transaction of what it tells of, if that changes anything.
 pub async fn write(
     db: impl sqlx::PgExecutor<'_>,
     Recording { by, clock }: Recording<'_>,
@@ -666,7 +715,8 @@ pub async fn write(
     let (concerns, concerned) = concerned.stored();
     let (before, after) = what.values();
     sqlx::query_as(concat!(
-        "INSERT INTO security_record
+        "WITH entry AS (
+         INSERT INTO security_record
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
               concerns_name, sign_in_method, refused_for, before, after)
          VALUES ($1, $2, $3, $4, $5,
@@ -674,7 +724,15 @@ pub async fn write(
                   FROM agents WHERE id = $5),
                  $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING ",
-        entry_columns!()
+        entry_columns!(),
+        "), to_send AS (
+             INSERT INTO security_record_to_send (at, entry_id, setup_id)
+             SELECT entry.at, entry.id, server.setup_id FROM entry, syslog_server server
+             WHERE server.lowest_severity >= $15
+         )
+         SELECT ",
+        entry_columns!(),
+        " FROM entry"
     ))
     .bind(Uuid::new_v4())
     .bind(what.kind())
@@ -690,6 +748,7 @@ pub async fn write(
     .bind(before.map(cut_all))
     .bind(after.map(cut_all))
     .bind(LONGEST as i32)
+    .bind(what.kind().severity())
     .fetch_one(db)
     .await
     .map(Written)

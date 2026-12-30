@@ -780,6 +780,23 @@ that cannot be read, still stops the core: fix or remove those settings first, t
 sign-in on. When the core starts with local sign-in off, it also ends any session opened with a
 local password that is still there.
 
+### Outgoing connections
+
+Where the help desk's network lets only some connections out, these are the ones the core opens. It needs
+no other:
+
+| To | When |
+|---|---|
+| the PostgreSQL database | always |
+| the mailbox (`HD_IMAP_URL`) and the SMTP server (`HD_SMTP_URL`) | when they are set |
+| each add-on, at the URL it is registered at | when it has some |
+| the identity providers, of agents and of requesters | when they are set |
+| a syslog server, over TLS on port 6514 as a rule | when an Administrator sets one up for the [security record](guide/syslog.md) |
+
+The syslog server is not a setting of the installation: its name, its port and the authority of its
+certificate are in Administration and in the database. The chart's NetworkPolicies let the core out to
+anywhere.
+
 ### Importing customers, sites, requesters and assets
 
 Customers, their sites, their requesters and their assets can be imported from CSV files, in the

@@ -371,6 +371,14 @@ async fn main() -> anyhow::Result<()> {
                 clock::Clock::system(),
                 Duration::from_secs(60),
             ));
+            let stop = tokio_util::sync::CancellationToken::new();
+            let forwarder = security_record::forwarding::Forwarder::new(
+                db.clone(),
+                clock::Clock::system(),
+                public_url.as_deref(),
+            );
+            let forwarding =
+                tokio::spawn(forwarder.forward_every(Duration::from_secs(5), stop.clone()));
             if trusted_proxies.is_empty() {
                 let consequence = "HD_TRUSTED_PROXIES is not set: X-Forwarded-For is ignored, so \
                     behind a reverse proxy everyone counts under the proxy's one address, and a \
@@ -404,7 +412,12 @@ async fn main() -> anyhow::Result<()> {
                 exports: Default::default(),
                 what_ifs: Default::default(),
             };
-            http::serve(state, listen, web_dir, frame_ancestors).await
+            let served = http::serve(state, listen, web_dir, frame_ancestors).await;
+            // Whatever is not sent by then waits in the database for the next core.
+            stop.cancel();
+            let limit = security_record::forwarding::STOPPING + Duration::from_secs(1);
+            let _ = tokio::time::timeout(limit, forwarding).await;
+            served
         }
     }
 }

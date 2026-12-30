@@ -86,6 +86,13 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "where the security record is sent, which has its own entries",
+        &[
+            "DELETE /api/admin/security-record/syslog-server",
+            "PUT /api/admin/security-record/syslog-server",
+        ],
+    ),
+    (
         "whether statistics show figures per agent",
         &["PUT /api/figures-per-agent"],
     ),
@@ -240,6 +247,7 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
             "GET /api/admin/security-record/choices",
             "GET /api/admin/security-record/retention",
             "GET /api/admin/security-record/retention/{months}",
+            "GET /api/admin/security-record/syslog-server",
             "GET /api/agents",
             "GET /api/asset-kinds",
             "GET /api/assets",

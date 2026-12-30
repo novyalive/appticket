@@ -64,6 +64,9 @@ export type AssetRemoteSessions = Schemas['AssetRemoteSessions']
 export type SecurityRecordEntry = Schemas['SecurityRecordEntry']
 export type SecurityRecordPage = Schemas['SecurityRecordPage']
 export type SecurityRecordChoices = Schemas['SecurityRecordChoices']
+export type SyslogServer = Schemas['SyslogServer']
+export type SyslogSeverity = Schemas['SyslogSeverity']
+export type SyslogServerRequest = Schemas['SetSyslogServer']
 export type RequesterDetail = Schemas['RequesterDetail']
 export type ResolvedChildren = Schemas['ResolvedChildren']
 export type Role = Schemas['Role']
@@ -1327,6 +1330,21 @@ export function getSecurityRecordRemoval(months: number): Promise<Schemas['Secur
 export async function setSecurityRecordRetention(months: number, removes: number | null): Promise<void> {
   const request: Schemas['ChangeSecurityRecordRetention'] = { months, removes }
   await call('PUT', '/api/admin/security-record/retention', request)
+}
+
+/** The syslog server the entries of the security record are sent to, if there is one. */
+export function getSyslogServer(): Promise<Schemas['SecurityRecordForwarding']> {
+  return json('GET', '/api/admin/security-record/syslog-server')
+}
+
+/** Sets up the syslog server, or changes it. */
+export async function setSyslogServer(server: SyslogServerRequest): Promise<void> {
+  await call('PUT', '/api/admin/security-record/syslog-server', server)
+}
+
+/** Removes the syslog server: no entry is sent any more. */
+export async function removeSyslogServer(): Promise<void> {
+  await call('DELETE', '/api/admin/security-record/syslog-server')
 }
 
 /** How reading and sending mail went lately, and what waits in the outbox. */

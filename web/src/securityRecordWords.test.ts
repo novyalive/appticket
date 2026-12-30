@@ -53,6 +53,7 @@ describe('an entry of the security record', () => {
     expect(detailWords(t, entry(kind, { before: { retention_months: 12 }, after: { retention_months: 6 } })))
       .toEqual(['From 12 to 6 months'])
     expect(concernsWords(t, { concerns: 'security_record', concerns_name: null })).toBe('The security record')
+    expect(concernsWords(t, { concerns: 'syslog_server', concerns_name: null })).toBe('The syslog server')
   })
 
   it('names who did it, or says that nobody is known to have', () => {
@@ -137,6 +138,19 @@ describe('an entry of a change', () => {
       concerns: 'new_agents', concerns_id: null, concerns_name: null,
       before: all, after: { customer_access: { kind: 'none' } },
     }), 'Customer access of new agents changed', ['Customer access: from all customers to no customer']],
+    ['a syslog server set up', entry('syslog_server.set_up', {
+      after: { host: 'logs.example.com', port: 6514, authority_fingerprints: ['sha-256:4F:0A'], lowest_severity: 'informational' },
+    }), 'Syslog server set up', ['Server: logs.example.com', 'Port: 6514',
+      'Certificate checked against: sha-256:4F:0A', 'Lowest severity sent: Informational']],
+    ['a syslog server changed', entry('syslog_server.changed', {
+      before: { authority_fingerprints: ['sha-256:4F:0A'], lowest_severity: 'informational' },
+      after: { authority_fingerprints: [], lowest_severity: 'warning' },
+    }), 'Syslog server changed', ['Certificate checked against: from sha-256:4F:0A to the public authorities',
+      'Lowest severity sent: from Informational to Warning']],
+    ['a syslog server removed', entry('syslog_server.removed', {
+      before: { host: '192.0.2.14', port: 6515, authority_fingerprints: [], lowest_severity: 'error' },
+    }), 'Syslog server removed', ['Server: 192.0.2.14', 'Port: 6515',
+      'Certificate checked against: the public authorities', 'Lowest severity sent: Error']],
   ])('%s', (_, changed, what, details) => {
     expect(kindWords(t, changed)).toBe(what)
     expect(detailWords(t, changed)).toEqual(details)

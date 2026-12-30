@@ -1791,6 +1791,9 @@ export interface Messages {
   "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.statistics.exported": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.syslog_server.set_up": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.syslog_server.changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.syslog_server.removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
@@ -1824,6 +1827,7 @@ export interface Messages {
   "securityRecord.about.new_agents": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.statistics": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.syslog_server": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.field": { plural: false; placeholders: "months"; tags: never }
@@ -1835,6 +1839,31 @@ export interface Messages {
   "securityRecord.retention.confirmNone": { plural: false; placeholders: "months"; tags: never }
   "securityRecord.retention.saved": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.changed": { plural: false; placeholders: "after" | "before"; tags: never }
+  "syslogServer.title": { plural: false; placeholders: never; tags: never }
+  "syslogServer.loading": { plural: false; placeholders: never; tags: never }
+  "syslogServer.none": { plural: false; placeholders: never; tags: never }
+  "syslogServer.hint": { plural: false; placeholders: never; tags: never }
+  "syslogServer.whoChanges": { plural: false; placeholders: never; tags: never }
+  "syslogServer.setUp": { plural: false; placeholders: never; tags: never }
+  "syslogServer.change": { plural: false; placeholders: never; tags: never }
+  "syslogServer.host": { plural: false; placeholders: never; tags: never }
+  "syslogServer.port": { plural: false; placeholders: never; tags: never }
+  "syslogServer.authority": { plural: false; placeholders: never; tags: never }
+  "syslogServer.publicAuthorities": { plural: false; placeholders: never; tags: never }
+  "syslogServer.ownAuthority": { plural: false; placeholders: never; tags: never }
+  "syslogServer.certificate": { plural: false; placeholders: never; tags: never }
+  "syslogServer.certificateHint": { plural: false; placeholders: never; tags: never }
+  "syslogServer.lowest": { plural: false; placeholders: never; tags: never }
+  "syslogServer.lowestHint": { plural: false; placeholders: never; tags: never }
+  "syslogServer.severity.critical": { plural: false; placeholders: never; tags: never }
+  "syslogServer.severity.error": { plural: false; placeholders: never; tags: never }
+  "syslogServer.severity.warning": { plural: false; placeholders: never; tags: never }
+  "syslogServer.severity.notice": { plural: false; placeholders: never; tags: never }
+  "syslogServer.severity.informational": { plural: false; placeholders: never; tags: never }
+  "syslogServer.confirmRemove": { plural: false; placeholders: never; tags: never }
+  "syslogServer.setUpDone": { plural: false; placeholders: never; tags: never }
+  "syslogServer.changed": { plural: false; placeholders: never; tags: never }
+  "syslogServer.removed": { plural: false; placeholders: never; tags: never }
   "refusal.no_permission": { plural: false; placeholders: never; tags: never }
   "refusal.no_customer_access": { plural: false; placeholders: never; tags: never }
   "refusal.asset_retired": { plural: false; placeholders: never; tags: never }

@@ -2622,7 +2622,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before\nand after, those of how long the record is kept, and what agents exported. The most recent\nfirst, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same\nones. Nobody changes them, and each is removed once its retention time has passed. Needs the\npermission to read it (`security_record.view`) and access to all customers.",
+        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before\nand after, those of how long the record is kept and where it is sent, and what agents exported. The\nmost recent first, 50 at a time. With filters, only the entries they leave: `next` then goes on under\nthe same ones. Nobody changes them, and each is removed once its retention time has passed. Needs the\npermission to read it (`security_record.view`) and access to all customers.",
         "operationId": "list",
         "parameters": [
           {
@@ -2695,7 +2695,10 @@
                 "new_agents.customer_access_changed",
                 "security_record.retention_changed",
                 "security_record.exported",
-                "statistics.exported"
+                "statistics.exported",
+                "syslog_server.set_up",
+                "syslog_server.changed",
+                "syslog_server.removed"
               ]
             }
           },
@@ -2875,7 +2878,10 @@
                 "new_agents.customer_access_changed",
                 "security_record.retention_changed",
                 "security_record.exported",
-                "statistics.exported"
+                "statistics.exported",
+                "syslog_server.set_up",
+                "syslog_server.changed",
+                "syslog_server.removed"
               ]
             }
           },
@@ -3106,6 +3112,119 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security-record/syslog-server": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The syslog server that the entries of the security record are sent to. Needs what reading the\nrecord does.",
+        "operationId": "forwarding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityRecordForwarding"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe security record made from then on are sent to it over TLS (RFC 5424 and RFC 5425), the one of the\nsetting up first, and those that still waited for the server before. Nothing is tried now. The same\nserver as there is changes nothing, and is not recorded.",
+        "operationId": "set_syslog_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSyslogServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Removes the syslog server, and records it. Only an Administrator can. No entry is sent any more, not\nthose that still wait either: they stay in the record. Without a server it changes nothing, and is\nnot recorded.",
+        "operationId": "remove_syslog_server",
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -13790,7 +13909,8 @@
           "role",
           "new_agents",
           "security_record",
-          "statistics"
+          "statistics",
+          "syslog_server"
         ]
       },
       "Conflict": {
@@ -15485,7 +15605,10 @@
           "new_agents.customer_access_changed",
           "security_record.retention_changed",
           "security_record.exported",
-          "statistics.exported"
+          "statistics.exported",
+          "syslog_server.set_up",
+          "syslog_server.changed",
+          "syslog_server.removed"
         ]
       },
       "KnownUnit": {
@@ -18165,14 +18288,14 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The agent or the role it concerns; null for an account that no agent has, for new agents, for the\nrecord and for the statistics."
+            "description": "The agent or the role it concerns; null for an account that no agent has, for new agents, for the\nrecord, for the statistics and for the syslog server."
           },
           "concerns_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it; new agents, the record and the statistics have no name."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it; new agents, the record, the statistics and the syslog server have no name."
           },
           "customers": {
             "type": "array",
@@ -18203,6 +18326,23 @@
               {
                 "$ref": "#/components/schemas/SignInMethod",
                 "description": "How the sign-in was made or tried; null for what is no sign-in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SecurityRecordForwarding": {
+        "type": "object",
+        "description": "Where the entries of the security record are sent.",
+        "properties": {
+          "syslog_server": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyslogServer",
+                "description": "Null when no server is set up, and the entries go nowhere but the record and the core's log."
               },
               {
                 "type": "null"
@@ -18357,6 +18497,35 @@
             }
           }
         ]
+      },
+      "SetSyslogServer": {
+        "type": "object",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "certificate_authority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The certificate of the authority that the server's own is checked against, in PEM; several one\nafter the other. Left out or null for the public authorities. A private key is refused."
+          },
+          "host": {
+            "type": "string",
+            "description": "The server's name, such as `logs.example.com`, or its IP address, without a scheme or a port.\nIts certificate must be for it."
+          },
+          "lowest_severity": {
+            "$ref": "#/components/schemas/SyslogSeverity",
+            "description": "The entries sent are those of this severity and of the more severe ones; `informational`, which\nis all of them, unless given."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port of syslog over TLS, 6514 unless given.",
+            "minimum": 0
+          }
+        }
       },
       "SignInLinkRequest": {
         "type": "object",
@@ -20907,6 +21076,56 @@
             "description": "Whether to switch them on, or off."
           }
         }
+      },
+      "SyslogServer": {
+        "type": "object",
+        "description": "The syslog server that the entries of the security record are sent to, over TLS.",
+        "required": [
+          "host",
+          "port",
+          "authority_fingerprints",
+          "lowest_severity"
+        ],
+        "properties": {
+          "authority_fingerprints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fingerprint of each of those certificates, such as `sha-256:4F:0A:…`; none for the public\nauthorities. Entries of the record have these in the place of the certificates."
+          },
+          "certificate_authority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The certificates of the authorities that its own is checked against, in PEM; null for the\npublic authorities. When there are some, no other authority is taken."
+          },
+          "host": {
+            "type": "string",
+            "description": "Its name, such as `logs.example.com`, or its IP address: its certificate must be for it."
+          },
+          "lowest_severity": {
+            "$ref": "#/components/schemas/SyslogSeverity",
+            "description": "The entries sent are those of this severity and of the more severe ones."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SyslogSeverity": {
+        "type": "string",
+        "description": "The severities an entry can have, of those RFC 5424 names, with their numbers there: a lower number\nis more severe.",
+        "enum": [
+          "critical",
+          "error",
+          "warning",
+          "notice",
+          "informational"
+        ]
       },
       "SystemName": {
         "type": "object",

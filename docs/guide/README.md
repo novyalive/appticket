@@ -9,7 +9,8 @@ How to work with the help desk, one page per task:
 | [Customers and assets](customers-and-assets.md) | Customers, sites, requesters, assets with their live details, remote access, services |
 | [SLAs](slas.md) | Making SLAs, giving them to customers, how a ticket's deadlines are counted |
 | [Statistics](statistics.md) | Reading the figures, CSV and PDF, the report for a customer |
-| [Administration](administration.md) | Agents, roles, customer access, figures per agent, topics, asset kinds, add-ons, mail |
+| [Administration](administration.md) | Agents, roles, customer access, figures per agent, topics, asset kinds, add-ons, mail, the security record |
+| [Sending the security record to a syslog server](syslog.md) | Setting the server up, what it needs, what each message says and how severe each entry is |
 
 The words in these pages are those of the [glossary](../../GLOSSARY.md). Names in bold, such as
 **Tickets**, are those of the UI in English.

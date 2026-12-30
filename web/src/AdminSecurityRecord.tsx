@@ -1,8 +1,8 @@
 // The security record: agents' sign-ins, the failed and refused ones, their sign-outs, the changes to
-// agents, roles and customer access and of how long it is kept, and the exports, for agents whose role
-// allows reading it. The most recent first, 50 at a time: Refresh starts again from the most recent. The
-// address keeps what it is filtered by, and Export gives every entry of the filters. Above it, how long
-// it is kept.
+// agents, roles and customer access, of how long it is kept and of where it is sent, and the exports, for
+// agents whose role allows reading it. The most recent first, 50 at a time: Refresh starts again from the
+// most recent. The address keeps what it is filtered by, and Export gives every entry of the filters.
+// Above it, how long it is kept and the syslog server it is sent to.
 import { Fragment, useCallback, useState } from 'react'
 import {
   listSecurityRecord, securityRecordChoices, securityRecordExport,
@@ -21,6 +21,7 @@ import {
 import { SecurityRecordRetentionCard } from './SecurityRecordRetention'
 import { byWhom, byWhomWords, concerned, concernsWords, detailWords, exportWords, kindNamed, kindWords, securityRecordKinds } from './securityRecordWords'
 import { daysProblem } from './statisticsWords'
+import { SyslogServerCard } from './SyslogServer'
 import { useAction, useLoad } from './useAction'
 import { useExport } from './useExport'
 import { WaitingButton } from './WaitingButton'
@@ -80,6 +81,7 @@ export function AdminSecurityRecord({ onSignedOut }: { onSignedOut: () => void }
   return (
     <>
       <SecurityRecordRetentionCard onChanged={refresh} onSignedOut={onSignedOut} />
+      <SyslogServerCard onChanged={refresh} onSignedOut={onSignedOut} />
       <Card title={t('securityRecord.title')} className="security-record-card" actions={(
         <>
           <WaitingButton className="link" busy={exporting.busy} disabled={cannotAsk} onClick={exportFile}>{t('statistics.exportCsv')}</WaitingButton>

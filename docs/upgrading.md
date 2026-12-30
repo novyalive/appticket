@@ -46,6 +46,10 @@ the one before may not run on the database they leave: going back then means res
   the Administrator role changes it in Administration, from 6 to 120 months
   ([the guide](guide/administration.md#how-long-it-is-kept)). If you must keep the entries for longer, set
   it, or collect the core's log.
+- An agent with the Administrator role can have the entries of the security record sent to a syslog server
+  over TLS ([the guide](guide/syslog.md)). None is sent until a server is set up, and then only those made
+  from that moment on. The connection starts from the core, to port 6514 as a rule
+  ([Outgoing connections](deploy.md#outgoing-connections)).
 
 ### Scripts that use the API
 
@@ -61,6 +65,11 @@ the one before may not run on the database they leave: going back then means res
   A shorter time also takes `removes`, how many entries it removes, which
   `GET /api/admin/security-record/retention/{months}` says; without it, or when it removes more, the
   change is refused (409, `retention_not_confirmed`).
+- `GET /api/admin/security-record/syslog-server` reads the syslog server the entries are sent to, with the
+  same permission and access; `syslog_server` is null when there is none. `PUT` there sets it up or changes
+  it, for an agent with the Administrator role: `{"host": "logs.example.com", "port": 6514,
+  "certificate_authority": null, "lowest_severity": "informational"}`, of which only `host` is needed.
+  `DELETE` removes it.
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.
