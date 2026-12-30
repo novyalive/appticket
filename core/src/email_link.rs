@@ -6,7 +6,11 @@
 
 use sqlx::{PgExecutor, PgPool};
 
+use crate::actor::Actor;
 use crate::error::{Result, rule};
+
+/// What only the command line can do, as its refusal to anyone short of an Administrator says it.
+const SWITCH: &str = "switch the portal's e-mail link on or off";
 
 /// Whether the e-mail link is switched on, as the product keeps it. Read at every use: the command
 /// line changes it while the core runs.
@@ -46,7 +50,8 @@ pub(crate) async fn usable_for_a_link(
 /// queued, and every session opened with a link ends, while those opened through the identity
 /// provider for requesters stay. Refused while no identity provider for requesters is configured.
 /// Returns how many sessions ended.
-pub async fn switch_off(db: &PgPool, provider_configured: bool) -> Result<u64> {
+pub async fn switch_off(db: &PgPool, by: &Actor, provider_configured: bool) -> Result<u64> {
+    by.grant().require_administrator(SWITCH)?;
     if !provider_configured {
         return rule(
             "the e-mail link cannot be switched off while no identity provider for requesters is \
@@ -82,7 +87,8 @@ async fn end_link_sign_ins(tx: &mut sqlx::PgConnection) -> Result<u64> {
 
 /// Switches the e-mail link back on. Always possible, so that an identity provider for requesters
 /// that cannot be reached never locks requesters out.
-pub async fn switch_on(db: &PgPool) -> Result<()> {
+pub async fn switch_on(db: &PgPool, by: &Actor) -> Result<()> {
+    by.grant().require_administrator(SWITCH)?;
     sqlx::query("UPDATE installation_settings SET portal_email_link = true")
         .execute(db)
         .await?;
@@ -94,7 +100,15 @@ pub async fn switch_on(db: &PgPool) -> Result<()> {
 /// still there, such as those of a time the provider was not configured; switched off without a
 /// provider, it says that requesters sign in with links all the same. Returns how many sessions
 /// ended.
-pub async fn at_startup(db: &PgPool, provider_configured: bool) -> Result<u64> {
+pub async fn at_startup(
+    db: &PgPool,
+    #[expect(
+        unused_variables,
+        reason = "the entries of the security record will say who ended the sessions"
+    )]
+    by: &Actor,
+    provider_configured: bool,
+) -> Result<u64> {
     if switched_on(db).await? {
         return Ok(0);
     }
@@ -121,6 +135,7 @@ pub async fn at_startup(db: &PgPool, provider_configured: bool) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
+    use crate::actor::Actor;
     use sqlx::PgPool;
 
     /// The core starting with the e-mail link off and a provider configured ends the sessions
@@ -134,15 +149,26 @@ mod tests {
         crate::portal::open_session(&db, ada, "ada@brightfield.test", now)
             .await
             .unwrap();
-        assert_eq!(super::at_startup(&db, true).await.unwrap(), 0);
+        assert_eq!(
+            super::at_startup(&db, &Actor::core(), true).await.unwrap(),
+            0
+        );
 
-        crate::email_link::switch_off(&db, true).await.unwrap();
+        crate::email_link::switch_off(&db, &Actor::command_line(), true)
+            .await
+            .unwrap();
         crate::portal::open_session(&db, ada, "ada@brightfield.test", now)
             .await
             .unwrap();
-        assert_eq!(super::at_startup(&db, false).await.unwrap(), 0);
+        assert_eq!(
+            super::at_startup(&db, &Actor::core(), false).await.unwrap(),
+            0
+        );
         assert!(!super::switched_on(&db).await.unwrap());
-        assert_eq!(super::at_startup(&db, true).await.unwrap(), 1);
+        assert_eq!(
+            super::at_startup(&db, &Actor::core(), true).await.unwrap(),
+            1
+        );
     }
 
     /// A link asked for as the e-mail link goes off, the request let through before it did, is
@@ -177,7 +203,9 @@ mod tests {
                 .await
                 .unwrap()
         };
-        super::switch_off(&db, true).await.unwrap();
+        super::switch_off(&db, &Actor::command_line(), true)
+            .await
+            .unwrap();
         send(true).await.unwrap();
         assert_eq!(queued().await, 0);
         send(false).await.unwrap();

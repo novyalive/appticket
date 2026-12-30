@@ -101,9 +101,16 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    crate::addons::register(&db, "watchtower", "http://192.0.2.10:8080", &[], &[])
-        .await
-        .unwrap();
+    crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "watchtower",
+        "http://192.0.2.10:8080",
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
     let laptop = testing::asset_kind(&db, "Laptop").await;
     let (status, created) = admin
         .call(
@@ -269,9 +276,16 @@ async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_func
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    crate::addons::register(&db, "watchtower", "http://192.0.2.10:8080", &[], &[])
-        .await
-        .unwrap();
+    crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "watchtower",
+        "http://192.0.2.10:8080",
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
     let everything = role_with(&db, "Everything", &Permission::ALL).await;
     let ines = Client::with_role(&db, "ines@northgate.test", everything).await;
 

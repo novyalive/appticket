@@ -5,6 +5,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::error::{Error, Result, rule};
 
 /// Something beyond reading that a role allows. The list is the product's; the database checks
@@ -346,17 +347,17 @@ fn clean_name(name: &str) -> Result<&str> {
 /// Creates a role; `by` must hold every permission it gets.
 pub async fn create(
     db: &PgPool,
-    by: &Grant,
+    by: &Actor,
     name: &str,
     permissions: &[Permission],
 ) -> Result<Uuid> {
-    by.require(Permission::ManageRoles)?;
+    by.grant().require(Permission::ManageRoles)?;
     let name = clean_name(name)?;
     let wanted = Grant {
         administrator: false,
         permissions: permissions.to_vec(),
     };
-    by.require_covers(&wanted, "create a role")?;
+    by.grant().require_covers(&wanted, "create a role")?;
     let mut tx = db.begin().await?;
     name_is_free(&mut tx, name, None).await?;
     let id = Uuid::new_v4();
@@ -373,24 +374,24 @@ pub async fn create(
 /// Renames a role and replaces its permissions; `by` must hold every permission it had and gets.
 pub async fn update(
     db: &PgPool,
-    by: &Grant,
+    by: &Actor,
     id: Uuid,
     name: &str,
     permissions: &[Permission],
 ) -> Result<()> {
-    by.require(Permission::ManageRoles)?;
+    by.grant().require(Permission::ManageRoles)?;
     let name = clean_name(name)?;
     let mut tx = db.begin().await?;
     let (current, _) = grant_of(&mut tx, id).await?;
     if current.administrator {
         return rule("the Administrator role cannot be changed");
     }
-    by.require_covers(&current, "change a role")?;
+    by.grant().require_covers(&current, "change a role")?;
     let wanted = Grant {
         administrator: false,
         permissions: permissions.to_vec(),
     };
-    by.require_covers(&wanted, "change a role")?;
+    by.grant().require_covers(&wanted, "change a role")?;
     name_is_free(&mut tx, name, Some(id)).await?;
     sqlx::query("UPDATE roles SET name = $2, permissions = $3 WHERE id = $1")
         .bind(id)
@@ -404,15 +405,15 @@ pub async fn update(
 
 /// Makes the role the one new agents get when none is named, which gives it to them: `by` must hold
 /// every permission it has.
-pub async fn make_default(db: &PgPool, by: &Grant, id: Uuid) -> Result<()> {
-    by.require(Permission::ManageRoles)?;
+pub async fn make_default(db: &PgPool, by: &Actor, id: Uuid) -> Result<()> {
+    by.grant().require(Permission::ManageRoles)?;
     let mut tx = db.begin().await?;
     lock_administrator_role(&mut tx).await?;
     let (grant, _) = grant_of(&mut tx, id).await?;
     if grant.administrator {
         return rule("the Administrator role cannot be the default for new agents");
     }
-    by.require_covers(&grant, "choose a default role")?;
+    by.grant().require_covers(&grant, "choose a default role")?;
     sqlx::query("UPDATE roles SET is_default = false WHERE is_default AND id <> $1")
         .bind(id)
         .execute(&mut *tx)
@@ -426,8 +427,8 @@ pub async fn make_default(db: &PgPool, by: &Grant, id: Uuid) -> Result<()> {
 }
 
 /// Removes a role no agent has; never the Administrator or the default role.
-pub async fn remove(db: &PgPool, by: &Grant, id: Uuid) -> Result<()> {
-    by.require(Permission::ManageRoles)?;
+pub async fn remove(db: &PgPool, by: &Actor, id: Uuid) -> Result<()> {
+    by.grant().require(Permission::ManageRoles)?;
     let mut tx = db.begin().await?;
     let (grant, default) = grant_of(&mut tx, id).await?;
     if grant.administrator {
@@ -438,7 +439,7 @@ pub async fn remove(db: &PgPool, by: &Grant, id: Uuid) -> Result<()> {
             "the default role for new agents cannot be removed: make another one the default first",
         );
     }
-    by.require_covers(&grant, "remove a role")?;
+    by.grant().require_covers(&grant, "remove a role")?;
     let used: i64 = sqlx::query_scalar("SELECT count(*) FROM agents WHERE role_id = $1")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -506,7 +507,7 @@ mod tests {
         assert!(roles[0].administrator && !roles[0].default);
         assert!(roles[1].default && !roles[1].administrator);
         assert!(!roles[2].default && !roles[2].administrator);
-        let id = create(&db, &Grant::command_line(), "Everything", &Permission::ALL)
+        let id = create(&db, &Actor::command_line(), "Everything", &Permission::ALL)
             .await
             .unwrap();
         let (grant, _) = {
@@ -518,7 +519,7 @@ mod tests {
 
     #[sqlx::test]
     async fn roles_are_guarded(db: PgPool) {
-        let cli = Grant::command_line();
+        let cli = Actor::command_line();
         let roles = list(&db).await.unwrap();
         let (admin, default) = (roles[0].id, roles[1].id);
         assert!(matches!(
@@ -541,7 +542,10 @@ mod tests {
         let sorter = create(&db, &cli, "Sorter", &[Permission::SortInbox])
             .await
             .unwrap();
-        let roles_manager = role(&[Permission::ManageRoles, Permission::SortInbox]);
+        let roles_manager = Actor::for_tests(
+            Uuid::new_v4(),
+            role(&[Permission::ManageRoles, Permission::SortInbox]),
+        );
         // Nobody hands out what they do not hold.
         assert!(matches!(
             create(&db, &roles_manager, "Mail", &[Permission::ViewMail]).await,

@@ -29,8 +29,10 @@ use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::ticket_deadlines::Kind;
 use crate::waiting::WaitingRefused;
 use crate::working_time::NoAnswer;
+use acting_agent::ActingAgent;
 use client_address::ClientAddress;
 
+mod acting_agent;
 mod addon;
 mod addon_catalog;
 mod addon_conflicts;
@@ -1124,7 +1126,7 @@ struct PasswordChange {
 async fn change_password(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(change): Json<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
     // Before the limits: there is no password to guess, so nothing is counted.
@@ -1134,7 +1136,7 @@ async fn change_password(
     let check = async {
         crate::agents::change_own_password(
             &state.db,
-            agent.id,
+            &actor,
             &agent.token,
             &change.current_password,
             &change.new_password,

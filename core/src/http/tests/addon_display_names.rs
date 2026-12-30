@@ -39,9 +39,16 @@ async fn display_name(api: &Client, name: &str) -> Value {
 /// `addon` at `url`, a fake add-on, with the token of an add-on that has `scopes`.
 async fn addon_at(db: &PgPool, api: &Client, name: &str, url: &str, scopes: &[&str]) -> Client {
     let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
-    let registered = crate::addons::register(db, name, url, &[], &scopes)
-        .await
-        .unwrap();
+    let registered = crate::addons::register(
+        db,
+        &crate::actor::Actor::command_line(),
+        name,
+        url,
+        &[],
+        &scopes,
+    )
+    .await
+    .unwrap();
     Client::new_with_token(db, &registered.token, api.agent)
 }
 

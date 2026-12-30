@@ -127,8 +127,11 @@ async fn the_ticket_list_its_filters_and_its_search_cover_only_the_customers_wit
     .await
     .unwrap();
     // Each agent may read their own figures.
-    let turned_on_by = t.all_customers_agent.agent;
-    crate::figures_per_agent::switch(&db, &Clock::system(), turned_on_by, true, true)
+    let turned_on_by = crate::actor::Actor::for_tests(
+        t.all_customers_agent.agent,
+        crate::roles::Grant::command_line(),
+    );
+    crate::figures_per_agent::switch(&db, &Clock::system(), &turned_on_by, true, true)
         .await
         .unwrap();
     testing::let_tickets_change_past_the_core(&db).await;

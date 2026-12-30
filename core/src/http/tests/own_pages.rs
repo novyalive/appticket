@@ -89,9 +89,16 @@ impl Desk {
         let service = crate::catalog::create_service(db, "Hosted mail", "")
             .await
             .unwrap();
-        crate::addons::register(db, "watchtower", "http://127.0.0.1:9", &[], &[])
-            .await
-            .unwrap();
+        crate::addons::register(
+            db,
+            &crate::actor::Actor::command_line(),
+            "watchtower",
+            "http://127.0.0.1:9",
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
         Desk {
             ticket: testing::ticket(db, brightfield, Some(ada), "<a@brightfield.test>").await,
             requester: Client::requester(db, "ada@brightfield.test").await,

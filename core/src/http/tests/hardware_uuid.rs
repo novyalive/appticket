@@ -382,9 +382,16 @@ async fn an_addon_built_on_the_sdk_supplies_hardware_uuids_and_reads_back_what_t
     let brightfield = testing::customer(&db, "Brightfield").await;
     testing::asset_kind(&db, "Laptop").await;
     let scopes = [DIRECTORY_READ, CATALOG_WRITE, CONFLICTS_WRITE].map(String::from);
-    let registered = crate::addons::register(&db, "watchtower", "http://127.0.0.1:9", &[], &scopes)
-        .await
-        .unwrap();
+    let registered = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "watchtower",
+        "http://127.0.0.1:9",
+        &[],
+        &scopes,
+    )
+    .await
+    .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = crate::http::router(crate::http::AppState::for_tests(&db));

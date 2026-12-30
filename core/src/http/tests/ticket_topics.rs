@@ -269,6 +269,7 @@ async fn an_addon_opens_without_a_topic_and_setting_one_is_an_agents_work(db: Pg
     let brightfield = testing::customer(&db, "Brightfield").await;
     let watchtower = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "watchtower",
         "http://127.0.0.1:9",
         &[],

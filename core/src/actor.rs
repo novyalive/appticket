@@ -1,0 +1,148 @@
+//! Who makes a change of access, and from where. Every function that changes what agents or add-ons
+//! may do takes an [`Actor`]: agents, their passwords and identities, roles, customer access,
+//! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent.
+
+use std::net::IpAddr;
+
+use uuid::Uuid;
+
+use crate::auth::SignedIn;
+use crate::error::{Error, Result};
+use crate::roles::Grant;
+
+/// Who makes a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Agent(Uuid),
+    /// Whoever runs the server, with an `hd` command.
+    CommandLine,
+    /// The core itself, which nobody told to.
+    Core,
+}
+
+/// Who makes a change, with what they are allowed and the address they ask from. There is no
+/// default: each way to make one says who acts.
+#[derive(Debug, Clone)]
+pub struct Actor {
+    who: Who,
+    grant: Grant,
+    address: Option<IpAddr>,
+}
+
+impl Actor {
+    /// The agent who made a request, which came from `address`. A route gets it from
+    /// `http::ActingAgent`.
+    pub fn agent(agent: &SignedIn, address: IpAddr) -> Actor {
+        Actor {
+            who: Who::Agent(agent.id),
+            grant: agent.grant.clone(),
+            address: Some(address),
+        }
+    }
+
+    /// An `hd` command, which may do everything and comes from no address.
+    pub fn command_line() -> Actor {
+        Actor {
+            who: Who::CommandLine,
+            grant: Grant::command_line(),
+            address: None,
+        }
+    }
+
+    /// The core by itself, such as when it starts. No role limits it, as none limits the command
+    /// line.
+    pub fn core() -> Actor {
+        Actor {
+            who: Who::Core,
+            ..Actor::command_line()
+        }
+    }
+
+    /// The core by itself, on a request from `address` that no agent is signed in with: a sign-in
+    /// through the identity provider, which links an agent or makes one before anybody is signed in.
+    pub fn core_on_request(address: IpAddr) -> Actor {
+        Actor {
+            address: Some(address),
+            ..Actor::core()
+        }
+    }
+
+    /// The agent `id`, allowed what `grant` says, from an address of the documentation.
+    #[cfg(test)]
+    pub fn for_tests(id: Uuid, grant: Grant) -> Actor {
+        Actor {
+            who: Who::Agent(id),
+            grant,
+            address: Some(IpAddr::from([192, 0, 2, 1])),
+        }
+    }
+
+    pub fn who(&self) -> Who {
+        self.who
+    }
+
+    /// What whoever acts is allowed.
+    pub fn grant(&self) -> &Grant {
+        &self.grant
+    }
+
+    /// The address the request came from, as the sign-in limits see it; none for what no request
+    /// asked for.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the entries of the security record will hold it")
+    )]
+    pub fn address(&self) -> Option<IpAddr> {
+        self.address
+    }
+
+    /// Whether it is `agent` who acts, for the rules on acting on oneself.
+    pub fn is(&self, agent: Uuid) -> bool {
+        self.who == Who::Agent(agent)
+    }
+
+    /// The agent who acts, for `what` only an agent can do: it is about themselves, or is kept with
+    /// who did it.
+    pub fn require_agent(&self, what: &str) -> Result<Uuid> {
+        match self.who {
+            Who::Agent(id) => Ok(id),
+            Who::CommandLine | Who::Core => {
+                Err(Error::Forbidden(format!("only an agent can {what}")))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_core_does_by_itself_is_told_apart_from_the_command_line() {
+        assert_eq!(Actor::core().who(), Who::Core);
+        assert_eq!(Actor::command_line().who(), Who::CommandLine);
+        assert_eq!(Actor::core().address(), None);
+        assert_eq!(Actor::command_line().address(), None);
+
+        let address = IpAddr::from([203, 0, 113, 7]);
+        let signing_in = Actor::core_on_request(address);
+        assert_eq!(signing_in.who(), Who::Core);
+        assert_eq!(signing_in.address(), Some(address));
+    }
+
+    #[test]
+    fn only_an_agent_is_oneself() {
+        let ada = Uuid::new_v4();
+        let acting = Actor::for_tests(ada, Grant::command_line());
+        assert!(acting.is(ada));
+        assert!(!acting.is(Uuid::new_v4()));
+        assert_eq!(acting.require_agent("do this").unwrap(), ada);
+        for other in [Actor::command_line(), Actor::core()] {
+            assert!(!other.is(ada));
+            assert!(matches!(
+                other.require_agent("do this"),
+                Err(Error::Forbidden(_))
+            ));
+        }
+    }
+}

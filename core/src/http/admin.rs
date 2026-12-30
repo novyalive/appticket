@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
 use crate::agents::{self, AgentAccount};
 use crate::auth::SignedIn;
@@ -96,19 +97,11 @@ pub struct AddedAgent {
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn add_agent(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(new): Json<NewAgent>,
 ) -> Result<Json<AddedAgent>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let added = agents::add(
-        &state.db,
-        &agent.grant,
-        &new.email,
-        &new.name,
-        new.role_id,
-        None,
-    )
-    .await?;
+    let added = agents::add(&state.db, &actor, &new.email, &new.name, new.role_id, None).await?;
     Ok(Json(AddedAgent {
         id: added.id,
         password: added.generated_password.unwrap_or_default(),
@@ -137,11 +130,11 @@ async fn default_customer_access(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn set_default_customer_access(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(access): Json<DefaultCustomerAccess>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::set_default_customer_access(&state.db, &agent.grant, access).await?;
+    agents::set_default_customer_access(&state.db, &actor, access).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -160,12 +153,12 @@ pub struct AgentDetails {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn edit_agent(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(details): Json<AgentDetails>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::edit(&state.db, &agent.grant, id, &details.email, &details.name).await?;
+    agents::edit(&state.db, &actor, id, &details.email, &details.name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -182,12 +175,12 @@ pub struct RoleChange {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn set_role(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(change): Json<RoleChange>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::set_role(&state.db, &agent.grant, id, change.role_id).await?;
+    agents::set_role(&state.db, &actor, id, change.role_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -210,14 +203,13 @@ pub struct CustomerAccessSet {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn set_customer_access(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(access): Json<CustomerAccessChange>,
 ) -> Result<Json<CustomerAccessSet>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
     let unassigned =
-        agents::set_customer_access(&state.db, &state.clock, &agent.grant, agent.id, id, &access)
-            .await?;
+        agents::set_customer_access(&state.db, &state.clock, &actor, id, &access).await?;
     Ok(Json(CustomerAccessSet { unassigned }))
 }
 
@@ -230,12 +222,11 @@ async fn set_customer_access(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn reset_password(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<Json<GeneratedPassword>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let password =
-        agents::reset_password(&state.db, &agent.grant, Some(agent.id), id, None).await?;
+    let password = agents::reset_password(&state.db, &actor, id, None).await?;
     Ok(Json(GeneratedPassword {
         password: password.unwrap_or_default(),
     }))
@@ -250,18 +241,11 @@ async fn reset_password(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn remove_password(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::remove_local_password(
-        &state.db,
-        &agent.grant,
-        agent.id,
-        id,
-        configured_issuer(&state),
-    )
-    .await?;
+    agents::remove_local_password(&state.db, &actor, id, configured_issuer(&state)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -275,11 +259,11 @@ async fn remove_password(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn unlink_identity(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::unlink_identity(&state.db, &agent.grant, agent.id, id).await?;
+    agents::unlink_identity(&state.db, &actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -297,12 +281,11 @@ pub struct Deactivated {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn deactivate(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Deactivated>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let unassigned =
-        agents::deactivate(&state.db, &state.clock, &agent.grant, Some(agent.id), id).await?;
+    let unassigned = agents::deactivate(&state.db, &state.clock, &actor, id).await?;
     Ok(Json(Deactivated { unassigned }))
 }
 
@@ -313,11 +296,11 @@ async fn deactivate(
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn reactivate(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::reactivate(&state.db, &agent.grant, id).await?;
+    agents::reactivate(&state.db, &actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -355,11 +338,11 @@ pub struct Created {
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn create_role(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(request): Json<RoleRequest>,
 ) -> Result<Json<Created>, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    let id = roles::create(&state.db, &agent.grant, &request.name, &request.permissions).await?;
+    let id = roles::create(&state.db, &actor, &request.name, &request.permissions).await?;
     Ok(Json(Created { id }))
 }
 
@@ -371,19 +354,12 @@ async fn create_role(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn update_role(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(request): Json<RoleRequest>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    roles::update(
-        &state.db,
-        &agent.grant,
-        id,
-        &request.name,
-        &request.permissions,
-    )
-    .await?;
+    roles::update(&state.db, &actor, id, &request.name, &request.permissions).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -395,11 +371,11 @@ async fn update_role(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn remove_role(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    roles::remove(&state.db, &agent.grant, id).await?;
+    roles::remove(&state.db, &actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -412,11 +388,11 @@ async fn remove_role(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn make_default(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    roles::make_default(&state.db, &agent.grant, id).await?;
+    roles::make_default(&state.db, &actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -452,13 +428,12 @@ pub struct Switch {
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn set_addon_enabled(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(name): Path<String>,
     Json(switch): Json<Switch>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
-    agent.grant.require(Permission::ManageAddons)?;
-    crate::addons::set_enabled(&state.db, &name, switch.enabled).await?;
+    crate::addons::set_enabled(&state.db, &actor, &name, switch.enabled).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -478,12 +453,12 @@ pub struct AddonUrl {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn set_addon_url(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(name): Path<String>,
     Json(body): Json<AddonUrl>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
-    crate::addons::set_url(&state.db, &agent.grant, &name, &body.url).await?;
+    crate::addons::set_url(&state.db, &actor, &name, &body.url).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

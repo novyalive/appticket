@@ -877,9 +877,14 @@ mod tests {
         crate::customers::offboard(&db, old_quay).await.unwrap();
         crate::customers::offboard(&db, harbor).await.unwrap();
         // Switched off, the add-on's latest list still counts.
-        crate::addons::set_enabled(&db, "watchtower", false)
-            .await
-            .unwrap();
+        crate::addons::set_enabled(
+            &db,
+            &crate::actor::Actor::command_line(),
+            "watchtower",
+            false,
+        )
+        .await
+        .unwrap();
 
         /// The system, how many names the list holds and the names no reference covers.
         type State = (String, usize, Vec<(String, Option<String>, i32)>);

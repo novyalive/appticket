@@ -1156,7 +1156,9 @@ async fn administration_shows_how_requesters_sign_in(db: PgPool) {
         portal(admin.get("/api/admin/identity-provider").await),
         configured
     );
-    crate::email_link::switch_off(&db, true).await.unwrap();
+    crate::email_link::switch_off(&db, &crate::actor::Actor::command_line(), true)
+        .await
+        .unwrap();
     assert_eq!(
         portal(admin.get("/api/admin/identity-provider").await),
         json!({"email_link": false, "identity_provider":
@@ -1427,7 +1429,7 @@ async fn keycloak_sign_ins_the_rules_refuse_get_the_same_answer(db: PgPool) {
 async fn an_agents_sign_in_does_not_come_back_to_the_portal(db: PgPool) {
     crate::agents::add(
         &db,
-        &crate::roles::Grant::command_line(),
+        &crate::actor::Actor::command_line(),
         "lena.marsh@example.com",
         "Lena",
         None,

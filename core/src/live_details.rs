@@ -1033,6 +1033,7 @@ mod tests {
         use hd_addon_sdk::live_details::{self as sdk, in_english};
         let watchtower = crate::addons::register(
             &db,
+            &crate::actor::Actor::command_line(),
             "watchtower",
             "http://127.0.0.1:9",
             &[],
@@ -1215,9 +1216,14 @@ mod tests {
         addon_at(&db, "watchtower", &url).await;
         let (off_url, off_asked) = fake_addon(|_| Answer::Json(healthy())).await;
         addon_at(&db, "inventory", &off_url).await;
-        crate::addons::set_enabled(&db, "inventory", false)
-            .await
-            .unwrap();
+        crate::addons::set_enabled(
+            &db,
+            &crate::actor::Actor::command_line(),
+            "inventory",
+            false,
+        )
+        .await
+        .unwrap();
         let brightfield = testing::customer(&db, "Brightfield").await;
         let mut assets = Vec::new();
         for reference in [
@@ -1294,7 +1300,7 @@ mod tests {
         let srv = supplied(&db, brightfield, "SRV-01", "watchtower", "host-1042").await;
         testing::link_addon(&db, srv, "inventory", "inv-77").await;
         testing::link_addon(&db, srv, "alarms", "alarm-5").await;
-        crate::addons::set_enabled(&db, "alarms", false)
+        crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "alarms", false)
             .await
             .unwrap();
         // The printers add-on supplies an asset of its own, but is neither the source of SRV-01

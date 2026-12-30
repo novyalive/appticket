@@ -95,6 +95,7 @@ async fn a_text_over_1_mib_is_kept_cut_and_says_so(db: PgPool) {
     let api = Client::new(&db).await;
     crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &[crate::addons::MESSAGE_RECEIVED.into()],
@@ -149,6 +150,7 @@ async fn an_add_on_takes_the_event_of_the_longest_text(db: PgPool) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let addon = crate::addons::register(
         &db,
+        &crate::actor::Actor::command_line(),
         "assistant",
         &url,
         &[crate::addons::MESSAGE_RECEIVED.into()],
@@ -523,9 +525,16 @@ async fn events_received(db: &PgPool) -> Vec<(String, String)> {
 async fn a_long_subject_and_sender_s_name_are_kept_cut_in_the_inbox(db: PgPool) {
     let api = Client::new(&db).await;
     let events = [crate::addons::MESSAGE_RECEIVED.into()];
-    crate::addons::register(&db, "assistant", "http://127.0.0.1:9", &events, &[])
-        .await
-        .unwrap();
+    crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "assistant",
+        "http://127.0.0.1:9",
+        &events,
+        &[],
+    )
+    .await
+    .unwrap();
     // Two, three and four bytes each, so that a limit in bytes would show.
     let mail = |character: &str, subject_chars: usize, name_chars: usize, body_bytes: usize| {
         let subject = encoded_words(&character.repeat(subject_chars));
@@ -580,9 +589,16 @@ async fn a_long_subject_and_sender_s_name_are_kept_cut_in_the_inbox(db: PgPool) 
 async fn a_ticket_opened_from_a_message_has_the_kept_subject_and_name(db: PgPool) {
     let api = Client::new(&db).await;
     let events = [crate::addons::MESSAGE_RECEIVED.into()];
-    crate::addons::register(&db, "assistant", "http://127.0.0.1:9", &events, &[])
-        .await
-        .unwrap();
+    crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "assistant",
+        "http://127.0.0.1:9",
+        &events,
+        &[],
+    )
+    .await
+    .unwrap();
     let brightfield = testing::customer(&db, "Brightfield").await;
     crate::customers::add_domain(&db, brightfield, "brightfield.test", &CustomerAccess::All)
         .await

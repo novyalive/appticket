@@ -7,8 +7,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{Client, role_with};
+use crate::actor::Actor;
 use crate::customer_access::CustomerAccess;
-use crate::roles::{Grant, Permission};
+use crate::roles::Permission;
 use crate::testing;
 
 /// The customer access of `agent` in the list of agents.
@@ -34,7 +35,7 @@ async fn set_access(api: &Client, agent: Uuid, access: Value) -> (StatusCode, Va
 
 /// An agent with the default role, added as the command line adds one.
 async fn agent_named(db: &PgPool, email: &str, name: &str) -> Uuid {
-    crate::agents::add(db, &Grant::command_line(), email, name, None, None)
+    crate::agents::add(db, &Actor::command_line(), email, name, None, None)
         .await
         .unwrap()
         .id
@@ -326,10 +327,11 @@ async fn every_new_agent_has_access_to_all_customers(db: PgPool) {
         authorized_group: crate::identities::AuthorizedGroup::Member,
         id_token: None,
     };
-    let signed_in = crate::identities::sign_in(&db, &vera, crate::auth::tests::now())
-        .await
-        .unwrap()
-        .unwrap();
+    let signed_in =
+        crate::identities::sign_in(&db, &Actor::core(), &vera, crate::auth::tests::now())
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(
         listed_access(&admin, signed_in.agent).await,
         json!({"kind": "all"})
@@ -648,10 +650,11 @@ async fn with_the_default_none_a_new_agent_sees_no_customer_until_given_some(db:
         authorized_group: crate::identities::AuthorizedGroup::Member,
         id_token: None,
     };
-    let signed_in = crate::identities::sign_in(&db, &vera, crate::auth::tests::now())
-        .await
-        .unwrap()
-        .unwrap();
+    let signed_in =
+        crate::identities::sign_in(&db, &Actor::core(), &vera, crate::auth::tests::now())
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(listed_access(&admin, signed_in.agent).await, none);
 
     for agent in [admin.agent, bo] {
@@ -666,7 +669,7 @@ async fn with_the_default_none_a_new_agent_sees_no_customer_until_given_some(db:
 async fn a_new_administrator_has_access_to_all_customers_whatever_the_default(db: PgPool) {
     crate::agents::set_default_customer_access(
         &db,
-        &Grant::command_line(),
+        &Actor::command_line(),
         crate::customer_access::DefaultCustomerAccess::NoCustomer,
     )
     .await

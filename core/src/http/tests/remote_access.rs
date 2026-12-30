@@ -335,9 +335,14 @@ async fn the_core_refuses_what_cannot_be_opened_and_records_why(db: PgPool) {
     let (inventory_url, inventory_reads) =
         testing::fake_addon(|_| Answer::Json(offering(&["desktop"], true))).await;
     addon_at(&db, "inventory", &inventory_url).await;
-    crate::addons::set_enabled(&db, "inventory", false)
-        .await
-        .unwrap();
+    crate::addons::set_enabled(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "inventory",
+        false,
+    )
+    .await
+    .unwrap();
     let brightfield = testing::customer(&db, "Brightfield").await;
     let harbor = testing::customer(&db, "Harbor Lane").await;
     let retired = supplied_asset(&db, brightfield, "PC-0001", "meshcentral", "retired").await;
@@ -640,9 +645,16 @@ async fn a_link_the_core_refuses_keeps_the_addon_s_identifier_but_is_no_session(
     )
     .await;
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
-    let meshcentral = crate::addons::register(&db, "meshcentral", &stub.url, &[], &scope)
-        .await
-        .unwrap();
+    let meshcentral = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "meshcentral",
+        &stub.url,
+        &[],
+        &scope,
+    )
+    .await
+    .unwrap();
     let meshcentral = Client::new_with_token(&db, &meshcentral.token, admin.agent);
     let brightfield = testing::customer(&db, "Brightfield").await;
     let number = testing::ticket(&db, brightfield, None, "<pc@brightfield.test>").await;
@@ -852,15 +864,29 @@ async fn a_remote_session_ends_by_the_addon_s_call_or_at_the_link_s_end(db: PgPo
     )
     .await;
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
-    let meshcentral = crate::addons::register(&db, "meshcentral", &stub.url, &[], &scope)
-        .await
-        .unwrap();
+    let meshcentral = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "meshcentral",
+        &stub.url,
+        &[],
+        &scope,
+    )
+    .await
+    .unwrap();
     // The add-on's calls reach the same core, whose clock the test moves.
     let meshcentral =
         Client::new_with_token(&db, &meshcentral.token, admin.agent).in_state(admin.state.clone());
-    let other = crate::addons::register(&db, "inventory", "http://127.0.0.1:9", &[], &scope)
-        .await
-        .unwrap();
+    let other = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "inventory",
+        "http://127.0.0.1:9",
+        &[],
+        &scope,
+    )
+    .await
+    .unwrap();
     let other = Client::new_with_token(&db, &other.token, admin.agent);
     let unscoped = super::addon(&db, &admin, "printers", &[]).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
@@ -992,9 +1018,16 @@ async fn a_remote_session_opened_from_a_ticket_shows_in_its_history(db: PgPool) 
         crate::addons::REMOTE_SESSIONS_WRITE.to_owned(),
         crate::addons::TICKETS_READ.to_owned(),
     ];
-    let meshcentral = crate::addons::register(&db, "meshcentral", &stub.url, &[], &scope)
-        .await
-        .unwrap();
+    let meshcentral = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "meshcentral",
+        &stub.url,
+        &[],
+        &scope,
+    )
+    .await
+    .unwrap();
     let meshcentral = Client::new_with_token(&db, &meshcentral.token, admin.agent);
     let brightfield = testing::customer(&db, "Brightfield").await;
     let pc = supplied_asset(&db, brightfield, "PC-0042", "meshcentral", "pc").await;
@@ -1077,10 +1110,16 @@ async fn an_addon_built_on_the_sdk_opens_and_ends_remote_sessions(db: PgPool) {
     let api = Client::new(&db).await;
     let ends_at = in_an_hour();
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
-    let meshcentral =
-        crate::addons::register(&db, "meshcentral", "http://127.0.0.1:9", &[], &scope)
-            .await
-            .unwrap();
+    let meshcentral = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "meshcentral",
+        "http://127.0.0.1:9",
+        &[],
+        &scope,
+    )
+    .await
+    .unwrap();
     let asked: Arc<Mutex<Vec<(String, LinkRequest)>>> = Arc::default();
     let addon = hd_addon_sdk::server::remote_access_router(
         hd_addon_sdk::Verifier::new(meshcentral.event_secret.clone()),
@@ -1529,9 +1568,16 @@ async fn an_asset_s_page_reads_how_each_remote_session_went(db: PgPool) {
     )
     .await;
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
-    let meshcentral = crate::addons::register(&db, "meshcentral", &stub.url, &[], &scope)
-        .await
-        .unwrap();
+    let meshcentral = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "meshcentral",
+        &stub.url,
+        &[],
+        &scope,
+    )
+    .await
+    .unwrap();
     // The add-on's calls reach the same core, whose clock the test moves.
     let meshcentral =
         Client::new_with_token(&db, &meshcentral.token, admin.agent).in_state(admin.state.clone());
@@ -1714,9 +1760,14 @@ async fn remote_access_names_the_addon_by_its_display_name(db: PgPool) {
     assert_eq!(opened["addon_display_name"], "MeshCentral");
 
     // Switched off, it is still named so.
-    crate::addons::set_enabled(&db, "meshcentral", false)
-        .await
-        .unwrap();
+    crate::addons::set_enabled(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "meshcentral",
+        false,
+    )
+    .await
+    .unwrap();
     let (status, error) = open(&admin, pc, "meshcentral", "desktop", None).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(error, "The add-on MeshCentral is switched off.");

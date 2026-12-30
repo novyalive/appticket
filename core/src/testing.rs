@@ -56,6 +56,7 @@ pub async fn asset_kind(db: &PgPool, name: &str) -> Uuid {
 pub async fn addon(db: &PgPool, name: &str) -> crate::addons::Registered {
     crate::addons::register(
         db,
+        &crate::actor::Actor::command_line(),
         name,
         "http://127.0.0.1:9",
         &[],
@@ -306,8 +307,8 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> crate::err
 
 /// Deactivates the agent as `hd agent deactivate` does, which no agent makes; how many tickets lost them.
 pub async fn deactivate(db: &PgPool, agent: Uuid) -> crate::error::Result<u64> {
-    let cli = crate::roles::Grant::command_line();
-    crate::agents::deactivate(db, &Clock::system(), &cli, None, agent).await
+    let cli = crate::actor::Actor::command_line();
+    crate::agents::deactivate(db, &Clock::system(), &cli, agent).await
 }
 
 /// Lets a test change a ticket's state, priority, customer or assignee in the database itself, past the
@@ -428,9 +429,16 @@ pub async fn serve(app: axum::Router) -> String {
 
 /// An add-on called `name` at `url`, whose token may write the assets it supplies.
 pub async fn addon_at(db: &PgPool, name: &str, url: &str) -> crate::addons::Registered {
-    crate::addons::register(db, name, url, &[], &[crate::addons::CATALOG_WRITE.into()])
-        .await
-        .unwrap()
+    crate::addons::register(
+        db,
+        &crate::actor::Actor::command_line(),
+        name,
+        url,
+        &[],
+        &[crate::addons::CATALOG_WRITE.into()],
+    )
+    .await
+    .unwrap()
 }
 
 /// An asset of `customer` called `name` that `addon` supplied with `reference`.

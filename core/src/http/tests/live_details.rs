@@ -886,10 +886,16 @@ async fn only_agents_read_live_details(db: PgPool) {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-    let registered =
-        crate::addons::register(&db, "watchtower", "http://127.0.0.1:9", &[], &everything)
-            .await
-            .unwrap();
+    let registered = crate::addons::register(
+        &db,
+        &crate::actor::Actor::command_line(),
+        "watchtower",
+        "http://127.0.0.1:9",
+        &[],
+        &everything,
+    )
+    .await
+    .unwrap();
     let bot = Client::new_with_token(&db, &registered.token, api.agent);
     let uri = format!("/api/customers/{brightfield}/assets/live-details");
     let (status, _) = bot.call("GET", &uri, None).await;
