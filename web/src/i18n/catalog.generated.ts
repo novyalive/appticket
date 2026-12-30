@@ -1764,18 +1764,49 @@ export interface Messages {
   "securityRecord.kind.agent.sign_in_failed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.sign_in_refused": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.signed_out": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.role_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.customer_access_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.password_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.password_reset": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.password_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.identity_linked": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.identity_unlinked": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.deactivated": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.reactivated": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.role.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.role.renamed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.role.permissions_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.role.made_default": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.role.removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.new_agents.customer_access_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.address": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.both": { plural: false; placeholders: never; tags: never }
+  "securityRecord.value.changed": { plural: false; placeholders: "after" | "before" | "what"; tags: never }
+  "securityRecord.value.whole": { plural: false; placeholders: "value" | "what"; tags: never }
+  "securityRecord.value.added": { plural: false; placeholders: "values"; tags: never }
+  "securityRecord.value.removed": { plural: false; placeholders: "values"; tags: never }
+  "securityRecord.permissions": { plural: false; placeholders: never; tags: never }
+  "securityRecord.noPermission": { plural: false; placeholders: never; tags: never }
+  "securityRecord.allCustomers": { plural: false; placeholders: never; tags: never }
+  "securityRecord.noCustomer": { plural: false; placeholders: never; tags: never }
+  "securityRecord.customersGone": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.withoutPassword": { plural: false; placeholders: never; tags: never }
+  "securityRecord.firstPassword": { plural: false; placeholders: never; tags: never }
+  "securityRecord.atSignIn": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.command_line": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.core": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.nobody": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.unknown_account": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.role": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.new_agents": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }

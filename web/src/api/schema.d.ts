@@ -862,9 +862,10 @@ export interface paths {
         };
         /**
          * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
-         *     failed sign-ins, sign-outs, and the changes of how long the record is kept, the most recent first,
-         *     50 at a time. Nobody changes them, and each is removed once its retention time has passed. Needs the
-         *     permission to read it (`security_record.view`) and access to all customers.
+         *     failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
+         *     and after, and those of how long the record is kept. The most recent first, 50 at a time. Nobody
+         *     changes them, and each is removed once its retention time has passed. Needs the permission to read
+         *     it (`security_record.view`) and access to all customers.
          */
         get: operations["list"];
         put?: never;
@@ -4413,7 +4414,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account" | "security_record";
+        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "security_record";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -5045,7 +5046,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "security_record.retention_changed";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "security_record.retention_changed";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -6060,13 +6061,20 @@ export interface components {
              *     request asked for.
              */
             address?: string | null;
-            /** @description The values after a change, by name; null for the entries of sign-ins and sign-outs. */
+            /**
+             * @description The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
+             *     and when nothing is there any more.
+             */
             after?: {
                 [key: string]: unknown;
             } | null;
             /** Format: date-time */
             at: string;
-            /** @description The values before a change, by name; null for the entries of sign-ins and sign-outs. */
+            /**
+             * @description The values before a change, by name, such as `role_name` or `permissions`: what the kind says
+             *     changed, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,
+             *     and when nothing was there before. A customer is there by its identifier only.
+             */
             before?: {
                 [key: string]: unknown;
             } | null;
@@ -6081,14 +6089,21 @@ export interface components {
             concerns: components["schemas"]["Concerns"];
             /**
              * Format: uuid
-             * @description The agent it concerns; null for an account that no agent has and for the record.
+             * @description The agent or the role it concerns; null for an account that no agent has, for new agents and for
+             *     the record.
              */
             concerns_id?: string | null;
             /**
-             * @description The name, then, of what it concerns. An account that no agent has is only said to be
-             *     unknown, without what was typed for it; the record has no name.
+             * @description The name, then, of what it concerns: the one before the change, when it is renamed. An account
+             *     that no agent has is only said to be unknown, without what was typed for it; new agents
+             *     and the record have no name.
              */
             concerns_name?: string | null;
+            /**
+             * @description The customers in `before` and `after`, by the name they have now: the entry does not hold it.
+             *     One that is no longer there is left out.
+             */
+            customers: components["schemas"]["CustomerRef"][];
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["Kind"];

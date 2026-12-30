@@ -1,7 +1,8 @@
 // The security record: agents' sign-ins, the failed and refused ones, their sign-outs, and the changes
-// of how long it is kept, for agents whose role allows reading it. The most recent first, 50 at a time:
-// Refresh starts again from the most recent. Above it, how long it is kept.
-import { useState } from 'react'
+// to agents, roles and customer access and of how long it is kept, for agents whose role allows reading
+// it. The most recent first, 50 at a time: Refresh starts again from the most recent. Above it, how long
+// it is kept.
+import { Fragment, useState } from 'react'
 import { listSecurityRecord, type SecurityRecordEntry, type SecurityRecordPage } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
@@ -86,14 +87,13 @@ export function AdminSecurityRecord({ onSignedOut }: { onSignedOut: () => void }
 
 function Row({ entry }: { entry: SecurityRecordEntry }) {
   const { t, formatTime } = useI18n()
-  const detail = detailWords(t, entry)
   const refused = entry.kind === 'agent.sign_in_failed' || entry.kind === 'agent.sign_in_refused'
   return (
     <tr>
       <td><time dateTime={entry.at}>{formatTime(entry.at)}</time></td>
       <td className={refused ? 'what refused' : 'what'}>
         {kindWords(t, entry)}
-        {detail && <> <span className="muted">{detail}</span></>}
+        {detailWords(t, entry).map((line, n) => <Fragment key={n}> <span className="muted">{line}</span></Fragment>)}
       </td>
       <td className="name">{byWhomWords(t, entry)}</td>
       <td className="name">{concernsWords(t, entry)}</td>

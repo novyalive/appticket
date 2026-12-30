@@ -5,8 +5,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::actor::Actor;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{self, Concerned, NamedRole, Recording, What};
 
 /// Something beyond reading that a role allows. The list is the product's; the database checks
 /// stored permissions against it (migration 0012), so a new one needs a migration too.
@@ -239,11 +239,17 @@ fn parse_stored(stored: &[String]) -> Vec<Permission> {
     stored.iter().filter_map(|p| Permission::parse(p)).collect()
 }
 
-fn to_stored(permissions: &[Permission]) -> Vec<String> {
-    // In the product's order and without repeats, whatever order they were given in.
+/// The permissions in the product's order and without repeats, whatever order they were given in.
+fn in_order(permissions: &[Permission]) -> Vec<Permission> {
     Permission::ALL
         .into_iter()
         .filter(|p| permissions.contains(p))
+        .collect()
+}
+
+fn to_stored(permissions: &[Permission]) -> Vec<String> {
+    in_order(permissions)
+        .into_iter()
         .map(|p| p.as_str().to_owned())
         .collect()
 }
@@ -331,6 +337,17 @@ pub(crate) async fn grant_of(
     Ok((Grant::from_stored(administrator, &permissions), default))
 }
 
+/// The role with its name as it is now, for an entry of the security record.
+pub(crate) async fn named(
+    tx: &mut Transaction<'_, Postgres>,
+    role: Uuid,
+) -> sqlx::Result<NamedRole> {
+    sqlx::query_as("SELECT id, name FROM roles WHERE id = $1")
+        .bind(role)
+        .fetch_one(&mut **tx)
+        .await
+}
+
 async fn name_is_free(
     tx: &mut Transaction<'_, Postgres>,
     name: &str,
@@ -358,13 +375,14 @@ fn clean_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// Creates a role; `by` must hold every permission it gets.
+/// Creates a role; whoever does it must hold every permission it gets.
 pub async fn create(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     name: &str,
     permissions: &[Permission],
 ) -> Result<Uuid> {
+    let by = recording.by;
     by.grant().require(Permission::ManageRoles)?;
     let name = clean_name(name)?;
     let wanted = Grant {
@@ -381,18 +399,25 @@ pub async fn create(
         .bind(to_stored(permissions))
         .execute(&mut *tx)
         .await?;
+    let name = name.to_owned();
+    let role = Concerned::Role(NamedRole { id, name });
+    let what = What::RoleCreated(&in_order(permissions));
+    let entry = security_record::write(&mut *tx, recording, what, &role).await?;
     tx.commit().await?;
+    entry.log();
     Ok(id)
 }
 
-/// Renames a role and replaces its permissions; `by` must hold every permission it had and gets.
+/// Renames a role and replaces its permissions; whoever does it must hold every permission it had
+/// and gets. The new name and the new permissions have an entry each in the security record.
 pub async fn update(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     id: Uuid,
     name: &str,
     permissions: &[Permission],
 ) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageRoles)?;
     let name = clean_name(name)?;
     let mut tx = db.begin().await?;
@@ -407,41 +432,78 @@ pub async fn update(
     };
     by.grant().require_covers(&wanted, "change a role")?;
     name_is_free(&mut tx, name, Some(id)).await?;
+    let before = named(&mut tx, id).await?;
     sqlx::query("UPDATE roles SET name = $2, permissions = $3 WHERE id = $1")
         .bind(id)
         .bind(name)
         .bind(to_stored(permissions))
         .execute(&mut *tx)
         .await?;
+    let mut entries = Vec::new();
+    if before.name != name {
+        let what = What::RoleRenamed {
+            before: &before.name,
+            after: name,
+        };
+        let role = Concerned::Role(before.clone());
+        entries.push(security_record::write(&mut *tx, recording, what, &role).await?);
+    }
+    let (held, holds) = (in_order(&current.permissions), in_order(permissions));
+    if held != holds {
+        let what = What::RolePermissionsChanged {
+            before: &held,
+            after: &holds,
+        };
+        // By the name it has from now on, when it is renamed too.
+        let name = name.to_owned();
+        let role = Concerned::Role(NamedRole { id, name });
+        entries.push(security_record::write(&mut *tx, recording, what, &role).await?);
+    }
     tx.commit().await?;
+    security_record::log(entries);
     Ok(())
 }
 
-/// Makes the role the one new agents get when none is named, which gives it to them: `by` must hold
-/// every permission it has.
-pub async fn make_default(db: &PgPool, by: &Actor, id: Uuid) -> Result<()> {
+/// Makes the role the one new agents get when none is named, which gives it to them: whoever does it
+/// must hold every permission it has.
+pub async fn make_default(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageRoles)?;
     let mut tx = db.begin().await?;
     lock_administrator_role(&mut tx).await?;
-    let (grant, _) = grant_of(&mut tx, id).await?;
+    let (grant, default) = grant_of(&mut tx, id).await?;
     if grant.administrator {
         return rule("the Administrator role cannot be the default for new agents");
     }
     by.grant().require_covers(&grant, "choose a default role")?;
-    sqlx::query("UPDATE roles SET is_default = false WHERE is_default AND id <> $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    if default {
+        return Ok(());
+    }
+    let before: Option<NamedRole> = sqlx::query_as(
+        "UPDATE roles SET is_default = false WHERE is_default AND id <> $1 RETURNING id, name",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     sqlx::query("UPDATE roles SET is_default = true WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    let after = named(&mut tx, id).await?;
+    let what = What::RoleMadeDefault {
+        before: before.as_ref(),
+        after: &after,
+    };
+    let role = Concerned::Role(after.clone());
+    let entry = security_record::write(&mut *tx, recording, what, &role).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
 /// Removes a role no agent has; never the Administrator or the default role.
-pub async fn remove(db: &PgPool, by: &Actor, id: Uuid) -> Result<()> {
+pub async fn remove(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageRoles)?;
     let mut tx = db.begin().await?;
     let (grant, default) = grant_of(&mut tx, id).await?;
@@ -463,17 +525,23 @@ pub async fn remove(db: &PgPool, by: &Actor, id: Uuid) -> Result<()> {
             "{used} agent(s) have this role: give them another one first"
         ));
     }
+    let role = Concerned::Role(named(&mut tx, id).await?);
+    let what = What::RoleRemoved(&in_order(&grant.permissions));
+    let entry = security_record::write(&mut *tx, recording, what, &role).await?;
     sqlx::query("DELETE FROM roles WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor::Actor;
+    use crate::testing;
 
     fn role(permissions: &[Permission]) -> Grant {
         Grant {
@@ -521,9 +589,14 @@ mod tests {
         assert!(roles[0].administrator && !roles[0].default);
         assert!(roles[1].default && !roles[1].administrator);
         assert!(!roles[2].default && !roles[2].administrator);
-        let id = create(&db, &Actor::command_line(), "Everything", &Permission::ALL)
-            .await
-            .unwrap();
+        let id = create(
+            &db,
+            testing::recording(&Actor::command_line()),
+            "Everything",
+            &Permission::ALL,
+        )
+        .await
+        .unwrap();
         let (grant, _) = {
             let mut tx = db.begin().await.unwrap();
             grant_of(&mut tx, id).await.unwrap()
@@ -537,52 +610,79 @@ mod tests {
         let roles = list(&db).await.unwrap();
         let (admin, default) = (roles[0].id, roles[1].id);
         assert!(matches!(
-            update(&db, &cli, admin, "Boss", &[]).await,
+            update(&db, testing::recording(&cli), admin, "Boss", &[]).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            remove(&db, &cli, admin).await,
+            remove(&db, testing::recording(&cli), admin).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            remove(&db, &cli, default).await,
+            remove(&db, testing::recording(&cli), default).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            create(&db, &cli, " agent ", &[]).await,
+            create(&db, testing::recording(&cli), " agent ", &[]).await,
             Err(Error::Rule(_))
         ));
 
-        let sorter = create(&db, &cli, "Sorter", &[Permission::SortInbox])
+        let sorter = create(
+            &db,
+            testing::recording(&cli),
+            "Sorter",
+            &[Permission::SortInbox],
+        )
+        .await
+        .unwrap();
+        let rosa = testing::recording(&cli);
+        let rosa = crate::agents::add(&db, rosa, "rosa@helpdesk.test", "Rosa", None, None)
             .await
-            .unwrap();
+            .unwrap()
+            .id;
         let roles_manager = Actor::for_tests(
-            Uuid::new_v4(),
+            rosa,
             role(&[Permission::ManageRoles, Permission::SortInbox]),
         );
         // Nobody hands out what they do not hold.
         assert!(matches!(
-            create(&db, &roles_manager, "Mail", &[Permission::ViewMail]).await,
+            create(
+                &db,
+                testing::recording(&roles_manager),
+                "Mail",
+                &[Permission::ViewMail]
+            )
+            .await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            update(&db, &roles_manager, default, "Agent", &[]).await,
+            update(
+                &db,
+                testing::recording(&roles_manager),
+                default,
+                "Agent",
+                &[]
+            )
+            .await,
             Err(Error::Forbidden(_))
         ));
         update(
             &db,
-            &roles_manager,
+            testing::recording(&roles_manager),
             sorter,
             "Inbox",
             &[Permission::SortInbox],
         )
         .await
         .unwrap();
-        make_default(&db, &roles_manager, sorter).await.unwrap();
+        make_default(&db, testing::recording(&roles_manager), sorter)
+            .await
+            .unwrap();
         let roles = list(&db).await.unwrap();
         assert!(roles.iter().any(|r| r.name == "Inbox" && r.default));
         assert_eq!(roles.iter().filter(|r| r.default).count(), 1);
-        remove(&db, &cli, default).await.unwrap();
+        remove(&db, testing::recording(&cli), default)
+            .await
+            .unwrap();
     }
 
     /// Controlling assets remotely came with remote access: after the upgrade only the

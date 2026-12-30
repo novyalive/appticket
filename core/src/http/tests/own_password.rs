@@ -37,10 +37,17 @@ pub(super) async fn another_session(api: &Client, email: &str, password: &str) -
 /// Ada, another agent with a local password.
 pub(super) async fn add_ada(db: &PgPool) -> Uuid {
     let cli = crate::actor::Actor::command_line();
-    crate::agents::add(db, &cli, ADA, "Ada", None, Some(ADAS_PASSWORD))
-        .await
-        .unwrap()
-        .id
+    crate::agents::add(
+        db,
+        testing::recording(&cli),
+        ADA,
+        "Ada",
+        None,
+        Some(ADAS_PASSWORD),
+    )
+    .await
+    .unwrap()
+    .id
 }
 
 async fn signed_in(client: &Client) -> bool {
@@ -247,7 +254,7 @@ async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
 
     let cli = crate::actor::Actor::command_line();
-    crate::agents::reset_password(&db, &cli, api.agent, Some(NEW))
+    crate::agents::reset_password(&db, testing::recording(&cli), api.agent, Some(NEW))
         .await
         .unwrap();
     assert!(!signed_in(&api).await);

@@ -12,6 +12,7 @@ use crate::actor::Actor;
 use crate::agents;
 use crate::clock::Clock;
 use crate::roles::{self, Grant, Permission};
+use crate::security_record::Recording;
 
 #[derive(Subcommand)]
 pub enum CustomerCommand {
@@ -131,7 +132,10 @@ pub enum AgentCommand {
 /// given.
 pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Actor::command_line();
+    let recording = Recording {
+        by: &Actor::command_line(),
+        clock: &Clock::system(),
+    };
     match command {
         AgentCommand::Add {
             email,
@@ -144,7 +148,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
                 Some(role) => Some(roles::id_by_name(db, &role).await.map_err(fail)?),
                 None => None,
             };
-            let added = agents::add(db, &cli, &email, &name, role, password.as_deref())
+            let added = agents::add(db, recording, &email, &name, role, password.as_deref())
                 .await
                 .map_err(fail)?;
             println!("{}", added.id);
@@ -165,7 +169,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
         AgentCommand::SetRole { email, role } => {
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
             let role = roles::id_by_name(db, &role).await.map_err(fail)?;
-            agents::set_role(db, &cli, agent, role)
+            agents::set_role(db, recording, agent, role)
                 .await
                 .map_err(fail)?;
         }
@@ -173,7 +177,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             let password = password.read()?;
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
             // No acting agent: whoever runs the server sets anyone's password.
-            let generated = agents::reset_password(db, &cli, agent, password.as_deref())
+            let generated = agents::reset_password(db, recording, agent, password.as_deref())
                 .await
                 .map_err(fail)?;
             if let Some(generated) = generated {
@@ -182,14 +186,16 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
         }
         AgentCommand::Deactivate { email } => {
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
-            let unassigned = agents::deactivate(db, &Clock::system(), &cli, agent)
+            let unassigned = agents::deactivate(db, recording, agent)
                 .await
                 .map_err(fail)?;
             println!("deactivated; {unassigned} ticket(s) lost their assignee");
         }
         AgentCommand::Reactivate { email } => {
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
-            agents::reactivate(db, &cli, agent).await.map_err(fail)?;
+            agents::reactivate(db, recording, agent)
+                .await
+                .map_err(fail)?;
         }
     }
     Ok(())
@@ -502,7 +508,10 @@ fn parse_permissions(names: &[String]) -> anyhow::Result<Vec<Permission>> {
 
 pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Actor::command_line();
+    let recording = Recording {
+        by: &Actor::command_line(),
+        clock: &Clock::system(),
+    };
     match command {
         RoleCommand::List => {
             for r in roles::list(db).await.map_err(fail)? {
@@ -540,7 +549,7 @@ pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
         }
         RoleCommand::Add { name, permissions } => {
             let permissions = parse_permissions(&permissions)?;
-            let id = roles::create(db, &cli, &name, &permissions)
+            let id = roles::create(db, recording, &name, &permissions)
                 .await
                 .map_err(fail)?;
             println!("{id}");
@@ -554,7 +563,7 @@ pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
                 .find(|r| r.id == id)
                 .map(|r| r.name.clone())
                 .unwrap_or(name);
-            roles::update(db, &cli, id, &name, &permissions)
+            roles::update(db, recording, id, &name, &permissions)
                 .await
                 .map_err(fail)?;
         }
@@ -566,17 +575,17 @@ pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
                 .find(|r| r.id == id)
                 .map(|r| r.permissions.clone())
                 .unwrap_or_default();
-            roles::update(db, &cli, id, &new_name, &permissions)
+            roles::update(db, recording, id, &new_name, &permissions)
                 .await
                 .map_err(fail)?;
         }
         RoleCommand::Default { name } => {
             let id = roles::id_by_name(db, &name).await.map_err(fail)?;
-            roles::make_default(db, &cli, id).await.map_err(fail)?;
+            roles::make_default(db, recording, id).await.map_err(fail)?;
         }
         RoleCommand::Remove { name } => {
             let id = roles::id_by_name(db, &name).await.map_err(fail)?;
-            roles::remove(db, &cli, id).await.map_err(fail)?;
+            roles::remove(db, recording, id).await.map_err(fail)?;
         }
     }
     Ok(())

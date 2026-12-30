@@ -587,10 +587,17 @@ pub(super) mod tests {
     }
 
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
-        crate::agents::add(db, &Actor::command_line(), email, name, None, None)
-            .await
-            .unwrap()
-            .id
+        crate::agents::add(
+            db,
+            crate::testing::recording(&Actor::command_line()),
+            email,
+            name,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id
     }
 
     /// Lena signs in through Keycloak, in a session that ends with the browser, and signing out of
@@ -768,14 +775,14 @@ pub(super) mod tests {
     #[ignore = "needs the development Keycloak (podman compose up -d keycloak)"]
     async fn keycloak_sign_ins_are_refused_with_the_reason(db: PgPool) {
         let state = state(&db);
-        let logs = crate::http::tests::Logs::default();
-        let _capture = logs.capture();
         // Otto's address is not verified at Keycloak; Nadia is not an agent; Piet was
         // deactivated.
         agent(&db, "ada@helpdesk.test", "Ada").await;
         agent(&db, "otto.vale@example.com", "Otto").await;
         let piet = agent(&db, "piet.oak@example.com", "Piet").await;
         crate::testing::deactivate(&db, piet).await.unwrap();
+        let logs = crate::http::tests::Logs::default();
+        let _capture = logs.capture();
         for (user, reason) in [
             ("otto", "email_not_verified"),
             ("nadia", "not_an_agent"),
@@ -806,7 +813,10 @@ pub(super) mod tests {
         // Each is recorded from the address it came back from, for the agent it concerns, if any.
         let admin = crate::http::tests::Client::new(&db).await;
         let mut record = admin.get("/api/admin/security-record").await["entries"].take();
-        record.as_array_mut().unwrap().reverse();
+        let entries = record.as_array_mut().unwrap();
+        entries.reverse();
+        // After those of the agents added and deactivated above.
+        entries.drain(..4);
         let log = logs.text();
         for (n, (concerns, name, reason)) in [
             ("agent", Some("Otto"), "email_not_verified"),
@@ -880,6 +890,22 @@ pub(super) mod tests {
             )
         );
 
+        // The record tells of the agent added and of the identity linked, by the core from the
+        // address of the sign-in, and of the sign-in.
+        let admin = crate::http::tests::Client::new(&db).await;
+        let record = admin.get("/api/admin/security-record").await;
+        for (entry, kind, by_whom) in [
+            (2, "agent.added", "core"),
+            (1, "agent.identity_linked", "core"),
+            (0, "agent.signed_in", "agent"),
+        ] {
+            let entry = &record["entries"][entry];
+            assert_eq!(entry["kind"], kind, "{record}");
+            assert_eq!(entry["by_whom"], by_whom);
+            assert_eq!(entry["address"], "192.0.2.1");
+            assert_eq!(entry["concerns_id"], lena.id.to_string());
+        }
+
         // Otto's address is not verified at Keycloak; nobody has it, so it is his new agent's.
         assert_eq!(sign_in_as(&state, "otto").await.location, "/");
         assert_eq!(
@@ -894,7 +920,7 @@ pub(super) mod tests {
 
         // Signing in again finds the same agents.
         assert_eq!(sign_in_as(&state, "lena").await.location, "/");
-        assert_eq!(agent_count(&db).await, 3);
+        assert_eq!(agent_count(&db).await, 4);
     }
 
     /// An agent made at their first sign-in gets the installation's default customer access: set

@@ -284,18 +284,39 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - When the limits on failed sign-ins begin to refuse attempts for an account, an address or both, the
   first attempt refused has an entry, which says for which; the next ones have none until the refusals
   end and others begin.
+- Every change to agents, roles and customer access has an entry, whoever makes it and also from the
+  command line. For agents: added, name or e-mail address edited, another role, customer access,
+  password changed by themselves, reset by someone else or removed, identity linked or unlinked,
+  deactivated and reactivated. For roles: created, renamed, permissions, made the default, removed.
+  For new agents: their customer access.
+- One entry is one kind of change. What is asked for at once and is of two kinds has two entries: a
+  role given a new name and other permissions, or an agent given the Administrator role who had a
+  list of customers and now has access to all. An agent's name and e-mail address are one kind. A
+  first sign-in through the identity provider that makes an agent has one for the agent added, one
+  for the identity linked and one for the sign-in; the core makes the first two, and the edit when
+  the provider gives another name or address, from the address of the sign-in.
+- What changes nothing has no entry, such as a role given to an agent who has it. A password set is
+  always a change.
+- An entry of a change says what changed only, with the values before and after; what is added,
+  created or removed has all there was of it. An entry of a password says only whether the agent had
+  one before and after, and one of an identity which identity providers the agent is linked to, by
+  issuer, without the provider's identifier of the person.
+- An entry holds a customer by its internal identifier, and so does its line in the core's own log:
+  the customer's name is looked up as the entry is read, so it is the name of that day, and a
+  customer that is no longer there has none. Entries never change, while a customer's name may.
 - An entry holds its kind, its time by the core's clock, who did it (an agent, the command line, the
   core by itself, or nobody known), the address the request came from, what it concerns, and the
-  values before and after a change. Its names are those of that moment, whatever becomes of who has
-  them. Whoever fails to sign in is nobody known, and the entry concerns the account they tried,
-  deactivated agents' too; an account that no agent has is recorded as unknown, without what was
-  typed or what the identity provider said. No entry ever holds a password, a token or a secret.
-- An entry is written together with what it tells of: when it cannot be written, there is no sign-in
-  and no sign-out. A failed sign-in stays counted by the limits even then. What a sign-in, a change of
-  one's own password or a sign-out has begun is done to its end, with its entry, also when whoever
-  asked does not wait for the answer; a core that stops waits a few seconds for what is left, and no
-  longer. A failed sign-in is answered the same way, and as quickly, whether or not the account
-  exists.
+  values before and after a change. The names of agents and roles are those of that moment, whatever
+  becomes of who has them, and those from before the change when it is a new name. Whoever fails to
+  sign in is nobody known, and the entry concerns the account they tried, deactivated agents' too;
+  an account that no agent has is recorded as unknown, without what was typed or what the identity
+  provider said. No entry ever holds a password, a token or a secret.
+- An entry is written together with what it tells of: when it cannot be written, there is no
+  sign-in, no sign-out and no change, and a change that is refused or fails has no entry. A failed
+  sign-in stays counted by the limits even then. What a sign-in, a sign-out or a change has
+  begun is done to its end, with its entry, also when whoever asked does not wait for the answer; a
+  core that stops waits a few seconds for what is left, and no longer. A failed sign-in is answered
+  the same way, and as quickly, whether or not the account exists.
 - Nobody changes an entry, and the record cannot be switched off. It is read in Administration by an
   agent whose role allows it and who has access to all customers. Only the Administrator role allows it
   until it is given to another one.
@@ -313,7 +334,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   removes more by then, or nothing was confirmed, nothing changes and they are told how many. A longer
   time takes no confirmation, and brings back nothing. The change has an entry, with the time before and
   after; setting the same retention time changes nothing and has no entry.
-- Each entry goes to the core's own log too.
+- Each entry goes to the core's own log too. That of a change made with an `hd` command goes to the
+  command's standard error, as all it logs.
 
 ## Tickets
 

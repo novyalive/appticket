@@ -125,11 +125,11 @@ deletes this record.
 
 ## Security record
 
-Who signed in to the help desk, who tried to and who changed how long the record itself is kept, the
-most recent first. Reading it takes the permission to read the security record, which only the
-Administrator role has until you give it to another one: a role with that permission alone lets someone
-check without managing agents or roles. The record starts empty: nothing from before the upgrade that
-brings it is in it.
+Who signed in to the help desk and who tried to, and who changed agents, roles, customer access or how
+long the record itself is kept, the most recent first. Reading it takes the permission to read the
+security record, which only the Administrator role has until you give it to another one: a role with that
+permission alone lets someone check without managing agents or roles. The record starts empty: nothing
+from before the upgrade that brings it is in it.
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
@@ -145,18 +145,38 @@ Each entry says when it happened, who did it, what it concerns and the address i
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.
 
+Changes are there whoever makes them: an agent, the command line, or the core at a sign-in through the
+identity provider. Under what happened, the entry says what it was before and after:
+
+- **Agents**: added, also at their first sign-in through the identity provider; edited, which is their
+  name or e-mail address, also when they come from the identity provider; given another role;
+  deactivated and reactivated.
+- **How agents sign in**: password changed by the agent, reset by someone else, or removed; identity
+  linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password.
+- **Roles**: added, renamed, with the permissions added and removed, made the default for new agents,
+  removed.
+- **Customer access**: an agent's, and the one new agents get.
+
+One request may leave two entries, such as a role renamed and given other permissions at once, or an
+agent with a list of customers who becomes an Administrator. A change that changes nothing, or that is
+refused, leaves none.
+
 **An account no agent has** is shown as such, without what was typed: it may have been a password typed
-in the wrong field. Names are those of that moment, also when the agent has changed name since.
+in the wrong field. The names of agents and roles are those of that moment, also when they have changed
+since. Customers have the name of today, as the record does not keep it; one that is no longer there is
+only said to be so.
 Requesters' sign-ins to the portal are not in the record. Three cases leave no entry: a password typed
 while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
 sets out, because too many from its address are under way; and a return from the identity provider that
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in. Whoever controls the database itself is beyond what the product can
-hold back, so give that access to few people. Each entry also goes to the core's own log, with the
-message `security record`: a platform that collects the logs of the installation has a copy, which the
-retention time does not touch.
+written, nobody signs in and nothing changes. Whoever controls the database itself is beyond what the
+product can hold back, so give that access to few people. Each entry also goes to the core's own log, with
+the message `security record`: a platform that collects the logs of the installation has a copy, which the
+retention time does not touch. A customer is there by its internal identifier. An `hd` command writes its
+entries' lines where it is run, on standard error: the copy of those may not be in the log that the
+platform collects, while the record has them all.
 
 ### How long it is kept
 

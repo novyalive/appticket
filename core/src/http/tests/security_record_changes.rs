@@ -1,0 +1,1158 @@
+//! What the security record tells of changes to agents, roles and customer access
+//! (docs/domain-rules.md, "Security record"), made through the API, on the command line and by a
+//! sign-in through the identity provider, read back through the API.
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::customer_access::agent_named;
+use super::own_password::{ADA, ADAS_PASSWORD, add_ada, another_session};
+use super::security_record::{
+    OFFICE, all_entries, go_away_while_it_waits, identity, refuse_entries, told,
+};
+use super::{Client, Logs, before_the_upgrade, role_with, with_identity_provider};
+use crate::actor::Actor;
+use crate::cli::{AgentCommand, RoleCommand};
+use crate::customer_access::CustomerAccess;
+use crate::identities::{AuthorizedGroup, Identity, Refusal};
+use crate::roles::Permission;
+use crate::testing;
+
+const ISSUER: &str = "https://login.example.com/realms/staff";
+
+/// Signs in through the identity provider from the office, as the return from it does.
+async fn through_the_provider(api: &Client, identity: &Identity) -> Result<String, Refusal> {
+    let by = Actor::core_on_request(OFFICE.parse().unwrap());
+    let now = crate::auth::tests::now();
+    crate::identities::sign_in(&api.state.db, api.state.recording(&by), identity, now)
+        .await
+        .unwrap()
+}
+
+/// The entries written since there were `before` of them.
+async fn since(api: &Client, before: usize) -> Vec<Value> {
+    all_entries(api).await.split_off(before)
+}
+
+/// The kind of each entry, with the values before and after.
+fn changes(entries: &[Value]) -> Vec<(&str, &Value, &Value)> {
+    entries
+        .iter()
+        .map(|entry| {
+            (
+                entry["kind"].as_str().unwrap(),
+                &entry["before"],
+                &entry["after"],
+            )
+        })
+        .collect()
+}
+
+async fn role_called(api: &Client, name: &str) -> Uuid {
+    crate::roles::id_by_name(&api.state.db, name).await.unwrap()
+}
+
+/// The routes that change something other than agents, roles and customer access, with why no entry
+/// of theirs is looked for here.
+const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
+    (
+        "signing in and out, which have their own entries",
+        &["DELETE /api/session", "POST /api/session"],
+    ),
+    (
+        "an agent's own choice of how the UI answers their keys",
+        &["PUT /api/session/single-key-shortcuts"],
+    ),
+    (
+        "add-ons, which are no agent",
+        &[
+            "PUT /api/admin/addons/live-details-order",
+            "PUT /api/admin/addons/{name}/enabled",
+            "PUT /api/admin/addons/{name}/url",
+        ],
+    ),
+    (
+        "how long the security record is kept, which has its own entry",
+        &["PUT /api/admin/security-record/retention"],
+    ),
+    (
+        "whether statistics show figures per agent",
+        &["PUT /api/figures-per-agent"],
+    ),
+    (
+        "what an add-on writes with its token",
+        &[
+            "POST /api/addon/assets",
+            "PUT /api/addon/assets/{id}",
+            "POST /api/addon/assets/{id}/retire",
+            "POST /api/addon/assets/{id}/unlink",
+            "PUT /api/addon/conflicts",
+            "PUT /api/addon/display-name",
+            "PUT /api/addon/names",
+            "POST /api/addon/proposals",
+            "POST /api/addon/remote-sessions/end",
+            "POST /api/addon/tickets",
+            "POST /api/addon/tickets/{number}/notes",
+            "POST /api/addon/tickets/{number}/resolve",
+        ],
+    ),
+    (
+        "the portal, where requesters sign in and write",
+        &[
+            "PUT /api/portal/language",
+            "DELETE /api/portal/session",
+            "POST /api/portal/session",
+            "POST /api/portal/sign-in-link",
+            "POST /api/portal/tickets",
+            "POST /api/portal/tickets/{number}/messages",
+        ],
+    ),
+    (
+        "the work of the help desk and what it is set up with: tickets, the inbox, proposals, \
+         customers and their requesters, the catalog, topics, SLAs and imports",
+        &[
+            "POST /api/asset-kinds",
+            "PUT /api/asset-kinds/{id}",
+            "POST /api/asset-link-proposals/{id}/accept",
+            "POST /api/asset-link-proposals/{id}/discard",
+            "PUT /api/assets/{id}",
+            "POST /api/assets/{id}/link-into",
+            "POST /api/assets/{id}/remote-sessions",
+            "POST /api/assets/{id}/retire",
+            "POST /api/customers/all",
+            "PUT /api/customers/{id}",
+            "POST /api/customers/{id}/assets",
+            "POST /api/customers/{id}/bring-back",
+            "POST /api/customers/{id}/domains",
+            "DELETE /api/customers/{id}/domains/{domain}",
+            "POST /api/customers/{id}/external-references",
+            "POST /api/customers/{id}/offboard",
+            "POST /api/customers/{id}/requesters",
+            "POST /api/customers/{id}/sites",
+            "PUT /api/customers/{id}/sla",
+            "PUT /api/customers/{id}/sla-values",
+            "DELETE /api/external-references/{id}",
+            "POST /api/imports",
+            "POST /api/imports/preview",
+            "PUT /api/inbox-time-limit",
+            "POST /api/inbox/{id}/attach",
+            "POST /api/inbox/{id}/discard",
+            "POST /api/inbox/{id}/ticket",
+            "POST /api/proposals/{id}/accept",
+            "POST /api/proposals/{id}/discard",
+            "PUT /api/requesters/{id}",
+            "POST /api/requesters/{id}/addresses",
+            "DELETE /api/requesters/{id}/addresses/{address}",
+            "POST /api/requesters/{id}/bring-back",
+            "POST /api/requesters/{id}/depart",
+            "DELETE /api/requesters/{id}/key",
+            "PUT /api/requesters/{id}/key",
+            "POST /api/requesters/{id}/merge",
+            "POST /api/requesters/{id}/move",
+            "POST /api/services",
+            "PUT /api/services/{id}",
+            "DELETE /api/services/{id}/assets/{asset}",
+            "PUT /api/services/{id}/assets/{asset}",
+            "DELETE /api/services/{id}/customers/{customer}",
+            "PUT /api/services/{id}/customers/{customer}",
+            "POST /api/services/{id}/retire",
+            "PUT /api/sites/{id}",
+            "POST /api/sites/{id}/retire",
+            "PUT /api/sla-settings",
+            "POST /api/slas",
+            "POST /api/slas/{id}/default",
+            "PUT /api/slas/{id}/name",
+            "POST /api/slas/{id}/retire",
+            "POST /api/slas/{id}/versions",
+            "POST /api/slas/{id}/what-if",
+            "POST /api/tickets",
+            "POST /api/tickets/{number}/announcements",
+            "DELETE /api/tickets/{number}/assets/{asset}",
+            "PUT /api/tickets/{number}/assets/{asset}",
+            "PUT /api/tickets/{number}/assignee",
+            "PUT /api/tickets/{number}/customer",
+            "PUT /api/tickets/{number}/draft",
+            "POST /api/tickets/{number}/notes",
+            "DELETE /api/tickets/{number}/parent",
+            "PUT /api/tickets/{number}/parent",
+            "PUT /api/tickets/{number}/priority",
+            "POST /api/tickets/{number}/replies",
+            "POST /api/tickets/{number}/resolve-children",
+            "DELETE /api/tickets/{number}/services/{service}",
+            "PUT /api/tickets/{number}/services/{service}",
+            "PUT /api/tickets/{number}/state",
+            "PUT /api/tickets/{number}/topic",
+            "POST /api/topics",
+            "POST /api/topics/{id}/bring-back",
+            "PUT /api/topics/{id}/names",
+            "PUT /api/topics/{id}/parent",
+            "POST /api/topics/{id}/retire",
+            "PUT /api/topics/{id}/seen-by-requesters",
+        ],
+    ),
+];
+
+/// A request to a route that changes agents, roles or customer access.
+struct Change {
+    /// As the specification has it.
+    route: &'static str,
+    uri: String,
+    body: Option<Value>,
+    /// The kinds of the entries it leaves.
+    leaves: &'static [&'static str],
+    /// Whether asking for the same again is answered, and changes nothing.
+    repeats: bool,
+}
+
+/// What agents, roles and customer access are in the database, passwords and sessions included, which
+/// the API does not show.
+async fn access(db: &PgPool) -> Value {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+             'agents', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM agents a),
+             'identities', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.agent_id) FROM agent_identities i),
+             'customers', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.agent_id, c.customer_id)
+                           FROM agent_customers c),
+             'sessions', (SELECT count(*) FROM agent_sessions),
+             'roles', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM roles r),
+             'new_agents', (SELECT new_agents_have_all_customers FROM installation_settings))",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Every route of the API that changes agents, roles or customer access leaves the entries of what it
+/// changed, and none when it is asked for what is so already; when the entry cannot be written,
+/// nothing changes. The routes are those of the specification: one added later fails here until it is
+/// among those walked, or among [`NOT_OF_ACCESS`] with why. The one that changes access with a GET,
+/// the return from the identity provider, is
+/// `a_first_sign_in_through_the_identity_provider_is_recorded_whole`.
+#[sqlx::test]
+async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
+    let api = Client::new(&db)
+        .await
+        .in_state(with_identity_provider(&db, ISSUER));
+    let ada = add_ada(&db).await;
+    let session = another_session(&api, ADA, ADAS_PASSWORD).await;
+    through_the_provider(&api, &identity("sub-ada", ADA, true))
+        .await
+        .unwrap();
+    // Linked, she is not edited by hand.
+    let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let front_desk = role_with(&db, "Front desk", &[Permission::Reply]).await;
+    let unused = role_with(&db, "Unused", &[]).await;
+    let of = |agent: Uuid, what: &str| format!("/api/admin/agents/{agent}{what}");
+    let change = |route, uri: String, body, leaves| Change {
+        route,
+        uri,
+        body,
+        leaves,
+        repeats: true,
+    };
+    let once = |change| Change {
+        repeats: false,
+        ..change
+    };
+    let walked = [
+        once(change(
+            "POST /api/admin/agents",
+            "/api/admin/agents".to_owned(),
+            Some(json!({"email": "cy@northgate.test", "name": "Cy"})),
+            &["agent.added"],
+        )),
+        change(
+            "PUT /api/admin/agents/default-customer-access",
+            "/api/admin/agents/default-customer-access".to_owned(),
+            Some(json!({"kind": "none"})),
+            &["new_agents.customer_access_changed"],
+        ),
+        change(
+            "PUT /api/admin/agents/{id}",
+            of(bo, ""),
+            Some(json!({"email": "bo.lund@northgate.test", "name": "Bo Lund"})),
+            &["agent.edited"],
+        ),
+        change(
+            "PUT /api/admin/agents/{id}/role",
+            of(bo, "/role"),
+            Some(json!({"role_id": front_desk})),
+            &["agent.role_changed"],
+        ),
+        change(
+            "PUT /api/admin/agents/{id}/customer-access",
+            of(bo, "/customer-access"),
+            Some(json!({"kind": "list", "customer_ids": [brightfield]})),
+            &["agent.customer_access_changed"],
+        ),
+        change(
+            "POST /api/admin/agents/{id}/deactivate",
+            of(bo, "/deactivate"),
+            None,
+            &["agent.deactivated"],
+        ),
+        change(
+            "POST /api/admin/agents/{id}/reactivate",
+            of(bo, "/reactivate"),
+            None,
+            &["agent.reactivated"],
+        ),
+        once(change(
+            "PUT /api/session/password",
+            "/api/session/password".to_owned(),
+            Some(json!({"current_password": ADAS_PASSWORD, "new_password": "a long new password"})),
+            &["agent.password_changed"],
+        )),
+        once(change(
+            "POST /api/admin/agents/{id}/password",
+            of(ada, "/password"),
+            None,
+            &["agent.password_reset"],
+        )),
+        once(change(
+            "DELETE /api/admin/agents/{id}/identity",
+            of(ada, "/identity"),
+            None,
+            &["agent.identity_unlinked"],
+        )),
+        // Ada's identity is linked again before this one.
+        once(change(
+            "DELETE /api/admin/agents/{id}/password",
+            of(ada, "/password"),
+            None,
+            &["agent.password_removed"],
+        )),
+        once(change(
+            "POST /api/admin/roles",
+            "/api/admin/roles".to_owned(),
+            Some(json!({"name": "Sorters", "permissions": ["inbox.triage"]})),
+            &["role.created"],
+        )),
+        change(
+            "PUT /api/admin/roles/{id}",
+            format!("/api/admin/roles/{front_desk}"),
+            Some(json!({"name": "Reception", "permissions": ["tickets.open"]})),
+            &["role.renamed", "role.permissions_changed"],
+        ),
+        change(
+            "POST /api/admin/roles/{id}/default",
+            format!("/api/admin/roles/{front_desk}/default"),
+            None,
+            &["role.made_default"],
+        ),
+        once(change(
+            "DELETE /api/admin/roles/{id}",
+            format!("/api/admin/roles/{unused}"),
+            None,
+            &["role.removed"],
+        )),
+    ];
+
+    let spec = serde_json::to_value(crate::http::openapi()).unwrap();
+    let mut routes: Vec<String> = Vec::new();
+    for (path, operations) in spec["paths"].as_object().unwrap() {
+        for method in operations.as_object().unwrap().keys() {
+            if !matches!(method.as_str(), "get" | "head" | "options") {
+                routes.push(format!("{} {path}", method.to_uppercase()));
+            }
+        }
+    }
+    let mut known: Vec<&str> = walked.iter().map(|change| change.route).collect();
+    known.extend(NOT_OF_ACCESS.iter().flat_map(|(_, routes)| *routes));
+    known.sort();
+    routes.sort();
+    assert_eq!(
+        routes, known,
+        "a route that changes agents, roles or customer access is to be walked here, any other to be \
+         named in NOT_OF_ACCESS"
+    );
+
+    for change in walked {
+        let route = change.route;
+        if route == "DELETE /api/admin/agents/{id}/password" {
+            through_the_provider(&api, &identity("sub-ada", ADA, true))
+                .await
+                .unwrap();
+        }
+        let (client, by) = if route == "PUT /api/session/password" {
+            (&session, ada)
+        } else {
+            (&api, api.agent)
+        };
+        let ask = async || {
+            let (method, _) = route.split_once(' ').unwrap();
+            client.call(method, &change.uri, change.body.clone()).await
+        };
+        let before = access(&db).await;
+        refuse_entries(&db, true).await;
+        let (status, _) = ask().await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{route}");
+        refuse_entries(&db, false).await;
+        assert_eq!(
+            access(&db).await,
+            before,
+            "{route}: changed without its entry"
+        );
+
+        let written = all_entries(&api).await.len();
+        let (status, answer) = ask().await;
+        assert!(status.is_success(), "{route}: {status} {answer}");
+        let entries = since(&api, written).await;
+        let kinds: Vec<&str> = entries
+            .iter()
+            .map(|entry| entry["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, change.leaves, "{route}");
+        for entry in &entries {
+            assert_eq!(entry["by_whom"], "agent", "{route}");
+            assert_eq!(entry["by_agent_id"], json!(by));
+            assert_eq!(entry["address"], "192.0.2.1", "{route}");
+        }
+        if change.repeats {
+            let (status, answer) = ask().await;
+            assert!(status.is_success(), "{route}: {status} {answer}");
+            assert_eq!(
+                since(&api, written + entries.len()).await,
+                [] as [Value; 0],
+                "{route}: nothing changed"
+            );
+        }
+    }
+}
+
+/// An agent added, edited, given another role, and one deactivated and reactivated, by whom and with
+/// what they were; what is refused leaves no entry.
+#[sqlx::test]
+async fn changes_to_an_agent_say_what_they_were_before_and_after(db: PgPool) {
+    let api = Client::new(&db).await;
+    let agent = role_called(&api, "Agent").await;
+    let bo = json!({"email": " Bo@Northgate.test ", "name": " Bo "});
+    let added = api
+        .does("POST", "/api/admin/agents", bo, StatusCode::OK)
+        .await;
+    let bo = added["id"].as_str().unwrap().to_owned();
+    let uri = |what: &str| format!("/api/admin/agents/{bo}{what}");
+    let no_content = StatusCode::NO_CONTENT;
+    let name = json!({"email": "bo@northgate.test", "name": "Bo Lund"});
+    api.does("PUT", &uri(""), name, no_content).await;
+    let both = json!({"email": "lund@northgate.test", "name": "Bo"});
+    api.does("PUT", &uri(""), both, no_content).await;
+    let taken = json!({"email": "marco@northgate.test", "name": "Bo"});
+    api.does("PUT", &uri(""), taken, StatusCode::CONFLICT).await;
+    let supervisor = role_called(&api, "Supervisor").await;
+    let role = json!({"role_id": supervisor});
+    api.does("PUT", &uri("/role"), role, no_content).await;
+    let nowhere = json!({"role_id": Uuid::nil()});
+    api.does("PUT", &uri("/role"), nowhere, StatusCode::NOT_FOUND)
+        .await;
+    let (status, _) = api.call("POST", &uri("/deactivate"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = api.call("POST", &uri("/reactivate"), None).await;
+    assert_eq!(status, no_content);
+    // The last Administrator stays, and so does their role.
+    let me = format!("/api/admin/agents/{}/deactivate", api.agent);
+    assert_eq!(api.call("POST", &me, None).await.0, StatusCode::CONFLICT);
+    let me = format!("/api/admin/agents/{}/role", api.agent);
+    let role = json!({"role_id": agent});
+    api.does("PUT", &me, role, StatusCode::CONFLICT).await;
+
+    let entries = all_entries(&api).await;
+    assert_eq!(
+        entries[0],
+        json!({
+            "id": entries[0]["id"],
+            "kind": "agent.added",
+            "at": entries[0]["at"],
+            "by_whom": "agent",
+            "by_agent_id": api.agent,
+            "by_name": "marco",
+            "address": "192.0.2.1",
+            "concerns": "agent",
+            "concerns_id": bo,
+            "concerns_name": "Bo",
+            "sign_in_method": null,
+            "refused_for": null,
+            "before": null,
+            "after": {
+                "email": "bo@northgate.test",
+                "role_id": agent,
+                "role_name": "Agent",
+                "customer_access": {"kind": "all"},
+                "has_local_password": true,
+            },
+            "customers": [],
+        })
+    );
+    assert_eq!(
+        changes(&entries[1..]),
+        [
+            (
+                "agent.edited",
+                &json!({"name": "Bo"}),
+                &json!({"name": "Bo Lund"})
+            ),
+            (
+                "agent.edited",
+                &json!({"name": "Bo Lund", "email": "bo@northgate.test"}),
+                &json!({"name": "Bo", "email": "lund@northgate.test"})
+            ),
+            (
+                "agent.role_changed",
+                &json!({"role_id": agent, "role_name": "Agent"}),
+                &json!({"role_id": supervisor, "role_name": "Supervisor"})
+            ),
+            (
+                "agent.deactivated",
+                &json!({"deactivated": false}),
+                &json!({"deactivated": true})
+            ),
+            (
+                "agent.reactivated",
+                &json!({"deactivated": true}),
+                &json!({"deactivated": false})
+            ),
+        ]
+    );
+    // Who is renamed is named as before the change.
+    assert_eq!(entries[2]["concerns_name"], "Bo Lund");
+}
+
+/// Who edits themselves is there by the name they had, both as who did it and as whom it concerns.
+#[sqlx::test]
+async fn an_agent_who_edits_themselves_is_named_as_before(db: PgPool) {
+    let api = Client::new(&db).await;
+    let me = format!("/api/admin/agents/{}", api.agent);
+    let details = json!({"email": "marco@northgate.test", "name": "Marco Lenti"});
+    api.does("PUT", &me, details, StatusCode::NO_CONTENT).await;
+    assert_eq!(
+        told(&all_entries(&api).await),
+        [("agent.edited", "marco", "marco")]
+    );
+}
+
+/// A password changed, reset or removed says so, with whether the agent had one, and neither a
+/// password nor a hash is in the entries or in the core's log.
+#[sqlx::test]
+async fn a_password_change_says_that_it_happened_and_holds_no_password(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db)
+        .await
+        .in_state(with_identity_provider(&db, ISSUER));
+    let ada = add_ada(&db).await;
+    through_the_provider(&api, &identity("sub-ada", ADA, true))
+        .await
+        .unwrap();
+    let session = another_session(&api, ADA, ADAS_PASSWORD).await;
+    let written = all_entries(&api).await.len();
+    let change = |current: &str, new: &str| {
+        let body = json!({"current_password": current, "new_password": new});
+        session.call("PUT", "/api/session/password", Some(body))
+    };
+    let new = "a long new password";
+    assert_eq!(change(ADAS_PASSWORD, "short").await.0, StatusCode::CONFLICT);
+    assert_eq!(change(ADAS_PASSWORD, new).await.0, StatusCode::NO_CONTENT);
+    let password = format!("/api/admin/agents/{ada}/password");
+    let (status, reset) = api.call("POST", &password, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = api.call("DELETE", &password, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // None to remove any more.
+    let (status, _) = api.call("DELETE", &password, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, first) = api.call("POST", &password, None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let entries = since(&api, written).await;
+    let had = |has: bool| json!({"has_local_password": has});
+    assert_eq!(
+        changes(&entries),
+        [
+            ("agent.password_changed", &had(true), &had(true)),
+            ("agent.password_reset", &had(true), &had(true)),
+            ("agent.password_removed", &had(true), &had(false)),
+            ("agent.password_reset", &had(false), &had(true)),
+        ]
+    );
+    let record = json!(all_entries(&api).await).to_string();
+    let log = logs.text();
+    for secret in [
+        ADAS_PASSWORD,
+        new,
+        "short",
+        reset["password"].as_str().unwrap(),
+        first["password"].as_str().unwrap(),
+        "argon2",
+        "sub-ada",
+    ] {
+        assert!(!record.contains(secret), "{secret}");
+        assert!(!log.contains(secret), "{secret}: {log}");
+    }
+}
+
+/// A role created, renamed, given other permissions, made the default and removed. The new name and
+/// the new permissions asked for at once have an entry each.
+#[sqlx::test]
+async fn changes_to_a_role_say_what_it_was_before_and_after(db: PgPool) {
+    let api = Client::new(&db).await;
+    let agent = role_called(&api, "Agent").await;
+    let role = |name: &str, permissions: Value| json!({"name": name, "permissions": permissions});
+    // Kept in the product's order, whatever the order asked for.
+    let desk = role("Front desk", json!(["inbox.triage", "tickets.reply"]));
+    let created = api
+        .does("POST", "/api/admin/roles", desk, StatusCode::OK)
+        .await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    let uri = format!("/api/admin/roles/{id}");
+    let ok = StatusCode::NO_CONTENT;
+    let same = role(" Front desk ", json!(["tickets.reply", "inbox.triage"]));
+    api.does("PUT", &uri, same, ok).await;
+    let both = role("Reception", json!(["tickets.reply", "tickets.open"]));
+    api.does("PUT", &uri, both, ok).await;
+    let taken = role("agent", json!([]));
+    api.does("PUT", &uri, taken, StatusCode::CONFLICT).await;
+    let default = |id: &str| format!("/api/admin/roles/{id}/default");
+    let (status, _) = api.call("POST", &default(&id), None).await;
+    assert_eq!(status, ok);
+    let (status, _) = api.call("DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "it is the default");
+    let (status, _) = api.call("POST", &default(&agent.to_string()), None).await;
+    assert_eq!(status, ok);
+    assert_eq!(api.call("DELETE", &uri, None).await.0, ok);
+
+    let entries = all_entries(&api).await;
+    let named = |id: &str, name: &str| json!({"role_id": id, "role_name": name});
+    let held = json!({"permissions": ["tickets.reply", "inbox.triage"]});
+    let holds = json!({"permissions": ["tickets.reply", "tickets.open"]});
+    let nothing = Value::Null;
+    assert_eq!(
+        changes(&entries),
+        [
+            ("role.created", &nothing, &held),
+            (
+                "role.renamed",
+                &json!({"name": "Front desk"}),
+                &json!({"name": "Reception"})
+            ),
+            ("role.permissions_changed", &held, &holds),
+            (
+                "role.made_default",
+                &named(&agent.to_string(), "Agent"),
+                &named(&id, "Reception")
+            ),
+            (
+                "role.made_default",
+                &named(&id, "Reception"),
+                &named(&agent.to_string(), "Agent")
+            ),
+            ("role.removed", &holds, &nothing),
+        ]
+    );
+    let concerned: Vec<(&Value, &Value)> = entries
+        .iter()
+        .map(|entry| (&entry["concerns"], &entry["concerns_name"]))
+        .collect();
+    let about = json!("role");
+    let names = [
+        "Front desk",
+        "Front desk",
+        "Reception",
+        "Reception",
+        "Agent",
+        "Reception",
+    ]
+    .map(|name| json!(name));
+    assert_eq!(
+        concerned,
+        names.iter().map(|name| (&about, name)).collect::<Vec<_>>()
+    );
+    assert_eq!(entries[0]["concerns_id"], json!(id));
+}
+
+/// Customer access is kept with the identifiers of the customers. Their names are those they have as
+/// the entry is read, given apart, and are in no line of the core's log; a customer that is no longer
+/// there has only the identifier.
+#[sqlx::test]
+async fn customer_access_is_kept_by_identifier_and_read_with_the_names_of_now(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
+    let mut listed = [
+        testing::customer(&db, "Oakmont").await,
+        testing::customer(&db, "Brightfield").await,
+    ];
+    let [oakmont, brightfield] = listed;
+    listed.sort();
+    let written = all_entries(&api).await.len();
+    let uri = format!("/api/admin/agents/{bo}/customer-access");
+    let set = async |ids: &[Uuid], expected| {
+        let list = json!({"kind": "list", "customer_ids": ids});
+        api.does("PUT", &uri, list, expected).await;
+    };
+    set(&[oakmont, brightfield, oakmont], StatusCode::OK).await;
+    set(&[brightfield, oakmont], StatusCode::OK).await;
+    set(&[brightfield], StatusCode::OK).await;
+    set(&[Uuid::nil()], StatusCode::NOT_FOUND).await;
+    let default = "/api/admin/agents/default-customer-access";
+    let ok = StatusCode::NO_CONTENT;
+    api.does("PUT", default, json!({"kind": "none"}), ok).await;
+
+    let entries = since(&api, written).await;
+    let access = |access: Value| json!({"customer_access": access});
+    let list = |ids: &[Uuid]| access(json!({"kind": "list", "customer_ids": ids}));
+    let all = access(json!({"kind": "all"}));
+    assert_eq!(
+        changes(&entries),
+        [
+            ("agent.customer_access_changed", &all, &list(&listed)),
+            (
+                "agent.customer_access_changed",
+                &list(&listed),
+                &list(&[brightfield])
+            ),
+            (
+                "new_agents.customer_access_changed",
+                &all,
+                &access(json!({"kind": "none"}))
+            ),
+        ]
+    );
+    let named = |id: Uuid, name: &str| json!({"id": id, "name": name, "is_help_desk": false});
+    let both = json!([named(brightfield, "Brightfield"), named(oakmont, "Oakmont")]);
+    assert_eq!(entries[0]["customers"], both);
+    assert_eq!(entries[1]["customers"], both);
+    assert_eq!(entries[2]["customers"], json!([]));
+    assert_eq!(entries[2]["concerns"], "new_agents");
+    assert_eq!(entries[2]["concerns_id"], Value::Null);
+    assert_eq!(entries[2]["concerns_name"], Value::Null);
+
+    let lines = logs.text();
+    let line = |entry: &Value| {
+        let id = format!("entry={}", entry["id"].as_str().unwrap());
+        lines.lines().find(|line| line.contains(&id)).unwrap()
+    };
+    for entry in &entries[..2] {
+        assert!(line(entry).contains(&brightfield.to_string()), "{lines}");
+        assert!(line(entry).contains(&oakmont.to_string()), "{lines}");
+    }
+    let stored: String =
+        sqlx::query_scalar("SELECT string_agg(r::text, ' ') FROM security_record r")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    for name in ["Brightfield", "Oakmont"] {
+        assert!(!lines.contains(name), "{lines}");
+        assert!(!stored.contains(name), "{stored}");
+    }
+
+    sqlx::query("UPDATE customers SET name = 'Harbor Lane' WHERE id = $1")
+        .bind(brightfield)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM customers WHERE id = $1")
+        .bind(oakmont)
+        .execute(&db)
+        .await
+        .unwrap();
+    let entries = since(&api, written).await;
+    assert_eq!(
+        entries[0]["customers"],
+        json!([named(brightfield, "Harbor Lane")])
+    );
+    assert_eq!(entries[0]["after"], list(&listed));
+}
+
+/// The Administrator role comes with access to all customers: an agent limited to some who gets it
+/// has an entry for each change.
+#[sqlx::test]
+async fn the_administrator_role_changes_the_customer_access_of_a_limited_agent(db: PgPool) {
+    let api = Client::new(&db).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let agent = role_called(&api, "Agent").await;
+    let limited = CustomerAccess::Only(vec![brightfield]);
+    let lena = Client::with_access(&db, "lena@northgate.test", agent, &limited).await;
+    let administrator = role_called(&api, "Administrator").await;
+    let role = format!("/api/admin/agents/{}/role", lena.agent);
+    let body = json!({"role_id": administrator});
+    api.does("PUT", &role, body, StatusCode::NO_CONTENT).await;
+    assert_eq!(
+        changes(&all_entries(&api).await),
+        [
+            (
+                "agent.role_changed",
+                &json!({"role_id": agent, "role_name": "Agent"}),
+                &json!({"role_id": administrator, "role_name": "Administrator"})
+            ),
+            (
+                "agent.customer_access_changed",
+                &json!({"customer_access": {"kind": "list", "customer_ids": [brightfield]}}),
+                &json!({"customer_access": {"kind": "all"}})
+            ),
+        ]
+    );
+}
+
+/// A first sign-in through the identity provider that makes an agent says that they were added and
+/// their identity linked, by the core from the address of the sign-in, before the sign-in; the next
+/// one says what the provider calls them now, if that changed. One refused leaves nothing of these.
+#[sqlx::test]
+async fn a_first_sign_in_through_the_identity_provider_is_recorded_whole(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let agent = role_called(&api, "Agent").await;
+    let vera = Identity {
+        authorized_group: AuthorizedGroup::Member,
+        name: Some("Vera Lind".to_owned()),
+        ..identity("sub-vera", "vera.lind@example.com", true)
+    };
+    through_the_provider(&api, &vera).await.unwrap();
+    through_the_provider(&api, &vera).await.unwrap();
+    let renamed = Identity {
+        name: Some("Vera Moss".to_owned()),
+        ..vera.clone()
+    };
+    through_the_provider(&api, &renamed).await.unwrap();
+    // The address of another agent undoes the sign-in, whatever came before it.
+    let taken = Identity {
+        email: Some("marco@northgate.test".to_owned()),
+        name: Some("Vera Reed".to_owned()),
+        ..vera
+    };
+    let refused = through_the_provider(&api, &taken).await;
+    assert_eq!(refused, Err(Refusal::EmailOfAnotherAgent));
+
+    let entries = all_entries(&api).await;
+    assert_eq!(
+        told(&entries),
+        [
+            ("agent.added", "core", "Vera Lind"),
+            ("agent.identity_linked", "core", "Vera Lind"),
+            ("agent.signed_in", "Vera Lind", "Vera Lind"),
+            ("agent.signed_in", "Vera Lind", "Vera Lind"),
+            ("agent.edited", "core", "Vera Lind"),
+            ("agent.signed_in", "Vera Moss", "Vera Moss"),
+            ("agent.sign_in_failed", "nobody", "Vera Moss"),
+        ]
+    );
+    for entry in &entries {
+        assert_eq!(entry["address"], OFFICE);
+    }
+    assert_eq!(
+        changes(&entries[..2]),
+        [
+            (
+                "agent.added",
+                &Value::Null,
+                &json!({
+                    "email": "vera.lind@example.com",
+                    "role_id": agent,
+                    "role_name": "Agent",
+                    "customer_access": {"kind": "all"},
+                    "has_local_password": false,
+                })
+            ),
+            (
+                "agent.identity_linked",
+                &json!({"identity_providers": []}),
+                &json!({"identity_providers": [ISSUER]})
+            ),
+        ]
+    );
+    let log = logs.text();
+    for entry in &entries {
+        let id = entry["id"].as_str().unwrap();
+        assert_eq!(log.matches(&format!("entry={id}")).count(), 1, "{log}");
+    }
+    assert!(!log.contains("Reed"), "{log}");
+    // The provider's identifier of her is kept with her, not in the record.
+    assert!(!json!(entries).to_string().contains("sub-vera"));
+    assert!(!log.contains("sub-vera"), "{log}");
+}
+
+/// An agent there already is linked at their first sign-in through the identity provider, and
+/// unlinked by hand.
+#[sqlx::test]
+async fn an_identity_linked_and_unlinked_names_the_provider(db: PgPool) {
+    let api = Client::new(&db).await;
+    let ada = add_ada(&db).await;
+    let at_provider = Identity {
+        name: None,
+        ..identity("sub-ada", ADA, true)
+    };
+    through_the_provider(&api, &at_provider).await.unwrap();
+    let unlink = format!("/api/admin/agents/{ada}/identity");
+    let (status, _) = api.call("DELETE", &unlink, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // None is linked any more.
+    let (status, _) = api.call("DELETE", &unlink, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let entries = since(&api, 1).await;
+    let (none, linked) = (
+        json!({"identity_providers": []}),
+        json!({"identity_providers": [ISSUER]}),
+    );
+    assert_eq!(
+        changes(&entries),
+        [
+            ("agent.identity_linked", &none, &linked),
+            ("agent.signed_in", &Value::Null, &Value::Null),
+            ("agent.identity_unlinked", &linked, &none),
+        ]
+    );
+}
+
+/// The `hd` commands that change agents and roles leave the same entries, made by the command line
+/// and from no address; asked for what is so already, none.
+#[sqlx::test]
+async fn changes_made_on_the_command_line_are_recorded_as_made_there(db: PgPool) {
+    let api = Client::new(&db).await;
+    let email = || "bo@northgate.test".to_owned();
+    let password = Default::default;
+    let agent = async |command| crate::cli::agent(&db, command).await.unwrap();
+    let role = async |command| crate::cli::role(&db, command).await.unwrap();
+    let front_desk = || "Front desk".to_owned();
+    role(RoleCommand::Add {
+        name: front_desk(),
+        permissions: vec!["tickets.reply".to_owned()],
+    })
+    .await;
+    agent(AgentCommand::Add {
+        email: email(),
+        name: "Bo".to_owned(),
+        role: None,
+        password: password(),
+    })
+    .await;
+    for _ in 0..2 {
+        agent(AgentCommand::SetRole {
+            email: email(),
+            role: front_desk(),
+        })
+        .await;
+    }
+    agent(AgentCommand::SetPassword {
+        email: email(),
+        password: password(),
+    })
+    .await;
+    for _ in 0..2 {
+        agent(AgentCommand::Deactivate { email: email() }).await;
+    }
+    for _ in 0..2 {
+        agent(AgentCommand::Reactivate { email: email() }).await;
+    }
+    agent(AgentCommand::SetRole {
+        email: email(),
+        role: "Agent".to_owned(),
+    })
+    .await;
+    for _ in 0..2 {
+        role(RoleCommand::Set {
+            name: front_desk(),
+            permissions: vec!["tickets.open".to_owned()],
+        })
+        .await;
+    }
+    role(RoleCommand::Rename {
+        name: front_desk(),
+        new_name: "Reception".to_owned(),
+    })
+    .await;
+    for _ in 0..2 {
+        role(RoleCommand::Default {
+            name: "Reception".to_owned(),
+        })
+        .await;
+    }
+    role(RoleCommand::Default {
+        name: "Agent".to_owned(),
+    })
+    .await;
+    role(RoleCommand::Remove {
+        name: "Reception".to_owned(),
+    })
+    .await;
+    let nobody = AgentCommand::Reactivate {
+        email: "ghost@northgate.test".to_owned(),
+    };
+    assert!(crate::cli::agent(&db, nobody).await.is_err());
+
+    let entries = all_entries(&api).await;
+    let line = "command_line";
+    assert_eq!(
+        told(&entries),
+        [
+            ("role.created", line, "Front desk"),
+            ("agent.added", line, "Bo"),
+            ("agent.role_changed", line, "Bo"),
+            ("agent.password_reset", line, "Bo"),
+            ("agent.deactivated", line, "Bo"),
+            ("agent.reactivated", line, "Bo"),
+            ("agent.role_changed", line, "Bo"),
+            ("role.permissions_changed", line, "Front desk"),
+            ("role.renamed", line, "Front desk"),
+            ("role.made_default", line, "Reception"),
+            ("role.made_default", line, "Agent"),
+            ("role.removed", line, "Reception"),
+        ]
+    );
+    for entry in &entries {
+        assert_eq!(entry["address"], Value::Null);
+        assert_eq!(entry["by_agent_id"], Value::Null);
+    }
+}
+
+/// Of two changes at once, the later one says what the earlier one left, not what both found; and of
+/// two that ask for the same, one changes it.
+#[sqlx::test]
+async fn changes_at_once_say_each_what_it_changed(db: PgPool) {
+    let api = Client::new(&db).await;
+    let front_desk = role_with(&db, "Front desk", &[]).await;
+    let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
+    let agent = role_called(&api, "Agent").await;
+    let supervisor = role_called(&api, "Supervisor").await;
+    let written = all_entries(&api).await.len();
+    // Both wait for `holding`, then go one after the other.
+    let at_once = async |holding: &'static str, uri: &str, bodies: [Value; 2]| {
+        let mut holder = db.begin().await.unwrap();
+        sqlx::query(holding).execute(&mut *holder).await.unwrap();
+        let [one, other] = bodies.map(|body| api.call("PUT", uri, Some(body)));
+        let release = async {
+            assert!(testing::statements_wait_for_locks(&db, 2).await);
+            holder.commit().await.unwrap();
+        };
+        let (one, other, ()) = tokio::join!(one, other, release);
+        for (status, answer) in [one, other] {
+            assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+        }
+    };
+    let roles = "SELECT 1 FROM roles FOR UPDATE";
+    let role = |name: &str| json!({"name": name, "permissions": []});
+    let uri = format!("/api/admin/roles/{front_desk}");
+    at_once(roles, &uri, [role("Reception"), role("Lobby")]).await;
+    let uri = format!("/api/admin/agents/{bo}/role");
+    let to = |role: Uuid| json!({"role_id": role});
+    at_once(roles, &uri, [to(supervisor), to(front_desk)]).await;
+    let uri = format!("/api/admin/agents/{bo}");
+    let details = |name: &str| json!({"email": "bo@northgate.test", "name": name});
+    at_once(roles, &uri, [details("Bo Lund"), details("Bo Lund")]).await;
+    let uri = "/api/admin/agents/default-customer-access";
+    let none = || json!({"kind": "none"});
+    let settings = "SELECT 1 FROM installation_settings FOR UPDATE";
+    at_once(settings, uri, [none(), none()]).await;
+
+    let entries = since(&api, written).await;
+    let kinds: Vec<&str> = changes(&entries).iter().map(|(kind, ..)| *kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            "role.renamed",
+            "role.renamed",
+            "agent.role_changed",
+            "agent.role_changed",
+            "agent.edited",
+            "new_agents.customer_access_changed",
+        ]
+    );
+    assert_eq!(entries[0]["before"], json!({"name": "Front desk"}));
+    assert_eq!(entries[1]["before"], entries[0]["after"]);
+    assert_eq!(entries[2]["before"]["role_id"], json!(agent));
+    assert_eq!(entries[3]["before"], entries[2]["after"]);
+}
+
+/// What a change began is done to its end, with its entry and the line in the core's log, when
+/// whoever asked goes away before the answer.
+#[sqlx::test]
+async fn a_change_whose_client_goes_away_is_recorded_all_the_same(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
+    let written = all_entries(&api).await.len();
+    let front_desk = json!({"name": "Front desk", "permissions": []});
+    let deactivate = format!("/api/admin/agents/{bo}/deactivate");
+    for (method, uri, body) in [
+        ("POST", "/api/admin/roles", Some(front_desk)),
+        ("POST", deactivate.as_str(), None),
+    ] {
+        let mut holder = db.begin().await.unwrap();
+        sqlx::query("LOCK TABLE security_record IN SHARE MODE")
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        go_away_while_it_waits(&api, holder, api.call(method, uri, body)).await;
+    }
+    let entries = since(&api, written).await;
+    assert_eq!(
+        told(&entries),
+        [
+            ("role.created", "marco", "Front desk"),
+            ("agent.deactivated", "marco", "Bo"),
+        ]
+    );
+    let log = logs.text();
+    for entry in &entries {
+        let id = entry["id"].as_str().unwrap();
+        assert_eq!(log.matches(&format!("entry={id}")).count(), 1, "{log}");
+    }
+}
+
+/// The values of a change are on its line of the core's log, which stays one line that no name passes
+/// for more of.
+#[sqlx::test]
+async fn the_values_of_a_change_go_to_the_core_s_own_log(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let name = "Desk\nINFO security record kind=\"made-up\"";
+    role_with(&db, name, &[Permission::Reply]).await;
+    let role = role_called(&api, name).await;
+    let renamed = json!({"name": "Reception", "permissions": ["tickets.reply"]});
+    let uri = format!("/api/admin/roles/{role}");
+    api.does("PUT", &uri, renamed, StatusCode::NO_CONTENT).await;
+
+    let log = logs.text();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("security record"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(lines[0].contains("tickets.reply"), "{log}");
+    assert!(!lines[0].contains(" before="), "{log}");
+    assert!(lines[1].contains("kind=\"role.renamed\""), "{log}");
+    assert!(
+        lines[1].contains(r#"after="{\"name\":\"Reception\"}""#),
+        "{log}"
+    );
+}
+
+/// The entries there before the upgrade stay, and changes add theirs after them.
+#[sqlx::test(migrations = false)]
+async fn the_entries_there_before_the_upgrade_stay(db: PgPool) {
+    let migrator = before_the_upgrade(&db, "security record of changes").await;
+    sqlx::query(
+        "INSERT INTO security_record (id, at, kind, by_whom, address, concerns, sign_in_method)
+         VALUES (gen_random_uuid(), now(), 'agent.sign_in_failed', 'nobody', '203.0.113.7',
+                 'unknown_account', 'password')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    migrator.run(&db).await.unwrap();
+    let api = Client::new(&db).await;
+    role_with(&db, "Front desk", &[]).await;
+    assert_eq!(
+        told(&all_entries(&api).await),
+        [
+            ("agent.sign_in_failed", "nobody", "unknown_account"),
+            ("role.created", "command_line", "Front desk"),
+        ]
+    );
+}

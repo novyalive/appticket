@@ -14,7 +14,7 @@ use crate::http::{AppState, router};
 async fn ada(db: &PgPool) {
     crate::agents::add(
         db,
-        &Actor::command_line(),
+        crate::testing::recording(&Actor::command_line()),
         "ada@northgate.test",
         "Ada",
         None,
@@ -261,7 +261,7 @@ async fn ended_sessions_are_deleted_with_their_id_tokens(db: PgPool) {
     ada(&db).await;
     crate::agents::add(
         &db,
-        &Actor::command_line(),
+        crate::testing::recording(&Actor::command_line()),
         "lena.marsh@example.com",
         "Lena Marsh",
         None,

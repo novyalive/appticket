@@ -2,7 +2,9 @@
 //! the identity provider, each behind its permission (ADR 0007). All of it belongs to the whole
 //! installation and needs access to all customers too, checked first (ADR 0012): for agents and
 //! roles, so that nobody widens their own customer access or anyone else's. Secrets never leave:
-//! no password hashes, add-on tokens, mail credentials or client secrets.
+//! no password hashes, add-on tokens, mail credentials or client secrets. What changes agents, roles
+//! or customer access is carried to its end ([`AppState::to_its_end`]), so that its entry in the
+//! security record has its line in the core's log too.
 
 use axum::{
     Json,
@@ -101,7 +103,20 @@ async fn add_agent(
     Json(new): Json<NewAgent>,
 ) -> Result<Json<AddedAgent>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let added = agents::add(&state.db, &actor, &new.email, &new.name, new.role_id, None).await?;
+    let core = state.clone();
+    let added = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        agents::add(
+            &core.db,
+            recording,
+            &new.email,
+            &new.name,
+            new.role_id,
+            None,
+        )
+        .await
+    });
+    let added = added.await??;
     Ok(Json(AddedAgent {
         id: added.id,
         password: added.generated_password.unwrap_or_default(),
@@ -134,7 +149,11 @@ async fn set_default_customer_access(
     Json(access): Json<DefaultCustomerAccess>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::set_default_customer_access(&state.db, &actor, access).await?;
+    let core = state.clone();
+    let set = state.to_its_end(async move {
+        agents::set_default_customer_access(&core.db, core.recording(&actor), access).await
+    });
+    set.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -158,7 +177,12 @@ async fn edit_agent(
     Json(details): Json<AgentDetails>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::edit(&state.db, &actor, id, &details.email, &details.name).await?;
+    let core = state.clone();
+    let edited = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        agents::edit(&core.db, recording, id, &details.email, &details.name).await
+    });
+    edited.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -180,7 +204,11 @@ async fn set_role(
     Json(change): Json<RoleChange>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::set_role(&state.db, &actor, id, change.role_id).await?;
+    let core = state.clone();
+    let set = state.to_its_end(async move {
+        agents::set_role(&core.db, core.recording(&actor), id, change.role_id).await
+    });
+    set.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -208,8 +236,11 @@ async fn set_customer_access(
     Json(access): Json<CustomerAccessChange>,
 ) -> Result<Json<CustomerAccessSet>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let unassigned =
-        agents::set_customer_access(&state.db, &state.clock, &actor, id, &access).await?;
+    let core = state.clone();
+    let set = state.to_its_end(async move {
+        agents::set_customer_access(&core.db, core.recording(&actor), id, &access).await
+    });
+    let unassigned = set.await??;
     Ok(Json(CustomerAccessSet { unassigned }))
 }
 
@@ -226,7 +257,11 @@ async fn reset_password(
     Path(id): Path<Uuid>,
 ) -> Result<Json<GeneratedPassword>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let password = agents::reset_password(&state.db, &actor, id, None).await?;
+    let core = state.clone();
+    let reset = state.to_its_end(async move {
+        agents::reset_password(&core.db, core.recording(&actor), id, None).await
+    });
+    let password = reset.await??;
     Ok(Json(GeneratedPassword {
         password: password.unwrap_or_default(),
     }))
@@ -245,7 +280,12 @@ async fn remove_password(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::remove_local_password(&state.db, &actor, id, configured_issuer(&state)).await?;
+    let core = state.clone();
+    let removed = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        agents::remove_local_password(&core.db, recording, id, configured_issuer(&core)).await
+    });
+    removed.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -263,7 +303,11 @@ async fn unlink_identity(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::unlink_identity(&state.db, &actor, id).await?;
+    let core = state.clone();
+    let unlinked = state.to_its_end(async move {
+        agents::unlink_identity(&core.db, core.recording(&actor), id).await
+    });
+    unlinked.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -285,7 +329,10 @@ async fn deactivate(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Deactivated>, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    let unassigned = agents::deactivate(&state.db, &state.clock, &actor, id).await?;
+    let core = state.clone();
+    let deactivated = state
+        .to_its_end(async move { agents::deactivate(&core.db, core.recording(&actor), id).await });
+    let unassigned = deactivated.await??;
     Ok(Json(Deactivated { unassigned }))
 }
 
@@ -300,7 +347,10 @@ async fn reactivate(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
-    agents::reactivate(&state.db, &actor, id).await?;
+    let core = state.clone();
+    let reactivated = state
+        .to_its_end(async move { agents::reactivate(&core.db, core.recording(&actor), id).await });
+    reactivated.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -342,7 +392,12 @@ async fn create_role(
     Json(request): Json<RoleRequest>,
 ) -> Result<Json<Created>, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    let id = roles::create(&state.db, &actor, &request.name, &request.permissions).await?;
+    let core = state.clone();
+    let created = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        roles::create(&core.db, recording, &request.name, &request.permissions).await
+    });
+    let id = created.await??;
     Ok(Json(Created { id }))
 }
 
@@ -359,7 +414,12 @@ async fn update_role(
     Json(request): Json<RoleRequest>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    roles::update(&state.db, &actor, id, &request.name, &request.permissions).await?;
+    let core = state.clone();
+    let updated = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        roles::update(&core.db, recording, id, &request.name, &request.permissions).await
+    });
+    updated.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -375,7 +435,10 @@ async fn remove_role(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    roles::remove(&state.db, &actor, id).await?;
+    let core = state.clone();
+    let removed =
+        state.to_its_end(async move { roles::remove(&core.db, core.recording(&actor), id).await });
+    removed.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -392,7 +455,10 @@ async fn make_default(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage roles")?;
-    roles::make_default(&state.db, &actor, id).await?;
+    let core = state.clone();
+    let made = state
+        .to_its_end(async move { roles::make_default(&core.db, core.recording(&actor), id).await });
+    made.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 

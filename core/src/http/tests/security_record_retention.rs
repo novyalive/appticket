@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::own_password::MARCO;
-use super::security_record::{OFFICE, entries, go_away_while_it_waits, refuse_entries};
+use super::security_record::{
+    OFFICE, all_entries as entries, go_away_while_it_waits, refuse_entries,
+};
 use super::ticket_turns::instant;
 use super::{Client, Logs, addon, agent_with, sign_in_from};
 use crate::actor::Actor;
@@ -251,7 +253,10 @@ async fn who_reads_the_record_sees_its_time_and_only_an_administrator_changes_it
         assert_eq!(keep(&agent, json!({"months": 24})).await.0, refused);
     }
     assert_eq!(kept_for(&admin).await, 12);
-    assert_eq!(entries(&admin).await, [] as [Value; 0]);
+    // The other entries are of the agents and the roles made here.
+    let mut entries = entries(&admin).await;
+    entries.retain(|entry| entry["concerns"] == "security_record");
+    assert_eq!(entries, [] as [Value; 0]);
 }
 
 /// Shortening says how many entries it removes before anything changes, and is refused until it is
@@ -367,14 +372,15 @@ async fn a_change_of_the_retention_time_is_recorded(db: PgPool) {
                 "refused_for": null,
                 "before": {"retention_months": before},
                 "after": {"retention_months": after},
+                "customers": [],
             })
         );
         let id = format!("entry={}", entry["id"].as_str().unwrap());
         let log = logs.text();
         let line = log.lines().find(|line| line.contains(&id)).unwrap();
         for said in [
-            format!("before={{\"retention_months\":{before}}}"),
-            format!("after={{\"retention_months\":{after}}}"),
+            format!(r#"before="{{\"retention_months\":{before}}}""#),
+            format!(r#"after="{{\"retention_months\":{after}}}""#),
         ] {
             assert!(line.contains(&said), "{line}");
         }

@@ -1,5 +1,6 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, and their sign-outs, read back through the API.
+//! refused ones, and their sign-outs, read back through the API. The changes to agents, roles and
+//! customer access are in `security_record_changes`.
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -25,13 +26,21 @@ use crate::roles::Permission;
 use crate::security_record::{Recording, SignInMethod};
 use crate::testing;
 
-const RECORD: &str = "/api/admin/security-record";
+pub(super) const RECORD: &str = "/api/admin/security-record";
 pub(super) const OFFICE: &str = "203.0.113.7";
 const ELSEWHERE: &str = "198.51.100.4";
 
-/// The entries as `api`'s agent reads them, the oldest first. That agent's own session was opened
-/// outside the API and has none.
-pub(super) async fn entries(api: &Client) -> Vec<Value> {
+/// The entries of sign-ins and sign-outs as `api`'s agent reads them, the oldest first, without those
+/// of the changes a test makes to have its agents. That agent's own session was opened outside the
+/// API and has none.
+async fn entries(api: &Client) -> Vec<Value> {
+    let mut entries = all_entries(api).await;
+    entries.retain(|entry| entry["kind"].as_str().unwrap().starts_with("agent.sign"));
+    entries
+}
+
+/// Every entry as `api`'s agent reads them, the oldest first.
+pub(super) async fn all_entries(api: &Client) -> Vec<Value> {
     let mut page = api.get(RECORD).await;
     assert_eq!(page["next"], Value::Null, "one page is enough here");
     let mut entries = page["entries"].take().as_array().unwrap().clone();
@@ -40,7 +49,7 @@ pub(super) async fn entries(api: &Client) -> Vec<Value> {
 }
 
 /// What each entry tells: its kind, who did it and what it concerns, by name or as the API says it.
-fn told(entries: &[Value]) -> Vec<(&str, &str, &str)> {
+pub(super) fn told(entries: &[Value]) -> Vec<(&str, &str, &str)> {
     entries
         .iter()
         .map(|entry| {
@@ -106,6 +115,7 @@ async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
             "refused_for": null,
             "before": null,
             "after": null,
+            "customers": [],
         })
     );
 }
@@ -149,6 +159,7 @@ async fn a_failed_sign_in_as_an_agent_is_recorded(db: PgPool) {
                 "refused_for": null,
                 "before": null,
                 "after": null,
+                "customers": [],
             })
         );
     }
@@ -159,10 +170,10 @@ async fn a_failed_sign_in_as_an_agent_is_recorded(db: PgPool) {
 /// nor session's token.
 #[sqlx::test]
 async fn what_is_typed_for_an_unknown_account_is_kept_nowhere(db: PgPool) {
-    let logs = Logs::default();
-    let _capture = logs.capture();
     let api = Client::new(&db).await;
     add_ada(&db).await;
+    let logs = Logs::default();
+    let _capture = logs.capture();
     let long = "Typed-In-The-Wrong-Field ".repeat(20);
     let tried = [
         ("Typed-In-The-Wrong-Field", "typed-as-password"),
@@ -415,7 +426,7 @@ async fn a_sign_out_is_recorded(db: PgPool) {
 }
 
 /// What the identity provider says of the person `subject`.
-fn identity(subject: &str, email: &str, verified: bool) -> Identity {
+pub(super) fn identity(subject: &str, email: &str, verified: bool) -> Identity {
     Identity {
         issuer: "https://login.example.com/realms/staff".to_owned(),
         subject: subject.to_owned(),
@@ -486,7 +497,7 @@ async fn sign_ins_through_the_identity_provider_are_recorded(db: PgPool) {
         assert_eq!(entry["address"], OFFICE);
     }
     for kept in [json!(entries).to_string(), logs.text()] {
-        for said in ["nadia", "sub-", "ada.new", "example.com"] {
+        for said in ["nadia", "sub-", "ada.new", "@example.com"] {
             assert!(!kept.contains(said), "{said}: {kept}");
         }
     }
@@ -802,16 +813,16 @@ async fn the_portal_leaves_no_entry(db: PgPool) {
     for _ in 0..12 {
         link().await;
     }
-    assert_eq!(entries(&api).await, [] as [Value; 0]);
+    assert_eq!(all_entries(&api).await, [] as [Value; 0]);
 }
 
 /// Each entry goes to the core's own log, whole, on one line whatever the name in it.
 #[sqlx::test]
 async fn each_entry_goes_to_the_core_s_own_log(db: PgPool) {
-    let logs = Logs::default();
-    let _capture = logs.capture();
     let api = Client::new(&db).await;
     let ada = add_ada(&db).await;
+    let logs = Logs::default();
+    let _capture = logs.capture();
     sqlx::query(
         "UPDATE agents SET name = E'Ada\\nINFO security record kind=made-up' WHERE id = $1",
     )
@@ -909,7 +920,7 @@ async fn after_the_upgrade_the_record_is_empty_and_only_the_administrator_role_r
     migrator.run(&db).await.unwrap();
 
     let admin = Client::new(&db).await;
-    assert_eq!(entries(&admin).await, [] as [Value; 0]);
+    assert_eq!(all_entries(&admin).await, [] as [Value; 0]);
     let roles = admin.get("/api/admin/roles").await;
     let roles = roles.as_array().unwrap();
     assert_eq!(roles.len(), 4);
@@ -942,8 +953,8 @@ async fn the_record_is_read_in_pages_newest_first(db: PgPool) {
         entry.log();
     };
     let one_instant = Clock::test();
-    // One instant that starts within the first page and ends within the third.
-    for _ in 0..104 {
+    // One instant that starts within the first page and ends within the third; Ada has an entry too.
+    for _ in 0..103 {
         sign_in(&one_instant).await;
     }
     for _ in 0..3 {

@@ -63,6 +63,7 @@ mod references_within_access;
 mod remote_access;
 mod requesters_within_access;
 mod security_record;
+mod security_record_changes;
 mod security_record_retention;
 mod services_within_access;
 pub mod session_limits;
@@ -1556,9 +1557,14 @@ async fn before_the_upgrade(db: &PgPool, description: &str) -> sqlx::migrate::Mi
 }
 
 async fn role_with(db: &PgPool, name: &str, permissions: &[crate::roles::Permission]) -> Uuid {
-    crate::roles::create(db, &crate::actor::Actor::command_line(), name, permissions)
-        .await
-        .unwrap()
+    crate::roles::create(
+        db,
+        testing::recording(&crate::actor::Actor::command_line()),
+        name,
+        permissions,
+    )
+    .await
+    .unwrap()
 }
 
 /// Signed in with a role that has `permissions` and the customer access `access`.
@@ -1763,7 +1769,7 @@ async fn a_role_allows_what_it_holds_and_changes_apply_at_once(db: PgPool) {
 
     crate::roles::update(
         &db,
-        &crate::actor::Actor::command_line(),
+        testing::recording(&crate::actor::Actor::command_line()),
         sorter,
         "Sorter",
         &[Permission::SortInbox, Permission::WorkTickets],
@@ -1865,10 +1871,17 @@ async fn administrators_manage_agents_through_the_api(db: PgPool) {
 async fn a_linked_agents_name_and_email_are_not_edited_through_the_api(db: PgPool) {
     let admin = Client::new(&db).await;
     let cli = crate::actor::Actor::command_line();
-    let bo = crate::agents::add(&db, &cli, "bo@example.com", "Bo", None, None)
-        .await
-        .unwrap()
-        .id;
+    let bo = crate::agents::add(
+        &db,
+        testing::recording(&cli),
+        "bo@example.com",
+        "Bo",
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
     let (status, json) = admin
         .call(
             "PUT",
@@ -3489,7 +3502,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     let cli = crate::actor::Actor::command_line();
     let lena = crate::agents::add(
         &db,
-        &cli,
+        testing::recording(&cli),
         "lena.marsh@example.com",
         "Lena",
         None,

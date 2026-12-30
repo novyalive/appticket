@@ -50,9 +50,9 @@ async fn an_agent_switches_their_own_and_nobody_else_s(db: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn they_are_on_for_the_agents_there_were(db: PgPool) {
     let migrator = before_the_upgrade(&db, "single key shortcuts").await;
-    let ada = agent_with(&db, ADA, &[], &CustomerAccess::All).await;
+    let marco = Client::new(&db).await;
     migrator.run(&db).await.unwrap();
-    assert!(on(&ada).await);
+    assert!(on(&marco).await);
 }
 
 /// The choice is the agent's, not the browser's: a session opened after it has it, and a change

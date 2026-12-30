@@ -15,6 +15,7 @@ use crate::customer_access::{
 };
 use crate::error::{Error, Result, rule};
 use crate::roles::{self, Grant, Permission};
+use crate::security_record::{self, AgentDetails, Concerned, NamedRole, Recording, What, Written};
 use crate::ticket_history::NewAssignee;
 
 /// The shortest password an agent may choose; generated ones are longer.
@@ -121,15 +122,16 @@ pub struct Added {
 }
 
 /// Adds an agent with `role`, or else the Administrator role for the very first agent and the
-/// default role for later ones. `by` must hold every permission the role has.
+/// default role for later ones. Whoever adds them must hold every permission the role has.
 pub async fn add(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     email: &str,
     name: &str,
     role: Option<Uuid>,
     password: Option<&str>,
 ) -> Result<Added> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let (email, name) = email_and_name(email, name)?;
     if let Some(password) = password {
@@ -153,9 +155,9 @@ pub async fn add(
     by.grant().require_covers(&grant, "give a role")?;
     let generated = password.is_none().then(generate_password);
     let password = password.or(generated.as_deref()).unwrap_or_default();
-    let id = insert(
+    let (id, entry) = insert(
         &mut tx,
-        by,
+        recording,
         &email,
         name,
         role,
@@ -163,6 +165,7 @@ pub async fn add(
     )
     .await?;
     tx.commit().await?;
+    entry.log();
     Ok(Added {
         id,
         generated_password: generated,
@@ -191,36 +194,52 @@ pub async fn default_customer_access(db: &PgPool) -> Result<DefaultCustomerAcces
 }
 
 /// Sets the customer access new agents get; the agents there already keep theirs. The caller
-/// checks that `by` has access to all customers.
+/// checks that whoever does it has access to all customers.
 pub async fn set_default_customer_access(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     access: DefaultCustomerAccess,
 ) -> Result<()> {
-    by.grant().require(Permission::ManageAgents)?;
-    sqlx::query("UPDATE installation_settings SET new_agents_have_all_customers = $1")
-        .bind(access == DefaultCustomerAccess::All)
-        .execute(db)
-        .await?;
+    recording.by.grant().require(Permission::ManageAgents)?;
+    let mut tx = db.begin().await?;
+    // The statement compares, so that of two at once only the one that changes it has an entry.
+    let changed = sqlx::query(
+        "UPDATE installation_settings SET new_agents_have_all_customers = $1
+         WHERE new_agents_have_all_customers <> $1",
+    )
+    .bind(access == DefaultCustomerAccess::All)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(());
+    }
+    let what = What::NewAgentsCustomerAccessChanged {
+        before: match access {
+            DefaultCustomerAccess::All => DefaultCustomerAccess::NoCustomer,
+            DefaultCustomerAccess::NoCustomer => DefaultCustomerAccess::All,
+        },
+        after: access,
+    };
+    let entry = security_record::write(&mut *tx, recording, what, &Concerned::NewAgents).await?;
+    tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
 /// Inserts an agent with `role`, and with the hash of their local password or none: every new
 /// agent goes through here, whoever makes them. The address and the name are kept as every
 /// agent's are, and no other agent may have the address. The agent gets the installation's default
-/// customer access, or access to all customers with the Administrator role.
+/// customer access, or access to all customers with the Administrator role. Returns them with their
+/// entry in the security record, to log once `tx` is committed.
 pub(crate) async fn insert(
     tx: &mut Transaction<'_, Postgres>,
-    #[expect(
-        unused_variables,
-        reason = "the entry of the security record for a new agent will say who made them"
-    )]
-    by: &Actor,
+    recording: Recording<'_>,
     email: &str,
     name: &str,
     role: Uuid,
     password_hash: Option<&str>,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Written)> {
     let (email, name) = email_and_name(email, name)?;
     if email_taken(&mut **tx, &email, None).await? {
         return rule(format!(
@@ -228,20 +247,30 @@ pub(crate) async fn insert(
         ));
     }
     let id = Uuid::new_v4();
-    sqlx::query(
+    let all_customers: bool = sqlx::query_scalar(
         "INSERT INTO agents (id, email, name, password_hash, role_id, all_customers)
          SELECT $1, $2, $3, $4, $5, s.new_agents_have_all_customers
              OR EXISTS (SELECT 1 FROM roles WHERE id = $5 AND is_administrator)
-         FROM installation_settings s",
+         FROM installation_settings s
+         RETURNING all_customers",
     )
     .bind(id)
     .bind(&email)
     .bind(name)
     .bind(password_hash)
     .bind(role)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(id)
+    let what = What::AgentAdded {
+        email: &email,
+        role: &roles::named(tx, role).await?,
+        customer_access: &CustomerAccess::from_stored(all_customers, Vec::new()),
+        has_local_password: password_hash.is_some(),
+    };
+    let name = name.to_owned();
+    let agent = Concerned::Agent { id, name };
+    let entry = security_record::write(&mut **tx, recording, what, &agent).await?;
+    Ok((id, entry))
 }
 
 /// Whether a (normalized) address can be an agent's: something on both sides of an `@`.
@@ -264,7 +293,14 @@ fn email_and_name<'a>(email: &str, name: &'a str) -> Result<(String, &'a str)> {
 
 /// Changes an agent's e-mail address and name. Those of an agent linked to an identity
 /// provider come from it and are not edited here.
-pub async fn edit(db: &PgPool, by: &Actor, agent: Uuid, email: &str, name: &str) -> Result<()> {
+pub async fn edit(
+    db: &PgPool,
+    recording: Recording<'_>,
+    agent: Uuid,
+    email: &str,
+    name: &str,
+) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let (email, name) = email_and_name(email, name)?;
     let mut tx = db.begin().await?;
@@ -291,14 +327,53 @@ pub async fn edit(db: &PgPool, by: &Actor, agent: Uuid, email: &str, name: &str)
             "there is already an agent with the address {email}"
         ));
     }
+    let details = AgentDetails {
+        name,
+        email: &email,
+    };
+    let entry = change_details(&mut tx, recording, agent, details).await?;
+    tx.commit().await?;
+    security_record::log(entry);
+    Ok(())
+}
+
+/// Gives the agent, whom the caller locked, the name and the e-mail address of `details`. Returns the
+/// entry, to log once `tx` is committed; none when they have both already.
+pub(crate) async fn change_details(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    agent: Uuid,
+    details: AgentDetails<'_>,
+) -> sqlx::Result<Option<Written>> {
+    let (name, email): (String, String) =
+        sqlx::query_as("SELECT name, email FROM agents WHERE id = $1")
+            .bind(agent)
+            .fetch_one(&mut **tx)
+            .await?;
+    let before = AgentDetails {
+        name: &name,
+        email: &email,
+    };
+    if before == details {
+        return Ok(None);
+    }
+    let what = What::AgentEdited {
+        before,
+        after: details,
+    };
+    let concerned = Concerned::Agent {
+        id: agent,
+        name: name.clone(),
+    };
+    // Before the change, so that who edits themselves is there by the name they had too.
+    let entry = security_record::write(&mut **tx, recording, what, &concerned).await?;
     sqlx::query("UPDATE agents SET email = $2, name = $3 WHERE id = $1")
         .bind(agent)
-        .bind(&email)
-        .bind(name)
-        .execute(&mut *tx)
+        .bind(details.email)
+        .bind(details.name)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    Ok(Some(entry))
 }
 
 /// Locks the Administrator role, so that two changes cannot each think the other leaves an
@@ -337,12 +412,25 @@ async fn an_administrator_remains(tx: &mut Transaction<'_, Postgres>) -> Result<
 }
 
 /// Gives the agent another role. The Administrator role comes with access to all customers.
-pub async fn set_role(db: &PgPool, by: &Actor, agent: Uuid, role: Uuid) -> Result<()> {
+pub async fn set_role(
+    db: &PgPool,
+    recording: Recording<'_>,
+    agent: Uuid,
+    role: Uuid,
+) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let mut tx = db.begin().await?;
     lock_for_change(&mut tx, by, agent, "change the role of this agent").await?;
     let (grant, _) = roles::grant_of(&mut tx, role).await?;
     by.grant().require_covers(&grant, "give this role")?;
+    let before: NamedRole = sqlx::query_as(
+        "SELECT r.id, r.name FROM agents a JOIN roles r ON r.id = a.role_id WHERE a.id = $1",
+    )
+    .bind(agent)
+    .fetch_one(&mut *tx)
+    .await?;
+    let (_, access) = stored_access(&mut tx, agent).await?;
     sqlx::query(
         "UPDATE agents SET role_id = $2, all_customers = all_customers OR $3 WHERE id = $1",
     )
@@ -352,7 +440,23 @@ pub async fn set_role(db: &PgPool, by: &Actor, agent: Uuid, role: Uuid) -> Resul
     .execute(&mut *tx)
     .await?;
     an_administrator_remains(&mut tx).await?;
+    let mut entries = Vec::new();
+    if before.id != role {
+        let what = What::AgentRoleChanged {
+            before: &before,
+            after: &roles::named(&mut tx, role).await?,
+        };
+        entries.push(write_of(&mut tx, recording, what, agent).await?);
+    }
+    if grant.administrator && !access.is_all() {
+        let what = What::AgentCustomerAccessChanged {
+            before: &access,
+            after: &CustomerAccess::All,
+        };
+        entries.push(write_of(&mut tx, recording, what, agent).await?);
+    }
     tx.commit().await?;
+    security_record::log(entries);
     Ok(())
 }
 
@@ -363,11 +467,11 @@ pub async fn set_role(db: &PgPool, by: &Actor, agent: Uuid, role: Uuid) -> Resul
 /// Only an agent makes the change, who needs access to all customers and whom that history names.
 pub async fn set_customer_access(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     agent: Uuid,
     access: &CustomerAccessChange,
 ) -> Result<u64> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let acting_agent = by.require_agent("change the customer access of an agent")?;
     if by.is(agent) {
@@ -389,14 +493,15 @@ pub async fn set_customer_access(
         "change the customer access of this agent",
     )
     .await?;
-    let unassigned = match access {
+    let (_, before) = stored_access(&mut tx, agent).await?;
+    let (after, unassigned) = match access {
         CustomerAccessChange::All => {
             // The database clears the list (migration 0040).
             sqlx::query("UPDATE agents SET all_customers = true WHERE id = $1")
                 .bind(agent)
                 .execute(&mut *tx)
                 .await?;
-            0
+            (CustomerAccess::All, 0)
         }
         CustomerAccessChange::List { customer_ids } => {
             if role.administrator {
@@ -433,10 +538,21 @@ pub async fn set_customer_access(
             .execute(&mut *tx)
             .await?;
             let lost = NewAssignee::CustomerAccessChanged { by: acting_agent };
-            unassign(&mut tx, clock, agent, &wanted, lost).await?
+            let unassigned = unassign(&mut tx, recording.clock, agent, &wanted, lost).await?;
+            (CustomerAccess::Only(wanted), unassigned)
         }
     };
+    let entry = if before == after {
+        None
+    } else {
+        let what = What::AgentCustomerAccessChanged {
+            before: &before,
+            after: &after,
+        };
+        Some(write_of(&mut tx, recording, what, agent).await?)
+    };
     tx.commit().await?;
+    security_record::log(entry);
     Ok(unassigned)
 }
 
@@ -519,18 +635,29 @@ pub(crate) async fn lock_signed_in(
     agent: Uuid,
 ) -> Result<CustomerAccess> {
     crate::tickets::lock_agents(tx, &[agent]).await?;
+    let (active, access) = stored_access(tx, agent).await?;
+    if !active {
+        return Err(Error::SessionEnded);
+    }
+    Ok(access)
+}
+
+/// Whether the agent, whom the caller locked, is active, and their customer access, a list in the
+/// order of the customers' identifiers.
+async fn stored_access(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: Uuid,
+) -> Result<(bool, CustomerAccess)> {
     let (active, all, list): (bool, bool, Vec<Uuid>) = sqlx::query_as(
         "SELECT deactivated_at IS NULL, all_customers,
-                ARRAY(SELECT customer_id FROM agent_customers WHERE agent_id = agents.id)
+                ARRAY(SELECT customer_id FROM agent_customers WHERE agent_id = agents.id
+                      ORDER BY customer_id)
          FROM agents WHERE id = $1",
     )
     .bind(agent)
     .fetch_one(&mut **tx)
     .await?;
-    if !active {
-        return Err(Error::SessionEnded);
-    }
-    Ok(CustomerAccess::from_stored(all, list))
+    Ok((active, CustomerAccess::from_stored(all, list)))
 }
 
 /// Sets another agent's password, the given one or a generated one (returned), and ends all of
@@ -538,10 +665,11 @@ pub(crate) async fn lock_signed_in(
 /// instead; the command line sets anyone's.
 pub async fn reset_password(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     agent: Uuid,
     password: Option<&str>,
 ) -> Result<Option<String>> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     if by.is(agent) {
         return rule(
@@ -554,6 +682,7 @@ pub async fn reset_password(
     }
     let mut tx = db.begin().await?;
     lock_for_change(&mut tx, by, agent, "reset the password of this agent").await?;
+    let (had_one, _) = ways_to_sign_in(&mut tx, agent).await?;
     let generated = password.is_none().then(generate_password);
     let password = password.or(generated.as_deref()).unwrap_or_default();
     sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
@@ -565,7 +694,15 @@ pub async fn reset_password(
         .bind(agent)
         .execute(&mut *tx)
         .await?;
+    let entry = write_of(
+        &mut tx,
+        recording,
+        What::AgentPasswordReset { had_one },
+        agent,
+    )
+    .await?;
     tx.commit().await?;
+    entry.log();
     Ok(generated)
 }
 
@@ -585,12 +722,12 @@ pub fn no_local_password() -> Error {
 /// that the change never undoes theirs.
 pub async fn change_own_password(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     keep_session: &str,
     current: &str,
     new: &str,
 ) -> Result<Option<()>> {
-    let agent = by.require_agent("change their own password")?;
+    let agent = recording.by.require_agent("change their own password")?;
     let mut tx = db.begin().await?;
     let hash: Option<String> =
         sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1 FOR UPDATE")
@@ -624,7 +761,9 @@ pub async fn change_own_password(
         .bind(auth::token_hash(keep_session))
         .execute(&mut *tx)
         .await?;
+    let entry = write_of(&mut tx, recording, What::AgentPasswordChanged, agent).await?;
     tx.commit().await?;
+    entry.log();
     Ok(Some(()))
 }
 
@@ -651,7 +790,8 @@ pub async fn switch_own_single_key_shortcuts(db: &PgPool, agent: Uuid, on: bool)
 /// Deactivates an agent, who leaves the help desk: their sessions end and the tickets assigned to
 /// them that are not closed lose their assignee, which their history says. Returns how many tickets
 /// did. An agent who makes the change needs access to all customers.
-pub async fn deactivate(db: &PgPool, clock: &Clock, by: &Actor, agent: Uuid) -> Result<u64> {
+pub async fn deactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> Result<u64> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let mut tx = db.begin().await?;
     let acting_agent = by.agent_id();
@@ -659,6 +799,7 @@ pub async fn deactivate(db: &PgPool, clock: &Clock, by: &Actor, agent: Uuid) -> 
         lock_acting_on(&mut tx, acting_agent, agent).await?;
     }
     lock_for_change(&mut tx, by, agent, "deactivate this agent").await?;
+    let (active, _) = stored_access(&mut tx, agent).await?;
     sqlx::query("UPDATE agents SET deactivated_at = coalesce(deactivated_at, now()) WHERE id = $1")
         .bind(agent)
         .execute(&mut *tx)
@@ -668,10 +809,27 @@ pub async fn deactivate(db: &PgPool, clock: &Clock, by: &Actor, agent: Uuid) -> 
         .execute(&mut *tx)
         .await?;
     let lost = NewAssignee::AgentDeactivated { by: acting_agent };
-    let unassigned = unassign(&mut tx, clock, agent, &[], lost).await?;
+    let unassigned = unassign(&mut tx, recording.clock, agent, &[], lost).await?;
     an_administrator_remains(&mut tx).await?;
+    let entry = if active {
+        Some(write_of(&mut tx, recording, What::AgentDeactivated, agent).await?)
+    } else {
+        None
+    };
     tx.commit().await?;
+    security_record::log(entry);
     Ok(unassigned)
+}
+
+/// Writes the entry of `what`, done to `agent` in `tx`, to log once that is committed.
+pub(crate) async fn write_of(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    what: What<'_>,
+    agent: Uuid,
+) -> sqlx::Result<Written> {
+    let concerned = Concerned::of_agent(&mut **tx, agent).await?;
+    security_record::write(&mut **tx, recording, what, &concerned).await
 }
 
 /// Refuses a change of how an agent signs in made by that agent: another agent who manages
@@ -685,9 +843,9 @@ fn not_oneself(by: &Actor, agent: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// How the agent can sign in, read under the lock of [`lock_for_change`]: whether they have a
-/// local password, and the issuers of the identity providers whose identities are linked to them.
-async fn ways_to_sign_in(
+/// How the agent, whom the caller locked, can sign in: whether they have a local password, and the
+/// issuers of the identity providers whose identities are linked to them, in order.
+pub(crate) async fn ways_to_sign_in(
     tx: &mut Transaction<'_, Postgres>,
     agent: Uuid,
 ) -> Result<(bool, Vec<String>)> {
@@ -696,11 +854,12 @@ async fn ways_to_sign_in(
             .bind(agent)
             .fetch_one(&mut **tx)
             .await?;
-    let issuers: Vec<String> =
-        sqlx::query_scalar("SELECT issuer FROM agent_identities WHERE agent_id = $1")
-            .bind(agent)
-            .fetch_all(&mut **tx)
-            .await?;
+    let issuers: Vec<String> = sqlx::query_scalar(
+        "SELECT issuer FROM agent_identities WHERE agent_id = $1 ORDER BY issuer",
+    )
+    .bind(agent)
+    .fetch_all(&mut **tx)
+    .await?;
     Ok((has_local_password, issuers))
 }
 
@@ -708,7 +867,8 @@ async fn ways_to_sign_in(
 /// provider. Refused unless the agent has a local password: linking again at their next sign-in
 /// needs the provider to vouch for their e-mail and the authorized group to let them in, so
 /// without a password they could be left with no way to sign in.
-pub async fn unlink_identity(db: &PgPool, by: &Actor, agent: Uuid) -> Result<()> {
+pub async fn unlink_identity(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     not_oneself(by, agent)?;
     let mut tx = db.begin().await?;
@@ -728,7 +888,10 @@ pub async fn unlink_identity(db: &PgPool, by: &Actor, agent: Uuid) -> Result<()>
         .bind(agent)
         .execute(&mut *tx)
         .await?;
+    let what = What::AgentIdentityUnlinked { before: &issuers };
+    let entry = write_of(&mut tx, recording, what, agent).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -737,10 +900,11 @@ pub async fn unlink_identity(db: &PgPool, by: &Actor, agent: Uuid) -> Result<()>
 /// that provider is linked to the agent: without it they could not sign in at all.
 pub async fn remove_local_password(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     agent: Uuid,
     provider: Option<&str>,
 ) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     not_oneself(by, agent)?;
     let mut tx = db.begin().await?;
@@ -766,20 +930,29 @@ pub async fn remove_local_password(
         .bind(agent)
         .execute(&mut *tx)
         .await?;
+    let entry = write_of(&mut tx, recording, What::AgentPasswordRemoved, agent).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
 /// Lets a deactivated agent sign in and be assigned again.
-pub async fn reactivate(db: &PgPool, by: &Actor, agent: Uuid) -> Result<()> {
+pub async fn reactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> Result<()> {
+    let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let mut tx = db.begin().await?;
     lock_for_change(&mut tx, by, agent, "reactivate this agent").await?;
+    let (active, _) = stored_access(&mut tx, agent).await?;
+    if active {
+        return Ok(());
+    }
     sqlx::query("UPDATE agents SET deactivated_at = NULL WHERE id = $1")
         .bind(agent)
         .execute(&mut *tx)
         .await?;
+    let entry = write_of(&mut tx, recording, What::AgentReactivated, agent).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -807,13 +980,20 @@ mod tests {
     #[sqlx::test]
     async fn the_first_agent_is_an_administrator_and_later_ones_get_the_default(db: PgPool) {
         let cli = Actor::command_line();
-        let first = add(&db, &cli, "Ada@Helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap();
+        let first = add(
+            &db,
+            testing::recording(&cli),
+            "Ada@Helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(first.generated_password.as_ref().map(String::len), Some(64));
         let second = add(
             &db,
-            &cli,
+            testing::recording(&cli),
             "bo@helpdesk.test",
             "Bo",
             None,
@@ -829,11 +1009,27 @@ mod tests {
         let bo = agents.iter().find(|a| a.id == second.id).unwrap();
         assert_eq!(bo.role_name, "Agent");
         assert!(matches!(
-            add(&db, &cli, "bo@helpdesk.test", "Bo", None, None).await,
+            add(
+                &db,
+                testing::recording(&cli),
+                "bo@helpdesk.test",
+                "Bo",
+                None,
+                None
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            add(&db, &cli, "cy@helpdesk.test", "Cy", None, Some("short")).await,
+            add(
+                &db,
+                testing::recording(&cli),
+                "cy@helpdesk.test",
+                "Cy",
+                None,
+                Some("short")
+            )
+            .await,
             Err(Error::Rule(_))
         ));
     }
@@ -841,13 +1037,20 @@ mod tests {
     #[sqlx::test]
     async fn the_last_administrator_stays(db: PgPool) {
         let cli = Actor::command_line();
-        let ada = add(&db, &cli, "ada@helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap()
-            .id;
+        let ada = add(
+            &db,
+            testing::recording(&cli),
+            "ada@helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         let agent = role_named(&db, "Agent").await;
         assert!(matches!(
-            set_role(&db, &cli, ada, agent).await,
+            set_role(&db, testing::recording(&cli), ada, agent).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
@@ -856,70 +1059,122 @@ mod tests {
         ));
 
         let admin = role_named(&db, "Administrator").await;
-        let bo = add(&db, &cli, "bo@helpdesk.test", "Bo", Some(admin), None)
-            .await
-            .unwrap()
-            .id;
+        let bo = add(
+            &db,
+            testing::recording(&cli),
+            "bo@helpdesk.test",
+            "Bo",
+            Some(admin),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         testing::deactivate(&db, bo).await.unwrap();
         // A deactivated Administrator does not count.
         assert!(matches!(
-            set_role(&db, &cli, ada, agent).await,
+            set_role(&db, testing::recording(&cli), ada, agent).await,
             Err(Error::Rule(_))
         ));
-        reactivate(&db, &cli, bo).await.unwrap();
-        set_role(&db, &cli, ada, agent).await.unwrap();
+        reactivate(&db, testing::recording(&cli), bo).await.unwrap();
+        set_role(&db, testing::recording(&cli), ada, agent)
+            .await
+            .unwrap();
     }
 
     #[sqlx::test]
     async fn nobody_hands_out_more_than_they_hold(db: PgPool) {
         let cli = Actor::command_line();
-        add(&db, &cli, "ada@helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::recording(&cli),
+            "ada@helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let admin = role_named(&db, "Administrator").await;
         let agent = role_named(&db, "Agent").await;
-        let workers = roles::create(&db, &cli, "Workers", &[Permission::WorkTickets])
-            .await
-            .unwrap();
-        let max = add(&db, &cli, "max@helpdesk.test", "Max", Some(workers), None)
-            .await
-            .unwrap()
-            .id;
+        let workers = roles::create(
+            &db,
+            testing::recording(&cli),
+            "Workers",
+            &[Permission::WorkTickets],
+        )
+        .await
+        .unwrap();
+        let max = add(
+            &db,
+            testing::recording(&cli),
+            "max@helpdesk.test",
+            "Max",
+            Some(workers),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         let manager = grant(&[Permission::ManageAgents, Permission::WorkTickets]);
         let manager = Actor::for_tests(max, manager);
 
         // The default role also allows replying, which the manager does not hold.
         assert!(matches!(
-            add(&db, &manager, "bo@helpdesk.test", "Bo", None, None).await,
+            add(
+                &db,
+                testing::recording(&manager),
+                "bo@helpdesk.test",
+                "Bo",
+                None,
+                None
+            )
+            .await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            add(&db, &manager, "bo@helpdesk.test", "Bo", Some(admin), None).await,
+            add(
+                &db,
+                testing::recording(&manager),
+                "bo@helpdesk.test",
+                "Bo",
+                Some(admin),
+                None
+            )
+            .await,
             Err(Error::Forbidden(_))
         ));
-        let bo = add(&db, &manager, "bo@helpdesk.test", "Bo", Some(workers), None)
-            .await
-            .unwrap()
-            .id;
+        let bo = add(
+            &db,
+            testing::recording(&manager),
+            "bo@helpdesk.test",
+            "Bo",
+            Some(workers),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         assert!(matches!(
-            set_role(&db, &manager, bo, agent).await,
+            set_role(&db, testing::recording(&manager), bo, agent).await,
             Err(Error::Forbidden(_))
         ));
         let ada = id_by_email(&db, "ada@helpdesk.test").await.unwrap();
         assert!(matches!(
-            reset_password(&db, &manager, ada, None).await,
+            reset_password(&db, testing::recording(&manager), ada, None).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            deactivate(&db, &Clock::system(), &manager, ada).await,
+            deactivate(&db, testing::recording(&manager), ada).await,
             Err(Error::Forbidden(_))
         ));
-        reset_password(&db, &manager, bo, None).await.unwrap();
+        reset_password(&db, testing::recording(&manager), bo, None)
+            .await
+            .unwrap();
         assert!(matches!(
             deactivate(
                 &db,
-                &Clock::system(),
-                &Actor::for_tests(max, grant(&[Permission::WorkTickets])),
+                testing::recording(&Actor::for_tests(max, grant(&[Permission::WorkTickets]))),
                 bo
             )
             .await,
@@ -930,12 +1185,19 @@ mod tests {
     #[sqlx::test]
     async fn deactivating_ends_sessions_and_unassigns_open_tickets(db: PgPool) {
         let cli = Actor::command_line();
-        add(&db, &cli, "ada@helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::recording(&cli),
+            "ada@helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let bo = add(
             &db,
-            &cli,
+            testing::recording(&cli),
             "bo@helpdesk.test",
             "Bo",
             None,
@@ -981,7 +1243,7 @@ mod tests {
         assert_eq!(assignee(open).await.unwrap(), None);
         assert_eq!(assignee(closed).await.unwrap(), Some(bo));
 
-        reactivate(&db, &cli, bo).await.unwrap();
+        reactivate(&db, testing::recording(&cli), bo).await.unwrap();
         assert!(
             auth::tests::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
                 .await
@@ -995,7 +1257,7 @@ mod tests {
         let cli = Actor::command_line();
         let ada = add(
             &db,
-            &cli,
+            testing::recording(&cli),
             "ada@helpdesk.test",
             "Ada",
             None,
@@ -1025,7 +1287,7 @@ mod tests {
         assert!(
             change_own_password(
                 &db,
-                &acting(ada),
+                testing::recording(&acting(ada)),
                 &here,
                 "wrong password",
                 "second password"
@@ -1035,13 +1297,20 @@ mod tests {
             .is_none()
         );
         assert!(matches!(
-            change_own_password(&db, &acting(ada), &here, "first password", "short").await,
+            change_own_password(
+                &db,
+                testing::recording(&acting(ada)),
+                &here,
+                "first password",
+                "short"
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(
             change_own_password(
                 &db,
-                &acting(ada),
+                testing::recording(&acting(ada)),
                 &here,
                 "first password",
                 "second password"
@@ -1070,9 +1339,16 @@ mod tests {
     #[sqlx::test]
     async fn an_agent_without_a_local_password_is_given_one_by_who_manages_agents(db: PgPool) {
         let cli = Actor::command_line();
-        add(&db, &cli, "ada@helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::recording(&cli),
+            "ada@helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let vera = auth::tests::agent_without_local_password(&db, "vera.lind@example.com").await;
         let session = auth::tests::open_session(
             &db,
@@ -1083,7 +1359,14 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(
-            change_own_password(&db, &acting(vera), &session, "", "a new password").await,
+            change_own_password(
+                &db,
+                testing::recording(&acting(vera)),
+                &session,
+                "",
+                "a new password"
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(
@@ -1099,9 +1382,14 @@ mod tests {
         );
         assert!(list(&db).await.unwrap().iter().any(|a| a.id == vera));
 
-        reset_password(&db, &cli, vera, Some("vera's own password"))
-            .await
-            .unwrap();
+        reset_password(
+            &db,
+            testing::recording(&cli),
+            vera,
+            Some("vera's own password"),
+        )
+        .await
+        .unwrap();
         assert!(
             auth::tests::sign_in(
                 &db,
@@ -1153,7 +1441,7 @@ mod tests {
         let cli = Actor::command_line();
         let ada = add(
             &db,
-            &cli,
+            testing::recording(&cli),
             "ada@helpdesk.test",
             "Ada",
             None,
@@ -1162,10 +1450,17 @@ mod tests {
         .await
         .unwrap()
         .id;
-        let lena = add(&db, &cli, "lena.marsh@example.com", "Lena", None, None)
-            .await
-            .unwrap()
-            .id;
+        let lena = add(
+            &db,
+            testing::recording(&cli),
+            "lena.marsh@example.com",
+            "Lena",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         let vera = auth::tests::agent_without_local_password(&db, "vera.lind@example.com").await;
 
         let agents = list(&db).await.unwrap();
@@ -1231,13 +1526,20 @@ mod tests {
     /// an identity of the provider, signed in both ways: her two sessions' tokens.
     async fn lena_signed_in_both_ways(db: &PgPool) -> (Uuid, Uuid, String, String) {
         let cli = Actor::command_line();
-        let ada = add(db, &cli, "ada@helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap()
-            .id;
+        let ada = add(
+            db,
+            testing::recording(&cli),
+            "ada@helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         let lena = add(
             db,
-            &cli,
+            testing::recording(&cli),
             "lena.marsh@example.com",
             "Lena",
             None,
@@ -1262,12 +1564,14 @@ mod tests {
     #[sqlx::test]
     async fn unlinking_an_identity_ends_the_sessions_opened_through_it(db: PgPool) {
         let (ada, lena, with_password, through) = lena_signed_in_both_ways(&db).await;
-        unlink_identity(&db, &acting(ada), lena).await.unwrap();
+        unlink_identity(&db, testing::recording(&acting(ada)), lena)
+            .await
+            .unwrap();
         assert!(!auth::tests::works(&db, &through).await);
         assert!(auth::tests::works(&db, &with_password).await);
         assert!(!listed(&list(&db).await.unwrap(), lena).has_linked_identity);
         assert!(matches!(
-            unlink_identity(&db, &acting(ada), lena).await,
+            unlink_identity(&db, testing::recording(&acting(ada)), lena).await,
             Err(Error::Rule(_))
         ));
     }
@@ -1275,7 +1579,7 @@ mod tests {
     #[sqlx::test]
     async fn removing_a_local_password_ends_the_sessions_opened_with_it(db: PgPool) {
         let (ada, lena, with_password, through) = lena_signed_in_both_ways(&db).await;
-        remove_local_password(&db, &acting(ada), lena, Some(ISSUER))
+        remove_local_password(&db, testing::recording(&acting(ada)), lena, Some(ISSUER))
             .await
             .unwrap();
         assert!(!auth::tests::works(&db, &with_password).await);
@@ -1293,7 +1597,7 @@ mod tests {
             .is_none()
         );
         assert!(matches!(
-            remove_local_password(&db, &acting(ada), lena, Some(ISSUER)).await,
+            remove_local_password(&db, testing::recording(&acting(ada)), lena, Some(ISSUER)).await,
             Err(Error::Rule(_))
         ));
     }
@@ -1305,35 +1609,49 @@ mod tests {
     async fn an_agent_keeps_a_way_to_sign_in(db: PgPool) {
         let cli = Actor::command_line();
         let (ada, lena, _, _) = lena_signed_in_both_ways(&db).await;
-        let bo = add(&db, &cli, "bo@helpdesk.test", "Bo", None, None)
-            .await
-            .unwrap()
-            .id;
+        let bo = add(
+            &db,
+            testing::recording(&cli),
+            "bo@helpdesk.test",
+            "Bo",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         assert!(matches!(
-            remove_local_password(&db, &acting(ada), bo, Some(ISSUER)).await,
+            remove_local_password(&db, testing::recording(&acting(ada)), bo, Some(ISSUER)).await,
             Err(Error::Rule(_))
         ));
         let elsewhere = Some("https://login.example.com/realms/other");
         for provider in [None, elsewhere] {
             assert!(matches!(
-                remove_local_password(&db, &acting(ada), lena, provider).await,
+                remove_local_password(&db, testing::recording(&acting(ada)), lena, provider).await,
                 Err(Error::Rule(_))
             ));
         }
-        remove_local_password(&db, &acting(ada), lena, Some(ISSUER))
+        remove_local_password(&db, testing::recording(&acting(ada)), lena, Some(ISSUER))
             .await
             .unwrap();
         assert!(matches!(
-            unlink_identity(&db, &acting(ada), lena).await,
+            unlink_identity(&db, testing::recording(&acting(ada)), lena).await,
             Err(Error::Rule(_))
         ));
         assert!(listed(&list(&db).await.unwrap(), lena).has_linked_identity);
         // With a password again, she can be unlinked; she links again by her verified address at
         // her next sign-in.
-        reset_password(&db, &cli, lena, Some("lena's new password"))
+        reset_password(
+            &db,
+            testing::recording(&cli),
+            lena,
+            Some("lena's new password"),
+        )
+        .await
+        .unwrap();
+        unlink_identity(&db, testing::recording(&acting(ada)), lena)
             .await
             .unwrap();
-        unlink_identity(&db, &acting(ada), lena).await.unwrap();
         through_provider(&db, "sub-lena", "lena.marsh@example.com").await;
         assert!(listed(&list(&db).await.unwrap(), lena).has_linked_identity);
     }
@@ -1344,12 +1662,17 @@ mod tests {
     async fn sign_in_is_administered_under_the_rules_for_acting_on_an_agent(db: PgPool) {
         let cli = Actor::command_line();
         let (ada, lena, _, _) = lena_signed_in_both_ways(&db).await;
-        let workers = roles::create(&db, &cli, "Workers", &[Permission::WorkTickets])
-            .await
-            .unwrap();
+        let workers = roles::create(
+            &db,
+            testing::recording(&cli),
+            "Workers",
+            &[Permission::WorkTickets],
+        )
+        .await
+        .unwrap();
         let piet = add(
             &db,
-            &cli,
+            testing::recording(&cli),
             "piet@example.com",
             "Piet",
             Some(workers),
@@ -1359,63 +1682,74 @@ mod tests {
         .unwrap()
         .id;
         through_provider(&db, "sub-piet", "piet@example.com").await;
-        let manager_id = add(&db, &cli, "max@helpdesk.test", "Max", Some(workers), None)
-            .await
-            .unwrap()
-            .id;
+        let manager_id = add(
+            &db,
+            testing::recording(&cli),
+            "max@helpdesk.test",
+            "Max",
+            Some(workers),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
 
         let manager = grant(&[Permission::ManageAgents, Permission::WorkTickets]);
         let manager = Actor::for_tests(manager_id, manager);
 
         // Lena's role, the default, allows replying, which the manager does not hold.
         assert!(matches!(
-            unlink_identity(&db, &manager, lena).await,
+            unlink_identity(&db, testing::recording(&manager), lena).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            remove_local_password(&db, &manager, lena, Some(ISSUER)).await,
+            remove_local_password(&db, testing::recording(&manager), lena, Some(ISSUER)).await,
             Err(Error::Forbidden(_))
         ));
         let worker = Actor::for_tests(manager_id, grant(&[Permission::WorkTickets]));
         assert!(matches!(
-            unlink_identity(&db, &worker, piet).await,
+            unlink_identity(&db, testing::recording(&worker), piet).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            remove_local_password(&db, &worker, piet, Some(ISSUER)).await,
+            remove_local_password(&db, testing::recording(&worker), piet, Some(ISSUER)).await,
             Err(Error::Forbidden(_))
         ));
         // Only an Administrator acts on an Administrator.
         assert!(matches!(
-            unlink_identity(&db, &manager, ada).await,
+            unlink_identity(&db, testing::recording(&manager), ada).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            remove_local_password(&db, &manager, ada, Some(ISSUER)).await,
+            remove_local_password(&db, testing::recording(&manager), ada, Some(ISSUER)).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            unlink_identity(&db, &acting(ada), Uuid::new_v4()).await,
+            unlink_identity(&db, testing::recording(&acting(ada)), Uuid::new_v4()).await,
             Err(Error::NotFound(_))
         ));
         // Not on oneself: another agent who manages agents does it.
         assert!(matches!(
-            unlink_identity(&db, &acting(lena), lena).await,
+            unlink_identity(&db, testing::recording(&acting(lena)), lena).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            remove_local_password(&db, &acting(lena), lena, Some(ISSUER)).await,
+            remove_local_password(&db, testing::recording(&acting(lena)), lena, Some(ISSUER)).await,
             Err(Error::Rule(_))
         ));
 
-        remove_local_password(&db, &manager, piet, Some(ISSUER))
+        remove_local_password(&db, testing::recording(&manager), piet, Some(ISSUER))
             .await
             .unwrap();
         let new = Some("piet's new password");
-        reset_password(&db, &manager, piet, new).await.unwrap();
-        unlink_identity(&db, &manager, piet).await.unwrap();
+        reset_password(&db, testing::recording(&manager), piet, new)
+            .await
+            .unwrap();
+        unlink_identity(&db, testing::recording(&manager), piet)
+            .await
+            .unwrap();
         assert!(matches!(
-            unlink_identity(&db, &acting(ada), lena).await,
+            unlink_identity(&db, testing::recording(&acting(ada)), lena).await,
             Ok(())
         ));
     }
@@ -1445,21 +1779,48 @@ mod tests {
     #[sqlx::test]
     async fn a_linked_agents_name_and_email_are_not_edited(db: PgPool) {
         let cli = Actor::command_line();
-        add(&db, &cli, "ada@helpdesk.test", "Ada", None, None)
-            .await
-            .unwrap();
-        let bo = add(&db, &cli, "bo@example.com", "Bo", None, None)
-            .await
-            .unwrap()
-            .id;
-        let lena = add(&db, &cli, "lena.marsh@example.com", "Lena", None, None)
-            .await
-            .unwrap()
-            .id;
+        add(
+            &db,
+            testing::recording(&cli),
+            "ada@helpdesk.test",
+            "Ada",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let bo = add(
+            &db,
+            testing::recording(&cli),
+            "bo@example.com",
+            "Bo",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+        let lena = add(
+            &db,
+            testing::recording(&cli),
+            "lena.marsh@example.com",
+            "Lena",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
 
-        edit(&db, &cli, bo, " Bo.Lund@Example.com ", " Bo Lund ")
-            .await
-            .unwrap();
+        edit(
+            &db,
+            testing::recording(&cli),
+            bo,
+            " Bo.Lund@Example.com ",
+            " Bo Lund ",
+        )
+        .await
+        .unwrap();
         let bo_now = list(&db).await.unwrap().into_iter().find(|a| a.id == bo);
         let bo_now = bo_now.unwrap();
         assert_eq!(
@@ -1467,13 +1828,20 @@ mod tests {
             ("bo.lund@example.com", "Bo Lund")
         );
         assert!(matches!(
-            edit(&db, &cli, bo, "ada@helpdesk.test", "Bo Lund").await,
+            edit(
+                &db,
+                testing::recording(&cli),
+                bo,
+                "ada@helpdesk.test",
+                "Bo Lund"
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
             edit(
                 &db,
-                &Actor::for_tests(lena, grant(&[Permission::WorkTickets])),
+                testing::recording(&Actor::for_tests(lena, grant(&[Permission::WorkTickets]))),
                 bo,
                 "bo@example.com",
                 "Bo"
@@ -1501,7 +1869,14 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(matches!(
-            edit(&db, &cli, lena, "lena.marsh@example.com", "Lena M.").await,
+            edit(
+                &db,
+                testing::recording(&cli),
+                lena,
+                "lena.marsh@example.com",
+                "Lena M."
+            )
+            .await,
             Err(Error::Rule(_))
         ));
     }
