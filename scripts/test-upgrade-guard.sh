@@ -4,11 +4,11 @@
 # already has, so that no upgrade starts the core on another, empty database. And, in the same
 # cluster, an upgrade from the latest release with --reuse-values (step 6).
 #
-#   1. the released chart, whose default was a CloudNativePG cluster, installs with its default
-#      values, and a row is written into the cluster's database;
-#   2. an upgrade to this chart with its default values, which are now standalone, is refused
-#      with the guard's message, and so is one with postgresql.mode=external; the release, the
-#      cluster and the row are as they were;
+#   1. the released chart installs with postgresql.mode=cloudnativepg, and a row is written into
+#      the cluster's database;
+#   2. an upgrade to this chart with its default values, which are standalone, as when the values
+#      file is left out, is refused with the guard's message, and so is one with
+#      postgresql.mode=external; the release, the cluster and the row are as they were;
 #   3. an upgrade to this chart with postgresql.mode=cloudnativepg goes through: the new core is
 #      ready on the same cluster, and the row is there; after `helm uninstall`, which leaves the
 #      cluster, an install with the default values is refused as the upgrade was, and one with
@@ -39,7 +39,7 @@
 #
 # CORE_IMAGE is the core's image as the local Docker holds it, such as hd-core:ci, built with
 #   docker build -f deploy/Dockerfile --target core -t hd-core:ci .
-# It is loaded into the cluster for this chart's core. The released charts run their own default
+# It is loaded into the cluster for this chart's core. The released charts run their own
 # images, which the cluster pulls. Needs kind, kubectl, helm, docker, curl and git, GitHub, and a
 # clone that can fetch the released tags from `origin`.
 # It prints a line per step and exits with 1 at the first check that fails, after printing the
@@ -60,10 +60,11 @@ old_version=${OLD_VERSION:-}
 repository=https://github.com/novyalive/appticket
 context="kind-$kind_cluster"
 
-# The last release whose chart had the CloudNativePG cluster as its default: the one this test
-# upgrades from, but for step 6. Pinned, and not "the latest tag": every later release defaults to
-# standalone, and an upgrade from it would meet no guard.
-released=v0.3.1
+# The release this test upgrades from, but for step 6: the first one whose images are published in
+# this repository. Pinned, so that the upgrade starts from the oldest release anyone can install.
+# Its default is standalone, so it is installed with the mode of the CloudNativePG cluster.
+released=v0.14.0
+released_mode=(--set postgresql.mode=cloudnativepg)
 
 # The CloudNativePG operator, pinned: the manifest its documentation gives for this version
 # (https://cloudnative-pg.io/documentation/1.30/installation_upgrade/).
@@ -261,17 +262,18 @@ released_version=$(chart_field "$released_chart" version)
 this_version=$(chart_field "$chart" version)
 ok "the released chart is hd-$released_version, at commit $(git -C "$root" rev-parse --short "$released^{commit}"); this chart is hd-$this_version"
 
-# What makes the upgrade dangerous: the same default values, another database.
-helm template hd "$released_chart" > "$work/released.yaml"
+# What makes the upgrade dangerous: without the mode the release was installed with, the chart
+# renders another database.
+helm template hd "$released_chart" "${released_mode[@]}" > "$work/released.yaml"
 grep -q '^kind: Cluster$' "$work/released.yaml" \
-  || fail "the released chart does not render a CloudNativePG cluster with its default values"
+  || fail "the released chart does not render a CloudNativePG cluster with postgresql.mode=cloudnativepg"
 helm template hd "$chart" > "$work/this.yaml"
 grep -q '^kind: StatefulSet$' "$work/this.yaml" \
   || fail "this chart does not render its own PostgreSQL with its default values"
 if grep -q '^kind: Cluster$' "$work/this.yaml"; then
   fail "this chart renders a CloudNativePG cluster with its default values"
 fi
-ok "default values: the released chart renders a CloudNativePG cluster, this chart its own PostgreSQL and no cluster"
+ok "the released chart renders a CloudNativePG cluster with its mode, this chart with its default values its own PostgreSQL and no cluster"
 
 step "The release step 6 upgrades from: ${old_version:-the latest}"
 # The latest is the one GitHub's page of the latest release leads to, as scripts/test-compose.sh
@@ -322,8 +324,8 @@ done
 ok "the operator is ready and admits clusters"
 
 # ---------------------------------------------------------------------------------------------
-step "1. Install the released chart hd-$released_version with its default values"
-h install hd "$released_chart" --create-namespace
+step "1. Install the released chart hd-$released_version with postgresql.mode=cloudnativepg"
+h install hd "$released_chart" --create-namespace "${released_mode[@]}"
 k wait --for=condition=Ready clusters.postgresql.cnpg.io/hd-db --timeout=600s
 k rollout status deployment/hd-core --timeout=600s
 release_is 1 "hd-$released_version"
@@ -387,7 +389,8 @@ expect_cluster_untouched() {
 step "2. Upgrade to this chart hd-$this_version with its default values: refused"
 found="the upgrade guard found the CloudNativePG cluster hd-db of this release in the namespace helpdesk"
 to_set="Set postgresql.mode=cloudnativepg to stay on the cluster"
-refused upgrade standalone "$found" "$to_set"
+# Without --reset-values Helm takes the mode from the release when no value is given.
+refused upgrade standalone "$found" "$to_set" --reset-values
 ok "UPGRADE REFUSED with the guard's message, for the default values (postgresql.mode=standalone)"
 expect_cluster_untouched
 
