@@ -221,6 +221,38 @@ async fn a_change_by_an_agent_without_a_local_password_is_not_counted(db: PgPool
     assert!(api.state.sign_in_limits.clock().sleeps().is_empty());
 }
 
+/// An agent who manages agents resets the passwords of others, not their own, which they change
+/// with the current one: refused, it changes nothing. The command line sets anyone's.
+#[sqlx::test]
+async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
+    let api = Client::new(&db).await;
+    let other = another_session(&api, MARCO, "pw").await;
+    let own = format!("/api/admin/agents/{}/password", api.agent);
+    let (status, body) = api.call("POST", &own, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body,
+        json!({"error": "You cannot reset your own password: change it from your account, giving \
+            the current one, or another agent who manages agents can reset it."})
+    );
+    assert!(signed_in(&api).await);
+    assert!(signed_in(&other).await);
+    let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], MARCO, "pw").await;
+    assert_eq!(sign_in.status, StatusCode::NO_CONTENT);
+
+    let ada = format!("/api/admin/agents/{}/password", ada(&db).await);
+    let (status, body) = api.call("POST", &ada, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let cli = crate::roles::Grant::command_line();
+    crate::agents::reset_password(&db, &cli, None, api.agent, Some(NEW))
+        .await
+        .unwrap();
+    assert!(!signed_in(&api).await);
+    let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], MARCO, NEW).await;
+    assert_eq!(sign_in.status, StatusCode::NO_CONTENT);
+}
+
 /// A change under way when another agent resets the password is refused as from a session that has
 /// ended, which it is by then, and is no failure: the password the other agent gave stays.
 #[sqlx::test]

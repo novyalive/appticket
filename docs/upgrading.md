@@ -8,6 +8,14 @@ API, from 0.14.0 on. The steps are in each install's guide: [on Kubernetes](kube
 Take a backup of the database before every upgrade. A version applies its migrations as it starts, and
 the one before may not run on the database they leave: going back then means restoring the backup.
 
+## Next version
+
+### Scripts that use the API
+
+- **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
+  for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
+  `hd agent set-password` still sets anyone's.
+
 ## 0.14.0
 
 A new look, SLAs, waiting reasons, solutions and statistics.
@@ -22,7 +30,8 @@ A new look, SLAs, waiting reasons, solutions and statistics.
 - **Check the roles.** Where the help desk sends mail, resolving a ticket with a requester sends a reply,
   so it takes the permission to reply to requesters (`tickets.reply`) beside the one to work tickets
   (`tickets.work`). Give the first to the roles that resolve tickets and lack it.
-- **Change the scripts** that resolve, close or put tickets in Waiting ([below](#scripts-that-use-the-api)).
+- **Change the scripts** that resolve, close or put tickets in Waiting: *Scripts that use the API* below,
+  under this version, says how.
 - **Check the clocks.** The instants of tickets now come from the clock of the machine the core runs on,
   no longer from the database's: keep both set by the network.
 - Upgrade the add-ons together with the core. A page left open across the upgrade needs a reload.

@@ -171,10 +171,11 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
         AgentCommand::SetPassword { email, password } => {
             let password = password.read()?;
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
-            if let Some(generated) = agents::reset_password(db, &cli, agent, password.as_deref())
+            // No acting agent: whoever runs the server sets anyone's password.
+            let generated = agents::reset_password(db, &cli, None, agent, password.as_deref())
                 .await
-                .map_err(fail)?
-            {
+                .map_err(fail)?;
+            if let Some(generated) = generated {
                 println!("password: {generated}");
             }
         }
