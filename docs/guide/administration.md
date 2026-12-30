@@ -127,7 +127,8 @@ deletes this record.
 
 Who signed in to the help desk and who tried to, the most recent first. Reading it takes the permission
 to read the security record, which only the Administrator role has until you give it to another one: a
-role with that permission alone lets someone check without managing agents or roles.
+role with that permission alone lets someone check without managing agents or roles. The record starts
+empty: nothing from before the upgrade that brings it is in it.
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
@@ -143,7 +144,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
 
 **An account no agent has** is shown as such, without what was typed: it may have been a password typed
 in the wrong field. Names are those of that moment, also when the agent has changed name since.
-Requesters' sign-ins to the portal are not in the record.
+Requesters' sign-ins to the portal are not in the record. Three cases leave no entry: a password typed
+while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
+sets out, because too many from its address are under way; and a return from the identity provider that
+does not say who signed in.
 
 Nobody changes or deletes an entry, and the record cannot be switched off in the product; when an entry
 cannot be written, nobody signs in. Whoever controls the database itself is beyond what the product can

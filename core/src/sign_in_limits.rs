@@ -15,10 +15,9 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::actor::Actor;
 use crate::advisory_locks;
 use crate::clock::Clock;
-use crate::security_record::{self, Account, RefusedFor, SignInMethod, What};
+use crate::security_record::{self, Account, Recording, RefusedFor, SignInMethod, What};
 
 /// The limits, with the clock they are measured by.
 #[derive(Clone)]
@@ -74,7 +73,8 @@ impl SignInLimits {
     /// the account's own password, within the limits. `check` gives `None` when the password is
     /// wrong or the account unknown. A failure, and the first attempt refused, have their entry in
     /// the security record, by `recording`; when it cannot be written, neither is answered as such,
-    /// and nobody is signed in.
+    /// and nobody is signed in. The failure is counted before the check and its entry written after:
+    /// a request carries this to its end even when nobody waits for the answer.
     pub async fn guard<T>(
         &self,
         db: &PgPool,
@@ -126,9 +126,9 @@ impl SignInLimits {
                 // for a change of the agent, so that how long the answer takes tells nothing. The
                 // failure stays counted if they fail.
                 let mut db = db.acquire().await?;
-                let account = recording.account(&mut db, &account).await?;
+                let account = concerned(&mut db, recording, &account).await?;
                 let what = What::SignInFailed(SignInMethod::Password);
-                security_record::write(&mut *db, recording.clock, recording.by, what, &account)
+                security_record::write(&mut *db, recording, what, &account)
                     .await?
                     .log();
                 Ok(Guarded::Failed)
@@ -387,21 +387,16 @@ const SLOWED_ATTEMPTS: u32 = 4;
 /// How long the first slowed attempt waits; each one after waits twice as long as the last.
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 
-/// Who an attempt is made by, and the clock its entries in the security record are dated by.
-#[derive(Clone, Copy)]
-pub struct Recording<'a> {
-    pub by: &'a Actor,
-    pub clock: &'a Clock,
-}
-
-impl Recording<'_> {
-    /// Whose account an attempt counted for `key` concerns: the agent's who is signed in, as they
-    /// change their password, or the one with the address typed in.
-    async fn account(&self, db: &mut PgConnection, key: &AccountKey) -> sqlx::Result<Account> {
-        match self.by.agent_id() {
-            Some(agent) => Account::of_agent(db, agent).await,
-            None => Account::with_email(db, &key.0).await,
-        }
+/// Whose account an attempt counted for `key` concerns: the agent's who is signed in, as they change
+/// their password, or the one with the address typed in.
+async fn concerned(
+    db: &mut PgConnection,
+    recording: Recording<'_>,
+    key: &AccountKey,
+) -> sqlx::Result<Account> {
+    match recording.by.agent_id() {
+        Some(agent) => Account::of_agent(db, agent).await,
+        None => Account::with_email(db, &key.0).await,
     }
 }
 
@@ -455,9 +450,9 @@ impl Refusals {
         .bind(self.from_address)
         .execute(&mut *tx)
         .await?;
-        let account = recording.account(tx, account).await?;
+        let account = concerned(tx, recording, account).await?;
         let what = What::SignInRefused(&refused_for);
-        security_record::write(tx, recording.clock, recording.by, what, &account)
+        security_record::write(tx, recording, what, &account)
             .await
             .map(Some)
     }
@@ -581,6 +576,7 @@ impl SignInLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor::Actor;
 
     const MINUTE: Duration = Duration::from_secs(60);
 

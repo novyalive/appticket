@@ -1,9 +1,15 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
 //! refused ones, and their sign-outs, which nobody changes or deletes.
 //!
-//! An entry is written in the transaction of what it tells of: when it cannot be written, that does
-//! not happen either. It never holds a password, a token, or what was typed for an account that no
-//! agent has. Each entry goes to the core's own log too, once its transaction is committed.
+//! A sign-in and a sign-out are in one transaction with their entry: when it cannot be written, they
+//! do not happen either. So are the refusals that begin and the mark that they have their entry. A
+//! failed sign-in with a password is counted before the password is checked, and its entry written
+//! after: a failure whose entry cannot be written stays counted, and is answered as an error. Whoever
+//! asks may go away in between, so the requests that write entries are carried to their end without
+//! them (`http::AppState::to_its_end`).
+//!
+//! An entry never holds a password, a token, or what was typed for an account that no agent has. Each
+//! goes to the core's own log too, once it is committed.
 
 use serde::Serialize;
 use sqlx::PgPool;
@@ -237,12 +243,18 @@ fn text(value: impl Serialize) -> tracing::field::DisplayValue<serde_json::Value
     tracing::field::display(serde_json::to_value(value).unwrap_or_default())
 }
 
-/// Writes the entry of `what`, which `by` did to `account`, at the time of `clock`. `db` is the
-/// transaction of what it tells of, if that changes anything.
+/// Who does what an entry tells of, and the clock that dates it.
+#[derive(Clone, Copy)]
+pub struct Recording<'a> {
+    pub by: &'a Actor,
+    pub clock: &'a Clock,
+}
+
+/// Writes the entry of `what`, done to `account`. `db` is the transaction of what it tells of, if
+/// that changes anything.
 pub async fn write(
     db: impl sqlx::PgExecutor<'_>,
-    clock: &Clock,
-    by: &Actor,
+    Recording { by, clock }: Recording<'_>,
     what: What<'_>,
     account: &Account,
 ) -> sqlx::Result<Written> {

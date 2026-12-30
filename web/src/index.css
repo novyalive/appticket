@@ -1763,13 +1763,13 @@ tr.addon-state p { margin: 0.2rem 0; }
 .remote-session-record .identifier { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
 
 /* The security record: how, or for which limits, stands under what happened; names and IPv6 addresses
-   wrap rather than widen the table. A failure or a refusal is in the danger colour, and its words say
-   it. */
+   wrap rather than widen the table, the names with room for a long surname on one line. A failure or a
+   refusal is in the danger colour, and its words say it. */
 .security-record td { vertical-align: top; }
-.security-record .what { min-width: 13rem; white-space: normal; }
+.security-record .what { min-width: 9.5rem; white-space: normal; }
 .security-record .what > .muted { display: block; font-weight: 400; }
 .security-record .what.refused { color: var(--danger); font-weight: 600; }
-.security-record .name { min-width: 8rem; white-space: normal; overflow-wrap: anywhere; }
+.security-record .name { min-width: 10.25rem; white-space: normal; overflow-wrap: anywhere; }
 .security-record .address { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
 
 /* Agents: long names, addresses and translated actions wrap instead of widening the card. */

@@ -11,10 +11,10 @@ use uuid::Uuid;
 use super::{Client, assert_refused, sign_in_from};
 use crate::testing;
 
-const MARCO: &str = "marco@northgate.test";
+pub(super) const MARCO: &str = "marco@northgate.test";
 const NEW: &str = "a long new password";
-const ADA: &str = "ada@northgate.test";
-const ADAS: &str = "ada's own password";
+pub(super) const ADA: &str = "ada@northgate.test";
+pub(super) const ADAS_PASSWORD: &str = "ada's own password";
 
 /// Asks to change the agent's own password from `current`, which is "pw", to `new`.
 async fn change(api: &Client, current: &str, new: &str) -> (StatusCode, HeaderMap, Value) {
@@ -25,7 +25,7 @@ async fn change(api: &Client, current: &str, new: &str) -> (StatusCode, HeaderMa
 
 /// A session of the agent with `email` opened through the API of `api`'s core, from an address
 /// no other sign-in of these tests comes from.
-async fn another_session(api: &Client, email: &str, password: &str) -> Client {
+pub(super) async fn another_session(api: &Client, email: &str, password: &str) -> Client {
     let body = json!({"email": email, "password": password});
     let (status, headers, _) =
         super::post_from(&api.state, "203.0.113.200", &[], "/api/session", body).await;
@@ -35,9 +35,9 @@ async fn another_session(api: &Client, email: &str, password: &str) -> Client {
 }
 
 /// Ada, another agent with a local password.
-async fn ada(db: &PgPool) -> Uuid {
+pub(super) async fn add_ada(db: &PgPool) -> Uuid {
     let cli = crate::actor::Actor::command_line();
-    crate::agents::add(db, &cli, ADA, "Ada", None, Some(ADAS))
+    crate::agents::add(db, &cli, ADA, "Ada", None, Some(ADAS_PASSWORD))
         .await
         .unwrap()
         .id
@@ -93,13 +93,13 @@ async fn wrong_current_passwords_count_as_failed_sign_ins_of_the_account(db: PgP
 #[sqlx::test]
 async fn wrong_current_passwords_count_for_the_address(db: PgPool) {
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     for _ in 0..9 {
         change(&api, "guess", NEW).await;
     }
     // The address the test client connects from.
-    assert_refused(&sign_in_from(&api.state, "192.0.2.1", &[], ADA, ADAS).await);
-    let elsewhere = sign_in_from(&api.state, "198.51.100.4", &[], ADA, ADAS).await;
+    assert_refused(&sign_in_from(&api.state, "192.0.2.1", &[], ADA, ADAS_PASSWORD).await);
+    let elsewhere = sign_in_from(&api.state, "198.51.100.4", &[], ADA, ADAS_PASSWORD).await;
     assert_eq!(elsewhere.status, StatusCode::NO_CONTENT);
 }
 
@@ -109,8 +109,8 @@ async fn wrong_current_passwords_count_for_the_address(db: PgPool) {
 async fn failed_sign_ins_refuse_changing_the_password(db: PgPool) {
     let api = Client::new(&db).await;
     let state = &api.state;
-    ada(&db).await;
-    let ada = another_session(&api, ADA, ADAS).await;
+    add_ada(&db).await;
+    let ada = another_session(&api, ADA, ADAS_PASSWORD).await;
     for n in 1..=9 {
         let from = format!("198.51.100.{n}");
         let answer = sign_in_from(state, &from, &[], MARCO, "guess").await;
@@ -118,7 +118,10 @@ async fn failed_sign_ins_refuse_changing_the_password(db: PgPool) {
     }
     let (status, _, body) = change(&api, "pw", NEW).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
-    assert_eq!(change(&ada, ADAS, NEW).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        change(&ada, ADAS_PASSWORD, NEW).await.0,
+        StatusCode::NO_CONTENT
+    );
 
     state
         .sign_in_limits
@@ -239,7 +242,7 @@ async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
     let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], MARCO, "pw").await;
     assert_eq!(sign_in.status, StatusCode::NO_CONTENT);
 
-    let ada = format!("/api/admin/agents/{}/password", ada(&db).await);
+    let ada = format!("/api/admin/agents/{}/password", add_ada(&db).await);
     let (status, body) = api.call("POST", &ada, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
@@ -257,7 +260,7 @@ async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
 #[sqlx::test]
 async fn a_change_under_way_does_not_undo_a_reset_password(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     let reset = format!("/api/admin/agents/{ada}/password");
     let (reset, changed) = change_while(&db, &api, ada, &reset).await;
     assert_eq!(reset.0, StatusCode::OK, "{}", reset.1);
@@ -277,14 +280,14 @@ async fn a_change_under_way_does_not_undo_a_reset_password(db: PgPool) {
 #[sqlx::test]
 async fn a_change_under_way_when_the_agent_is_deactivated_is_refused(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     let deactivate = format!("/api/admin/agents/{ada}/deactivate");
     let (deactivated, changed) = change_while(&db, &api, ada, &deactivate).await;
     assert!(deactivated.0.is_success(), "{}", deactivated.1);
     assert_eq!(changed, StatusCode::UNAUTHORIZED);
     let reactivate = format!("/api/admin/agents/{ada}/reactivate");
     assert!(api.call("POST", &reactivate, None).await.0.is_success());
-    let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], ADA, ADAS).await;
+    let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], ADA, ADAS_PASSWORD).await;
     assert_eq!(sign_in.status, StatusCode::NO_CONTENT);
 }
 
@@ -296,7 +299,7 @@ async fn change_while(
     ada: Uuid,
     uri: &str,
 ) -> ((StatusCode, Value), StatusCode) {
-    let session = another_session(api, ADA, ADAS).await;
+    let session = another_session(api, ADA, ADAS_PASSWORD).await;
     // Holding Ada makes both wait for her, the other agent's request first.
     let mut holder = db.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
@@ -310,7 +313,7 @@ async fn change_while(
     };
     let second = async {
         assert!(testing::some_statement_waits_for_a_lock(db).await);
-        change(&session, ADAS, NEW).await.0
+        change(&session, ADAS_PASSWORD, NEW).await.0
     };
     // It fails rather than hang when the locks do not go as planned.
     let (first, changed, ()) = tokio::time::timeout(Duration::from_secs(30), async {

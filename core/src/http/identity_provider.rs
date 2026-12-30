@@ -21,6 +21,7 @@ use crate::actor::Actor;
 use crate::identities::{self, Identity, Refusal};
 use crate::mail_status::Tracker;
 use crate::oidc::{AGENTS, Begin, BrowserError, CallbackQuery, Config, Provider, Side};
+use crate::security_record::Recording;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -228,15 +229,27 @@ async fn callback(
         (jar, Err(failed)) => return Ok((jar, failed)),
     };
     let now = state.session_limits.now();
-    let by = Actor::core_on_request(address);
-    match identities::sign_in(&state.db, &state.clock, &by, &identity, now).await? {
-        Ok(signed_in) => {
-            tracing::info!(side = AGENTS.name, agent = %signed_in.agent, "signed in through the identity provider");
-            let cookie = super::session_cookie(crate::auth::SESSION_COOKIE, "/", signed_in.token);
+    let core = state.clone();
+    let signed_in = state.to_its_end(async move {
+        let recording = Recording {
+            by: &Actor::core_on_request(address),
+            clock: &core.clock,
+        };
+        identities::sign_in(&core.db, recording, &identity, now).await
+    });
+    match signed_in.await?? {
+        Ok(token) => {
+            let cookie = super::session_cookie(crate::auth::SESSION_COOKIE, "/", token);
             Ok((jar.add(cookie), Redirect::to("/")))
         }
         Err(refusal) => {
-            tracing::info!(side = AGENTS.name, subject = %identity.subject, reason = refusal.code(), "sign-in through the identity provider refused");
+            // The reason, which the entry in the security record does not have. Without who the
+            // provider says it is, which may be nobody of the help desk's.
+            tracing::info!(
+                side = AGENTS.name,
+                reason = refusal.code(),
+                "sign-in through the identity provider refused"
+            );
             Ok((jar, sign_in_error(provider.side(), refusal.code())))
         }
     }
@@ -755,6 +768,8 @@ pub(super) mod tests {
     #[ignore = "needs the development Keycloak (podman compose up -d keycloak)"]
     async fn keycloak_sign_ins_are_refused_with_the_reason(db: PgPool) {
         let state = state(&db);
+        let logs = crate::http::tests::Logs::default();
+        let _capture = logs.capture();
         // Otto's address is not verified at Keycloak; Nadia is not an agent; Piet was
         // deactivated.
         agent(&db, "ada@helpdesk.test", "Ada").await;
@@ -787,6 +802,35 @@ pub(super) mod tests {
                 .await
                 .unwrap();
         assert!(still_deactivated);
+
+        // Each is recorded from the address it came back from, for the agent it concerns, if any.
+        let admin = crate::http::tests::Client::new(&db).await;
+        let mut record = admin.get("/api/admin/security-record").await["entries"].take();
+        record.as_array_mut().unwrap().reverse();
+        let log = logs.text();
+        for (n, (concerns, name, reason)) in [
+            ("agent", Some("Otto"), "email_not_verified"),
+            ("unknown_account", None, "not_an_agent"),
+            ("agent", Some("Piet"), "deactivated"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let entry = &record[n];
+            assert_eq!(entry["kind"], "agent.sign_in_failed", "{record}");
+            assert_eq!(entry["by_whom"], "nobody");
+            assert_eq!(entry["sign_in_method"], "openid_connect");
+            assert_eq!(entry["address"], "192.0.2.1");
+            assert_eq!(entry["concerns"], concerns);
+            assert_eq!(entry["concerns_name"].as_str(), name);
+            let id = entry["id"].as_str().unwrap();
+            assert_eq!(log.matches(&format!("entry={id}")).count(), 1, "{log}");
+            assert_eq!(log.matches(&format!("reason=\"{reason}\"")).count(), 1);
+        }
+        assert_eq!(record.as_array().unwrap().len(), 3);
+        for said in [&OTTO[..30], "nadia", "example.com"] {
+            assert!(!log.to_lowercase().contains(said), "{said}: {log}");
+        }
     }
 
     /// The agent with the address, as stored: name, role, whether they have a local password,
