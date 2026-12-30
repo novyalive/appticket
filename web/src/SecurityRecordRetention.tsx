@@ -1,6 +1,7 @@
 // How long the entries of the security record are kept before the core removes them: read by who reads
 // the record, changed by the Administrator role alone. A shorter time first says how many entries it
-// removes, and is sent with that number, so that the core refuses it when they have become more.
+// removes, and is sent with that number, so that the core refuses it when they have become more,
+// or when the time is no longer the one this page shows.
 import { useRef, useState, type FormEvent } from 'react'
 import { getSecurityRecordRemoval, getSecurityRecordRetention, setSecurityRecordRetention } from './api/client'
 import { Card } from './Card'
@@ -69,7 +70,7 @@ export function SecurityRecordRetentionCard({ onChanged, onSignedOut }: { onChan
         : (
           <>
             {changes ? (
-              <form ref={form} className="inbox-limit" onSubmit={(event) => void save(event)}>
+              <form ref={form} className="setting-form" onSubmit={(event) => void save(event)}>
                 <div>
                   {rich('securityRecord.retention.field', {
                     months: (

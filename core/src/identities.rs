@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::actor::Actor;
 use crate::auth::{self, IdToken};
-use crate::security_record::{self, Account, Recording, SignInMethod, What};
+use crate::security_record::{self, Concerned, Recording, SignInMethod, What};
 
 /// Who the identity provider says signed in.
 #[derive(Debug, Clone)]
@@ -89,7 +89,7 @@ pub async fn sign_in(
 /// The agent whom a refused sign-in concerns: the one the identity is linked to, or else the one
 /// with its address, verified or not. Without either the provider's word for who it is names no
 /// agent, and is not kept.
-async fn account_of(db: &mut PgConnection, identity: &Identity) -> sqlx::Result<Account> {
+async fn account_of(db: &mut PgConnection, identity: &Identity) -> sqlx::Result<Concerned> {
     let linked: Option<Uuid> = sqlx::query_scalar(
         "SELECT agent_id FROM agent_identities WHERE issuer = $1 AND subject = $2",
     )
@@ -98,9 +98,9 @@ async fn account_of(db: &mut PgConnection, identity: &Identity) -> sqlx::Result<
     .fetch_optional(&mut *db)
     .await?;
     match (linked, usable_email(identity)) {
-        (Some(agent), _) => Account::of_agent(db, agent).await,
-        (None, Some(email)) => Account::with_email(db, &email).await,
-        (None, None) => Ok(Account::Unknown),
+        (Some(agent), _) => Concerned::of_agent(db, agent).await,
+        (None, Some(email)) => Concerned::with_email(db, &email).await,
+        (None, None) => Ok(Concerned::Unknown),
     }
 }
 

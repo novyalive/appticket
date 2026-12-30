@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::advisory_locks;
 use crate::clock::Clock;
-use crate::security_record::{self, Account, Recording, RefusedFor, SignInMethod, What};
+use crate::security_record::{self, Concerned, Recording, RefusedFor, SignInMethod, What};
 
 /// The limits, with the clock they are measured by.
 #[derive(Clone)]
@@ -393,10 +393,10 @@ async fn concerned(
     db: &mut PgConnection,
     recording: Recording<'_>,
     key: &AccountKey,
-) -> sqlx::Result<Account> {
+) -> sqlx::Result<Concerned> {
     match recording.by.agent_id() {
-        Some(agent) => Account::of_agent(db, agent).await,
-        None => Account::with_email(db, &key.0).await,
+        Some(agent) => Concerned::of_agent(db, agent).await,
+        None => Concerned::with_email(db, &key.0).await,
     }
 }
 

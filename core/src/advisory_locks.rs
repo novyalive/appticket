@@ -54,8 +54,9 @@
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.
 //!
 //! An entry of the security record refers to nothing and waits for nobody: it is written wherever what
-//! it tells of is. Those whose retention time has passed are removed under a shared lock on the
-//! settings, which say it, with nothing else; an entry another core is removing is left to it.
+//! it tells of is. Those whose retention time has passed are removed by one core at a time, which
+//! takes [`SECURITY_RECORD_REMOVAL`], without waiting for it, then a shared lock on the settings, which
+//! say that time, and nothing else.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before
@@ -108,6 +109,9 @@ pub const SLAS: i32 = 11;
 /// Turning figures per agent on and off, so that each finds them as the one before it left them and
 /// the record has no two in a row that did the same.
 pub const FIGURES_PER_AGENT: i32 = 12;
+/// Removing the entries of the security record whose retention time has passed: a core that finds
+/// another at it leaves it to that one ([`try_the_turn`]).
+pub const SECURITY_RECORD_REMOVAL: i32 = 13;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`
 /// ends.
@@ -117,6 +121,15 @@ pub(crate) async fn take_the_turn(tx: &mut PgConnection, class: i32) -> sqlx::Re
         .execute(tx)
         .await?;
     Ok(())
+}
+
+/// Takes the turn of the class `class` as [`take_the_turn`] does, unless another transaction has it:
+/// whether it was taken.
+pub(crate) async fn try_the_turn(tx: &mut PgConnection, class: i32) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, 0)")
+        .bind(class)
+        .fetch_one(tx)
+        .await
 }
 
 /// Takes the turn of `key` among those of the class `class` until the transaction of `tx` ends.

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Grant;
-use crate::security_record::{self, Account, Recording, SignInMethod, What, Written};
+use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
 
 /// Name of the cookie that carries an agent's session token.
 pub const SESSION_COOKIE: &str = "hd_session";
@@ -210,7 +210,7 @@ pub async fn open_session(
     let token = open_session_of(&mut *tx, owner, method.into(), id_token, now)
         .await
         .map_err(crate::local_sign_in::refused_when_off)?;
-    let account = Account::of_agent(&mut *tx, agent).await?;
+    let account = Concerned::of_agent(&mut *tx, agent).await?;
     let what = What::SignedIn(method);
     let by = &recording.by.as_agent(agent);
     let entry = security_record::write(tx, Recording { by, ..recording }, what, &account).await?;
@@ -471,7 +471,7 @@ pub async fn sign_out(
     let ended = end_session(&mut *tx, SessionStore::Agents, token, limits).await?;
     let mut entry = None;
     if let Some(ended) = &ended {
-        let account = Account::of_agent(&mut *tx, ended.owner).await?;
+        let account = Concerned::of_agent(&mut *tx, ended.owner).await?;
         let by = &recording.by.as_agent(ended.owner);
         let recording = Recording { by, ..recording };
         entry = Some(security_record::write(&mut *tx, recording, What::SignedOut, &account).await?);

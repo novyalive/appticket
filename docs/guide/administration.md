@@ -125,10 +125,11 @@ deletes this record.
 
 ## Security record
 
-Who signed in to the help desk and who tried to, the most recent first. Reading it takes the permission
-to read the security record, which only the Administrator role has until you give it to another one: a
-role with that permission alone lets someone check without managing agents or roles. The record starts
-empty: nothing from before the upgrade that brings it is in it.
+Who signed in to the help desk, who tried to and who changed how long the record itself is kept, the
+most recent first. Reading it takes the permission to read the security record, which only the
+Administrator role has until you give it to another one: a role with that permission alone lets someone
+check without managing agents or roles. The record starts empty: nothing from before the upgrade that
+brings it is in it.
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 

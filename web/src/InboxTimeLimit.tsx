@@ -134,7 +134,7 @@ export function InboxTimeLimitCard({ onChanged, onSignedOut }: { onChanged: () =
       <Problem error={error} />
       <p className="hint">{t('inboxLimit.hint')}</p>
       {setsLimit ? (
-        <form ref={form} className="inbox-limit" onSubmit={save}>
+        <form ref={form} className="setting-form" onSubmit={save}>
           <div>
             {rich('inboxLimit.field', {
               amount: (
