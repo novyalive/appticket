@@ -18,6 +18,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result};
 use crate::live_details::MAX_URL;
+use crate::pages::{self, Before};
 use crate::roles::{Grant, Permission};
 
 /// How long the core waits for an add-on's link: making one asks the add-on's own system.
@@ -270,52 +271,6 @@ pub struct AssetRemoteSessions {
     pub next: Option<String>,
 }
 
-/// Where a page of an asset's remote sessions ends: the start and the id of its last entry, the
-/// id telling apart those that started at the same time, so that the pages neither repeat nor
-/// skip any while new ones are recorded. Written as the start in microseconds since 1970, the
-/// database's precision, and the id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Before {
-    started_at: OffsetDateTime,
-    id: Uuid,
-}
-
-impl Before {
-    fn after(entry: &AssetRemoteSession) -> Before {
-        Before {
-            started_at: entry.started_at,
-            id: entry.id,
-        }
-    }
-}
-
-impl std::fmt::Display for Before {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let micros = self.started_at.unix_timestamp_nanos() / 1000;
-        write!(f, "{micros}_{}", self.id)
-    }
-}
-
-impl std::str::FromStr for Before {
-    type Err = ();
-
-    fn from_str(written: &str) -> std::result::Result<Before, ()> {
-        let (micros, id) = written.split_once('_').ok_or(())?;
-        // Never before 1970, which no session started before, and which keeps the time within
-        // what the database stores: one thousands of years back would fail there.
-        let nanos = micros
-            .parse::<i128>()
-            .ok()
-            .filter(|micros| *micros >= 0)
-            .and_then(|micros| micros.checked_mul(1000))
-            .ok_or(())?;
-        Ok(Before {
-            started_at: OffsetDateTime::from_unix_timestamp_nanos(nanos).map_err(|_| ())?,
-            id: id.parse().map_err(|_| ())?,
-        })
-    }
-}
-
 /// The asset's remote sessions and refused attempts, the most recent first, [`PAGE`] at a time:
 /// those before `before`, the end of the page read last, when given. They read as they are at
 /// `now`. An asset of a customer outside `access` is not found, as one that does not exist.
@@ -334,7 +289,7 @@ pub async fn of_asset(
     access.require_customer(customer, "asset")?;
     // One more than a page, to tell whether there are older ones.
     // The ticket's number only within the access: no column holds it otherwise.
-    let mut remote_sessions: Vec<AssetRemoteSession> = sqlx::query_as(concat!(
+    let remote_sessions: Vec<AssetRemoteSession> = sqlx::query_as(concat!(
         "SELECT ",
         remote_session_columns!(
             "$6",
@@ -348,21 +303,17 @@ pub async fn of_asset(
     ))
     .bind(asset)
     .bind(access.narrowing())
-    .bind(before.map(|b| b.started_at))
+    .bind(before.map(|b| b.at))
     .bind(before.map(|b| b.id))
     .bind(PAGE as i64 + 1)
     .bind(now)
     .bind(now - UNANSWERED_AFTER)
     .fetch_all(db)
     .await?;
-    let next = if remote_sessions.len() > PAGE {
-        remote_sessions.truncate(PAGE);
-        remote_sessions
-            .last()
-            .map(|last| Before::after(last).to_string())
-    } else {
-        None
-    };
+    let (remote_sessions, next) = pages::page(remote_sessions, PAGE, |last| Before {
+        at: last.started_at,
+        id: last.id,
+    });
     Ok(AssetRemoteSessions {
         remote_sessions,
         next,

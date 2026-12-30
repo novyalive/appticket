@@ -853,6 +853,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/security-record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
+         *     failed sign-ins, and sign-outs, the most recent first, 50 at a time. Nobody changes or deletes
+         *     them. Needs the permission to read it (`security_record.view`) and access to all customers.
+         */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents": {
         parameters: {
             query?: never;
@@ -4304,6 +4325,11 @@ export interface components {
         BTreeMap: {
             [key: string]: string;
         };
+        /**
+         * @description Who an entry says did it.
+         * @enum {string}
+         */
+        ByWhom: "agent" | "command_line" | "core" | "nobody";
         /** @description A customer a ticket moved from or to, by the name it has now. */
         ChangedCustomer: {
             /** Format: uuid */
@@ -4323,6 +4349,11 @@ export interface components {
             /** @enum {string} */
             choice: "none";
         };
+        /**
+         * @description What an entry concerns.
+         * @enum {string}
+         */
+        Concerns: "agent" | "unknown_account";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -4950,6 +4981,12 @@ export interface components {
             contact_address?: string | null;
         };
         /**
+         * @description What an entry tells of. The names are part of the API: they start with what the entry is about,
+         *     and are never given another meaning.
+         * @enum {string}
+         */
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out";
+        /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
          * @enum {string}
@@ -5405,7 +5442,7 @@ export interface components {
          *     stored permissions against it (migration 0012), so a new one needs a migration too.
          * @enum {string}
          */
-        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "slas.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control" | "agents.view_figures";
+        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "slas.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control" | "agents.view_figures" | "security_record.view";
         /** @description An asset the requester holds, as the portal offers it for a new ticket. */
         PortalAsset: {
             /** Format: uuid */
@@ -5637,6 +5674,11 @@ export interface components {
          * @enum {string}
          */
         Refusal: "no_permission" | "no_customer_access" | "asset_retired" | "customer_offboarded" | "addon_switched_off" | "addon_unavailable" | "not_offered" | "not_on_ticket" | "device_offline" | "addon_no_rights" | "addon_error" | "unanswered";
+        /**
+         * @description What a limit on failed sign-ins counts them for.
+         * @enum {string}
+         */
+        RefusedFor: "account" | "address";
         RelatedTicket: {
             customer_name: string;
             /** Format: int64 */
@@ -5951,6 +5993,55 @@ export interface components {
             name: string;
             permissions: components["schemas"]["Permission"][];
         };
+        /** @description An entry of the security record. */
+        SecurityRecordEntry: {
+            /**
+             * @description The address the request came from, which failed sign-ins are counted under; null for what no
+             *     request asked for.
+             */
+            address?: string | null;
+            /** @description The values after a change, by name; null for the entries of sign-ins and sign-outs. */
+            after?: Record<string, never> | null;
+            /** Format: date-time */
+            at: string;
+            /** @description The values before a change, by name; null for the entries of sign-ins and sign-outs. */
+            before?: Record<string, never> | null;
+            /**
+             * Format: uuid
+             * @description The agent who did it; null when it was no agent.
+             */
+            by_agent_id?: string | null;
+            /** @description The agent's name then. */
+            by_name?: string | null;
+            by_whom: components["schemas"]["ByWhom"];
+            concerns: components["schemas"]["Concerns"];
+            /**
+             * Format: uuid
+             * @description The agent it concerns; null for an account that no agent has.
+             */
+            concerns_id?: string | null;
+            /**
+             * @description The name, then, of what it concerns. An account that no agent has is only said to be
+             *     unknown, without what was typed for it.
+             */
+            concerns_name?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["Kind"];
+            /**
+             * @description Which limits on failed sign-ins began to refuse attempts, the account's, the address's or
+             *     both; null but for `agent.sign_in_refused`.
+             */
+            refused_for?: components["schemas"]["RefusedFor"][] | null;
+            sign_in_method?: components["schemas"]["SignInMethod"] | null;
+        };
+        /** @description A page of the security record, the most recent first. */
+        SecurityRecordPage: {
+            /** @description At most 50. */
+            entries: components["schemas"]["SecurityRecordEntry"][];
+            /** @description What to read the next 50 with, as `before`; null when there are no older ones. */
+            next?: string | null;
+        };
         /** @description Sentences as an add-on sends them. */
         SentenceInput: components["schemas"]["BTreeMap"] | string;
         Service: {
@@ -5983,6 +6074,11 @@ export interface components {
              */
             language: components["schemas"]["Language"];
         };
+        /**
+         * @description How an agent signs in.
+         * @enum {string}
+         */
+        SignInMethod: "password" | "openid_connect";
         /** @description How agents can sign in, for the sign-in page. */
         SignInOptions: {
             identity_provider?: components["schemas"]["IdentityProviderButton"] | null;
@@ -9765,6 +9861,52 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the page read last, to read the 50 before it; left out for the most recent. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityRecordPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

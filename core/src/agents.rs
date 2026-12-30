@@ -944,10 +944,11 @@ mod tests {
         .await
         .unwrap()
         .id;
-        let token = auth::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
-            .await
-            .unwrap()
-            .unwrap();
+        let token =
+            auth::tests::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
+                .await
+                .unwrap()
+                .unwrap();
         let customer = testing::customer(&db, "Brightfield").await;
         let open = testing::ticket(&db, customer, None, "<a@brightfield.test>").await;
         let closed = testing::ticket(&db, customer, None, "<b@brightfield.test>").await;
@@ -961,7 +962,7 @@ mod tests {
         assert_eq!(testing::deactivate(&db, bo).await.unwrap(), 1);
         assert!(!auth::tests::works(&db, &token).await);
         assert!(
-            auth::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
+            auth::tests::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
                 .await
                 .unwrap()
                 .is_none()
@@ -982,7 +983,7 @@ mod tests {
 
         reactivate(&db, &cli, bo).await.unwrap();
         assert!(
-            auth::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
+            auth::tests::sign_in(&db, "bo@helpdesk.test", "bo's password", auth::tests::now())
                 .await
                 .unwrap()
                 .is_some()
@@ -1003,7 +1004,7 @@ mod tests {
         .await
         .unwrap()
         .id;
-        let here = auth::sign_in(
+        let here = auth::tests::sign_in(
             &db,
             "ada@helpdesk.test",
             "first password",
@@ -1012,7 +1013,7 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        let elsewhere = auth::sign_in(
+        let elsewhere = auth::tests::sign_in(
             &db,
             "ada@helpdesk.test",
             "first password",
@@ -1052,7 +1053,7 @@ mod tests {
         assert!(auth::tests::works(&db, &here).await);
         assert!(!auth::tests::works(&db, &elsewhere).await);
         assert!(
-            auth::sign_in(
+            auth::tests::sign_in(
                 &db,
                 "ada@helpdesk.test",
                 "second password",
@@ -1073,11 +1074,10 @@ mod tests {
             .await
             .unwrap();
         let vera = auth::tests::agent_without_local_password(&db, "vera.lind@example.com").await;
-        let session = auth::open_session(
+        let session = auth::tests::open_session(
             &db,
             vera,
             auth::OpenedWith::OpenIdConnect,
-            None,
             auth::tests::now(),
         )
         .await
@@ -1087,7 +1087,7 @@ mod tests {
             Err(Error::Rule(_))
         ));
         assert!(
-            auth::sign_in(
+            auth::tests::sign_in(
                 &db,
                 "vera.lind@example.com",
                 "a new password",
@@ -1103,7 +1103,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            auth::sign_in(
+            auth::tests::sign_in(
                 &db,
                 "vera.lind@example.com",
                 "vera's own password",
@@ -1132,7 +1132,7 @@ mod tests {
     /// Signs the agent with `email` in through the identity provider, linking them the first
     /// time; the session's token.
     async fn through_provider(db: &PgPool, subject: &str, email: &str) -> String {
-        crate::identities::sign_in(
+        crate::identities::tests::sign_in(
             db,
             &Actor::core(),
             &identity_of(subject, email),
@@ -1175,7 +1175,7 @@ mod tests {
         let vera_listed = listed(&agents, vera);
         assert!(!vera_listed.has_local_password && !vera_listed.has_linked_identity);
 
-        let token = auth::sign_in(
+        let token = auth::tests::sign_in(
             &db,
             "ada@helpdesk.test",
             "ada's password",
@@ -1186,7 +1186,8 @@ mod tests {
         .unwrap();
         through_provider(&db, "sub-lena", "lena.marsh@example.com").await;
         // Signing out ends the session, not the record of the sign-in.
-        auth::sign_out(&db, &token, &auth::SessionLimits::for_tests())
+        let limits = auth::SessionLimits::for_tests();
+        auth::sign_out(&db, limits.clock(), &acting(ada), &token, &limits)
             .await
             .unwrap();
 
@@ -1241,7 +1242,7 @@ mod tests {
         .await
         .unwrap()
         .id;
-        let with_password = auth::sign_in(
+        let with_password = auth::tests::sign_in(
             db,
             "lena.marsh@example.com",
             "lena's password",
@@ -1277,7 +1278,7 @@ mod tests {
         assert!(auth::tests::works(&db, &through).await);
         assert!(!listed(&list(&db).await.unwrap(), lena).has_local_password);
         assert!(
-            auth::sign_in(
+            auth::tests::sign_in(
                 &db,
                 "lena.marsh@example.com",
                 "lena's password",
@@ -1486,10 +1487,15 @@ mod tests {
             authorized_group: crate::identities::AuthorizedGroup::NotConfigured,
             id_token: None,
         };
-        crate::identities::sign_in(&db, &Actor::core(), &at_provider, crate::auth::tests::now())
-            .await
-            .unwrap()
-            .unwrap();
+        crate::identities::tests::sign_in(
+            &db,
+            &Actor::core(),
+            &at_provider,
+            crate::auth::tests::now(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert!(matches!(
             edit(&db, &cli, lena, "lena.marsh@example.com", "Lena M.").await,
             Err(Error::Rule(_))

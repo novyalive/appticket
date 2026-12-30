@@ -69,10 +69,9 @@ async fn a_new_help_desk_has_the_supervisor_role(db: PgPool) {
 async fn the_permission_is_one_a_role_can_hold_and_the_administrator_has_it(db: PgPool) {
     let admin = Client::new(&db).await;
     let all = admin.get("/api/admin/permissions").await;
-    assert_eq!(
-        all.as_array().unwrap().last(),
-        Some(&json!(SEE_FIGURES)),
-        "last in the list: {all}"
+    assert!(
+        all.as_array().unwrap().contains(&json!(SEE_FIGURES)),
+        "{all}"
     );
     let me = admin.get("/api/session").await;
     assert!(

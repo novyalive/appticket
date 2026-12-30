@@ -17,7 +17,7 @@ use super::statistics_export::EXPORT;
 use super::ticket_origin::opened;
 use super::{ADA, Client, addon, agent_with};
 use crate::addons::{TICKETS_READ, TICKETS_WRITE};
-use crate::auth::{OpenedWith, SESSION_COOKIE, open_session};
+use crate::auth::{OpenedWith, SESSION_COOKIE, tests::open_session};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::http::AppState;
@@ -103,7 +103,7 @@ impl Desk {
             .await
             .unwrap();
         let now = self.state.clock.now();
-        let token = open_session(&self.db, agent, OpenedWith::Password, None, now)
+        let token = open_session(&self.db, agent, OpenedWith::Password, now)
             .await
             .unwrap();
         Client::with_cookie(self.state.clone(), &format!("{SESSION_COOKIE}={token}"))

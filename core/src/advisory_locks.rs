@@ -12,9 +12,10 @@
 //! 1. The turns taken before anything else: the sign-in counts ([`SIGN_INS_OF_ACCOUNT`] before
 //!    [`SIGN_INS_FROM_ADDRESS`], and so [`LINK_REQUESTS_OF_ACCOUNT`] before
 //!    [`LINK_REQUESTS_FROM_ADDRESS`]), then the failures they count, and
-//!    [`PROVIDER_SIGN_INS_FROM_ADDRESS`], each in a transaction that takes nothing else; an add-on's
-//!    ticket reference as it opens a ticket; [`ADDON_NAMES`], then the add-ons and their undelivered
-//!    events; an add-on's list of names or of conflicts, taken with nothing else.
+//!    [`PROVIDER_SIGN_INS_FROM_ADDRESS`], each in a transaction that takes nothing else but the
+//!    entry it may write in the security record; an add-on's ticket reference as it opens a ticket;
+//!    [`ADDON_NAMES`], then the add-ons and their undelivered events; an add-on's list of names or of
+//!    conflicts, taken with nothing else.
 //! 2. The settings of the installation (`installation_settings`): whoever changes them takes after
 //!    them only the sessions and portal links that end with the change, so that a session being
 //!    opened reads them when it is written, after whose it is.
@@ -49,6 +50,9 @@
 //! A ticket being opened takes no lock on the SLAs, and nor does one that moves to another customer or
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.
+//!
+//! An entry of the security record refers to nothing and waits for nobody: it is written wherever what
+//! it tells of is.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before

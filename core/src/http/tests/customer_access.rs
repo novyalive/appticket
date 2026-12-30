@@ -328,7 +328,7 @@ async fn every_new_agent_has_access_to_all_customers(db: PgPool) {
         id_token: None,
     };
     let signed_in =
-        crate::identities::sign_in(&db, &Actor::core(), &vera, crate::auth::tests::now())
+        crate::identities::tests::sign_in(&db, &Actor::core(), &vera, crate::auth::tests::now())
             .await
             .unwrap()
             .unwrap();
@@ -603,7 +603,7 @@ async fn with_the_default_none_a_new_agent_sees_no_customer_until_given_some(db:
     assert_eq!(status, StatusCode::OK, "{added}");
     let nina_id: Uuid = added["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(listed_access(&admin, nina_id).await, none);
-    let token = crate::auth::sign_in(
+    let token = crate::auth::tests::sign_in(
         &db,
         "nina@northgate.test",
         added["password"].as_str().unwrap(),
@@ -651,7 +651,7 @@ async fn with_the_default_none_a_new_agent_sees_no_customer_until_given_some(db:
         id_token: None,
     };
     let signed_in =
-        crate::identities::sign_in(&db, &Actor::core(), &vera, crate::auth::tests::now())
+        crate::identities::tests::sign_in(&db, &Actor::core(), &vera, crate::auth::tests::now())
             .await
             .unwrap()
             .unwrap();

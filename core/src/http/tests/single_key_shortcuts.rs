@@ -62,7 +62,7 @@ async fn the_choice_holds_in_every_session_of_the_agent(db: PgPool) {
     let ada = agent_with(&db, ADA, &[], &CustomerAccess::All).await;
     switch(&ada, false).await;
 
-    let token = auth::sign_in(&db, ADA, "pw", auth::tests::now())
+    let token = auth::tests::sign_in(&db, ADA, "pw", auth::tests::now())
         .await
         .unwrap()
         .expect("Ada signs in");
@@ -80,7 +80,7 @@ async fn an_agent_without_a_local_password_switches_them_too(db: PgPool) {
     let desk = Client::new(&db).await;
     let vera = auth::tests::agent_without_local_password(&db, "vera.lind@example.com").await;
     let opened_with = auth::OpenedWith::OpenIdConnect;
-    let token = auth::open_session(&db, vera, opened_with, None, auth::tests::now())
+    let token = auth::tests::open_session(&db, vera, opened_with, auth::tests::now())
         .await
         .unwrap();
     let cookie = format!("{}={token}", auth::SESSION_COOKIE);

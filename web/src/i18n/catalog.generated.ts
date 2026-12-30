@@ -280,6 +280,8 @@ export interface Messages {
   "permissionHint.assets.remote_control": { plural: false; placeholders: never; tags: never }
   "permission.agents.view_figures": { plural: false; placeholders: never; tags: never }
   "permissionHint.agents.view_figures": { plural: false; placeholders: never; tags: never }
+  "permission.security_record.view": { plural: false; placeholders: never; tags: never }
+  "permissionHint.security_record.view": { plural: false; placeholders: never; tags: never }
   "customer.helpDesk": { plural: false; placeholders: "name"; tags: never }
   "customer.choose": { plural: false; placeholders: never; tags: never }
   "customer.loading": { plural: false; placeholders: never; tags: never }
@@ -1717,6 +1719,7 @@ export interface Messages {
   "admin.addons": { plural: false; placeholders: never; tags: never }
   "admin.mail": { plural: false; placeholders: never; tags: never }
   "admin.remoteSessions": { plural: false; placeholders: never; tags: never }
+  "admin.securityRecord": { plural: false; placeholders: never; tags: never }
   "admin.sla": { plural: false; placeholders: never; tags: never }
   "admin.notAllowed": { plural: false; placeholders: never; tags: never }
   "admin.needsAllCustomers": { plural: false; placeholders: never; tags: never }
@@ -1746,6 +1749,31 @@ export interface Messages {
   "remoteSessions.ended": { plural: false; placeholders: "time"; tags: never }
   "remoteSessions.endedAtLinkEnd": { plural: false; placeholders: "time"; tags: never }
   "remoteSessions.limit": { plural: false; placeholders: "count"; tags: never }
+  "securityRecord.title": { plural: false; placeholders: never; tags: never }
+  "securityRecord.hint": { plural: false; placeholders: never; tags: never }
+  "securityRecord.loading": { plural: false; placeholders: never; tags: never }
+  "securityRecord.empty": { plural: false; placeholders: never; tags: never }
+  "securityRecord.at": { plural: false; placeholders: never; tags: never }
+  "securityRecord.what": { plural: false; placeholders: never; tags: never }
+  "securityRecord.byWhom": { plural: false; placeholders: never; tags: never }
+  "securityRecord.concerns": { plural: false; placeholders: never; tags: never }
+  "securityRecord.address": { plural: false; placeholders: never; tags: never }
+  "securityRecord.more": { plural: false; placeholders: "count"; tags: never }
+  "securityRecord.kind.agent.signed_in": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.sign_in_failed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.sign_in_refused": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.signed_out": { plural: false; placeholders: never; tags: never }
+  "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
+  "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
+  "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
+  "securityRecord.refusedFor.address": { plural: false; placeholders: never; tags: never }
+  "securityRecord.refusedFor.both": { plural: false; placeholders: never; tags: never }
+  "securityRecord.by.agent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.by.command_line": { plural: false; placeholders: never; tags: never }
+  "securityRecord.by.core": { plural: false; placeholders: never; tags: never }
+  "securityRecord.by.nobody": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.agent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.unknown_account": { plural: false; placeholders: never; tags: never }
   "refusal.no_permission": { plural: false; placeholders: never; tags: never }
   "refusal.no_customer_access": { plural: false; placeholders: never; tags: never }
   "refusal.asset_retired": { plural: false; placeholders: never; tags: never }
