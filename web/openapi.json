@@ -7516,6 +7516,37 @@
         }
       }
     },
+    "/api/session/single-key-shortcuts": {
+      "put": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Switches the shortcuts of the UI that are a single key on or off for the signed-in agent, in\nevery session of theirs. It is their own choice, which needs no permission.",
+        "operationId": "switch_single_key_shortcuts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchSingleKeyShortcuts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/session/time-left": {
       "get": {
         "tags": [
@@ -11981,7 +12012,8 @@
           "role_name",
           "administrator",
           "permissions",
-          "customer_access"
+          "customer_access",
+          "single_key_shortcuts"
         ],
         "properties": {
           "administrator": {
@@ -12015,6 +12047,10 @@
           },
           "role_name": {
             "type": "string"
+          },
+          "single_key_shortcuts": {
+            "type": "boolean",
+            "description": "Whether the shortcuts of the UI that are a single key are on for the agent, who switches them\non and off with `PUT /api/session/single-key-shortcuts`; on until they do."
           }
         }
       },
@@ -19865,6 +19901,18 @@
           "on": {
             "type": "boolean",
             "description": "Whether to turn them on, or off."
+          }
+        }
+      },
+      "SwitchSingleKeyShortcuts": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether to switch them on, or off."
           }
         }
       },

@@ -3,9 +3,15 @@
 // address keeps. Which tabs the last two have is in adminTabs.test.ts and statisticsTabs.test.ts.
 import { describe, expect, it } from 'vitest'
 import {
-  adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, onlyOfTickets, parseRoute, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
+  accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, onlyOfTickets, parseRoute, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
   type StatisticsFilters,
 } from './route'
+
+it('the account has an address of its own, and one that leads to the switch of the single-key shortcuts', () => {
+  expect(parseRoute(accountHref)).toEqual({ view: 'account', shortcuts: false })
+  expect(parseRoute(accountShortcutsHref)).toEqual({ view: 'account', shortcuts: true })
+  expect(leadsElsewhere(accountHref, accountShortcutsHref, { panel: true })).toBe(false)
+})
 
 describe('the address of the panel of a new ticket', () => {
   it.each([

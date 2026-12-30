@@ -20,7 +20,8 @@ boxes above the queue count your open tickets, those with a deadline at risk or 
 messages in the inbox; pressing one leads to them.
 
 While you are not writing, **J** and **K** go to the next and the previous ticket, **R** writes a
-reply and **N** a note. Ctrl Enter sends.
+reply and **N** a note. Ctrl Enter sends. The keys that act alone can be
+[switched off](README.md#your-single-key-shortcuts).
 
 ## Opening a ticket by hand
 

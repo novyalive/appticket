@@ -1951,6 +1951,8 @@ button.count-box[aria-pressed='true'] { border-color: var(--accent); box-shadow:
 @media (width < 480px) {
   .account-who { grid-template-columns: minmax(0, 1fr); }
 }
+/* The switch of the single-key shortcuts, with its state in a word at its side. */
+.single-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; }
 
 /* The bench (Bench.tsx): the Tickets section. From 900 px of window up, the queue (356 px) beside
    the open ticket; from 1100 px up, the ticket's side (344 px) beside its conversation, and under it

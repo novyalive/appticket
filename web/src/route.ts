@@ -105,7 +105,8 @@ export type Route =
    * what of the tab is open, in the SLA tab alone: an SLA's id, or `new` for one to make.
    */
   | { view: 'admin'; tab: string | null; item?: string }
-  | { view: 'account' }
+  /** `shortcuts`: whether the address leads to the switch of the single-key shortcuts on it. */
+  | { view: 'account'; shortcuts: boolean }
 
 /** The tabs of a customer's page, in the order they are shown. */
 export const customerTabs = ['details', 'sites-and-requesters', 'assets', 'services', 'sla'] as const
@@ -140,6 +141,8 @@ export const adminHref = (tab?: AdminTab) => (tab ? `#/admin/${tab}` : '#/admin'
 export const slaHref = (id: string) => `${adminHref('sla')}/${id}`
 export const newSlaHref = slaHref('new')
 export const accountHref = '#/account'
+/** The switch of the single-key shortcuts on the account page. */
+export const accountShortcutsHref = `${accountHref}/shortcuts`
 
 const sameStates = (a: TicketState[], b: TicketState[]) =>
   a.length === b.length && a.every((s) => b.includes(s))
@@ -297,7 +300,7 @@ export function parseRoute(hash: string): Route {
   // With a slash after it too: the customer's pattern below would take it for a customer.
   if (hash === importHref || hash === `${importHref}/`) return { view: 'import' }
   if (hash === servicesHref) return { view: 'services' }
-  if (hash === accountHref) return { view: 'account' }
+  if (hash === accountHref || hash === accountShortcutsHref) return { view: 'account', shortcuts: hash === accountShortcutsHref }
   // Whatever tab it names, however spelled, it is the administration; a slash after changes nothing.
   const admin = /^#\/admin(?:\/([^/?#]*)\/?)?$/.exec(hash)
   if (admin) return { view: 'admin', tab: admin[1] || null }

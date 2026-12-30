@@ -2506,6 +2506,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/single-key-shortcuts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switches the shortcuts of the UI that are a single key on or off for the signed-in agent, in
+         *     every session of theirs. It is their own choice, which needs no permission.
+         */
+        put: operations["switch_single_key_shortcuts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session/time-left": {
         parameters: {
             query?: never;
@@ -3906,6 +3926,11 @@ export interface components {
             /** @description Everything the agent's role allows beyond reading; every permission for an Administrator. */
             permissions: components["schemas"]["Permission"][];
             role_name: string;
+            /**
+             * @description Whether the shortcuts of the UI that are a single key are on for the agent, who switches them
+             *     on and off with `PUT /api/session/single-key-shortcuts`; on until they do.
+             */
+            single_key_shortcuts: boolean;
         };
         /** @description An agent as those who manage agents see them. */
         AgentAccount: {
@@ -7059,6 +7084,10 @@ export interface components {
              */
             acknowledged?: boolean;
             /** @description Whether to turn them on, or off. */
+            on: boolean;
+        };
+        SwitchSingleKeyShortcuts: {
+            /** @description Whether to switch them on, or off. */
             on: boolean;
         };
         /**
@@ -13671,6 +13700,35 @@ export interface operations {
                 headers: {
                     /** @description Seconds until attempts are accepted again */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switch_single_key_shortcuts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchSingleKeyShortcuts"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

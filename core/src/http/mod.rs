@@ -521,6 +521,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(current_session, sign_in, sign_out))
         .routes(routes!(time_left))
         .routes(routes!(change_password))
+        .routes(routes!(switch_single_key_shortcuts))
         .routes(routes!(sign_in_options))
         .merge(identity_provider::routes())
         .merge(tickets::routes())
@@ -1026,6 +1027,9 @@ struct Agent {
     permissions: Vec<crate::roles::Permission>,
     /// The customers the agent may see and act on: all customers, or a list of them.
     customer_access: crate::customer_access::CustomerAccessView,
+    /// Whether the shortcuts of the UI that are a single key are on for the agent, who switches them
+    /// on and off with `PUT /api/session/single-key-shortcuts`; on until they do.
+    single_key_shortcuts: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1050,6 +1054,7 @@ async fn current_session(
         name: agent.name,
         has_local_password: agent.has_local_password,
         role_name: agent.role_name,
+        single_key_shortcuts: crate::agents::single_key_shortcuts(&state.db, agent.id).await?,
     }))
 }
 
@@ -1160,6 +1165,26 @@ async fn change_password(
             Err(error) => ApiError::Internal(error),
         }),
     }
+}
+
+#[derive(Deserialize, ToSchema)]
+struct SwitchSingleKeyShortcuts {
+    /// Whether to switch them on, or off.
+    on: bool,
+}
+
+/// Switches the shortcuts of the UI that are a single key on or off for the signed-in agent, in
+/// every session of theirs. It is their own choice, which needs no permission.
+#[utoipa::path(put, path = "/api/session/single-key-shortcuts", tag = "session",
+    request_body = SwitchSingleKeyShortcuts,
+    responses((status = NO_CONTENT), (status = UNAUTHORIZED, body = Problem)))]
+async fn switch_single_key_shortcuts(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Json(SwitchSingleKeyShortcuts { on }): Json<SwitchSingleKeyShortcuts>,
+) -> Result<StatusCode, ApiError> {
+    crate::agents::switch_own_single_key_shortcuts(&state.db, agent.id, on).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Signs an agent in and sets the session cookie.

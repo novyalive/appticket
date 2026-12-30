@@ -16,10 +16,11 @@ import { actionsFor, actionWords, firstSure, isFindKey, isMac, matches, moved, s
 import { useI18n } from './i18n/context'
 import { KindIcon } from './KindIcon'
 import { requesterLabel } from './people'
-import { assetHref, requesterHref, ticketHref, ticketName } from './route'
+import { accountShortcutsHref, assetHref, requesterHref, ticketHref, ticketName } from './route'
 import type { allowedSections } from './sections'
 import { useSession } from './session'
-import { findKey, shortcuts } from './shortcuts'
+import { findKey, isKeyAlone, shortcuts } from './shortcuts'
+import { singleKeysSwitchId } from './SingleKeysSwitch'
 import { AssetStateMark, TicketStateMark } from './StateMark'
 import { Tag } from './Tag'
 import { otherTheme } from './theme'
@@ -87,7 +88,8 @@ export function Find({ open, setOpen, sections, onAction, onOpen, onSignedOut }:
       )}
       {open === 'shortcuts' && (
         <Dialog label={t('shortcuts.title')} className="shortcuts" onClose={close} fallback={button}>
-          <Shortcuts onClose={close} />
+          {/* The address leads the keyboard to the switch, but where it is on the page already. */}
+          <Shortcuts onClose={close} onSwitch={() => run(() => document.getElementById(singleKeysSwitchId)?.focus())} />
         </Dialog>
       )}
     </>
@@ -392,19 +394,32 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
 }
 
 /** The list of the shortcuts (shortcuts.ts), by where they hold. */
-function Shortcuts({ onClose }: { onClose: () => void }) {
-  const { t } = useI18n()
+function Shortcuts({ onClose, onSwitch }: {
+  onClose: () => void
+  /** The link to the switch of the single-key shortcuts was pressed. */
+  onSwitch: () => void
+}) {
+  const { t, rich } = useI18n()
+  const { single_key_shortcuts: singleKeys } = useSession().agent
+  const offId = useId()
   return (
     <>
       <h2>{t('shortcuts.title')}</h2>
+      {!singleKeys && (
+        <p className="notice" id={offId}>
+          {rich('shortcuts.singleKeysOff', {
+            link: (inner) => <a href={accountShortcutsHref} aria-describedby={offId} onClick={onSwitch}>{inner}</a>,
+          })}
+        </p>
+      )}
       {shortcuts().map(({ where, list }) => (
         <section key={where}>
           <h3>{t(where)}</h3>
           <dl>
-            {list.map(({ keys, does }) => (
-              <div key={does}>
-                <dt>{keys.map((key) => <kbd key={key}>{t(key)}</kbd>)}</dt>
-                <dd>{t(does)}</dd>
+            {list.map((shortcut) => (
+              <div key={shortcut.does}>
+                <dt>{shortcut.keys.map((key) => <kbd key={key}>{t(key)}</kbd>)}</dt>
+                <dd>{t(shortcut.does)}{!singleKeys && isKeyAlone(shortcut) && <span className="muted"> ({t('shortcuts.off')})</span>}</dd>
               </div>
             ))}
           </dl>

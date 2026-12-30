@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
 import { Account } from './Account'
 import { Admin } from './Admin'
@@ -270,8 +270,8 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
 
 function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
   agent: Agent
-  /** The core answered with the agent again: their role may have changed meanwhile. */
-  onAgent: (agent: Agent) => void
+  /** The core answered with the agent again, whose role may have changed meanwhile, or the agent changed what is their own. */
+  onAgent: Dispatch<SetStateAction<Agent | null | undefined>>
   /** The core no longer knows the session. */
   onSignedOut: () => void
   /** The agent signed out, of the help desk only. */
@@ -292,7 +292,9 @@ function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
     can: (permission) => agent.permissions.includes(permission),
     allCustomers: agent.customer_access.kind === 'all',
     refresh: () => refreshAgent(),
-  }), [agent, refreshAgent])
+    // On the agent as they are by now: signed out meanwhile, they stay so.
+    changed: (own) => onAgent((now) => now && { ...now, ...own }),
+  }), [agent, onAgent, refreshAgent])
   // The filters of the list last shown, kept while a ticket or another screen is open, so that the
   // way back finds the list as it was.
   const [filters, setFilters] = useState<TicketFilters>(
@@ -453,7 +455,7 @@ function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
               ) : route.view === 'admin' ? (
                 <Admin tab={route.tab} item={route.item} onChanged={changed} onSignedOut={onSignedOut} />
               ) : route.view === 'account' ? (
-                <Account onSignedOut={onSignedOut} />
+                <Account toShortcuts={route.shortcuts} onSignedOut={onSignedOut} />
               ) : (
                 // The list's address, a ticket's and the new ticket's are the same bench: going from one
                 // to the other keeps the queue as it is read and the ticket as it is open.

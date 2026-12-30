@@ -29,6 +29,9 @@ the one before may not run on the database they leave: going back then means res
   from 90% used, a problem from 95%. Those below 90%, which had no state, are now ok. The asset's
   own state stays as it was, by whether the device is online
   ([how they are counted](../addons/meshcentral/README.md#how-full-a-volume-is)).
+- Each agent can switch off the shortcuts that are a single key (**J**, **K**, **R**, **N** and **?**)
+  in **Your account** ([the guide](guide/README.md#your-single-key-shortcuts)). They stay on for
+  everyone until then.
 
 ### Scripts that use the API
 

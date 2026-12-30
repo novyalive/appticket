@@ -70,7 +70,8 @@ interface Props {
 export function Bench({ filters, number, listHref, inbox, newTicket, onNewTicket, onCloseNewTicket, onFilters, onOpen, onOpenNew, onShortcuts, undoings, onUndoable, onChanged, onSignedOut }: Props) {
   const { t } = useI18n()
   // Opening tickets by hand is a permission of its own; reading the queue is not.
-  const canOpen = useSession().can('tickets.open')
+  const { agent, can } = useSession()
+  const canOpen = can('tickets.open')
   // Whatever the queue shows, how many tickets wait for the agent themself.
   const mine = useLoad(countMyOpenTickets, onSignedOut)
   // And how many tickets of anyone's are at risk now.
@@ -264,11 +265,16 @@ export function Bench({ filters, number, listHref, inbox, newTicket, onNewTicket
             now={now} readingOn={queue.readingOn} onMore={queue.more} />
         ))}
         <p className="bench-keys">
-          <span><kbd>{t('key.j')}</kbd> <kbd>{t('key.k')}</kbd> {t('bench.keys.move')}</span>
-          <span><kbd>{t('key.r')}</kbd> {t('bench.keys.reply')}</span>
-          <span><kbd>{t('key.n')}</kbd> {t('bench.keys.note')}</span>
-          <button type="button" className="quiet" aria-haspopup="dialog" aria-keyshortcuts="?" onClick={onShortcuts}>
-            <kbd aria-hidden="true">{t('key.question')}</kbd> {t('bench.keys.all')}
+          {agent.single_key_shortcuts && (
+            <>
+              <span><kbd>{t('key.j')}</kbd> <kbd>{t('key.k')}</kbd> {t('bench.keys.move')}</span>
+              <span><kbd>{t('key.r')}</kbd> {t('bench.keys.reply')}</span>
+              <span><kbd>{t('key.n')}</kbd> {t('bench.keys.note')}</span>
+            </>
+          )}
+          <button type="button" className="quiet" aria-haspopup="dialog"
+            aria-keyshortcuts={agent.single_key_shortcuts ? '?' : undefined} onClick={onShortcuts}>
+            {agent.single_key_shortcuts && <><kbd aria-hidden="true">{t('key.question')}</kbd> </>}{t('bench.keys.all')}
           </button>
         </p>
       </section>

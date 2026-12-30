@@ -55,7 +55,8 @@ export function TicketAbout({ ticket }: { ticket: TicketDetail }) {
  * Whose turn it is on the ticket and since when, in the words and from the instant its row on the
  * queue has, with the exact time within reach of the keyboard, which a row cannot give. `write`
  * says what the agent may write now, as the composer does; null where there is no composer. R and N
- * do what the two buttons do, and nothing while a button cannot be pressed.
+ * do what the two buttons do, and nothing while a button cannot be pressed or the agent has the
+ * single-key shortcuts switched off.
  */
 export function TurnBand({ ticket, now, write, onWrite }: {
   ticket: TicketDetail
@@ -68,6 +69,8 @@ export function TurnBand({ ticket, now, write, onWrite }: {
   const { t, rich, locale } = useI18n()
   const { key, time } = turnWords(ticket, now, locale, t)
   const open = ticket.state === 'open'
+  // Whether the buttons say their keys: not while they do nothing.
+  const keys = useSession().agent.single_key_shortcuts
   useShortcuts({
     r: write?.reply ? () => onWrite('reply') : undefined,
     n: write?.note ? () => onWrite('note') : undefined,
@@ -84,11 +87,11 @@ export function TurnBand({ ticket, now, write, onWrite }: {
       </p>
       {write && (
         <div className="turn-actions">
-          <button type="button" disabled={!write.reply} aria-keyshortcuts="R" onClick={() => onWrite('reply')}>
-            {t('bench.band.reply')}<kbd aria-hidden="true">{t('key.r')}</kbd>
+          <button type="button" disabled={!write.reply} aria-keyshortcuts={keys ? 'R' : undefined} onClick={() => onWrite('reply')}>
+            {t('bench.band.reply')}{keys && <kbd aria-hidden="true">{t('key.r')}</kbd>}
           </button>
-          <button type="button" disabled={!write.note} aria-keyshortcuts="N" onClick={() => onWrite('note')}>
-            {t('bench.band.note')}<kbd aria-hidden="true">{t('key.n')}</kbd>
+          <button type="button" disabled={!write.note} aria-keyshortcuts={keys ? 'N' : undefined} onClick={() => onWrite('note')}>
+            {t('bench.band.note')}{keys && <kbd aria-hidden="true">{t('key.n')}</kbd>}
           </button>
         </div>
       )}

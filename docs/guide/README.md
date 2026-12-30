@@ -22,9 +22,10 @@ The bar at the top leads to the sections: **Tickets**, **Inbox**, **Assets**, **
 
 **Find or run a command** (Ctrl K, or Command K on a Mac) finds tickets, assets and requesters from
 any page, and runs commands such as opening a ticket. **?** lists the keyboard shortcuts.
+Those that are a single key can be [switched off](#your-single-key-shortcuts).
 
 Your menu, at the end of the bar, has the language, **Your account**, where you change your
-password, this guide, and **Sign out**.
+password and switch the single-key shortcuts, this guide, and **Sign out**.
 
 ## What you see and what you may do
 
@@ -43,3 +44,15 @@ A session ends when the browser closes, after a time without activity and, whate
 hours after you signed in: one hour and ten hours, unless whoever runs the help desk chose
 otherwise. The UI warns you before, and lets you stay signed in when it is for inactivity. What you
 were writing on a ticket is kept as your draft.
+
+## Your single-key shortcuts
+
+**J**, **K**, **R** and **N** on the [tickets](tickets.md) and **?** on every page act with a single
+press. If you dictate to the computer, or press them unawares, switch **Single-key shortcuts** off in
+**Your account**. Those keys then do nothing and the pages no longer suggest them, while Ctrl K, Ctrl
+Enter and the keys inside panels and menus go on working. The list of the shortcuts still opens, from
+**All shortcuts** under the queue or from **Find or run a command**: it says that they are off and
+leads to the switch.
+
+They are on until you switch them off. The choice is yours alone and holds in every browser you sign in
+from.
