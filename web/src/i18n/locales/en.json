@@ -1964,7 +1964,7 @@
   "securityRecord.refusedFor.both": "Too many failed sign-ins for the account and from the address",
   "securityRecord.by.agent": "An agent",
   "securityRecord.by.command_line": "The command line",
-  "securityRecord.by.core": "The help desk itself",
+  "securityRecord.by.core": "The core itself",
   "securityRecord.by.nobody": "Nobody known",
   "securityRecord.about.agent": "An agent",
   "securityRecord.about.unknown_account": "An account no agent has",

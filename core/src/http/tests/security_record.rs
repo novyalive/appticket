@@ -2,41 +2,32 @@
 //! refused ones, and their sign-outs, read back through the API.
 
 use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use uuid::Uuid;
 
-use super::session_limits::session_set_cookie;
+use super::own_password::{ADA, ADAS_PASSWORD, MARCO, add_ada, another_session};
+use super::ticket_turns::instant;
 use super::{
-    Client, Logs, agent_with, assert_refused, before_the_upgrade, post_from, sign_in_from,
+    Client, Logs, addon, agent_with, assert_refused, before_the_upgrade, post_from, sign_in_from,
 };
 use crate::actor::Actor;
+use crate::addons::{TICKETS_READ, TICKETS_WRITE};
 use crate::auth::SESSION_COOKIE;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::http::{AppState, parse_proxies};
 use crate::identities::{AuthorizedGroup, Identity, Refusal};
 use crate::roles::Permission;
-use crate::security_record::SignInMethod;
+use crate::security_record::{Recording, SignInMethod};
 use crate::testing;
 
 const RECORD: &str = "/api/admin/security-record";
-const MARCO: &str = "marco@northgate.test";
-const ADA: &str = "ada@northgate.test";
-const ADAS: &str = "ada's own password";
 const OFFICE: &str = "203.0.113.7";
 const ELSEWHERE: &str = "198.51.100.4";
-
-/// Ada, another agent with a local password.
-async fn ada(db: &PgPool) -> Uuid {
-    crate::agents::add(db, &Actor::command_line(), ADA, "Ada", None, Some(ADAS))
-        .await
-        .unwrap()
-        .id
-}
 
 /// The entries as `api`'s agent reads them, the oldest first. That agent's own session was opened
 /// outside the API and has none.
@@ -65,15 +56,6 @@ fn told(entries: &[Value]) -> Vec<(&str, &str, &str)> {
         .collect()
 }
 
-/// A browser signed in as `email` through the API of `state`'s core, from [`OFFICE`].
-async fn signed_in(state: &AppState, email: &str, password: &str) -> Client {
-    let body = json!({"email": email, "password": password});
-    let (status, headers, _) = post_from(state, OFFICE, &[], "/api/session", body).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let set_cookie = session_set_cookie(&headers).expect("a session cookie");
-    Client::with_cookie(state.clone(), set_cookie.split(';').next().unwrap())
-}
-
 /// Makes the database refuse every entry from now on, or takes them again.
 async fn refuse_entries(db: &PgPool, refuse: bool) {
     let statement = if refuse {
@@ -87,7 +69,7 @@ async fn refuse_entries(db: &PgPool, refuse: bool) {
 #[sqlx::test]
 async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
     let mut api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     api.state.trusted_proxies = parse_proxies("192.0.2.0/24").unwrap();
     api.state.clock.advance(Duration::from_secs(3600));
     let before = api.state.clock.now();
@@ -97,16 +79,14 @@ async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
         "192.0.2.10",
         &["198.51.100.99, 203.0.113.7"],
         " Ada@Northgate.test ",
-        ADAS,
+        ADAS_PASSWORD,
     )
     .await;
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
 
     let entries = entries(&api).await;
     assert_eq!(entries.len(), 1);
-    let at = entries[0]["at"].as_str().unwrap();
-    let at =
-        time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339).unwrap();
+    let at = instant(&entries[0]["at"]);
     let second = time::Duration::SECOND;
     assert!(before - second <= at && at <= api.state.clock.now() + second);
     assert_eq!(
@@ -135,13 +115,13 @@ async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
 #[sqlx::test]
 async fn a_failed_sign_in_as_an_agent_is_recorded(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     let vera = crate::auth::tests::agent_without_local_password(&db, "vera.lind@example.com").await;
     let deactivate = format!("/api/admin/agents/{ada}/deactivate");
     let tried = [
         (MARCO, "guess", api.agent, "marco"),
         ("vera.lind@example.com", "", vera, "Vera Lind"),
-        (ADA, ADAS, ada, "Ada"),
+        (ADA, ADAS_PASSWORD, ada, "Ada"),
     ];
     assert!(api.call("POST", &deactivate, None).await.0.is_success());
     for (email, password, _, _) in tried {
@@ -182,7 +162,7 @@ async fn what_is_typed_for_an_unknown_account_is_kept_nowhere(db: PgPool) {
     let logs = Logs::default();
     let _capture = logs.capture();
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     let long = "Typed-In-The-Wrong-Field ".repeat(20);
     let tried = [
         ("Typed-In-The-Wrong-Field", "typed-as-password"),
@@ -197,15 +177,13 @@ async fn what_is_typed_for_an_unknown_account_is_kept_nowhere(db: PgPool) {
             sign_in_from(&api.state, &from, &[], email, password).await;
         }
     }
-    let ada = signed_in(&api.state, ADA, ADAS).await;
-    let token = ada.cookie.split_once('=').unwrap().1.to_owned();
+    let session = another_session(&api, ADA, ADAS_PASSWORD).await;
+    let token = session.cookie.split_once('=').unwrap().1.to_owned();
     let change = json!({"current_password": "typed-as-current", "new_password": "typed-as-new"});
-    let (status, _) = ada.call("PUT", "/api/session/password", Some(change)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(
-        ada.call("DELETE", "/api/session", None).await.0,
-        StatusCode::OK
-    );
+    let change = session.call("PUT", "/api/session/password", Some(change));
+    assert_eq!(change.await.0, StatusCode::FORBIDDEN);
+    let sign_out = session.call("DELETE", "/api/session", None);
+    assert_eq!(sign_out.await.0, StatusCode::OK);
 
     let record = entries(&api).await;
     let unknown: Vec<&Value> = record
@@ -223,7 +201,15 @@ async fn what_is_typed_for_an_unknown_account_is_kept_nowhere(db: PgPool) {
     let log = logs.text().to_lowercase();
     let hash = hex::encode(crate::auth::token_hash(&token));
     for secret in [
-        "typed-", "sha256", "ghost", ADAS, MARCO, ADA, &token, &hash, "argon2",
+        "typed-",
+        "sha256",
+        "ghost",
+        ADAS_PASSWORD,
+        MARCO,
+        ADA,
+        &token,
+        &hash,
+        "argon2",
     ] {
         let secret = secret.to_lowercase();
         assert!(!record.contains(&secret), "{secret}");
@@ -235,8 +221,8 @@ async fn what_is_typed_for_an_unknown_account_is_kept_nowhere(db: PgPool) {
 #[sqlx::test]
 async fn a_wrong_current_password_is_recorded_as_a_failed_sign_in(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
-    let session = signed_in(&api.state, ADA, ADAS).await;
+    let ada = add_ada(&db).await;
+    let session = another_session(&api, ADA, ADAS_PASSWORD).await;
     let change = |current: &str, new: &str| {
         let body = json!({"current_password": current, "new_password": new});
         session.call("PUT", "/api/session/password", Some(body))
@@ -246,7 +232,7 @@ async fn a_wrong_current_password_is_recorded_as_a_failed_sign_in(db: PgPool) {
         StatusCode::FORBIDDEN
     );
     // Refused for something else, it is no failure.
-    assert_eq!(change(ADAS, "short").await.0, StatusCode::CONFLICT);
+    assert_eq!(change(ADAS_PASSWORD, "short").await.0, StatusCode::CONFLICT);
 
     let entries = entries(&api).await;
     assert_eq!(
@@ -284,7 +270,7 @@ fn refusals(entries: &[Value]) -> Vec<(Value, Value, Value)> {
 #[sqlx::test]
 async fn refused_attempts_add_one_entry_when_the_refusals_begin(db: PgPool) {
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     let state = &api.state;
     let guess = async |from: &str, email: &str, times: usize| {
         for _ in 0..times {
@@ -294,12 +280,12 @@ async fn refused_attempts_add_one_entry_when_the_refusals_begin(db: PgPool) {
     guess(OFFICE, ADA, 9).await;
     assert_eq!(refusals(&entries(&api).await), []);
     for _ in 0..4 {
-        assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS).await);
+        assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS_PASSWORD).await);
     }
     let both = || (json!("Ada"), json!(OFFICE), json!(["account", "address"]));
     assert_eq!(refusals(&entries(&api).await), [both()]);
     // The account's from elsewhere and the address's for another account are the same refusals.
-    assert_refused(&sign_in_from(state, ELSEWHERE, &[], ADA, ADAS).await);
+    assert_refused(&sign_in_from(state, ELSEWHERE, &[], ADA, ADAS_PASSWORD).await);
     assert_refused(&sign_in_from(state, OFFICE, &[], MARCO, "pw").await);
     assert_eq!(refusals(&entries(&api).await), [both()]);
 
@@ -308,7 +294,9 @@ async fn refused_attempts_add_one_entry_when_the_refusals_begin(db: PgPool) {
         .clock()
         .advance(Duration::from_secs(15 * 60));
     assert_eq!(
-        sign_in_from(state, OFFICE, &[], ADA, ADAS).await.status,
+        sign_in_from(state, OFFICE, &[], ADA, ADAS_PASSWORD)
+            .await
+            .status,
         StatusCode::NO_CONTENT
     );
     guess(OFFICE, ADA, 12).await;
@@ -319,7 +307,7 @@ async fn refused_attempts_add_one_entry_when_the_refusals_begin(db: PgPool) {
 #[sqlx::test]
 async fn the_refusals_of_an_account_and_of_an_address_have_an_entry_each(db: PgPool) {
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     let state = &api.state;
     // Nine accounts nobody has, from one address: the address is refused, whichever comes next.
     for n in 1..=9 {
@@ -333,8 +321,8 @@ async fn the_refusals_of_an_account_and_of_an_address_have_an_entry_each(db: PgP
     }
     for _ in 0..2 {
         assert_refused(&sign_in_from(state, OFFICE, &[], "ghost1@northgate.test", "pw").await);
-        assert_refused(&sign_in_from(state, ELSEWHERE, &[], ADA, ADAS).await);
-        assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS).await);
+        assert_refused(&sign_in_from(state, ELSEWHERE, &[], ADA, ADAS_PASSWORD).await);
+        assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS_PASSWORD).await);
     }
     assert_eq!(
         refusals(&entries(&api).await),
@@ -373,7 +361,7 @@ async fn attempts_refused_at_once_add_one_entry(db: PgPool) {
     }
     drop(open);
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     let cores = [api.state.clone(), AppState::for_tests(&db)];
     let attempts = (0..24).map(|n| {
         let core = &cores[n % 2];
@@ -394,19 +382,19 @@ async fn attempts_refused_at_once_add_one_entry(db: PgPool) {
 #[sqlx::test]
 async fn a_sign_out_is_recorded(db: PgPool) {
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     let sign_out = async |session: &Client| {
         let (status, _) = session.call("DELETE", "/api/session", None).await;
         assert_eq!(status, StatusCode::OK);
     };
-    let session = signed_in(&api.state, ADA, ADAS).await;
+    let session = another_session(&api, ADA, ADAS_PASSWORD).await;
     sign_out(&session).await;
     sign_out(&session).await;
     sign_out(&Client::anonymous(api.state.clone())).await;
     let made_up = format!("{SESSION_COOKIE}=made-up");
     sign_out(&Client::with_cookie(api.state.clone(), &made_up)).await;
 
-    let expired = signed_in(&api.state, ADA, ADAS).await;
+    let expired = another_session(&api, ADA, ADAS_PASSWORD).await;
     let limits = api.state.session_limits.clone();
     limits.clock().advance(Duration::from_secs(61 * 60));
     sign_out(&expired).await;
@@ -447,16 +435,18 @@ async fn sign_ins_through_the_identity_provider_are_recorded(db: PgPool) {
     let logs = Logs::default();
     let _capture = logs.capture();
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     let through = async |identity: Identity| {
-        let by = Actor::core_on_request(OFFICE.parse().unwrap());
-        let now = crate::auth::tests::now();
-        crate::identities::sign_in(&db, &api.state.clock, &by, &identity, now)
+        let recording = Recording {
+            by: &Actor::core_on_request(OFFICE.parse().unwrap()),
+            clock: &api.state.clock,
+        };
+        crate::identities::sign_in(&db, recording, &identity, crate::auth::tests::now())
             .await
             .unwrap()
-            .map(|signed_in| signed_in.agent)
+            .map(|_token| ())
     };
-    assert_eq!(through(identity("sub-ada", ADA, true)).await, Ok(ada));
+    assert_eq!(through(identity("sub-ada", ADA, true)).await, Ok(()));
     let marco = identity("sub-marco", MARCO, false);
     assert_eq!(through(marco).await, Err(Refusal::EmailNotVerified));
     let nadia = identity("sub-nadia", "nadia.quist@example.com", true);
@@ -474,8 +464,8 @@ async fn sign_ins_through_the_identity_provider_are_recorded(db: PgPool) {
     };
     assert_eq!(through(stranger).await, refused);
     testing::deactivate(&db, ada).await.unwrap();
-    let ada = identity("sub-ada", "ada.new@example.com", true);
-    assert_eq!(through(ada).await, Err(Refusal::Deactivated));
+    let readdressed = identity("sub-ada", "ada.new@example.com", true);
+    assert_eq!(through(readdressed).await, Err(Refusal::Deactivated));
 
     let entries = entries(&api).await;
     let failed = "agent.sign_in_failed";
@@ -507,7 +497,7 @@ async fn sign_ins_through_the_identity_provider_are_recorded(db: PgPool) {
 #[sqlx::test]
 async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
     let api = Client::new(&db).await;
-    ada(&db).await;
+    add_ada(&db).await;
     let state = &api.state;
     let sessions = async || -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM agent_sessions")
@@ -519,7 +509,7 @@ async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
     refuse_entries(&db, true).await;
     let internal = json!({"error": "Internal error."});
     for (email, password) in [
-        (ADA, ADAS),
+        (ADA, ADAS_PASSWORD),
         (ADA, "guess"),
         ("ghost@northgate.test", "guess"),
     ] {
@@ -528,13 +518,16 @@ async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
         assert_eq!(answer.body, internal);
     }
     assert_eq!(sessions().await, before);
-    let by = Actor::core_on_request(OFFICE.parse().unwrap());
+    let recording = Recording {
+        by: &Actor::core_on_request(OFFICE.parse().unwrap()),
+        clock: &state.clock,
+    };
     let now = crate::auth::tests::now();
     for identity in [
         identity("sub-ada", ADA, true),
         identity("sub-nadia", "nadia.quist@example.com", true),
     ] {
-        let answer = crate::identities::sign_in(&db, &state.clock, &by, &identity, now).await;
+        let answer = crate::identities::sign_in(&db, recording, &identity, now).await;
         assert!(answer.is_err());
     }
     assert_eq!(sessions().await, before);
@@ -554,11 +547,11 @@ async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
         assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
     }
     refuse_entries(&db, true).await;
-    let refused = sign_in_from(state, OFFICE, &[], ADA, ADAS).await;
+    let refused = sign_in_from(state, OFFICE, &[], ADA, ADAS_PASSWORD).await;
     assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
     refuse_entries(&db, false).await;
     // The refusals still have their entry to write.
-    assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS).await);
+    assert_refused(&sign_in_from(state, OFFICE, &[], ADA, ADAS_PASSWORD).await);
     assert_eq!(refusals(&entries(&api).await).len(), 1);
 }
 
@@ -567,7 +560,7 @@ async fn what_cannot_be_recorded_does_not_happen(db: PgPool) {
 #[sqlx::test]
 async fn a_failed_sign_in_does_not_wait_for_a_change_of_the_agent(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     let mut holder = db.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
         .bind(ada)
@@ -588,6 +581,146 @@ async fn a_failed_sign_in_does_not_wait_for_a_change_of_the_agent(db: PgPool) {
     );
 }
 
+/// The statements that `sqlx` tells of, as the database was asked them.
+#[derive(Clone, Default)]
+struct Statements(Arc<Mutex<Vec<String>>>);
+
+impl Statements {
+    /// Hears those of this thread until what this returns is dropped.
+    fn capture(&self) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::layer::SubscriberExt;
+        super::heard_by(tracing_subscriber::registry().with(self.clone()))
+    }
+
+    /// Those heard since they were last taken.
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Statements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        /// The text of the statement: its beginning, and the whole when that is longer.
+        struct Text(String);
+        impl tracing::field::Visit for Text {
+            fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if ["summary", "db.statement"].contains(&field.name()) {
+                    self.0.push_str(value);
+                }
+            }
+        }
+        if event.metadata().target() == "sqlx::query" {
+            let mut text = Text(String::new());
+            event.record(&mut text);
+            // What sqlx asks by itself of the types it meets, once on each connection.
+            if !text.0.contains("pg_type") {
+                self.0.lock().unwrap().push(text.0);
+            }
+        }
+    }
+}
+
+/// A failed sign-in asks the database the same whether or not an agent has the account, and so does
+/// the first one refused.
+#[sqlx::test]
+async fn a_failed_sign_in_asks_the_database_the_same_for_every_account(db: PgPool) {
+    let api = Client::new(&db).await;
+    add_ada(&db).await;
+    let statements = Statements::default();
+    let _capture = statements.capture();
+    let mut asked = Vec::new();
+    for (n, email) in [ADA, "ghost@northgate.test"].into_iter().enumerate() {
+        let from = format!("198.51.100.{n}");
+        for _ in 0..9 {
+            sign_in_from(&api.state, &from, &[], email, "guess").await;
+        }
+        let failed = statements.take();
+        assert_refused(&sign_in_from(&api.state, &from, &[], email, "guess").await);
+        let refused = statements.take();
+        for statements in [&failed, &refused] {
+            let entries = statements
+                .iter()
+                .filter(|s| s.contains("INTO security_record"));
+            assert!(entries.count() > 0, "{statements:?}");
+        }
+        asked.push((failed, refused));
+    }
+    assert_eq!(asked[0], asked[1]);
+}
+
+/// Sends a request and goes away once it waits for `holder`, which then lets go: whatever the core
+/// still does for it is done when this returns.
+async fn go_away_while_it_waits(
+    api: &Client,
+    holder: sqlx::Transaction<'_, sqlx::Postgres>,
+    request: impl Future,
+) {
+    tokio::select! {
+        _ = request => panic!("it waits for nothing"),
+        waits = testing::some_statement_waits_for_a_lock(&api.state.db) => assert!(waits),
+    }
+    holder.commit().await.unwrap();
+    api.state.settle().await;
+}
+
+/// What an attempt began is done to its end when whoever made it goes away before the answer: one
+/// counted as a failure has its entry, and each entry its line in the core's log.
+#[sqlx::test]
+async fn an_attempt_whose_client_goes_away_is_recorded_all_the_same(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let ada = add_ada(&db).await;
+    let session = another_session(&api, ADA, ADAS_PASSWORD).await;
+    let holding = async |statement: &'static str| {
+        let mut holder = db.begin().await.unwrap();
+        sqlx::query(statement).execute(&mut *holder).await.unwrap();
+        holder
+    };
+
+    // Between the count of the attempt and the check of its password.
+    let holder = holding("LOCK TABLE agents IN ACCESS EXCLUSIVE MODE").await;
+    let sign_in = sign_in_from(&api.state, OFFICE, &[], ADA, "guess");
+    go_away_while_it_waits(&api, holder, sign_in).await;
+    let holder = holding("SELECT 1 FROM agents FOR UPDATE").await;
+    let change = json!({"current_password": "guess", "new_password": "a long new password"});
+    let change = session.call("PUT", "/api/session/password", Some(change));
+    go_away_while_it_waits(&api, holder, change).await;
+    // As the entry is written, with what it tells of not committed yet.
+    let no_entries = "LOCK TABLE security_record IN SHARE MODE";
+    let holder = holding(no_entries).await;
+    let sign_in = sign_in_from(&api.state, OFFICE, &[], ADA, ADAS_PASSWORD);
+    go_away_while_it_waits(&api, holder, sign_in).await;
+    let holder = holding(no_entries).await;
+    let sign_out = session.call("DELETE", "/api/session", None);
+    go_away_while_it_waits(&api, holder, sign_out).await;
+
+    let entries = entries(&api).await;
+    assert_eq!(
+        told(&entries),
+        [
+            ("agent.signed_in", "Ada", "Ada"),
+            ("agent.sign_in_failed", "nobody", "Ada"),
+            ("agent.sign_in_failed", "Ada", "Ada"),
+            ("agent.signed_in", "Ada", "Ada"),
+            ("agent.signed_out", "Ada", "Ada"),
+        ]
+    );
+    let log = logs.text();
+    for entry in &entries {
+        let id = entry["id"].as_str().unwrap();
+        assert_eq!(log.matches(&format!("entry={id}")).count(), 1, "{log}");
+    }
+    let sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_sessions WHERE agent_id = $1")
+            .bind(ada)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(sessions, 1, "the first ended, the second opened");
+}
+
 /// With local sign-in off nothing is checked, so there is nothing to record.
 #[sqlx::test]
 async fn a_password_while_local_sign_in_is_off_leaves_no_entry(db: PgPool) {
@@ -600,7 +733,7 @@ async fn a_password_while_local_sign_in_is_off_leaves_no_entry(db: PgPool) {
     crate::local_sign_in::switch_on(&db, &Actor::command_line())
         .await
         .unwrap();
-    let reader = signed_in(&api.state, MARCO, "pw").await;
+    let reader = another_session(&api, MARCO, "pw").await;
     let only_the_sign_ins = [("agent.signed_in", "marco", "marco")];
     assert_eq!(told(&entries(&reader).await), only_the_sign_ins);
 }
@@ -609,8 +742,8 @@ async fn a_password_while_local_sign_in_is_off_leaves_no_entry(db: PgPool) {
 #[sqlx::test]
 async fn an_entry_keeps_the_name_of_an_agent_renamed_and_deactivated(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
-    signed_in(&api.state, ADA, ADAS).await;
+    let ada = add_ada(&db).await;
+    another_session(&api, ADA, ADAS_PASSWORD).await;
     let agent = format!("/api/admin/agents/{ada}");
     let renamed = json!({"email": "ada.moss@northgate.test", "name": "Ada Moss"});
     let (status, answer) = api.call("PUT", &agent, Some(renamed)).await;
@@ -678,7 +811,7 @@ async fn each_entry_goes_to_the_core_s_own_log(db: PgPool) {
     let logs = Logs::default();
     let _capture = logs.capture();
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     sqlx::query(
         "UPDATE agents SET name = E'Ada\\nINFO security record kind=made-up' WHERE id = $1",
     )
@@ -687,7 +820,7 @@ async fn each_entry_goes_to_the_core_s_own_log(db: PgPool) {
     .await
     .unwrap();
     sign_in_from(&api.state, OFFICE, &[], "ghost@northgate.test", "guess").await;
-    sign_in_from(&api.state, OFFICE, &[], ADA, ADAS).await;
+    sign_in_from(&api.state, OFFICE, &[], ADA, ADAS_PASSWORD).await;
 
     let entries = entries(&api).await;
     let log = logs.text();
@@ -741,11 +874,16 @@ async fn reading_the_record_takes_its_permission_and_access_to_all_customers(db:
         body,
         json!({"error": "Only an agent with access to all customers can read the security record."})
     );
+    // An add-on's token opens none of the agents' pages, whatever its scopes.
+    let scopes = [TICKETS_READ, TICKETS_WRITE];
+    let watchtower = addon(&db, &admin, "watchtower", &scopes).await;
     let nobody = Client::anonymous(admin.state.clone());
-    assert_eq!(
-        nobody.call("GET", RECORD, None).await.0,
-        StatusCode::UNAUTHORIZED
-    );
+    for stranger in [watchtower, nobody] {
+        assert_eq!(
+            stranger.call("GET", RECORD, None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }
 
 /// After the upgrade the record is empty and only the Administrator role, which allows every
@@ -789,14 +927,15 @@ async fn after_the_upgrade_the_record_is_empty_and_only_the_administrator_role_r
 #[sqlx::test]
 async fn the_record_is_read_in_pages_newest_first(db: PgPool) {
     let api = Client::new(&db).await;
-    let ada = ada(&db).await;
+    let ada = add_ada(&db).await;
     let now = crate::auth::tests::now();
     // Ada's sessions, opened without checking her password each time.
     let sign_in = async |clock: &Clock| {
-        let by = Actor::nobody(OFFICE.parse::<IpAddr>().unwrap());
+        let by = &Actor::nobody(OFFICE.parse::<IpAddr>().unwrap());
+        let recording = Recording { by, clock };
         let mut tx = db.begin().await.unwrap();
         let method = SignInMethod::Password;
-        let (_, entry) = crate::auth::open_session(&mut tx, clock, &by, ada, method, None, now)
+        let (_, entry) = crate::auth::open_session(&mut tx, recording, ada, method, None, now)
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -830,11 +969,7 @@ async fn the_record_is_read_in_pages_newest_first(db: PgPool) {
     let ids: std::collections::HashSet<&str> =
         read.iter().map(|e| e["id"].as_str().unwrap()).collect();
     assert_eq!(ids.len(), 107);
-    let at = |entry: &Value| {
-        let at = entry["at"].as_str().unwrap();
-        time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339).unwrap()
-    };
-    assert!(read.is_sorted_by(|newer, older| at(newer) >= at(older)));
+    assert!(read.is_sorted_by(|newer, older| instant(&newer["at"]) >= instant(&older["at"])));
 
     for wrong in ["yesterday", "12", "-5_x", "99999999999999999999999_x"] {
         let (status, body) = api

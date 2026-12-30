@@ -12,11 +12,10 @@ use sqlx::{PgConnection, PgPool};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::actor::Actor;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Grant;
-use crate::security_record::{self, Account, SignInMethod, What, Written};
+use crate::security_record::{self, Account, Recording, SignInMethod, What, Written};
 
 /// Name of the cookie that carries an agent's session token.
 pub const SESSION_COOKIE: &str = "hd_session";
@@ -196,14 +195,12 @@ pub async fn open_session_of(
     Ok(token)
 }
 
-/// Opens a session for `agent` at `now`, on the request of `by`, keeping the ID token of a sign-in
-/// through the identity provider, and writes the entry of the sign-in in the security record, dated
-/// by `clock`: neither is there without the other once `tx` is committed. Returns the session's
-/// token and the entry, to log then.
+/// Opens a session for `agent` at `now`, keeping the ID token of a sign-in through the identity
+/// provider, and writes the entry of the sign-in in the security record: neither is there without the
+/// other once `tx` is committed. Returns the session's token and the entry, to log then.
 pub async fn open_session(
     tx: &mut PgConnection,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     agent: Uuid,
     method: SignInMethod,
     id_token: Option<&IdToken>,
@@ -215,7 +212,8 @@ pub async fn open_session(
         .map_err(crate::local_sign_in::refused_when_off)?;
     let account = Account::of_agent(&mut *tx, agent).await?;
     let what = What::SignedIn(method);
-    let entry = security_record::write(tx, clock, &by.as_agent(agent), what, &account).await?;
+    let by = &recording.by.as_agent(agent);
+    let entry = security_record::write(tx, Recording { by, ..recording }, what, &account).await?;
     Ok((token, entry))
 }
 
@@ -396,13 +394,12 @@ pub(crate) fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-/// Checks the credentials that `by` gives and opens a session at `now`, whose entry in the security
-/// record is dated by `clock`. Returns the session token. An agent without a local password is
-/// answered as a wrong password is; whoever limits the attempts records those that fail.
+/// Checks the credentials and opens a session at `now`, with its entry in the security record.
+/// Returns the session token. An agent without a local password is answered as a wrong password is;
+/// whoever limits the attempts records those that fail.
 pub async fn sign_in(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     email: &str,
     password: &str,
     now: OffsetDateTime,
@@ -424,7 +421,7 @@ pub async fn sign_in(
     }
     let mut tx = db.begin().await?;
     let method = SignInMethod::Password;
-    let (token, entry) = open_session(&mut tx, clock, by, agent_id, method, None, now).await?;
+    let (token, entry) = open_session(&mut tx, recording, agent_id, method, None, now).await?;
     tx.commit().await?;
     entry.log();
     Ok(Some(token))
@@ -461,13 +458,12 @@ pub async fn end_session(
         }))
 }
 
-/// Ends the agent's session, as `by` asks, with its entry in the security record, dated by `clock`:
-/// when that cannot be written the agent stays signed in. A session that had ended on its own has no
-/// entry: nobody was signed in any more. Returns the ID token the session kept.
+/// Ends the agent's session, with its entry in the security record: when that cannot be written the
+/// agent stays signed in. A session that had ended on its own has no entry: nobody was signed in any
+/// more. Returns the ID token the session kept.
 pub async fn sign_out(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     token: &str,
     limits: &SessionLimits,
 ) -> anyhow::Result<Option<IdToken>> {
@@ -476,9 +472,9 @@ pub async fn sign_out(
     let mut entry = None;
     if let Some(ended) = &ended {
         let account = Account::of_agent(&mut *tx, ended.owner).await?;
-        let by = by.as_agent(ended.owner);
-        entry =
-            Some(security_record::write(&mut *tx, clock, &by, What::SignedOut, &account).await?);
+        let by = &recording.by.as_agent(ended.owner);
+        let recording = Recording { by, ..recording };
+        entry = Some(security_record::write(&mut *tx, recording, What::SignedOut, &account).await?);
     }
     tx.commit().await?;
     if let Some(entry) = entry {
@@ -581,6 +577,7 @@ static DUMMY_HASH: LazyLock<String> =
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::actor::Actor;
 
     #[test]
     fn a_hashed_password_verifies_and_a_wrong_one_does_not() {
@@ -602,8 +599,11 @@ pub(crate) mod tests {
         password: &str,
         now: OffsetDateTime,
     ) -> anyhow::Result<Option<String>> {
-        let nobody = Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1]));
-        super::sign_in(db, &Clock::system(), &nobody, email, password, now).await
+        let recording = Recording {
+            by: &Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1])),
+            clock: &Clock::system(),
+        };
+        super::sign_in(db, recording, email, password, now).await
     }
 
     /// Opens a session for the agent without its entry in the security record, for tests of

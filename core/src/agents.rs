@@ -1187,7 +1187,11 @@ mod tests {
         through_provider(&db, "sub-lena", "lena.marsh@example.com").await;
         // Signing out ends the session, not the record of the sign-in.
         let limits = auth::SessionLimits::for_tests();
-        auth::sign_out(&db, limits.clock(), &acting(ada), &token, &limits)
+        let recording = crate::security_record::Recording {
+            by: &acting(ada),
+            clock: limits.clock(),
+        };
+        auth::sign_out(&db, recording, &token, &limits)
             .await
             .unwrap();
 

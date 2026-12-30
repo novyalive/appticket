@@ -7,8 +7,7 @@ use uuid::Uuid;
 
 use crate::actor::Actor;
 use crate::auth::{self, IdToken};
-use crate::clock::Clock;
-use crate::security_record::{self, Account, SignInMethod, What};
+use crate::security_record::{self, Account, Recording, SignInMethod, What};
 
 /// Who the identity provider says signed in.
 #[derive(Debug, Clone)]
@@ -39,14 +38,6 @@ pub enum AuthorizedGroup {
     NotMember,
 }
 
-/// An agent signed in through an identity provider.
-#[derive(Debug)]
-pub struct SignedIn {
-    pub agent: Uuid,
-    /// The new session's token.
-    pub token: String,
-}
-
 /// Why an identity provider's sign-in was refused, shown on the sign-in page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -71,24 +62,24 @@ const AGENTS_EMAIL_CONSTRAINT: &str = "agents_email_key";
 
 /// Signs in the agent the identity is linked to, linking it first by verified e-mail, or making
 /// the agent when the person is in the authorized group and not an agent yet; opens a session at
-/// `now`, which keeps the identity's ID token. `by` is the core on the browser's request: linking or
-/// making an agent follows its own rules, before anybody is signed in. The sign-in, and one refused,
-/// have their entry in the security record, dated by `clock`.
+/// `now`, which keeps the identity's ID token. `recording` is by the core on the browser's request:
+/// linking or making an agent follows its own rules, before anybody is signed in. The sign-in, and one
+/// refused, have their entry in the security record. Returns the new session's token.
 pub async fn sign_in(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     identity: &Identity,
     now: OffsetDateTime,
-) -> anyhow::Result<Result<SignedIn, Refusal>> {
-    let answer = signed_in_or_refused(db, clock, by, identity, now).await?;
+) -> anyhow::Result<Result<String, Refusal>> {
+    let answer = signed_in_or_refused(db, recording, identity, now).await?;
     if answer.is_err() {
         // The refused sign-in changed nothing, so its entry is all there is to write.
-        let nobody = Actor::nobody(by.address());
+        let by = &Actor::nobody(recording.by.address());
+        let recording = Recording { by, ..recording };
         let what = What::SignInFailed(SignInMethod::OpenidConnect);
         let mut db = db.acquire().await?;
         let account = account_of(&mut db, identity).await?;
-        security_record::write(&mut *db, clock, &nobody, what, &account)
+        security_record::write(&mut *db, recording, what, &account)
             .await?
             .log();
     }
@@ -125,17 +116,16 @@ fn usable_email(identity: &Identity) -> Option<String> {
 /// The sign-in, or why it is refused.
 async fn signed_in_or_refused(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     identity: &Identity,
     now: OffsetDateTime,
-) -> anyhow::Result<Result<SignedIn, Refusal>> {
+) -> anyhow::Result<Result<String, Refusal>> {
     // Checked at every sign-in, before anything else: someone outside the group is neither
     // linked, made an agent, nor updated, agent or not.
     if identity.authorized_group == AuthorizedGroup::NotMember {
         return Ok(Err(Refusal::NotInAuthorizedGroup));
     }
-    match sign_in_transaction(db, clock, by, identity, now).await {
+    match sign_in_transaction(db, recording, identity, now).await {
         // An address another sign-in or change took at the same moment.
         Err(error) if violates(&error, AGENTS_EMAIL_CONSTRAINT) => {
             Ok(Err(Refusal::EmailOfAnotherAgent))
@@ -148,11 +138,10 @@ async fn signed_in_or_refused(
 /// e-mail, and opens the session, all or nothing.
 async fn sign_in_transaction(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     identity: &Identity,
     now: OffsetDateTime,
-) -> anyhow::Result<Result<SignedIn, Refusal>> {
+) -> anyhow::Result<Result<String, Refusal>> {
     let mut tx = db.begin().await?;
     let email = usable_email(identity);
     let mut linked = linked_agent(&mut tx, identity).await?;
@@ -168,7 +157,7 @@ async fn sign_in_transaction(
     let agent = match linked {
         Some((_, false)) => return Ok(Err(Refusal::Deactivated)),
         Some((agent, true)) => agent,
-        None => match first_sign_in(&mut tx, by, identity, email.as_deref()).await? {
+        None => match first_sign_in(&mut tx, recording.by, identity, email.as_deref()).await? {
             Ok(agent) => agent,
             Err(refusal) => return Ok(Err(refusal)),
         },
@@ -191,10 +180,10 @@ async fn sign_in_transaction(
     let method = SignInMethod::OpenidConnect;
     let id_token = identity.id_token.as_ref();
     let (token, entry) =
-        auth::open_session(&mut tx, clock, by, agent, method, id_token, now).await?;
+        auth::open_session(&mut tx, recording, agent, method, id_token, now).await?;
     tx.commit().await?;
     entry.log();
-    Ok(Ok(SignedIn { agent, token }))
+    Ok(Ok(token))
 }
 
 /// The agent the identity is linked to, and whether they are active; the agent is locked.
@@ -307,8 +296,17 @@ pub(crate) mod tests {
     use crate::actor::Actor;
     use crate::auth::OpenedWith;
     use crate::auth::tests::{now, opened_with};
+    use crate::clock::Clock;
 
     const ISSUER: &str = "https://login.example.com/realms/staff";
+
+    /// An agent signed in through the identity provider.
+    #[derive(Debug)]
+    pub struct SignedIn {
+        pub agent: Uuid,
+        /// The new session's token.
+        pub token: String,
+    }
 
     /// Signs in as [`super::sign_in`] does, by the system's clock.
     pub async fn sign_in(
@@ -317,7 +315,16 @@ pub(crate) mod tests {
         identity: &Identity,
         now: OffsetDateTime,
     ) -> anyhow::Result<Result<SignedIn, Refusal>> {
-        super::sign_in(db, &Clock::system(), by, identity, now).await
+        let clock = &Clock::system();
+        let answer = super::sign_in(db, Recording { by, clock }, identity, now).await?;
+        let Ok(token) = answer else {
+            return Ok(Err(answer.unwrap_err()));
+        };
+        let agent = sqlx::query_scalar("SELECT agent_id FROM agent_sessions WHERE token_hash = $1")
+            .bind(auth::token_hash(&token))
+            .fetch_one(db)
+            .await?;
+        Ok(Ok(SignedIn { agent, token }))
     }
 
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {

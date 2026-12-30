@@ -102,32 +102,38 @@ mod unknown_proposals;
 
 /// What the core logs on this thread while the guard [`Logs::capture`] returns is kept.
 #[derive(Clone, Default)]
-struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+pub struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl Logs {
-    fn capture(&self) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
-        // With a single dispatcher, tracing asks only the default of the thread that logs from a
-        // place first whether that place is heard; another test's thread has none, and would mark
-        // a place this test logs from as never heard. A second one, silent and kept as long as
-        // the capture, makes tracing ask every dispatcher.
-        let silent = tracing::Dispatch::new(
-            tracing_subscriber::fmt()
-                .with_writer(std::io::sink)
-                .finish(),
-        );
+    pub fn capture(&self) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
         let logs = self.clone();
-        let guard = tracing::subscriber::set_default(
+        heard_by(
             tracing_subscriber::fmt()
                 .with_writer(move || logs.clone())
                 .with_ansi(false)
                 .finish(),
-        );
-        (silent, guard)
+        )
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
     }
+}
+
+/// `subscriber` hears all that this thread logs, until what this returns is dropped.
+fn heard_by(
+    subscriber: impl Into<tracing::Dispatch>,
+) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
+    // With a single dispatcher, tracing asks only the default of the thread that logs from a
+    // place first whether that place is heard; another test's thread has none, and would mark
+    // a place this test logs from as never heard. A second one, silent and kept as long as
+    // the capture, makes tracing ask every dispatcher.
+    let silent = tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .finish(),
+    );
+    (silent, tracing::dispatcher::set_default(&subscriber.into()))
 }
 
 impl std::io::Write for Logs {

@@ -25,7 +25,8 @@ use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::pages::Before;
-use crate::sign_in_limits::{Guarded, Recording, SignInLimits};
+use crate::security_record::Recording;
+use crate::sign_in_limits::{Guarded, SignInLimits};
 use crate::slas::{Day, PriorityTime, SlaRefused};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::ticket_deadlines::Kind;
@@ -377,7 +378,8 @@ pub struct AppState {
     /// Where requesters' sign-in links lead and who sends them, when the deployment says both.
     pub portal_links: Option<crate::portal::LinkSender>,
     /// Work a request leaves running once it has answered, such as sending a sign-in link, so
-    /// that how long the answer takes says nothing of it; tests wait for it here.
+    /// that how long the answer takes says nothing of it, or that goes on without whoever asked
+    /// ([`AppState::to_its_end`]); tests wait for it here.
     pub after_answer: tokio_util::task::TaskTracker,
     /// The turns that the files agents export take.
     pub exports: exports::Exports,
@@ -392,6 +394,16 @@ impl AppState {
             Some(_) => OutgoingMail::Configured,
             None => OutgoingMail::NotConfigured,
         }
+    }
+
+    /// Does `work` to its end, also when whoever asked goes away before the answer: a request nobody
+    /// waits for is dropped wherever it has got to. A core that stops gives it the short while it
+    /// gives the work left after the answers.
+    async fn to_its_end<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> Result<T, tokio::task::JoinError> {
+        self.after_answer.spawn(work).await
     }
 }
 
@@ -1153,28 +1165,30 @@ async fn change_password(
     if !agent.has_local_password {
         return Err(crate::agents::no_local_password().into());
     }
-    let check = async {
-        crate::agents::change_own_password(
-            &state.db,
-            &actor,
-            &agent.token,
-            &change.current_password,
-            &change.new_password,
-        )
-        .await
-        // Not `into_anyhow`, which keeps a refusal's text only: which refusal it is decides the
-        // answer below.
-        .map_err(anyhow::Error::msg)
-    };
-    let recording = Recording {
-        by: &actor,
-        clock: &state.clock,
-    };
-    match state
-        .sign_in_limits
-        .guard(&state.db, recording, &agent.email, address, check)
-        .await
-    {
+    let core = state.clone();
+    let changed = state.to_its_end(async move {
+        let check = async {
+            crate::agents::change_own_password(
+                &core.db,
+                &actor,
+                &agent.token,
+                &change.current_password,
+                &change.new_password,
+            )
+            .await
+            // Not `into_anyhow`, which keeps a refusal's text only: which refusal it is decides the
+            // answer below.
+            .map_err(anyhow::Error::msg)
+        };
+        let recording = Recording {
+            by: &actor,
+            clock: &core.clock,
+        };
+        core.sign_in_limits
+            .guard(&core.db, recording, &agent.email, address, check)
+            .await
+    });
+    match changed.await? {
         Ok(Guarded::Passed(())) => Ok(StatusCode::NO_CONTENT),
         Ok(Guarded::Failed) => Err(ApiError::Forbidden("the current password is wrong".into())),
         Ok(Guarded::Refused { retry_after }) => Err(ApiError::TooManySignIns { retry_after }),
@@ -1228,24 +1242,19 @@ async fn sign_in(
         return Err(ApiError::LocalSignInOff);
     }
     let now = state.session_limits.now();
-    let by = Actor::nobody(address);
-    let recording = Recording {
-        by: &by,
-        clock: &state.clock,
-    };
-    let check = auth::sign_in(
-        &state.db,
-        &state.clock,
-        &by,
-        &request.email,
-        &request.password,
-        now,
-    );
-    let token = match state
-        .sign_in_limits
-        .guard(&state.db, recording, &request.email, address, check)
-        .await
-    {
+    let core = state.clone();
+    let signed_in = state.to_its_end(async move {
+        let recording = Recording {
+            by: &Actor::nobody(address),
+            clock: &core.clock,
+        };
+        let SignInRequest { email, password } = &request;
+        let check = auth::sign_in(&core.db, recording, email, password, now);
+        core.sign_in_limits
+            .guard(&core.db, recording, email, address, check)
+            .await
+    });
+    let token = match signed_in.await? {
         Ok(Guarded::Passed(token)) => token,
         Ok(Guarded::Failed) => return Err(ApiError::Unauthorized),
         Ok(Guarded::Refused { retry_after }) => {
@@ -1292,17 +1301,18 @@ async fn sign_out(
     jar: CookieJar,
 ) -> Result<(CookieJar, Json<SignedOut>), ApiError> {
     let mut identity_provider_sign_out = None;
-    if let Some(cookie) = jar.get(SESSION_COOKIE)
-        && let Some(id_token) = auth::sign_out(
-            &state.db,
-            &state.clock,
-            &Actor::nobody(address),
-            cookie.value(),
-            &state.session_limits,
-        )
-        .await?
-    {
-        identity_provider_sign_out = identity_provider::sign_out(&state, &id_token).await;
+    if let Some(cookie) = jar.get(SESSION_COOKIE) {
+        let (core, token) = (state.clone(), cookie.value().to_owned());
+        let signed_out = state.to_its_end(async move {
+            let recording = Recording {
+                by: &Actor::nobody(address),
+                clock: &core.clock,
+            };
+            auth::sign_out(&core.db, recording, &token, &core.session_limits).await
+        });
+        if let Some(id_token) = signed_out.await?? {
+            identity_provider_sign_out = identity_provider::sign_out(&state, &id_token).await;
+        }
     }
     Ok((
         jar.remove(Cookie::build(SESSION_COOKIE).path("/")),

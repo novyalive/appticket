@@ -36,7 +36,9 @@ the one before may not run on the database they leave: going back then means res
   ones and sign-outs, which Administration shows. It starts empty: nothing from before the upgrade is in
   it. The permission to read it (`security_record.view`) goes to no role there before; the Administrator
   role allows it, as it allows every other. Each entry also goes to the core's log, at the level `info`
-  that `HD_LOG` has unless you set it.
+  that `HD_LOG` has unless you set it. Its line `security record` takes the place of `signed in through
+  the identity provider`, and the one of a sign-in refused there keeps the reason but no longer says who
+  the identity provider named.
 
 ### Scripts that use the API
 

@@ -1,6 +1,8 @@
-//! Who makes a change of access, and from where. Every function that changes what agents or add-ons
-//! may do takes an [`Actor`]: agents, their passwords and identities, roles, customer access,
-//! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent.
+//! Who changes access or signs in or out, and from where. Every function that changes what agents or
+//! add-ons may do takes an [`Actor`]: agents, their passwords and identities, roles, customer access,
+//! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent. So do
+//! those that sign an agent in or out, also when the attempt fails, and the entries of the security
+//! record say who it is.
 
 use std::net::IpAddr;
 
@@ -10,7 +12,7 @@ use crate::auth::SignedIn;
 use crate::error::{Error, Result};
 use crate::roles::Grant;
 
-/// Who makes a change.
+/// Who makes a change of access, or signs in or out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Who {
     Agent(Uuid),
@@ -22,9 +24,9 @@ pub enum Who {
     Nobody,
 }
 
-/// Who makes a change, with what they are allowed and the address they ask from. There is no
-/// default: each way to make one says who acts. An agent's customer access is not in it (ADR 0012):
-/// the caller checks it.
+/// Who makes a change of access, or signs in or out, with what they are allowed and the address they
+/// ask from. There is no default: each way to make one says who acts. An agent's customer access is
+/// not in it (ADR 0012): the caller checks it.
 #[derive(Debug, Clone)]
 pub struct Actor {
     who: Who,

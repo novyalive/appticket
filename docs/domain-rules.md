@@ -142,10 +142,10 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions and the
   security record, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures
-  per agent on and off and reading the record of it, creating, changing and removing services, creating, offboarding
-  and bringing back customers, mapping a name of an add-on's system that no customer has yet,
-  registering a customer's mail domain, sending an announcement from a parent ticket and resolving
-  its children.
+  per agent on and off and reading the record of it, creating, changing and removing services,
+  creating, offboarding and bringing back customers, mapping a name of an add-on's system that no
+  customer has yet, registering a customer's mail domain, sending an announcement from a parent
+  ticket and resolving its children.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -272,11 +272,14 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 - The core keeps an entry for each sign-in of an agent, with whether it used a local password or the
   identity provider, for each failed one and for each sign-out. A session that ends on its own is no
-  sign-out. Requesters' sign-ins to the portal are no part of it.
+  sign-out. Requesters' sign-ins to the portal are no part of it. The record starts empty: nothing
+  from before the upgrade that brings it is in it.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs, or a person the identity provider names whom the
-  help desk refuses. Two things are none: a password while local sign-in is off, which is not checked,
-  and a return from the identity provider that does not say who signed in, which anyone can make up.
+  help desk refuses. Three things are none: a password while local sign-in is off, which is not
+  checked; a sign-in through the identity provider refused as it sets out, because too many from its
+  address are under way; and a return from the identity provider that does not say who signed in,
+  which anyone can make up.
 - When the limits on failed sign-ins begin to refuse attempts for an account, an address or both, the
   first attempt refused has an entry, which says for which; the next ones have none until the refusals
   end and others begin.
@@ -287,8 +290,11 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   deactivated agents' too; an account that no agent has is recorded as unknown, without what was
   typed or what the identity provider said. No entry ever holds a password, a token or a secret.
 - An entry is written together with what it tells of: when it cannot be written, there is no sign-in
-  and no sign-out. A failed sign-in is answered the same way, and as quickly, whether or not the
-  account exists.
+  and no sign-out. A failed sign-in stays counted by the limits even then. What a sign-in, a change of
+  one's own password or a sign-out has begun is done to its end, with its entry, also when whoever
+  asked does not wait for the answer; a core that stops waits a few seconds for what is left, and no
+  longer. A failed sign-in is answered the same way, and as quickly, whether or not the account
+  exists.
 - Nobody changes or deletes an entry, and the record cannot be switched off. It is read in
   Administration by an agent whose role allows it and who has access to all customers. Only the
   Administrator role allows it until it is given to another one.
