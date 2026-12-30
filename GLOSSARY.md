@@ -381,6 +381,25 @@ Something the help desk provides to one or more customers, such as hosted mail, 
 monitoring.
 _Avoid_: Subscription, product, offering
 
+## Personal data and security
+
+**Anonymised**:
+Said of a requester, a customer or a ticket whose personal data and texts were removed for good, so
+that nobody can tell any more who the person was; what the statistics count stays. It cannot be
+undone.
+_Avoid_: Deleted, erased, redacted, pseudonymised, departed
+
+**Retention time**:
+How long the help desk keeps something before it is anonymised or removed by itself, such as a
+ticket from the day it was closed.
+_Avoid_: Expiry, expiration, archiving, TTL
+
+**Security record**:
+The record of who signed in, or tried to, and of who changed what others may do or what is kept of
+people, which nobody can change in the product. Not the Ticket history, which tells the work on a
+ticket.
+_Avoid_: Audit log, audit trail, security log, event log
+
 ## AI
 
 **Assistant**:
