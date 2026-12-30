@@ -400,13 +400,14 @@ does not stop unrelated work. The same checks here:
 ```sh
 cargo install cargo-audit --locked
 cargo audit                   # from the repository's root, where it finds .cargo/audit.toml
-cd web && npm audit --omit=dev
+(cd web && npm audit --omit=dev)
+(cd site && npm audit)        # its packages all build the site: --omit=dev would check none
 ```
 
 A vulnerability fails it. Crates that `cargo audit` calls unmaintained, unsound or yanked are listed
 as warnings and do not. When it fails, update the dependency to a fixed version
-(`cargo update -p <crate>`, `npm audit fix --omit=dev`). An advisory on a crate is excluded only when
-both are true:
+(`cargo update -p <crate>`, `npm audit fix`, with `--omit=dev` in `web/`). An advisory on a crate is
+excluded only when both are true:
 
 - no fixed version can be taken: there is none, or the crate that depends on it does not accept it;
 - what the advisory describes does not reach the way the project uses the crate, checked in the
@@ -417,8 +418,10 @@ when the exclusion goes. It goes as soon as one of the two stops being true: whe
 can be taken, together with the update, or before a change that uses the crate in the way the
 advisory describes. `cargo audit` does not say that an exclusion is no longer needed: whoever
 updates a crate that an exclusion names, or the one that depends on it, looks. `npm audit` has no
-such list; a vulnerability there is fixed by an update, or by an `overrides` entry in
-`web/package.json` that takes the fixed version of an indirect dependency.
+such list; a vulnerability there is fixed by an update, or by an `overrides` entry in the
+`package.json` of `web/` or `site/` that takes the fixed version of an indirect dependency.
+`site/package.json` has one for svgo, which Astro depends on: it goes when svgo itself asks for
+css-select 7 or later.
 
 ## The time-zone database
 
