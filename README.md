@@ -165,6 +165,8 @@ and runs the core and the UI from the sources. Work is tracked in the
 [issues](https://github.com/novyalive/appticket/issues). English is the language of the code and
 the docs, and the source language of the UI.
 
+Report a vulnerability privately, as [SECURITY.md](SECURITY.md) says, not in an issue.
+
 ## License
 
 - Core and add-ons: [GNU AGPL-3.0](LICENSE).
