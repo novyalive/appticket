@@ -18,6 +18,10 @@ the one before may not run on the database they leave: going back then means res
   (`HD_ASSISTANT_MODEL_URL`) and of Zabbix (`zabbix.url`). Otherwise the add-on's calls fail, and its log
   says that it met a redirect. The same holds for add-ons of your own built on the Rust SDK.
 
+### What the upgrade does
+
+- The e-mail with a link to sign in to the portal greets every requester alike, without their name.
+
 ### Scripts that use the API
 
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
