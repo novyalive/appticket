@@ -91,9 +91,18 @@ jobs:
       - name: Keycloak's log
         if: failure()
         run: docker logs keycloak
-      - name: The UI's copy of the API specification is current
+      # What `npm run api` makes from the core, as after a change of the API: an update of the crate
+      # that writes the specification can change it too.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         if: matrix.checks
-        run: cargo run -q --locked -p hd-core -- openapi | diff -u web/openapi.json -
+        with:
+          node-version: 24
+      - name: The UI's copy of the API specification and its types are current
+        if: matrix.checks
+        working-directory: web
+        run: |
+          npm run api
+          git diff --exit-code -- openapi.json src/api/schema.d.ts
 
   # The Zabbix add-on, its tests included that run against the Zabbix of compose.yaml (the profile
   # zabbix, on 127.0.0.1:25180) and the real core, which the tests start from the binary built
@@ -232,10 +241,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # With the history, for the pull request's commits below.
+          fetch-depth: 0
       # The denylist is private and never committed; CI runs the other checks.
       - run: bash scripts/scan-clean.sh
         env:
           SCAN_DENYLIST: none
+      # Each commit of the pull request, as the hooks check those pushed from a clone: Dependabot's
+      # are made on GitHub, where no hook runs. The checkout is the pull request merged into its
+      # base: the merge's first parent is the base and its second the pull request's last commit.
+      - name: The pull request's commits
+        if: github.event_name == 'pull_request'
+        run: |
+          commits=$(git rev-list HEAD^1..HEAD^2)
+          for commit in $commits; do bash scripts/scan-clean.sh --commit "$commit"; done
+        env:
+          SCAN_DENYLIST: none
+      - name: The check on commits, tested
+        run: bash scripts/test-scan-clean.sh
       # Every action is fixed to a commit and every base image to a digest.
       - name: What builds the product is fixed to exact versions
         run: bash scripts/fixed-versions.sh

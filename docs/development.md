@@ -423,6 +423,75 @@ such list; a vulnerability there is fixed by an update, or by an `overrides` ent
 `site/package.json` has one for svgo, which Astro depends on: it goes when svgo itself asks for
 css-select 7 or later.
 
+## Updates
+
+Every action the workflows use is fixed to a commit, with its version beside it, and every base image
+of `deploy/Dockerfile` to a digest, with its tag. `scripts/fixed-versions.sh`, which CI runs, fails on
+one that is not, and its header says what it leaves out.
+
+GitHub's Dependabot proposes the updates, as `.github/dependabot.yml` asks: on Mondays, in one pull
+request for each kind (crates, npm packages of the UI, npm packages of the documentation site, actions
+and base images), with the versions that have been out for seven days. A fix of a vulnerability is
+proposed as soon as it is known, in a pull request of its own. All of it happens on GitHub, with no
+token of an account. The file cannot switch on the proposals of fixes: the maintainer does, once, in
+the repository's Settings, Advanced Security, *Dependabot security updates*, which needs *Dependabot
+alerts* on.
+
+Nothing merges by itself, and no workflow may do it: a person merges a proposal, once every check is
+green.
+
+### Before merging a proposal
+
+1. The pull request is dependabot's, and so are its commits, which GitHub shows as *Verified*. The
+   check `clean` refuses one of its commits that changes anything but dependency files, the Dockerfile
+   and the workflows.
+2. Every check is green: `gh pr checks <number>`. A red one says what the update breaks, or what goes
+   with it by hand (below).
+3. Read the notes of the versions in the pull request's description, a new major version's above all,
+   and its changes (`gh pr diff <number>`). A dependency that was not there before is looked at as if
+   it were added by hand: what it is, who makes it and its licence.
+4. The commit of an action is the one of the version beside it. Of two lines, the commit is on the one
+   that ends in `^{}`:
+
+   ```sh
+   git ls-remote https://github.com/Swatinem/rust-cache 'refs/tags/v2.9.3*'
+   ```
+
+   The digest of a base image is the one its tag has for every platform, unless the tag has moved
+   since:
+
+   ```sh
+   curl -s https://hub.docker.com/v2/repositories/library/debian/tags/13.7-slim \
+     | grep -o '"digest":"[^"]*"' | tail -n 1
+   ```
+
+5. Merge it on GitHub as novyadev, with *Rebase and merge*: the commit stays Dependabot's. *Create a
+   merge commit* adds one that the check on commits refuses.
+
+To take the rest of a pull request without one of its updates, comment
+`@dependabot ignore <name> major version`: Dependabot closes it and proposes the others again
+([its commands](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-pull-request-comment-commands)).
+
+### What goes with an update by hand
+
+| The update | By hand | Without it |
+|---|---|---|
+| A crate that changes the API specification, such as utoipa | `npm run api` in `web/` ([API specification](#api-specification)) | the job `core` fails: the UI's copy or its types are not current |
+| Another major version of Node.js, of its image or of `@types/node` | the same version in `deploy/Dockerfile`, in `web/package.json` with its lock file, in every `node-version` of the workflows and under [Prerequisites](#prerequisites) | the job `clean` fails: `scripts/node-version.sh` names the files |
+| A version in a `Cargo.toml` or `package.json` changed by hand | the lock file: `cargo update -p <crate>`, `npm install` | `cargo … --locked` and `npm ci` fail; Dependabot changes both files itself |
+
+Add it to the proposal: `gh pr checkout <number>`, a commit of novyadev's and `git push`. Dependabot
+then leaves the pull request alone, also when `main` moves on. An update of a crate or package that an
+exclusion or an override names may make it unneeded: see [Advisories](#advisories).
+
+### What is not proposed
+
+- What is fixed for a reason: the time-zone database ([below](#the-time-zone-database)), and the
+  overrides of `site/package.json` ([Advisories](#advisories)).
+- Versions written elsewhere, updated by hand: the images that the chart, `deploy/compose`,
+  `compose.yaml` and the tests run, Helm 3 and `cargo-audit` in the workflows, and
+  openapi-typescript with its TypeScript in the script `api` of `web/package.json`.
+
 ## The time-zone database
 
 The calculator of working time (`core/src/working_time.rs`) counts the hours of an SLA's coverage

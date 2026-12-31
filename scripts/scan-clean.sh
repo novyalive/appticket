@@ -11,7 +11,10 @@
 #   3. e-mail addresses: only reserved domains (RFC 2606/6761) and GitHub noreply.
 #
 # And two on commits (AGENTS.md, Commits): novyadev is the author and the committer, and no
-# message credits a coding assistant.
+# message credits a coding assistant. The one exception is Dependabot, the author of the updates it
+# proposes on GitHub: its commits are taken when they change nothing but the files those updates are
+# made in, and then the addresses in their message are not checked, which are its own and what looks
+# like one in its links. Everything else is, in them too. scripts/test-scan-clean.sh tests it.
 #
 # Usage:
 #   scripts/scan-clean.sh                 tracked and untracked, not ignored, files
@@ -63,20 +66,34 @@ mail_ok='@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|example|test|invalid|localho
 # Who commits: novyadev. The commits of the releases up to 0.14.0 are Novya Live's.
 author_ok='375375036+novyadev@users.noreply.github.com'
 past_author_ok='novyalive@users.noreply.github.com'
+# The exception: Dependabot's address, the only other committer its commits can have, GitHub, which
+# makes them (in two strings, so that this scan does not take it for an address that does not
+# belong here), and all they may do, as git diff-tree prints it: change regular files that are
+# there already, which stay regular files, among the manifests and lock files, the Dockerfile and
+# the workflows.
+dependabot='49699333+dependabot[bot]@users.noreply.github.com'
+github='noreply@''github.com'
+update_re=$'^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t(Cargo\\.(toml|lock)|(core|sdk/rust|addons/[^/]+)/Cargo\\.toml|(web|site)/package(-lock)?\\.json|deploy/Dockerfile|\\.github/workflows/[^/]+\\.ya?ml)$'
 # A line that credits a coding assistant: a trailer such as Co-Authored-By, or its signature.
 credit_re='^[[:space:]]*[a-z-]+-by:.*(claude|anthropic)|generated (with|by).*claude'
 
 found=0
 report() { echo "$1: $2" >&2; found=1; }
 
-# Reports every violation in the file $2, labelled with $1. Runs in this shell (nothing is
-# piped into it), so that report() can set $found.
+# Reports every line of the file $2 that the denylist refuses, labelled with $1. Runs in this shell,
+# as the checks below (nothing is piped into them), so that report() can set $found.
+check_denylist() {
+  local label=$1 file=$2 hits
+  [ -n "$patterns" ] || return 0
+  hits=$(grep -niE -f "$patterns" "$file" || true)
+  [ -n "$hits" ] && while IFS= read -r line; do report "$label" "denylist: $line"; done <<< "$hits"
+  return 0
+}
+
+# Reports every violation in the file $2, labelled with $1.
 check_file() {
   local label=$1 file=$2 hits
-  if [ -n "$patterns" ]; then
-    hits=$(grep -niE -f "$patterns" "$file" || true)
-    [ -n "$hits" ] && while IFS= read -r line; do report "$label" "denylist: $line"; done <<< "$hits"
-  fi
+  check_denylist "$label" "$file"
   hits=$( (grep -noE "$ip_re" "$file" || true) | while IFS=: read -r n ip; do
     grep -qE "$ip_ok" <<< "$ip" || echo "$n:$ip"
   done)
@@ -102,6 +119,22 @@ check_text_file() {
   check_file "$1" "$2"
 }
 
+# Reports what the commit $1, one of Dependabot's, does beyond changing the files of its updates.
+check_update() {
+  local changes other
+  changes=$(git_q diff-tree --root --no-commit-id --no-renames -r "$1")
+  # Of a merge git prints no changes: it is refused with the commits that make none.
+  if [ -z "$changes" ]; then
+    report "commit $1" "one of Dependabot's changes only dependency files, and this one is a merge or empty"
+    return 0
+  fi
+  other=$(grep -vE "$update_re" <<< "$changes" || true)
+  [ -n "$other" ] && while IFS= read -r line; do
+    report "commit $1" "one of Dependabot's changes only dependency files, Dockerfiles and workflows: $line"
+  done <<< "$other"
+  return 0
+}
+
 git_q() { git -c core.quotepath=off "$@"; }
 
 case "$mode" in
@@ -116,8 +149,18 @@ case "$mode" in
     ;;
   commit)
     c=$(git rev-parse --verify "$arg^{commit}")
+    author=$(git log -1 --format=%ae "$c")
+    committer=$(git log -1 --format=%ce "$c")
+    update=
+    if [ "$author" = "$dependabot" ]; then
+      case "$committer" in "$author_ok"|"$github") update=yes ;; esac
+    fi
     git log -1 --format=%B "$c" > "$tmp"
-    check_file "commit $c message" "$tmp"
+    if [ -n "$update" ]; then
+      check_denylist "commit $c message" "$tmp"
+    else
+      check_file "commit $c message" "$tmp"
+    fi
     check_credit "commit $c message" "$tmp"
     git_q diff-tree --root --no-commit-id --name-only -r "$c" > "$tmp"
     check_file "commit $c paths" "$tmp"
@@ -127,12 +170,16 @@ case "$mode" in
     git_q diff-tree --root --no-commit-id -p -U0 --no-color --no-renames -r "$c" \
       | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+ ' || true; } | sed 's/^+//' > "$tmp"
     check_file "commit $c content" "$tmp"
-    for who in "$(git log -1 --format=%ae "$c")" "$(git log -1 --format=%ce "$c")"; do
-      case "$who" in
-        "$author_ok"|"$past_author_ok") ;;
-        *) report "commit $c" "author or committer is not novyadev ($author_ok): $who" ;;
-      esac
-    done
+    if [ -n "$update" ]; then
+      check_update "$c"
+    else
+      for who in "$author" "$committer"; do
+        case "$who" in
+          "$author_ok"|"$past_author_ok") ;;
+          *) report "commit $c" "author or committer is not novyadev ($author_ok): $who" ;;
+        esac
+      done
+    fi
     ;;
   tree|staged)
     if [ "$mode" = staged ]; then
