@@ -1255,7 +1255,10 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 - An event not delivered within 30 days of when it was made is removed too: until then the core tries
   again, or the event waits for an add-on that is switched off, which gets it when it is switched on.
   Administration says, for each add-on, how many events ended undelivered and since when. The count
-  holds nothing of what they said.
+  never goes back to zero, and holds nothing of what they said.
+- An add-on that does not take its events never keeps another from getting its own. An event an add-on
+  refuses does not hold back the add-on's others; while it does not answer at all they wait together,
+  and go out the oldest first once it does.
 - An add-on changes only what it is the source of: the assets it supplied (their name, kind,
   serial number, hardware UUID and site, and retiring them when they leave its system), never a
   holder, an asset entered by hand or one another add-on supplied. Customers and requesters

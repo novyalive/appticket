@@ -12,3 +12,13 @@ ALTER TABLE addons
         ended_undelivered >= 0
         AND (ended_undelivered = 0) = (ended_undelivered_since IS NULL)
     );
+
+-- While an add-on does not answer at all, its events wait together and one at a time is tried: how many
+-- in a row it has not answered, and until when none is tried. Any answer ends it, a refusal too.
+ALTER TABLE addons
+    ADD COLUMN deliveries_unanswered integer NOT NULL DEFAULT 0,
+    ADD COLUMN deliveries_held_until timestamptz,
+    ADD CONSTRAINT addons_deliveries_held CHECK (
+        deliveries_unanswered >= 0
+        AND (deliveries_unanswered = 0) = (deliveries_held_until IS NULL)
+    );

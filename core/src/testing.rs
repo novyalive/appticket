@@ -360,8 +360,7 @@ pub async fn listener(db: &PgPool) {
 }
 
 /// The data of every `ticket.state_changed` event stored for [`listener`], or another add-on that
-/// receives them and has not taken them yet, oldest first and,
-/// within one transaction, by ticket number.
+/// receives them and has not taken them yet, oldest first and, within one transaction, by ticket number.
 pub async fn state_changes(db: &PgPool) -> Vec<serde_json::Value> {
     sqlx::query_scalar(
         "SELECT data FROM events WHERE kind = 'ticket.state_changed'
