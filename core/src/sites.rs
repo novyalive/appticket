@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 /// Fails as the site not found unless it exists and its customer is within `access`: for an
 /// agent, a site of a customer outside their access does not exist. Checked before anything is
@@ -36,11 +37,40 @@ pub struct Site {
 }
 
 /// Changes a site's name and address.
-pub async fn update(db: &PgPool, id: Uuid, name: &str, address: &str) -> Result<()> {
+pub async fn update(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    name: &str,
+    address: &str,
+) -> Result<()> {
+    let (name, address) = clean(name, address)?;
     let mut tx = db.begin().await?;
+    lock(&mut tx, id).await?;
+    let before: (String, String) = sqlx::query_as("SELECT name, address FROM sites WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let changed = changes((&before.0, &before.1), (name, address));
+    if changed.is_empty() {
+        return Ok(());
+    }
     update_in(&mut tx, id, name, address).await?;
-    tx.commit().await?;
-    Ok(())
+    let edited = What::SiteEdited(&changed);
+    record_and_commit(tx, recording, edited, &Concerned::Site(id)).await
+}
+
+/// The names of what differs between two names and addresses of a site, as an import's report and the
+/// activity record give them.
+pub(crate) fn changes(before: (&str, &str), after: (&str, &str)) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    if before.0 != after.0 {
+        changed.push("name");
+    }
+    if before.1 != after.1 {
+        changed.push("address");
+    }
+    changed
 }
 
 /// [`update`], inside the caller's transaction.
@@ -84,7 +114,7 @@ async fn lock(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(Uuid, boo
 
 /// Retires a site: it stays visible but gets no new requesters or assets, and the requesters and
 /// assets at it are left without a site.
-pub async fn retire(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn retire(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let (_, retired) = lock(&mut tx, id).await?;
     if retired {
@@ -105,8 +135,8 @@ pub async fn retire(db: &PgPool, id: Uuid) -> Result<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    let retired = What::SiteRetired;
+    record_and_commit(tx, recording, retired, &Concerned::Site(id)).await
 }
 
 /// The customer's sites, active ones first.
@@ -156,10 +186,17 @@ async fn name_free(
 }
 
 /// Adds a site to the customer.
-pub async fn create(db: &PgPool, customer: Uuid, name: &str, address: &str) -> Result<Uuid> {
+pub async fn create(
+    db: &PgPool,
+    recording: Recording<'_>,
+    customer: Uuid,
+    name: &str,
+    address: &str,
+) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     let id = create_in(&mut tx, customer, name, address).await?;
-    tx.commit().await?;
+    let created = What::SiteCreated { customer };
+    record_and_commit(tx, recording, created, &Concerned::Site(id)).await?;
     Ok(id)
 }
 
@@ -195,6 +232,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         create(
             &db,
+            testing::cli(),
             brightfield,
             " Head office ",
             "Via dei Tigli 1, Valfiorita",
@@ -203,6 +241,7 @@ mod tests {
         .unwrap();
         create(
             &db,
+            testing::cli(),
             brightfield,
             "Warehouse",
             "Strada delle Gru 4, Portoalto",
@@ -231,6 +270,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         create(
             &db,
+            testing::cli(),
             brightfield,
             "Head office",
             "Via dei Tigli 1, Valfiorita",
@@ -241,51 +281,88 @@ mod tests {
         for (name, address) in [(" ", "Via dei Tigli 1"), ("Lab", "  ")] {
             assert!(
                 matches!(
-                    create(&db, brightfield, name, address).await,
+                    create(&db, testing::cli(), brightfield, name, address).await,
                     Err(Error::Rule(_))
                 ),
                 "{name:?} at {address:?} accepted"
             );
         }
-        let Err(Error::Rule(why)) =
-            create(&db, brightfield, "HEAD OFFICE", "Corso dei Mulini 9").await
+        let Err(Error::Rule(why)) = create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "HEAD OFFICE",
+            "Corso dei Mulini 9",
+        )
+        .await
         else {
             panic!("a second active site with the same name was accepted");
         };
         assert!(why.contains("Head office"), "{why}");
-        create(&db, harbor, "Head office", "Molo delle Reti 2, Portoalto")
-            .await
-            .unwrap();
+        create(
+            &db,
+            testing::cli(),
+            harbor,
+            "Head office",
+            "Molo delle Reti 2, Portoalto",
+        )
+        .await
+        .unwrap();
     }
 
     #[sqlx::test]
     async fn a_site_is_corrected(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
-        create(&db, brightfield, "Warehouse", "Strada delle Gru 4")
-            .await
-            .unwrap();
+        let head = create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Warehouse",
+            "Strada delle Gru 4",
+        )
+        .await
+        .unwrap();
 
-        update(&db, head, "Head Office", " Via dei Tigli 1A, Valfiorita ")
-            .await
-            .unwrap();
+        update(
+            &db,
+            testing::cli(),
+            head,
+            "Head Office",
+            " Via dei Tigli 1A, Valfiorita ",
+        )
+        .await
+        .unwrap();
         let site = &of(&db, brightfield).await.unwrap()[0];
         assert_eq!(
             (site.name.as_str(), site.address.as_str()),
             ("Head Office", "Via dei Tigli 1A, Valfiorita")
         );
         assert!(matches!(
-            update(&db, head, "warehouse", "Via dei Tigli 1").await,
+            update(&db, testing::cli(), head, "warehouse", "Via dei Tigli 1").await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            update(&db, head, "Head office", "").await,
+            update(&db, testing::cli(), head, "Head office", "").await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            update(&db, Uuid::new_v4(), "Lab", "Via del Glicine 3").await,
+            update(
+                &db,
+                testing::cli(),
+                Uuid::new_v4(),
+                "Lab",
+                "Via del Glicine 3"
+            )
+            .await,
             Err(Error::NotFound(_))
         ));
     }
@@ -293,18 +370,39 @@ mod tests {
     #[sqlx::test]
     async fn a_retired_site_stays_and_frees_its_name(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let old = create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
-        create(&db, brightfield, "Warehouse", "Strada delle Gru 4")
-            .await
-            .unwrap();
+        let old = create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Warehouse",
+            "Strada delle Gru 4",
+        )
+        .await
+        .unwrap();
 
-        retire(&db, old).await.unwrap();
-        assert!(matches!(retire(&db, old).await, Err(Error::Rule(_))));
-        let new = create(&db, brightfield, "Head office", "Corso dei Mulini 9")
-            .await
-            .unwrap();
+        retire(&db, testing::cli(), old).await.unwrap();
+        assert!(matches!(
+            retire(&db, testing::cli(), old).await,
+            Err(Error::Rule(_))
+        ));
+        let new = create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Corso dei Mulini 9",
+        )
+        .await
+        .unwrap();
         let sites = of(&db, brightfield).await.unwrap();
         let listed: Vec<(Uuid, bool)> = sites
             .iter()
@@ -314,11 +412,17 @@ mod tests {
         assert_eq!(listed[2], (old, true), "retired sites stay, last");
 
         // A retired site can still be corrected, even under a name an active site now has.
-        update(&db, old, "Head office", "Via dei Tigli 1A, Valfiorita")
-            .await
-            .unwrap();
+        update(
+            &db,
+            testing::cli(),
+            old,
+            "Head office",
+            "Via dei Tigli 1A, Valfiorita",
+        )
+        .await
+        .unwrap();
         assert!(matches!(
-            retire(&db, Uuid::new_v4()).await,
+            retire(&db, testing::cli(), Uuid::new_v4()).await,
             Err(Error::NotFound(_))
         ));
     }
@@ -326,10 +430,16 @@ mod tests {
     #[sqlx::test]
     async fn retiring_a_site_leaves_its_assets_without_one(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
-        let lab = create(&db, brightfield, "Lab", "Via del Glicine 3")
+        let head = create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        let lab = create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
             .await
             .unwrap();
         let printer = testing::asset_kind(&db, "Printer").await;
@@ -338,7 +448,7 @@ mod tests {
                 site_id: Some(site),
                 ..testing::asset_fields(printer, name)
             };
-            crate::catalog::create_asset(&db, brightfield, &fields)
+            crate::catalog::create_asset(&db, testing::cli(), brightfield, &fields)
                 .await
                 .unwrap();
         }
@@ -347,12 +457,14 @@ mod tests {
             site_id: Some(head),
             ..testing::asset_fields(printer, "Printer 1F")
         };
-        crate::catalog::update_asset(&db, retired, &fields)
+        crate::catalog::update_asset(&db, testing::cli(), retired, &fields)
             .await
             .unwrap();
-        crate::catalog::retire_asset(&db, retired).await.unwrap();
+        crate::catalog::retire_asset(&db, testing::cli(), retired)
+            .await
+            .unwrap();
 
-        retire(&db, head).await.unwrap();
+        retire(&db, testing::cli(), head).await.unwrap();
         let sites: Vec<(String, Option<String>)> = crate::catalog::assets_of(&db, brightfield)
             .await
             .unwrap()
@@ -372,23 +484,34 @@ mod tests {
 
     #[sqlx::test]
     async fn an_offboarded_customer_s_sites_do_not_change(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let head = create(&db, brightfield, "Head office", "Via dei Tigli 1")
+        let head = create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
             .await
             .unwrap();
-        crate::customers::offboard(&db, brightfield).await.unwrap();
 
         assert!(matches!(
-            create(&db, brightfield, "Lab", "Via del Glicine 3").await,
+            create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3").await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            update(&db, head, "Head office", "Via dei Tigli 2").await,
+            update(&db, testing::cli(), head, "Head office", "Via dei Tigli 2").await,
             Err(Error::Rule(_))
         ));
-        assert!(matches!(retire(&db, head).await, Err(Error::Rule(_))));
+        assert!(matches!(
+            retire(&db, testing::cli(), head).await,
+            Err(Error::Rule(_))
+        ));
         assert_eq!(
             of(&db, brightfield).await.unwrap()[0].address,
             "Via dei Tigli 1"

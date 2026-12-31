@@ -187,14 +187,12 @@ async fn follow_sign_in_link(
     if !email_link_on(&state).await? {
         return Err(ApiError::Unauthorized);
     }
-    let token = portal::follow_link(
-        &state.db,
-        &link.token,
-        link.language,
-        state.session_limits.now(),
-    )
-    .await?
-    .ok_or(ApiError::Unauthorized)?;
+    let core = state.clone();
+    let followed = state.to_its_end(async move {
+        let clock = core.session_limits.clock();
+        portal::follow_link(&core.db, &link.token, link.language, clock).await
+    });
+    let token = followed.await??.ok_or(ApiError::Unauthorized)?;
     // The browser's earlier session, whoever's it was, ends: its cookie is replaced.
     if let Some(earlier) = jar.get(SESSION_COOKIE) {
         portal::sign_out(&state.db, earlier.value(), &state.session_limits).await?;

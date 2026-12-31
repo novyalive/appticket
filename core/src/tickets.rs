@@ -17,6 +17,7 @@ use crate::outbound::Sender;
 use crate::removed_passages::{self, Text};
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
+use crate::security_record::{self, Recording};
 use crate::slas::TicketSla;
 use crate::solution::{self, OutgoingMail, Written};
 use crate::ticket_deadlines::{self, Kind, TicketDeadline};
@@ -1202,7 +1203,7 @@ pub struct NewTicket {
 /// that does not exist is not found. Returns the ticket's number.
 pub async fn open(
     db: &PgPool,
-    clock: &Clock,
+    recording: Recording<'_>,
     new: &NewTicket,
     author: Uuid,
     access: &CustomerAccess,
@@ -1214,22 +1215,26 @@ pub async fn open(
     }
     let mut tx = db.begin().await?;
     crate::customers::share_for_ticket(&mut tx, customer).await?;
-    let requester = match new
+    let (requester, entry) = match new
         .requester_email
         .as_deref()
         .map(str::trim)
         .filter(|e| !e.is_empty())
     {
-        None => None,
+        None => (None, None),
         Some(email) => {
             let email = crate::requesters::clean_address(email)?;
-            Some(crate::requesters::find_or_create(&mut tx, customer, &email, None, access).await?)
+            let (requester, entry) = crate::requesters::find_or_create(
+                &mut tx, recording, None, customer, &email, None, access,
+            )
+            .await?;
+            (Some(requester), entry)
         }
     };
     // After the requester (`advisory_locks`, "The order of locks").
     crate::catalog::ensure_assets_fit(&mut tx, &new.asset_ids, customer).await?;
     let id = Uuid::new_v4();
-    let at = clock.now();
+    let at = recording.clock.now();
     let opened = insert_opened(
         &mut tx,
         Opening {
@@ -1255,6 +1260,7 @@ pub async fn open(
         insert_note(&mut tx, id, NoteAuthor::Agent(author), note, at).await?;
     }
     tx.commit().await?;
+    security_record::log(entry);
     Ok(number)
 }
 
@@ -1373,7 +1379,7 @@ pub struct Moved {
 /// (`ticket_deadlines::start_again`).
 pub async fn move_to_customer(
     db: &PgPool,
-    clock: &Clock,
+    recording: Recording<'_>,
     number: i64,
     customer: Uuid,
     requester: RequesterMove,
@@ -1426,14 +1432,17 @@ pub async fn move_to_customer(
         return rule(JUST_CHANGED);
     }
     hold_assignees(&mut tx, &[ticket_id]).await?;
-    let moved = match moving {
+    let (moved, entry) = match moving {
         Some(moving) => {
-            crate::requesters::move_requester(&mut tx, clock, moving, customer, mover).await?
+            let (moved, entry) =
+                crate::requesters::move_requester(&mut tx, recording, moving, customer, mover)
+                    .await?;
+            (moved, Some(entry))
         }
         None => {
             ensure_ticket_may_move_to(&mut tx, ticket_id, customer).await?;
             let unlinked = crate::catalog::unlink_for_move(&mut tx, &[ticket_id], customer).await?;
-            let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
+            let at = ticket_history::instant_on(&mut tx, ticket_id, recording.clock).await?;
             let (to, by) = (NewValue::Customer(customer), Changer::Agent(mover));
             ticket_history::record(&mut tx, &[ticket_id], to, by, at).await?;
             sqlx::query(concat!(
@@ -1448,11 +1457,12 @@ pub async fn move_to_customer(
             .await?;
             ticket_deadlines::start_again(&mut tx, ticket_id, at).await?;
             unassign_without_access(&mut tx, &[ticket_id], mover, at).await?;
-            Moved { moved: 1, unlinked }
+            (Moved { moved: 1, unlinked }, None)
         }
     };
     worked_on(&mut tx, ticket_id).await?;
     tx.commit().await?;
+    security_record::log(entry);
     Ok(moved)
 }
 
@@ -2347,7 +2357,9 @@ mod tests {
         let c = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
-        crate::key_requesters::mark(&db, ivo, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ivo, None)
+            .await
+            .unwrap();
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;
         let Err(Error::Rule(why)) = reply(
@@ -2380,14 +2392,20 @@ mod tests {
         let c = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
         testing::requester(&db, c, "nora@brightfield.test").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         for (key, contact) in [(ada, Some("ada@home.test")), (lena, None), (ivo, None)] {
-            crate::key_requesters::mark(&db, key, contact)
+            crate::key_requesters::mark(&db, testing::cli(), key, contact)
                 .await
                 .unwrap();
         }
@@ -2540,7 +2558,7 @@ mod tests {
 
         let moved = move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             first,
             harbor,
             RequesterMove::Move,
@@ -2584,7 +2602,7 @@ mod tests {
         assert_eq!(
             move_to_customer(
                 &db,
-                &Clock::system(),
+                testing::cli(),
                 first,
                 harbor,
                 RequesterMove::Remove,
@@ -2610,7 +2628,7 @@ mod tests {
         assert!(matches!(
             move_to_customer(
                 &db,
-                &Clock::system(),
+                testing::cli(),
                 first,
                 harbor,
                 RequesterMove::Remove,
@@ -2653,7 +2671,7 @@ mod tests {
             Some("Ada@Brightfield.test"),
             Some("Called at 9."),
         );
-        let n = open(&db, &Clock::system(), &called, a, &CustomerAccess::All)
+        let n = open(&db, testing::cli(), &called, a, &CustomerAccess::All)
             .await
             .unwrap();
         let ticket = detail_without_remote_sessions(&db, n).await.unwrap();
@@ -2667,7 +2685,7 @@ mod tests {
         assert!(!ticket.customer.is_help_desk);
 
         let certificate = by_hand(brightfield, "Renew the certificate", None, None);
-        let planned = open(&db, &Clock::system(), &certificate, a, &CustomerAccess::All)
+        let planned = open(&db, testing::cli(), &certificate, a, &CustomerAccess::All)
             .await
             .unwrap();
         assert!(
@@ -2679,12 +2697,12 @@ mod tests {
         );
         let ivo = by_hand(brightfield, "x", Some("ivo@harbor.test"), None);
         assert!(matches!(
-            open(&db, &Clock::system(), &ivo, a, &CustomerAccess::All).await,
+            open(&db, testing::cli(), &ivo, a, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
         let untitled = by_hand(brightfield, "  ", None, None);
         assert!(matches!(
-            open(&db, &Clock::system(), &untitled, a, &CustomerAccess::All).await,
+            open(&db, testing::cli(), &untitled, a, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }
@@ -2695,7 +2713,9 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let a = testing::agent(&db, "marco@northgate.test").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::requesters::depart(&db, ada).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), ada)
+            .await
+            .unwrap();
 
         let for_brightfield = by_hand(
             brightfield,
@@ -2705,7 +2725,7 @@ mod tests {
         );
         let Err(Error::Rule(why)) = open(
             &db,
-            &Clock::system(),
+            testing::cli(),
             &for_brightfield,
             a,
             &CustomerAccess::All,
@@ -2722,7 +2742,7 @@ mod tests {
             Some("ada@brightfield.test"),
             None,
         );
-        let n = open(&db, &Clock::system(), &for_harbor, a, &CustomerAccess::All)
+        let n = open(&db, testing::cli(), &for_harbor, a, &CustomerAccess::All)
             .await
             .unwrap();
         let requester = detail_without_remote_sessions(&db, n)
@@ -2752,7 +2772,7 @@ mod tests {
         let other = db.clone();
         let opening = tokio::spawn(async move {
             let call = by_hand(brightfield, "Phone: VPN down", None, None);
-            open(&other, &Clock::system(), &call, a, &CustomerAccess::All).await
+            open(&other, testing::cli(), &call, a, &CustomerAccess::All).await
         });
         assert!(testing::some_statement_waits_for_a_lock(&db).await);
         assert!(!opening.is_finished());
@@ -2780,7 +2800,9 @@ mod tests {
     async fn a_recipient_who_stopped_being_key_is_a_conflict(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
-        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), lena, None)
+            .await
+            .unwrap();
         let a = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "n1@brightfield.test").await;
 
@@ -2795,7 +2817,9 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::key_requesters::unmark(&db, lena).await.unwrap();
+        crate::key_requesters::unmark(&db, testing::cli(), lena)
+            .await
+            .unwrap();
         let Err(Error::Rule(why)) = outgoing
             .queue(&mut tx, &sender(), "lena@brightfield.test")
             .await
@@ -2814,14 +2838,22 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, lena, "lena@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
-        crate::key_requesters::mark(&db, lena, Some("lena@home.test"))
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            lena,
+            "lena@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), lena, Some("lena@home.test"))
             .await
             .unwrap();
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
-        crate::key_requesters::mark(&db, ivo, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ivo, None)
+            .await
+            .unwrap();
         let a = testing::agent(&db, "marco@northgate.test").await;
         let hers = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
         let none = testing::ticket(&db, c, None, "n1@brightfield.test").await;
@@ -2874,20 +2906,13 @@ mod tests {
             .collect()
     }
 
-    /// A site of the customer, by name.
-    async fn site(db: &PgPool, customer: Uuid, name: &str) -> Uuid {
-        crate::sites::create(db, customer, name, "Via dei Tigli 1")
-            .await
-            .unwrap()
-    }
-
     /// Puts the requester at `site`, or at none.
     async fn put_at(db: &PgPool, requester: Uuid, site: Option<Uuid>) {
         let details = crate::requesters::RequesterDetails {
             site_id: site,
             ..Default::default()
         };
-        crate::requesters::update(db, requester, &details)
+        crate::requesters::update(db, testing::cli(), requester, &details)
             .await
             .unwrap();
     }
@@ -2897,10 +2922,10 @@ mod tests {
     #[sqlx::test]
     async fn a_ticket_is_at_the_sites_of_its_assets(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
-        let warehouse = site(&db, c, "Warehouse").await;
-        let depot = site(&db, c, "Depot").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
+        let warehouse = testing::site(&db, c, "Warehouse").await;
+        let depot = testing::site(&db, c, "Depot").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(lab)).await;
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
@@ -2909,6 +2934,7 @@ mod tests {
         let printer = crate::testing::asset_kind(&db, "Printer").await;
         let pc = crate::catalog::create_asset(
             &db,
+            testing::cli(),
             c,
             &testing::asset_details(laptop, "PC-0042", None, Some(depot), Some(ada)),
         )
@@ -2916,6 +2942,7 @@ mod tests {
         .unwrap();
         let printer_2f = crate::catalog::create_asset(
             &db,
+            testing::cli(),
             c,
             &testing::asset_details(printer, "Printer 2F", None, Some(warehouse), Some(ada)),
         )
@@ -2936,7 +2963,7 @@ mod tests {
     #[sqlx::test]
     async fn a_ticket_without_assets_is_at_its_requester_s_site(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
-        let head = site(&db, c, "Head office").await;
+        let head = testing::site(&db, c, "Head office").await;
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
         put_at(&db, lena, Some(head)).await;
         let hers = testing::ticket(&db, c, Some(lena), "a1@brightfield.test").await;
@@ -2961,13 +2988,14 @@ mod tests {
     #[sqlx::test]
     async fn a_closed_ticket_keeps_its_sites(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
         let pc = crate::catalog::create_asset(
             &db,
+            testing::cli(),
             c,
             &testing::asset_details(laptop, "PC-0042", None, None, Some(ada)),
         )
@@ -2994,12 +3022,15 @@ mod tests {
         assert_eq!(at(&db, resolved).await, ["Lab"], "so does a resolved one");
         crate::catalog::update_asset(
             &db,
+            testing::cli(),
             pc,
             &testing::asset_details(laptop, "PC-0042", None, Some(lab), None),
         )
         .await
         .unwrap();
-        crate::sites::retire(&db, head).await.unwrap();
+        crate::sites::retire(&db, testing::cli(), head)
+            .await
+            .unwrap();
         for n in [by_asset, by_requester] {
             assert_eq!(at(&db, n).await, ["Head office"], "ticket {n}");
         }
@@ -3011,8 +3042,8 @@ mod tests {
     #[sqlx::test]
     async fn the_database_keeps_the_sites_of_closed_tickets(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let n = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
@@ -3049,13 +3080,14 @@ mod tests {
     async fn a_closed_ticket_moved_with_its_requester_leaves_its_sites(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let printer = testing::asset_kind(&db, "Printer").await;
         let printer_2f = crate::catalog::create_asset(
             &db,
+            testing::cli(),
             c,
             &testing::asset_details(printer, "Printer 2F", None, Some(lab), None),
         )
@@ -3075,7 +3107,7 @@ mod tests {
 
         crate::requesters::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             ada,
             harbor,
             testing::desk(&db).await,
@@ -3095,9 +3127,9 @@ mod tests {
     async fn the_database_keeps_only_sites_of_the_customer_of_a_closed_ticket(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
-        let quay = site(&db, harbor, "Quay office").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
+        let quay = testing::site(&db, harbor, "Quay office").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let closed = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
@@ -3153,7 +3185,7 @@ mod tests {
     async fn moved_while_closing(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = site(&db, c, "Head office").await;
+        let head = testing::site(&db, c, "Head office").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
         let n = testing::ticket(&db, c, Some(ada), "a1@brightfield.test").await;
@@ -3169,7 +3201,7 @@ mod tests {
         let moving = tokio::spawn(async move {
             crate::requesters::move_to_customer(
                 &other,
-                &Clock::system(),
+                testing::cli(),
                 ada,
                 harbor,
                 testing::desk(&other).await,
@@ -3193,11 +3225,12 @@ mod tests {
     #[sqlx::test]
     async fn closing_does_not_wait_for_an_asset_being_moved(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
         let printer = testing::asset_kind(&db, "Printer").await;
         let printer_2f = crate::catalog::create_asset(
             &db,
+            testing::cli(),
             c,
             &testing::asset_details(printer, "Printer 2F", None, Some(head), None),
         )
@@ -3243,18 +3276,13 @@ mod tests {
             .version;
         migrator.run_to(this - 1, &db).await.unwrap();
         let c = testing::customer(&db, "Brightfield").await;
-        let head = site(&db, c, "Head office").await;
-        let lab = site(&db, c, "Lab").await;
+        let head = testing::site(&db, c, "Head office").await;
+        let lab = testing::site(&db, c, "Lab").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
-        put_at(&db, ada, Some(head)).await;
+        testing::put_at_before_the_record(&db, ada, head).await;
         let printer = testing::asset_kind(&db, "Printer").await;
-        let printer_2f = crate::catalog::create_asset(
-            &db,
-            c,
-            &testing::asset_details(printer, "Printer 2F", None, Some(lab), None),
-        )
-        .await
-        .unwrap();
+        let details = testing::asset_details(printer, "Printer 2F", None, Some(lab), None);
+        let printer_2f = testing::add_asset(&db, c, &details).await;
         // Written directly: the code of today writes columns this schema does not have yet.
         let by_asset =
             testing::ticket_without_origin(&db, c, Some(ada), "a1@brightfield.test").await;
@@ -3280,6 +3308,7 @@ mod tests {
         put_at(&db, ada, Some(lab)).await;
         crate::catalog::update_asset(
             &db,
+            testing::cli(),
             printer_2f,
             &testing::asset_details(printer, "Printer 2F", None, Some(head), None),
         )
@@ -3374,7 +3403,7 @@ mod tests {
             async move {
                 move_to_customer(
                     &db,
-                    &Clock::system(),
+                    testing::cli(),
                     n,
                     harbor,
                     RequesterMove::Remove,

@@ -257,11 +257,19 @@ async fn a_known_kind_with_a_content_this_version_cannot_read_is_not_known(db: P
     let admin = Client::new(&db).await;
     assistant(&db, &admin).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    crate::customers::add_domain(&db, brightfield, "brightfield.test", &CustomerAccess::All)
+    crate::customers::add_domain(
+        &db,
+        testing::cli(),
+        brightfield,
+        "brightfield.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
+    let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
+    crate::requesters::depart(&db, testing::cli(), ada)
         .await
         .unwrap();
-    let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-    crate::requesters::depart(&db, ada).await.unwrap();
     let limited = agent_with(
         &db,
         "lena@northgate.test",
@@ -345,7 +353,9 @@ async fn a_limited_agent_is_not_shown_a_proposal_of_an_unknown_kind(db: PgPool) 
     assistant(&db, &admin).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-    crate::requesters::depart(&db, ada).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), ada)
+        .await
+        .unwrap();
     let limited = agent_with(
         &db,
         "lena@northgate.test",

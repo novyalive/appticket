@@ -40,23 +40,20 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "the customers of the help desk and what is imported of them: neither what an agent nor what an \
-         add-on may do changes",
-        &[
-            "customer add NAME --domain --help-desk",
-            "import --customers --sites --requesters --assets --apply --left-out",
-        ],
-    ),
-    (
         "the form of the database and what a new version starts with, also of roles and their \
          permissions: nobody chooses it, and docs/upgrading.md says it",
         &["migrate"],
     ),
 ];
 
-/// The command that goes on running, with the test that looks at the entries of its start.
-const TESTED_APART: &[(&str, &str)] = &[(
-    "serve --listen --imap-url --imap-url-file --smtp-url --smtp-url-file --mail-ca-file --mail-from \
+/// The command that goes on running and the one that reads files, with the tests that look at their entries.
+const TESTED_APART: &[(&str, &str)] = &[
+    (
+        "import --customers --sites --requesters --assets --apply --left-out",
+        "`an_import_by_command_is_one_entry`",
+    ),
+    (
+        "serve --listen --imap-url --imap-url-file --smtp-url --smtp-url-file --mail-ca-file --mail-from \
      --mail-from-name --imap-import-existing --imap-poll-seconds --mail-max-message-bytes --web-dir \
      --frame-ancestors --sign-in-failures --sign-in-window-seconds --sign-in-links-per-domain \
      --trusted-proxies --session-idle-minutes --session-max-hours --public-url --oidc-issuer \
@@ -64,8 +61,9 @@ const TESTED_APART: &[(&str, &str)] = &[(
      --oidc-authorized-group --oidc-group-claim --portal-oidc-issuer --portal-oidc-client-id \
      --portal-oidc-client-secret --portal-oidc-client-secret-file --portal-oidc-label \
      --portal-oidc-authorized-group --portal-oidc-group-claim",
-    "`the_core_records_the_sessions_it_ends_as_it_starts`, of the process itself",
-)];
+        "`the_core_records_the_sessions_it_ends_as_it_starts`, of the process itself",
+    ),
+];
 
 /// Each command there is to give, with what it takes, such as `role rename NAME NEW_NAME`, so that an
 /// option it is given later is looked at too: also one that has others under it and does something of
@@ -164,6 +162,11 @@ pub(super) const CUSTOMERS_PROVIDER: &[&str] = &[
 ];
 
 const WALKED: &[Change] = &[
+    once(change(
+        "customer add NAME --domain --help-desk",
+        &["Brightfield", "--domain", "brightfield.test"],
+        &[("customer.created", "customer")],
+    )),
     once(change(
         "role add NAME --permission",
         &["Front desk", "--permission", "tickets.reply"],
@@ -341,4 +344,30 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         assert!(run(&db, refused).await.is_err(), "{refused:?}");
     }
     assert_eq!(all_entries(&api).await.len(), written, "what is refused");
+}
+
+/// `hd import` leaves one entry when it is told to apply the files, and changes something: none when it
+/// only says what it would do, or finds all as the files have it.
+#[sqlx::test]
+async fn an_import_by_command_is_one_entry(db: PgPool) {
+    let api = Client::new(&db).await;
+    let file = std::env::temp_dir().join(format!("hd-customers-{}.csv", uuid::Uuid::new_v4()));
+    std::fs::write(&file, "name\nBrightfield\nOakmont\n").unwrap();
+    let args = ["import", "--customers", file.to_str().unwrap()];
+    let apply = [&args[..], &["--apply"]].concat();
+    let mut left = Vec::new();
+    for args in [&args[..], &apply, &apply] {
+        run(&db, args).await.unwrap();
+        left.push(all_entries(&api).await.len());
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(left, [0, 1, 1]);
+    let entries = all_entries(&api).await;
+    assert_eq!(
+        told(&entries),
+        [("import.applied", "command_line", "import")]
+    );
+    let counts = serde_json::json!({"customers": {"created": 2, "edited": 0}});
+    assert_eq!(entries[0]["after"], counts);
+    assert_eq!(entries[0]["address"], Value::Null);
 }

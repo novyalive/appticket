@@ -14,6 +14,7 @@ use tracing_subscriber::EnvFilter;
 use crate::faults::Setting;
 
 mod actor;
+mod addon_runs;
 mod addon_tickets;
 mod addons;
 mod address_mask;
@@ -412,6 +413,11 @@ async fn main() -> anyhow::Result<()> {
                 db.clone(),
                 clock::Clock::system(),
                 Duration::from_secs(600),
+            ));
+            tokio::spawn(addon_runs::tell_every(
+                db.clone(),
+                clock::Clock::system(),
+                Duration::from_secs(10),
             ));
             tokio::spawn(auth::forget_ended_every(
                 db.clone(),

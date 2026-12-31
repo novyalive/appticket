@@ -81,7 +81,9 @@ pub(super) async fn e_mail_by(
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(&mut tx, clock, &incoming).await.unwrap();
+    let routed = crate::mail::route(&mut tx, clock, &incoming, &mut None)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let ticket = match routed {
         crate::mail::Routed::NewTicket { ticket_id } | crate::mail::Routed::Reply { ticket_id } => {
@@ -102,11 +104,19 @@ async fn desk(db: &PgPool) -> Desk {
     let oakmont = testing::customer(db, "Oakmont").await;
     testing::requester(db, northgate, "sara@northgate.test").await;
     let ada = testing::requester(db, brightfield, ADA_S_MAIL).await;
-    crate::requesters::add_address(db, ada, SIGNED_IN_WITH, &CustomerAccess::All)
+    crate::requesters::add_address(
+        db,
+        testing::cli(),
+        ada,
+        SIGNED_IN_WITH,
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
+    let kim = testing::requester(db, brightfield, "kim@brightfield.test").await;
+    crate::key_requesters::mark(db, testing::cli(), kim, None)
         .await
         .unwrap();
-    let kim = testing::requester(db, brightfield, "kim@brightfield.test").await;
-    crate::key_requesters::mark(db, kim, None).await.unwrap();
     let lea = testing::requester(db, brightfield, "lea@brightfield.test").await;
     testing::requester(db, oakmont, "otto@oakmont.test").await;
 

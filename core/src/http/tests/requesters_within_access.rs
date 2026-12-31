@@ -41,10 +41,10 @@ async fn customer_fixture(
     site: &str,
 ) -> CustomerFixture {
     let id = testing::customer(db, name).await;
-    crate::customers::add_domain(db, id, domain, &CustomerAccess::All)
+    crate::customers::add_domain(db, testing::cli(), id, domain, &CustomerAccess::All)
         .await
         .unwrap();
-    let site = crate::sites::create(db, id, site, "Via dei Tigli 1")
+    let site = crate::sites::create(db, testing::cli(), id, site, "Via dei Tigli 1")
         .await
         .unwrap();
     let requester = testing::requester(db, id, address).await;
@@ -52,7 +52,7 @@ async fn customer_fixture(
         site_id: Some(site),
         ..Default::default()
     };
-    crate::requesters::update(db, requester, &at_site)
+    crate::requesters::update(db, testing::cli(), requester, &at_site)
         .await
         .unwrap();
     let twin = testing::requester(db, id, &format!("twin.{address}")).await;
@@ -584,7 +584,9 @@ async fn a_departed_requester_s_address_passes_within_the_access_at_any_domain(d
     let oakmont = customers.oakmont.id;
     let gone = testing::requester(&db, oakmont, "gone@elsewhere.test").await;
     for departed in [gone, customers.oakmont.twin] {
-        crate::requesters::depart(&db, departed).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), departed)
+            .await
+            .unwrap();
     }
     let ines = agent_with(
         &db,
@@ -621,7 +623,9 @@ async fn an_address_of_a_departed_requester_outside_the_access_stays_where_it_is
         customers.brightfield.requester,
         customers.oakmont.twin,
     );
-    crate::requesters::depart(&db, otto_twin).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), otto_twin)
+        .await
+        .unwrap();
     let limited = agent_with(
         &db,
         "lena@northgate.test",

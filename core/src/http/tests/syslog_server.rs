@@ -1,7 +1,7 @@
 //! The syslog server the security record is sent to (docs/domain-rules.md, "Security record"): set up,
 //! changed and removed through the API, and what a server then receives.
 
-mod receiver;
+pub(super) mod receiver;
 
 use std::time::Duration;
 
@@ -35,7 +35,7 @@ const HERE: &[&str] = &["127.0.0.1", "localhost"];
 const PUBLIC_URL: &str = "https://helpdesk.example.com/desk";
 
 /// A core that sends the entries of `api`'s record.
-fn a_core(api: &Client) -> Forwarder {
+pub(super) fn a_core(api: &Client) -> Forwarder {
     let (db, clock) = (api.state.db.clone(), api.state.clock.clone());
     Forwarder::new(db, clock, Some(PUBLIC_URL))
 }
@@ -100,7 +100,7 @@ async fn remove(api: &Client) {
 }
 
 /// An Administrator, and a server that takes what it is sent, set up by them.
-async fn set_up(db: &PgPool) -> (Client, Authority, Receiver) {
+pub(super) async fn set_up(db: &PgPool) -> (Client, Authority, Receiver) {
     let api = Client::new(db).await;
     let authority = Authority::new();
     let receiver = Receiver::start(&authority, HERE, Behaviour::Takes).await;
@@ -127,12 +127,13 @@ async fn sign_in(api: &Client) {
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
 }
 
-/// The record as `api` reads it, the oldest first, without the names that customers have now, which no
-/// message has.
+/// The record as `api` reads it, the oldest first, without the names that customers and what is theirs have now,
+/// which no message has.
 async fn record(api: &Client) -> Vec<Value> {
     let mut entries = all_entries(api).await;
     for entry in &mut entries {
-        entry.as_object_mut().unwrap().remove("customers");
+        let entry = entry.as_object_mut().unwrap();
+        entry.retain(|name, _| name != "customers" && name != "mentioned");
     }
     entries
 }
@@ -1203,6 +1204,7 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
                 "before": before,
                 "after": after,
                 "customers": [],
+                "mentioned": [],
             })
         );
     }

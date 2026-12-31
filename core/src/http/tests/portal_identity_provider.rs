@@ -37,10 +37,14 @@ async fn through(
     identity: &Identity,
     language: Language,
 ) -> Result<Client, ProviderRefusal> {
-    let signed_in =
-        crate::portal::sign_in_through_provider(db, identity, language, crate::auth::tests::now())
-            .await
-            .unwrap()?;
+    let signed_in = crate::portal::sign_in_through_provider(
+        db,
+        identity,
+        language,
+        &crate::clock::Clock::test(),
+    )
+    .await
+    .unwrap()?;
     Ok(Client::with_cookie(
         AppState::for_tests(db),
         &format!("{}={signed_in}", crate::portal::SESSION_COOKIE),
@@ -615,7 +619,7 @@ async fn first_sign_ins_at_once_make_one_requester(db: PgPool) {
                 &db,
                 &eli,
                 Language::En,
-                crate::auth::tests::now(),
+                &crate::clock::Clock::test(),
             )
             .await
             .unwrap()
@@ -987,7 +991,7 @@ pub(super) async fn ada_through(state: &AppState) -> Client {
         &state.db,
         &ada,
         Language::En,
-        state.session_limits.now(),
+        state.session_limits.clock(),
     )
     .await
     .unwrap()

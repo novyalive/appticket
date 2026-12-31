@@ -103,10 +103,10 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
     let admin = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let oakmont = testing::customer(&db, "Oakmont").await;
-    let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+    let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
         .await
         .unwrap();
-    crate::catalog::use_service(&db, mail, brightfield)
+    crate::catalog::use_service(&db, testing::cli(), mail, brightfield)
         .await
         .unwrap();
     let (status, body) = admin

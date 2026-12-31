@@ -1329,7 +1329,9 @@ async fn an_sla_says_how_many_customers_have_it(db: PgPool) {
     }
     // Oakmont and Hazelton are on the default.
     assert_eq!(customers(&admin).await, counted(1, 3));
-    crate::customers::offboard(&db, hazelton).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), hazelton)
+        .await
+        .unwrap();
     assert_eq!(customers(&admin).await, counted(1, 2));
 
     let limited = |email, only| {

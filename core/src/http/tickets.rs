@@ -1255,7 +1255,7 @@ pub struct CustomerChange {
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn move_ticket(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(number): Path<i64>,
     Json(change): Json<CustomerChange>,
 ) -> Result<Json<Moved>, ApiError> {
@@ -1266,18 +1266,20 @@ async fn move_ticket(
         .customer_access
         .require_customer(change.customer_id, "customer")?;
     agent.grant.require(Permission::MoveTickets)?;
-    Ok(Json(
+    let core = state.clone();
+    let done = state.to_its_end(async move {
         tickets::move_to_customer(
-            &state.db,
-            &state.clock,
+            &core.db,
+            core.recording(&actor),
             number,
             change.customer_id,
             change.requester,
             agent.id,
             &agent.customer_access,
         )
-        .await?,
-    ))
+        .await
+    });
+    Ok(Json(done.await??))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1468,7 +1470,7 @@ pub struct OpenedTicket {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn open_ticket(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(new): Json<tickets::NewTicket>,
 ) -> Result<(StatusCode, Json<OpenedTicket>), ApiError> {
     agent
@@ -1491,14 +1493,18 @@ async fn open_ticket(
     for &asset in &new.asset_ids {
         catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
     }
-    let number = tickets::open(
-        &state.db,
-        &state.clock,
-        &new,
-        agent.id,
-        &agent.customer_access,
-    )
-    .await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        tickets::open(
+            &core.db,
+            core.recording(&actor),
+            &new,
+            agent.id,
+            &agent.customer_access,
+        )
+        .await
+    });
+    let number = done.await??;
     Ok((StatusCode::CREATED, Json(OpenedTicket { number })))
 }
 
@@ -1567,23 +1573,25 @@ async fn set_topic(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn accept_proposal(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<Json<crate::proposals::Accepted>, ApiError> {
     crate::proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent
         .grant
         .require(crate::proposals::needs(&state.db, id, true).await?)?;
-    Ok(Json(
+    let core = state.clone();
+    let done = state.to_its_end(async move {
         crate::proposals::accept(
-            &state.db,
-            &state.clock,
+            &core.db,
+            core.recording(&actor),
             id,
             agent.id,
             &agent.customer_access,
         )
-        .await?,
-    ))
+        .await
+    });
+    Ok(Json(done.await??))
 }
 
 /// Discards a proposal. A proposal not shown to the agent is not found.

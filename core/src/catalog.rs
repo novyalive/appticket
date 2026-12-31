@@ -12,6 +12,7 @@ use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::linked_addons::LinkedAddon;
 use crate::requesters::SiteRef;
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Asset {
@@ -516,12 +517,34 @@ pub(crate) async fn lock_stored(
     )
 }
 
+/// The names of the details whose values differ, as an import's report and the activity record give them,
+/// in the order of the columns of an assets file.
+pub(crate) fn changes(before: &AssetFields, after: &AssetFields) -> Vec<&'static str> {
+    [
+        ("name", before.name == after.name),
+        ("serial_number", before.serial_number == after.serial_number),
+        ("kind", before.kind_id == after.kind_id),
+        ("site", before.site_id == after.site_id),
+        ("holder", before.holder_id == after.holder_id),
+    ]
+    .into_iter()
+    .filter(|(_, same)| !same)
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// Adds an asset the customer owns, with its details (see [`update_asset`]).
-pub async fn create_asset(db: &PgPool, customer: Uuid, fields: &AssetFields) -> Result<Uuid> {
+pub async fn create_asset(
+    db: &PgPool,
+    recording: Recording<'_>,
+    customer: Uuid,
+    fields: &AssetFields,
+) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     crate::customers::lock_active(&mut tx, customer).await?;
     let id = create_asset_in(&mut tx, customer, fields).await?;
-    tx.commit().await?;
+    let created = What::AssetCreated { customer };
+    record_and_commit(tx, recording, created, &Concerned::Asset(id)).await?;
     Ok(id)
 }
 
@@ -553,7 +576,12 @@ pub(crate) async fn create_asset_in(
 /// customer's that is not retired; the holder is a requester of that customer who has not departed,
 /// and a retired asset has none. Agents do not change an offboarded customer's assets, as they add
 /// none to it.
-pub async fn update_asset(db: &PgPool, id: Uuid, fields: &AssetFields) -> Result<()> {
+pub async fn update_asset(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    fields: &AssetFields,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     // An asset never changes customer, so its customer can be read before it is locked. The
     // customer is locked first (FOR UPDATE), as by every change to its requesters, sites and
@@ -567,18 +595,22 @@ pub async fn update_asset(db: &PgPool, id: Uuid, fields: &AssetFields) -> Result
         .await?
         .ok_or(Error::NotFound("asset"))?;
     crate::customers::lock_active(&mut tx, customer).await?;
-    update_asset_in(&mut tx, id, customer, fields).await?;
-    tx.commit().await?;
-    Ok(())
+    let changed = update_asset_in(&mut tx, id, customer, fields).await?;
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let edited = What::AssetEdited(&changed);
+    record_and_commit(tx, recording, edited, &Concerned::Asset(id)).await
 }
 
-/// [`update_asset`], inside the caller's transaction, the asset's `customer` locked by the caller.
+/// [`update_asset`], inside the caller's transaction, the asset's `customer` locked by the caller. Returns
+/// the names of the details that changed; when none did, nothing is written.
 pub(crate) async fn update_asset_in(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     customer: Uuid,
     fields: &AssetFields,
-) -> Result<()> {
+) -> Result<Vec<&'static str>> {
     let details = checked_details(tx, customer, fields).await?;
     let stored = lock_stored(tx, id).await?;
     if stored.retired && fields.holder_id.is_some() {
@@ -604,20 +636,29 @@ pub(crate) async fn update_asset_in(
             "changes its kind, name, serial number and site, while agents give it a holder",
         );
     }
+    let after = AssetFields {
+        name: details.name,
+        serial_number: details.serial_number,
+        ..fields.clone()
+    };
+    let changed = changes(&stored.fields(), &after);
+    if changed.is_empty() {
+        return Ok(changed);
+    }
     sqlx::query(
         "UPDATE assets SET kind_id = $2, name = $3, serial_number = $4, site_id = $5,
                 holder_id = $6
          WHERE id = $1",
     )
     .bind(id)
-    .bind(fields.kind_id)
-    .bind(details.name)
-    .bind(details.serial_number)
-    .bind(fields.site_id)
-    .bind(fields.holder_id)
+    .bind(after.kind_id)
+    .bind(&after.name)
+    .bind(&after.serial_number)
+    .bind(after.site_id)
+    .bind(after.holder_id)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(changed)
 }
 
 /// An asset's name and serial number, cleaned to be stored.
@@ -694,7 +735,7 @@ async fn kind_exists<'e>(db: impl sqlx::PgExecutor<'e>, kind: Uuid) -> Result<()
 /// Retires an asset: it stays on the tickets that refer to it but gets no new links, and it loses
 /// its holder. An asset an add-on supplied is retired by that add-on only, when it leaves the
 /// add-on's system.
-pub async fn retire_asset(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn retire_asset(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let asset: Option<StoredAsset> =
         sqlx::query_as(stored_assets!("WHERE id = $1 FOR NO KEY UPDATE"))
@@ -722,8 +763,8 @@ pub async fn retire_asset(db: &PgPool, id: Uuid) -> Result<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    let retired = What::AssetRetired;
+    record_and_commit(tx, recording, retired, &Concerned::Asset(id)).await
 }
 
 /// Refuses an agent's change to an asset `addon` supplied: only its source does `what`. The
@@ -822,7 +863,12 @@ pub async fn service_detail(
 }
 
 /// Adds a service; the help desk's own organization uses it from the start.
-pub async fn create_service(db: &PgPool, name: &str, description: &str) -> Result<Uuid> {
+pub async fn create_service(
+    db: &PgPool,
+    recording: Recording<'_>,
+    name: &str,
+    description: &str,
+) -> Result<Uuid> {
     let name = text(name, "name")?;
     let mut tx = db.begin().await?;
     // Taken before the name, as its use of the service refers to it: linking its assets by hand holds
@@ -851,12 +897,20 @@ pub async fn create_service(db: &PgPool, name: &str, description: &str) -> Resul
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
+    let created = What::ServiceCreated;
+    record_and_commit(tx, recording, created, &Concerned::Service(id)).await?;
     Ok(id)
 }
 
-pub async fn update_service(db: &PgPool, id: Uuid, name: &str, description: &str) -> Result<()> {
+pub async fn update_service(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    name: &str,
+    description: &str,
+) -> Result<()> {
     let name = text(name, "name")?;
+    let description = description.trim();
     let mut tx = db.begin().await?;
     let taken: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM services WHERE name = $1 AND id <> $2)")
@@ -867,38 +921,52 @@ pub async fn update_service(db: &PgPool, id: Uuid, name: &str, description: &str
     if taken {
         return rule(format!("there is already a service called {name}"));
     }
-    let updated = sqlx::query("UPDATE services SET name = $2, description = $3 WHERE id = $1")
+    let before: Option<(String, String)> =
+        sqlx::query_as("SELECT name, description FROM services WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let before = before.ok_or(Error::NotFound("service"))?;
+    let mut changed = Vec::new();
+    if before.0 != name {
+        changed.push("name");
+    }
+    if before.1 != description {
+        changed.push("description");
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("UPDATE services SET name = $2, description = $3 WHERE id = $1")
         .bind(id)
         .bind(&name)
-        .bind(description.trim())
+        .bind(description)
         .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    if updated == 0 {
-        return Err(Error::NotFound("service"));
-    }
-    tx.commit().await?;
-    Ok(())
+        .await?;
+    let edited = What::ServiceEdited(&changed);
+    record_and_commit(tx, recording, edited, &Concerned::Service(id)).await
 }
 
 /// Retires a service: it stays on the tickets that refer to it but gets no new links or users.
-pub async fn retire_service(db: &PgPool, id: Uuid) -> Result<()> {
-    let retired: Option<bool> =
-        sqlx::query_scalar("SELECT retired_at IS NOT NULL FROM services WHERE id = $1")
-            .bind(id)
-            .fetch_optional(db)
-            .await?;
+pub async fn retire_service(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let retired: Option<bool> = sqlx::query_scalar(
+        "SELECT retired_at IS NOT NULL FROM services WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     match retired {
-        None => Err(Error::NotFound("service")),
-        Some(true) => rule("the service is already retired"),
-        Some(false) => {
-            sqlx::query("UPDATE services SET retired_at = now() WHERE id = $1")
-                .bind(id)
-                .execute(db)
-                .await?;
-            Ok(())
-        }
+        None => return Err(Error::NotFound("service")),
+        Some(true) => return rule("the service is already retired"),
+        Some(false) => {}
     }
+    sqlx::query("UPDATE services SET retired_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let retired = What::ServiceRetired;
+    record_and_commit(tx, recording, retired, &Concerned::Service(id)).await
 }
 
 /// Makes the help desk's own organization a user of every service; run when it is created.
@@ -916,7 +984,12 @@ pub async fn help_desk_uses_every_service(
     Ok(())
 }
 
-pub async fn use_service(db: &PgPool, service: Uuid, customer: Uuid) -> Result<()> {
+pub async fn use_service(
+    db: &PgPool,
+    recording: Recording<'_>,
+    service: Uuid,
+    customer: Uuid,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     let retired: Option<bool> =
         sqlx::query_scalar("SELECT retired_at IS NOT NULL FROM services WHERE id = $1")
@@ -938,21 +1011,30 @@ pub async fn use_service(db: &PgPool, service: Uuid, customer: Uuid) -> Result<(
         Some(true) => return rule("the customer is offboarded"),
         Some(false) => {}
     }
-    sqlx::query(
+    let added = sqlx::query(
         "INSERT INTO customer_services (customer_id, service_id) VALUES ($1, $2)
          ON CONFLICT DO NOTHING",
     )
     .bind(customer)
     .bind(service)
     .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(())
+    .await?
+    .rows_affected();
+    if added == 0 {
+        return Ok(());
+    }
+    let added = What::ServiceCustomerAdded(customer);
+    record_and_commit(tx, recording, added, &Concerned::Service(service)).await
 }
 
 /// The customer stops using the service. Refused for the help desk's own organization, and while
 /// tickets of the customer still refer to the service.
-pub async fn stop_using_service(db: &PgPool, service: Uuid, customer: Uuid) -> Result<()> {
+pub async fn stop_using_service(
+    db: &PgPool,
+    recording: Recording<'_>,
+    service: Uuid,
+    customer: Uuid,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     let help_desk: Option<bool> =
         sqlx::query_scalar("SELECT is_help_desk FROM customers WHERE id = $1")
@@ -986,12 +1068,18 @@ pub async fn stop_using_service(db: &PgPool, service: Uuid, customer: Uuid) -> R
     if removed == 0 {
         return rule("the customer does not use this service");
     }
-    tx.commit().await?;
-    Ok(())
+    let removed = What::ServiceCustomerRemoved(customer);
+    record_and_commit(tx, recording, removed, &Concerned::Service(service)).await
 }
 
 /// Records that the service runs on the asset (an asset of any customer), or no longer does.
-pub async fn runs_on(db: &PgPool, service: Uuid, asset: Uuid, linked: bool) -> Result<()> {
+pub async fn runs_on(
+    db: &PgPool,
+    recording: Recording<'_>,
+    service: Uuid,
+    asset: Uuid,
+    linked: bool,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     // Shared-locked before it is checked: linking the asset into another by hand, which passes its
     // services to that one, waits for this change, or this change for the link, and then finds the
@@ -1000,7 +1088,7 @@ pub async fn runs_on(db: &PgPool, service: Uuid, asset: Uuid, linked: bool) -> R
         .bind(asset)
         .execute(&mut *tx)
         .await?;
-    if linked {
+    let changed = if linked {
         let ok: Option<(bool, bool)> = sqlx::query_as(
             "SELECT s.retired_at IS NULL, a.retired_at IS NULL FROM services s, assets a
              WHERE s.id = $1 AND a.id = $2",
@@ -1021,16 +1109,23 @@ pub async fn runs_on(db: &PgPool, service: Uuid, asset: Uuid, linked: bool) -> R
         .bind(service)
         .bind(asset)
         .execute(&mut *tx)
-        .await?;
+        .await?
     } else {
         sqlx::query("DELETE FROM service_assets WHERE service_id = $1 AND asset_id = $2")
             .bind(service)
             .bind(asset)
             .execute(&mut *tx)
-            .await?;
+            .await?
+    };
+    if changed.rows_affected() == 0 {
+        return Ok(());
     }
-    tx.commit().await?;
-    Ok(())
+    let done = if linked {
+        What::ServiceAssetAdded(asset)
+    } else {
+        What::ServiceAssetRemoved(asset)
+    };
+    record_and_commit(tx, recording, done, &Concerned::Service(service)).await
 }
 
 /// The ticket's id and customer, locked, if it is not closed.
@@ -1332,13 +1427,20 @@ mod tests {
     #[sqlx::test]
     async fn an_asset_has_a_serial_number_a_site_and_a_holder(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let printer = testing::asset_kind(&db, "Printer").await;
         let id = create_asset(
             &db,
+            testing::cli(),
             brightfield,
             &fields(printer, "Printer 2F", None, None, None),
         )
@@ -1347,6 +1449,7 @@ mod tests {
 
         update_asset(
             &db,
+            testing::cli(),
             id,
             &fields(
                 printer,
@@ -1372,6 +1475,7 @@ mod tests {
 
         update_asset(
             &db,
+            testing::cli(),
             id,
             &fields(printer, "Printer 2F", Some(" "), None, None),
         )
@@ -1390,6 +1494,7 @@ mod tests {
 
         let set = create_asset(
             &db,
+            testing::cli(),
             brightfield,
             &fields(
                 printer,
@@ -1418,16 +1523,32 @@ mod tests {
     async fn an_asset_s_site_and_holder_are_its_customer_s_and_active(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let quay = crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
+        let quay = crate::sites::create(
+            &db,
+            testing::cli(),
+            harbor,
+            "Quay office",
+            "Molo delle Reti 2",
+        )
+        .await
+        .unwrap();
+        let old = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Old office",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, testing::cli(), old)
             .await
             .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Old office", "Via del Glicine 3")
-            .await
-            .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::depart(&db, lena).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), lena)
+            .await
+            .unwrap();
         let laptop = testing::asset_kind(&db, "Laptop").await;
         let pc = testing::asset(&db, brightfield, "Laptop", "PC-0042").await;
 
@@ -1448,9 +1569,16 @@ mod tests {
             (None, Some(lena), "departed"),
         ] {
             for result in [
-                update_asset(&db, pc, &fields(laptop, "PC-0042", None, site, holder)).await,
+                update_asset(
+                    &db,
+                    testing::cli(),
+                    pc,
+                    &fields(laptop, "PC-0042", None, site, holder),
+                )
+                .await,
                 create_asset(
                     &db,
+                    testing::cli(),
                     brightfield,
                     &fields(laptop, "PC-0043", None, site, holder),
                 )
@@ -1469,19 +1597,28 @@ mod tests {
     #[sqlx::test]
     async fn an_asset_is_where_its_kind_says(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
-        let lab = crate::sites::create(&db, brightfield, "Lab", "Via del Glicine 3")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        let lab =
+            crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
+                .await
+                .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let at_lab = crate::requesters::RequesterDetails {
             site_id: Some(lab),
             ..Default::default()
         };
-        crate::requesters::update(&db, ada, &at_lab).await.unwrap();
+        crate::requesters::update(&db, testing::cli(), ada, &at_lab)
+            .await
+            .unwrap();
         let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
         let printer = crate::testing::asset_kind(&db, "Printer").await;
         let add = |kind: Uuid, name: &'static str, holder: Option<Uuid>| {
@@ -1489,6 +1626,7 @@ mod tests {
             async move {
                 create_asset(
                     &db,
+                    testing::cli(),
                     brightfield,
                     &fields(kind, name, None, Some(head), holder),
                 )
@@ -1561,20 +1699,27 @@ mod tests {
     #[sqlx::test]
     async fn a_retired_asset_loses_its_holder(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = testing::asset_kind(&db, "Laptop").await;
         let pc = create_asset(
             &db,
+            testing::cli(),
             brightfield,
             &fields(laptop, "PC-0042", Some("SN-0042"), Some(head), Some(ada)),
         )
         .await
         .unwrap();
 
-        retire_asset(&db, pc).await.unwrap();
+        retire_asset(&db, testing::cli(), pc).await.unwrap();
         let asset = &assets_of(&db, brightfield).await.unwrap()[0];
         assert!(asset.holder.is_none(), "it lost its holder");
         assert_eq!(
@@ -1587,6 +1732,7 @@ mod tests {
         );
         let Err(Error::Rule(why)) = update_asset(
             &db,
+            testing::cli(),
             pc,
             &fields(laptop, "PC-0042", Some("SN-0042"), Some(head), Some(ada)),
         )
@@ -1602,9 +1748,15 @@ mod tests {
         db: PgPool,
     ) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = testing::asset_kind(&db, "Laptop").await;
         let printer = testing::asset_kind(&db, "Printer").await;
@@ -1616,21 +1768,29 @@ mod tests {
             hardware_uuid: None,
             site: Some("Head office".into()),
         };
-        let pc =
-            crate::supplied_assets::supply(&db, "watchtower", brightfield, "host-1", &supplied)
-                .await
-                .unwrap()
-                .asset()
-                .id;
+        let pc = crate::supplied_assets::supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &supplied,
+        )
+        .await
+        .unwrap()
+        .asset()
+        .id;
         let as_supplied =
             |holder: Option<Uuid>| fields(laptop, "PC-0042", Some("SN-0042"), Some(head), holder);
 
-        update_asset(&db, pc, &as_supplied(Some(ada)))
+        update_asset(&db, testing::cli(), pc, &as_supplied(Some(ada)))
             .await
             .unwrap();
         let asset = &assets_of(&db, brightfield).await.unwrap()[0];
         assert_eq!(asset.holder.as_ref().map(|h| h.id), Some(ada));
-        update_asset(&db, pc, &as_supplied(None)).await.unwrap();
+        update_asset(&db, testing::cli(), pc, &as_supplied(None))
+            .await
+            .unwrap();
 
         for changed in [
             fields(printer, "PC-0042", Some("SN-0042"), Some(head), Some(ada)),
@@ -1638,7 +1798,8 @@ mod tests {
             fields(laptop, "PC-0042", None, Some(head), Some(ada)),
             fields(laptop, "PC-0042", Some("SN-0042"), None, Some(ada)),
         ] {
-            let Err(Error::Rule(why)) = update_asset(&db, pc, &changed).await else {
+            let Err(Error::Rule(why)) = update_asset(&db, testing::cli(), pc, &changed).await
+            else {
                 panic!("{changed:?} accepted on a supplied asset");
             };
             assert_eq!(
@@ -1647,7 +1808,7 @@ mod tests {
                  kind, name, serial number and site, while agents give it a holder"
             );
         }
-        let Err(Error::Rule(why)) = retire_asset(&db, pc).await else {
+        let Err(Error::Rule(why)) = retire_asset(&db, testing::cli(), pc).await else {
             panic!("an agent retired a supplied asset");
         };
         assert_eq!(
@@ -1681,7 +1842,7 @@ mod tests {
             link_asset(&db, n, other, true).await,
             Err(Error::Rule(_))
         ));
-        retire_asset(&db, pc).await.unwrap();
+        retire_asset(&db, testing::cli(), pc).await.unwrap();
         let ticket = tickets::detail_without_remote_sessions(&db, n)
             .await
             .unwrap();
@@ -1701,18 +1862,22 @@ mod tests {
     async fn a_ticket_links_only_services_its_customer_uses(db: PgPool) {
         let own = testing::help_desk(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let mail = create_service(&db, "Hosted mail", "").await.unwrap();
+        let mail = create_service(&db, testing::cli(), "Hosted mail", "")
+            .await
+            .unwrap();
         let n = testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
         assert!(matches!(
             link_service(&db, n, mail, true).await,
             Err(Error::Rule(_))
         ));
 
-        use_service(&db, mail, brightfield).await.unwrap();
+        use_service(&db, testing::cli(), mail, brightfield)
+            .await
+            .unwrap();
         link_service(&db, n, mail, true).await.unwrap();
         assert!(
             matches!(
-                stop_using_service(&db, mail, brightfield).await,
+                stop_using_service(&db, testing::cli(), mail, brightfield).await,
                 Err(Error::Rule(_))
             ),
             "still on a ticket"
@@ -1721,7 +1886,7 @@ mod tests {
         let parent = testing::ticket(&db, own, None, "p@northgate.test").await;
         link_service(&db, parent, mail, true).await.unwrap();
         assert!(matches!(
-            stop_using_service(&db, mail, own).await,
+            stop_using_service(&db, testing::cli(), mail, own).await,
             Err(Error::Rule(_))
         ));
         assert_eq!(
@@ -1741,19 +1906,41 @@ mod tests {
     async fn the_database_keeps_the_asset_rules(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        let quay = crate::sites::create(
+            &db,
+            testing::cli(),
+            harbor,
+            "Quay office",
+            "Molo delle Reti 2",
+        )
+        .await
+        .unwrap();
+        let old = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Old office",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, testing::cli(), old)
             .await
             .unwrap();
-        let quay = crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
-            .await
-            .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Old office", "Via del Glicine 3")
-            .await
-            .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::depart(&db, lena).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), lena)
+            .await
+            .unwrap();
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         let pc = testing::asset(&db, brightfield, "Laptop", "PC-0042").await;
         let set = |column: &'static str, value: Option<Uuid>| {
@@ -1853,9 +2040,15 @@ mod tests {
 
     async fn asset_rules_at_the_same_time(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let pc = testing::asset(&db, brightfield, "Laptop", "PC-0042").await;
         for (first, second, value, refusal) in [
@@ -1902,12 +2095,20 @@ mod tests {
         testing::help_desk(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let mail = create_service(&db, "Hosted mail", "").await.unwrap();
-        let backup = create_service(&db, "Backup", "").await.unwrap();
+        let mail = create_service(&db, testing::cli(), "Hosted mail", "")
+            .await
+            .unwrap();
+        let backup = create_service(&db, testing::cli(), "Backup", "")
+            .await
+            .unwrap();
         for customer in [brightfield, harbor] {
-            use_service(&db, mail, customer).await.unwrap();
+            use_service(&db, testing::cli(), mail, customer)
+                .await
+                .unwrap();
         }
-        use_service(&db, backup, brightfield).await.unwrap();
+        use_service(&db, testing::cli(), backup, brightfield)
+            .await
+            .unwrap();
         let pc = testing::asset(&db, brightfield, "computer", "PC-0042").await;
         let r = testing::requester(&db, brightfield, "luca.bassi@mail.test").await;
         let n = testing::ticket(&db, brightfield, Some(r), "l1@mail.test").await;
@@ -1917,7 +2118,7 @@ mod tests {
 
         let moved = tickets::move_to_customer(
             &db,
-            &crate::clock::Clock::system(),
+            testing::cli(),
             n,
             harbor,
             RequesterMove::Move,
@@ -1954,9 +2155,15 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let server = testing::asset(&db, own, "server", "mail-01").await;
         let nas = testing::asset(&db, brightfield, "storage", "NAS").await;
-        let backup = create_service(&db, "Managed backup", "").await.unwrap();
-        runs_on(&db, backup, server, true).await.unwrap();
-        runs_on(&db, backup, nas, true).await.unwrap();
+        let backup = create_service(&db, testing::cli(), "Managed backup", "")
+            .await
+            .unwrap();
+        runs_on(&db, testing::cli(), backup, server, true)
+            .await
+            .unwrap();
+        runs_on(&db, testing::cli(), backup, nas, true)
+            .await
+            .unwrap();
         assert_eq!(
             service_detail(&db, backup, &CustomerAccess::All)
                 .await
@@ -1966,7 +2173,7 @@ mod tests {
             2
         );
         assert!(matches!(
-            create_service(&db, "Managed backup", "").await,
+            create_service(&db, testing::cli(), "Managed backup", "").await,
             Err(Error::Rule(_))
         ));
     }

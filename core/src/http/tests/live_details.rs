@@ -347,7 +347,7 @@ async fn an_asset_s_page_reads_the_live_details_of_that_asset_alone(db: PgPool) 
         "unknown, with access to all customers"
     );
 
-    crate::supplied_assets::retire(&db, "watchtower", srv)
+    crate::supplied_assets::retire(&db, crate::testing::by_addon(), "watchtower", srv)
         .await
         .unwrap();
     let details = api.get(&format!("/api/assets/{srv}/live-details")).await;

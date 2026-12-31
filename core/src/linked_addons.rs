@@ -10,8 +10,10 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::addon_runs::{self, Change};
 use crate::catalog::StoredAsset;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 use crate::supplied_assets::reference_of_another_customer;
 
 /// An add-on linked to an asset, which is not its source, with the reference it knows it by.
@@ -129,7 +131,7 @@ pub(crate) async fn link(
 /// unlinking an add-on that was linked only to an asset linked into this one by hand. Refused for any
 /// other add-on that never was linked to the asset, its source included, which retires it instead,
 /// and for an asset of an offboarded customer.
-pub async fn unlink(db: &PgPool, addon: &str, asset: Uuid) -> Result<()> {
+pub async fn unlink(db: &PgPool, recording: Recording<'_>, addon: &str, asset: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let (_, stored) = crate::supplied_assets::lock_with_customer(&mut tx, asset).await?;
     if stored.source_addon.as_deref() == Some(addon) {
@@ -173,6 +175,9 @@ pub async fn unlink(db: &PgPool, addon: &str, asset: Uuid) -> Result<()> {
                 stored.name
             ));
         }
+        addon_runs::goes_on(&mut tx, recording, addon).await?;
+    } else {
+        addon_runs::count(&mut tx, recording, addon, Change::Unlinked).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -198,7 +203,13 @@ pub async fn unlink(db: &PgPool, addon: &str, asset: Uuid) -> Result<()> {
 /// customer's catalog. An agent deactivated while this waited is signed out, and to one who lost the
 /// customer meanwhile the asset does not exist. It is not undone by hand: each add-on unlinks itself when the asset leaves
 /// its system, as from any asset it is linked to.
-pub async fn link_into(db: &PgPool, id: Uuid, into: Uuid, agent: Uuid) -> Result<()> {
+pub async fn link_into(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    into: Uuid,
+    agent: Uuid,
+) -> Result<()> {
     if id == into {
         return rule("an asset is linked into another asset, not into itself");
     }
@@ -376,8 +387,11 @@ pub async fn link_into(db: &PgPool, id: Uuid, into: Uuid, agent: Uuid) -> Result
     .await?;
     // After the links, which say which of the proposals can still be accepted.
     crate::asset_link_proposals::carry_over(&mut tx, id, into, agent).await?;
-    tx.commit().await?;
-    Ok(())
+    let linked = What::AssetLinkedInto {
+        into,
+        addon: &addon,
+    };
+    record_and_commit(tx, recording, linked, &Concerned::Asset(id)).await
 }
 
 /// Refuses, in a sentence to agents, to link `asset` into `chosen` by hand when an add-on linked to
@@ -457,6 +471,7 @@ mod tests {
         let kind = testing::asset_kind(db, "Laptop").await;
         crate::catalog::create_asset(
             db,
+            testing::cli(),
             customer,
             &testing::asset_details(kind, name, serial, site, None),
         )
@@ -478,21 +493,34 @@ mod tests {
     #[sqlx::test]
     async fn accepting_a_link_proposal_links_the_addon_with_its_reference(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         testing::asset_kind(&db, "Server").await;
         testing::addon(&db, "watchtower").await;
         let carla = testing::agent(&db, "carla@northgate.test").await;
         let pc = by_hand(&db, brightfield, "PC-0042", Some("SN-0042"), Some(head)).await;
         let sent = details("Laptop", "Ada's laptop", Some("sn-0042"), None);
         let proposed = proposal(
-            supply(&db, "watchtower", brightfield, "host-1", &sent)
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &sent,
+            )
+            .await
+            .unwrap(),
         );
 
-        asset_link_proposals::accept(&db, proposed.id, carla)
+        asset_link_proposals::accept(&db, testing::cli(), proposed.id, carla)
             .await
             .unwrap();
         assert_eq!(
@@ -508,13 +536,13 @@ mod tests {
                 .is_empty()
         );
         for decided in [
-            asset_link_proposals::accept(&db, proposed.id, carla).await,
-            asset_link_proposals::discard(&db, proposed.id, carla).await,
+            asset_link_proposals::accept(&db, testing::cli(), proposed.id, carla).await,
+            asset_link_proposals::discard(&db, testing::cli(), proposed.id, carla).await,
         ] {
             assert_eq!(refusal(decided), "the link proposal is no longer open");
         }
         assert!(matches!(
-            asset_link_proposals::accept(&db, Uuid::new_v4(), carla).await,
+            asset_link_proposals::accept(&db, testing::cli(), Uuid::new_v4(), carla).await,
             Err(crate::error::Error::NotFound("link proposal"))
         ));
 
@@ -525,15 +553,22 @@ mod tests {
             details("laptop", " PC-0042 ", Some("SN-0042"), Some("head office")),
             details("Laptop", "pc-0042", Some("sn-0042"), Some("Head office")),
         ] {
-            let reached = supply(&db, "watchtower", brightfield, "host-1", &same)
-                .await
-                .unwrap();
+            let reached = supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &same,
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 (reached.asset().id, reached.created()),
                 (pc, false),
                 "the linked asset, not a new one: {same:?}"
             );
-            supplied_assets::update(&db, "watchtower", pc, &same)
+            supplied_assets::update(&db, testing::by_addon(), "watchtower", pc, &same)
                 .await
                 .expect("its id reaches it too");
         }
@@ -548,12 +583,25 @@ mod tests {
             details("Laptop", "PC-0042", Some("SN-0042"), None),
         ] {
             assert_eq!(
-                refusal(supply(&db, "watchtower", brightfield, "host-1", &changed).await),
+                refusal(
+                    supply(
+                        &db,
+                        testing::by_addon(),
+                        "watchtower",
+                        brightfield,
+                        "host-1",
+                        &changed
+                    )
+                    .await
+                ),
                 refused,
                 "{changed:?}"
             );
             assert_eq!(
-                refusal(supplied_assets::update(&db, "watchtower", pc, &changed).await),
+                refusal(
+                    supplied_assets::update(&db, testing::by_addon(), "watchtower", pc, &changed)
+                        .await
+                ),
                 refused,
                 "{changed:?}"
             );
@@ -593,6 +641,7 @@ mod tests {
                 proposal(
                     supply(
                         &db,
+                        testing::by_addon(),
                         "watchtower",
                         customer,
                         reference,
@@ -609,11 +658,11 @@ mod tests {
         let on_printer = propose(brightfield, "host-3", "PRN-01").await;
         let of_harbor = propose(harbor, "host-4", "PC-0099").await;
 
-        asset_link_proposals::accept(&db, first.id, carla)
+        asset_link_proposals::accept(&db, testing::cli(), first.id, carla)
             .await
             .unwrap();
         assert_eq!(
-            refusal(asset_link_proposals::accept(&db, second.id, carla).await),
+            refusal(asset_link_proposals::accept(&db, testing::cli(), second.id, carla).await),
             "the add-on watchtower is linked to PC-0042 already, by the reference host-1: an \
              add-on knows an asset by one reference"
         );
@@ -621,6 +670,7 @@ mod tests {
         // do not: a third host with that name is an asset of its own.
         let third = supply(
             &db,
+            testing::by_addon(),
             "watchtower",
             brightfield,
             "host-5",
@@ -630,14 +680,18 @@ mod tests {
         .unwrap();
         assert!(third.created(), "{third:?}");
 
-        crate::catalog::retire_asset(&db, printer).await.unwrap();
+        crate::catalog::retire_asset(&db, testing::cli(), printer)
+            .await
+            .unwrap();
         assert_eq!(
-            refusal(asset_link_proposals::accept(&db, on_printer.id, carla).await),
+            refusal(asset_link_proposals::accept(&db, testing::cli(), on_printer.id, carla).await),
             "the asset PRN-01 is retired: an add-on is linked only to an active asset"
         );
-        crate::customers::offboard(&db, harbor).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), harbor)
+            .await
+            .unwrap();
         assert_eq!(
-            refusal(asset_link_proposals::accept(&db, of_harbor.id, carla).await),
+            refusal(asset_link_proposals::accept(&db, testing::cli(), of_harbor.id, carla).await),
             "the customer is offboarded"
         );
         let open: Vec<Uuid> = asset_link_proposals::open_of(&db, brightfield)
@@ -665,26 +719,49 @@ mod tests {
         let carla = testing::agent(&db, "carla@northgate.test").await;
         testing::asset_kind(&db, "Laptop").await;
         let server = details("Laptop", "SRV-01", Some("SN-1"), None);
-        let srv = supply(&db, "netscope", brightfield, "n-1", &server)
-            .await
-            .unwrap()
-            .asset()
-            .id;
+        let srv = supply(
+            &db,
+            testing::by_addon(),
+            "netscope",
+            brightfield,
+            "n-1",
+            &server,
+        )
+        .await
+        .unwrap()
+        .asset()
+        .id;
         let proposed = proposal(
-            supply(&db, "watchtower", brightfield, "host-1", &server)
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &server,
+            )
+            .await
+            .unwrap(),
         );
-        asset_link_proposals::accept(&db, proposed.id, carla)
+        asset_link_proposals::accept(&db, testing::cli(), proposed.id, carla)
             .await
             .unwrap();
 
         // Only its source brings a retired asset back: the linked add-on sending what it has
         // answers it as it is, retired.
-        supplied_assets::retire(&db, "netscope", srv).await.unwrap();
-        let reached = supply(&db, "watchtower", brightfield, "host-1", &server)
+        supplied_assets::retire(&db, testing::by_addon(), "netscope", srv)
             .await
             .unwrap();
+        let reached = supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &server,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             (
                 reached.asset().id,
@@ -693,7 +770,7 @@ mod tests {
             ),
             (srv, false, true)
         );
-        supplied_assets::update(&db, "watchtower", srv, &server)
+        supplied_assets::update(&db, testing::by_addon(), "watchtower", srv, &server)
             .await
             .unwrap();
         let after = crate::catalog::asset(&db, srv).await.unwrap();
@@ -702,9 +779,16 @@ mod tests {
         // that it learns the asset is retired and unlinks itself, rather than being refused at
         // every attempt: a retired asset changes no more, and only its source brings it back.
         let renamed = details("Laptop", "SRV-01 rack 2", Some("SN-2"), None);
-        let reached = supply(&db, "watchtower", brightfield, "host-1", &renamed)
-            .await
-            .unwrap();
+        let reached = supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &renamed,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             (
                 reached.asset().id,
@@ -716,7 +800,17 @@ mod tests {
 
         // A reference names one asset of one customer, linked or not.
         assert_eq!(
-            refusal(supply(&db, "watchtower", harbor, "host-1", &server).await),
+            refusal(
+                supply(
+                    &db,
+                    testing::by_addon(),
+                    "watchtower",
+                    harbor,
+                    "host-1",
+                    &server
+                )
+                .await
+            ),
             "the reference host-1 belongs to another customer: a reference names one asset of one \
              customer"
         );
@@ -735,6 +829,7 @@ mod tests {
         let on_pc = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-1",
@@ -746,6 +841,7 @@ mod tests {
         let on_printer = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-2",
@@ -771,12 +867,12 @@ mod tests {
         set_source(other, "host-2").await;
 
         assert_eq!(
-            refusal(asset_link_proposals::accept(&db, on_pc.id, carla).await),
+            refusal(asset_link_proposals::accept(&db, testing::cli(), on_pc.id, carla).await),
             "the add-on watchtower is the source of PC-0042: an add-on is not linked to an asset \
              it is the source of"
         );
         assert_eq!(
-            refusal(asset_link_proposals::accept(&db, on_printer.id, carla).await),
+            refusal(asset_link_proposals::accept(&db, testing::cli(), on_printer.id, carla).await),
             "the add-on watchtower knows another asset by the reference host-2: a reference \
              names one asset"
         );
@@ -854,11 +950,18 @@ mod tests {
         let carla = testing::agent(&db, "carla@northgate.test").await;
         testing::asset_kind(&db, "Laptop").await;
         let server = details("Laptop", "SRV-01", Some("SN-1"), None);
-        let srv = supply(&db, "netscope", brightfield, "n-1", &server)
-            .await
-            .unwrap()
-            .asset()
-            .id;
+        let srv = supply(
+            &db,
+            testing::by_addon(),
+            "netscope",
+            brightfield,
+            "n-1",
+            &server,
+        )
+        .await
+        .unwrap()
+        .asset()
+        .id;
         sqlx::query("UPDATE assets SET holder_id = $2 WHERE id = $1")
             .bind(srv)
             .bind(ada)
@@ -866,11 +969,18 @@ mod tests {
             .await
             .unwrap();
         let proposed = proposal(
-            supply(&db, "watchtower", brightfield, "host-1", &server)
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &server,
+            )
+            .await
+            .unwrap(),
         );
-        asset_link_proposals::accept(&db, proposed.id, carla)
+        asset_link_proposals::accept(&db, testing::cli(), proposed.id, carla)
             .await
             .unwrap();
         let shown = crate::catalog::asset(&db, srv).await.unwrap();
@@ -893,6 +1003,7 @@ mod tests {
             refusal(
                 supplied_assets::update(
                     &db,
+                    testing::by_addon(),
                     "watchtower",
                     srv,
                     &details("Laptop", "SRV-02", Some("SN-1"), None)
@@ -903,30 +1014,32 @@ mod tests {
              add-on changes only the assets it is the source of"
         );
         assert_eq!(
-            refusal(supplied_assets::retire(&db, "watchtower", srv).await),
+            refusal(supplied_assets::retire(&db, testing::by_addon(), "watchtower", srv).await),
             "the add-on watchtower is linked to SRV-01: an add-on linked to an asset unlinks \
              itself from it, and never retires it"
         );
         // Its source is not unlinked: it retires the asset when it leaves its system.
         assert_eq!(
-            refusal(unlink(&db, "netscope", srv).await),
+            refusal(unlink(&db, testing::by_addon(), "netscope", srv).await),
             "the add-on netscope is the source of SRV-01: an asset's source retires it when it \
              leaves its system, and is never unlinked"
         );
         assert!(matches!(
-            unlink(&db, "watchtower", Uuid::new_v4()).await,
+            unlink(&db, testing::by_addon(), "watchtower", Uuid::new_v4()).await,
             Err(Error::NotFound("asset"))
         ));
 
         testing::addon(&db, "scanner").await;
         assert_eq!(
-            refusal(unlink(&db, "scanner", srv).await),
+            refusal(unlink(&db, testing::by_addon(), "scanner", srv).await),
             "the add-on scanner is not linked to SRV-01: an add-on unlinks itself only from an \
              asset it is linked to"
         );
 
-        unlink(&db, "watchtower", srv).await.unwrap();
-        unlink(&db, "watchtower", srv)
+        unlink(&db, testing::by_addon(), "watchtower", srv)
+            .await
+            .unwrap();
+        unlink(&db, testing::by_addon(), "watchtower", srv)
             .await
             .expect("unlinking again changes nothing");
         let after = crate::catalog::asset(&db, srv).await.unwrap();
@@ -943,20 +1056,29 @@ mod tests {
         );
         // Its reference no longer reaches the asset: it is proposed again, for agents to decide.
         let again = proposal(
-            supply(&db, "watchtower", brightfield, "host-1", &server)
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &server,
+            )
+            .await
+            .unwrap(),
         );
         assert_ne!(again.id, proposed.id);
         assert_eq!(again.asset_id, srv);
 
         // Nothing of an offboarded customer's catalog changes.
-        asset_link_proposals::accept(&db, again.id, carla)
+        asset_link_proposals::accept(&db, testing::cli(), again.id, carla)
             .await
             .unwrap();
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert_eq!(
-            refusal(unlink(&db, "watchtower", srv).await),
+            refusal(unlink(&db, testing::by_addon(), "watchtower", srv).await),
             "the customer is offboarded"
         );
     }

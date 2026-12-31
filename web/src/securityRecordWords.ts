@@ -1,5 +1,6 @@
 // How an entry of the activity record reads in Administration; what a setting was before and after is in
-// recordedSettingWords.ts, and how the product runs in operationWords.ts. The API and this code go on calling the whole record by its first category, security.
+// recordedSettingWords.ts, what happened to customers and what is theirs in recordedCardWords.ts, and how the
+// product runs in operationWords.ts. The API and this code go on calling the whole record by its first category, security.
 import type { RecordCategory, SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
@@ -71,6 +72,42 @@ const subjects = {
   'asset_kind.edited': 'assetKinds',
   'addon.display_name_changed': 'addons',
   'live_details_order.changed': 'addons',
+  'customer.created': 'customers',
+  'customer.edited': 'customers',
+  'customer.domain_added': 'customers',
+  'customer.domain_removed': 'customers',
+  'customer.reference_added': 'customers',
+  'customer.reference_removed': 'customers',
+  'customer.offboarded': 'customers',
+  'customer.brought_back': 'customers',
+  'requester.created': 'requesters',
+  'requester.edited': 'requesters',
+  'requester.address_added': 'requesters',
+  'requester.address_removed': 'requesters',
+  'requester.made_key_requester': 'requesters',
+  'requester.no_longer_key_requester': 'requesters',
+  'requester.merged': 'requesters',
+  'requester.moved': 'requesters',
+  'requester.departed': 'requesters',
+  'requester.brought_back': 'requesters',
+  'site.created': 'sites',
+  'site.edited': 'sites',
+  'site.retired': 'sites',
+  'asset.created': 'assets',
+  'asset.edited': 'assets',
+  'asset.retired': 'assets',
+  'asset.linked_into': 'assets',
+  'asset.addon_linked': 'assets',
+  'asset.link_proposal_discarded': 'assets',
+  'addon.assets_changed': 'assets',
+  'service.created': 'services',
+  'service.edited': 'services',
+  'service.retired': 'services',
+  'service.customer_added': 'services',
+  'service.customer_removed': 'services',
+  'service.asset_added': 'services',
+  'service.asset_removed': 'services',
+  'import.applied': 'imports',
   'ticket.passage_removed': 'personalData',
   'syslog_server.set_up': 'record',
   'syslog_server.changed': 'record',
@@ -99,7 +136,8 @@ const subjects = {
 
 /** The kinds of entry to filter on, by what they are about. */
 export const securityRecordKinds = ([
-  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings', 'personalData', 'exports', 'record', 'operation',
+  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings',
+  'customers', 'requesters', 'sites', 'assets', 'services', 'imports', 'personalData', 'exports', 'record', 'operation',
 ] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
@@ -340,7 +378,7 @@ function accessWords(t: T, access: Values['customer_access'], customers: Securit
 }
 
 /** The customers `ids` by the names they have now, those no longer there by how many they are. */
-function customerWords(t: T, ids: string[], customers: SecurityRecordEntry['customers']): string {
+export function customerWords(t: T, ids: string[], customers: SecurityRecordEntry['customers']): string {
   const names = customers.filter((customer) => ids.includes(customer.id)).map((customer) => customer.name)
   const gone = ids.length - names.length
   if (gone > 0) names.push(t('securityRecord.customersGone', { count: gone }))
@@ -356,7 +394,7 @@ export const concerned = Object.keys({
   portal_email_link: true, figures_per_agent: true, security_record: true, statistics: true, syslog_server: true,
   sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
   core: true, database: true, mail_reading: true, mail_sending: true, setting: true,
-  ticket: true,
+  ticket: true, customer: true, requester: true, site: true, asset: true, service: true, import: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Every category, that of security first; a new one does not compile until it is here. */

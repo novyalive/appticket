@@ -248,7 +248,9 @@ async fn moving_to_a_customer_outside_the_access_is_not_found_as_to_one_that_doe
     );
     assert_eq!(seen(&d).await, before, "nothing moved");
 
-    crate::customers::offboard(&db, d.oakmont).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), d.oakmont)
+        .await
+        .unwrap();
     let before = seen(&d).await;
     for limited in [&d.lena, &d.rita] {
         assert_eq!(

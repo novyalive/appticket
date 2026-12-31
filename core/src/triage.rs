@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::Recording;
 use crate::tickets::{FollowedTicket, Opener, Opening, Priority};
 
 /// The SQL expression for the customer an inbound message `m` is attributed to, for certain: its
@@ -269,7 +270,7 @@ pub async fn senders_needing_all_customers(
 /// `customer` is. Returns the new ticket's number.
 pub async fn open_ticket(
     db: &PgPool,
-    clock: &Clock,
+    recording: Recording<'_>,
     message: Uuid,
     customer: Uuid,
     access: &CustomerAccess,
@@ -287,20 +288,21 @@ pub async fn open_ticket(
     let attributed = waiting.attributed;
     crate::customers::share_for_ticket_from_message(&mut tx, customer, attributed).await?;
 
-    let requester = if from.contains('@') {
+    let (requester, entry) = if from.contains('@') {
         // A known requester learns their name from the message when it was not known yet.
-        Some(
-            crate::requesters::find_or_create(
-                &mut tx,
-                customer,
-                from,
-                from_name.as_deref(),
-                access,
-            )
-            .await?,
+        let (requester, entry) = crate::requesters::find_or_create(
+            &mut tx,
+            recording,
+            None,
+            customer,
+            from,
+            from_name.as_deref(),
+            access,
         )
+        .await?;
+        (Some(requester), entry)
     } else {
-        None
+        (None, None)
     };
 
     // It may be of another customer than `customer`, even one outside the agent's access, who then
@@ -316,7 +318,7 @@ pub async fn open_ticket(
     } else {
         subject.trim()
     };
-    let at = clock.now();
+    let at = recording.clock.now();
     let number = crate::tickets::insert_opened(
         &mut tx,
         Opening {
@@ -335,6 +337,7 @@ pub async fn open_ticket(
     leave_inbox(&mut tx, &waiting, Sorted::Opened(ticket), at).await?;
     crate::tickets::emit_opened(&mut tx, number).await?;
     tx.commit().await?;
+    crate::security_record::log(entry);
     Ok(number)
 }
 
@@ -402,7 +405,7 @@ mod tests {
     async fn opening_a_ticket_registers_the_sender_with_the_customer(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let m = testing::inbox_message(&db, "new.person@mail.test").await;
-        let n = open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All)
             .await
             .unwrap();
         let (customer, email): (Uuid, String) = sqlx::query_as(
@@ -434,7 +437,7 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let n = open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All)
             .await
             .unwrap();
         let ticket = crate::tickets::detail_without_remote_sessions(&db, n)
@@ -450,11 +453,11 @@ mod tests {
         testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            open_ticket(&db, &Clock::system(), m, harbor, &CustomerAccess::All).await,
+            open_ticket(&db, testing::cli(), m, harbor, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
         assert!(
-            open_ticket(&db, &Clock::system(), m, brightfield, &CustomerAccess::All)
+            open_ticket(&db, testing::cli(), m, brightfield, &CustomerAccess::All)
                 .await
                 .is_ok()
         );
@@ -467,17 +470,19 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::requesters::depart(&db, ada).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), ada)
+            .await
+            .unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
 
         let Err(Error::Rule(why)) =
-            open_ticket(&db, &Clock::system(), m, brightfield, &CustomerAccess::All).await
+            open_ticket(&db, testing::cli(), m, brightfield, &CustomerAccess::All).await
         else {
             panic!("a ticket opened for a departed requester");
         };
         assert!(why.contains("departed"), "{why}");
 
-        let n = open_ticket(&db, &Clock::system(), m, harbor, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, harbor, &CustomerAccess::All)
             .await
             .unwrap();
         let requester = crate::tickets::detail_without_remote_sessions(&db, n)
@@ -494,7 +499,7 @@ mod tests {
     async fn an_unreadable_sender_gets_a_ticket_without_requester(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
         let m = testing::inbox_message(&db, "(unreadable)").await;
-        let n = open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All)
             .await
             .unwrap();
         let requester: Option<Uuid> =
@@ -516,7 +521,7 @@ mod tests {
             .unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            open_ticket(&db, &Clock::system(), m, c, &CustomerAccess::All).await,
+            open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }

@@ -391,7 +391,9 @@ async fn an_addon_reads_the_names_offboarded_customers_have_without_who_has_them
         "no customer is offboarded yet"
     );
 
-    crate::customers::offboard(&db, old_quay).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), old_quay)
+        .await
+        .unwrap();
     assert_eq!(
         watchtower
             .get("/api/addon/external-references/offboarded")

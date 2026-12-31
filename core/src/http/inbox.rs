@@ -259,7 +259,7 @@ pub struct OpenedTicket {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn open_ticket(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(request): Json<OpenTicket>,
 ) -> Result<(StatusCode, Json<OpenedTicket>), ApiError> {
@@ -268,14 +268,18 @@ async fn open_ticket(
         .customer_access
         .require_customer(request.customer_id, "customer")?;
     agent.grant.require(Permission::SortInbox)?;
-    let number = triage::open_ticket(
-        &state.db,
-        &state.clock,
-        id,
-        request.customer_id,
-        &agent.customer_access,
-    )
-    .await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        triage::open_ticket(
+            &core.db,
+            core.recording(&actor),
+            id,
+            request.customer_id,
+            &agent.customer_access,
+        )
+        .await
+    });
+    let number = done.await??;
     Ok((StatusCode::CREATED, Json(OpenedTicket { number })))
 }
 

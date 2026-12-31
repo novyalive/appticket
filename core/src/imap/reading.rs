@@ -291,7 +291,7 @@ impl Reading {
                 continue;
             };
             let mut tx = db.begin().await?;
-            match message {
+            let made = match message {
                 Fetched::Whole(raw) => mail::store(&mut tx, clock, uid, &raw)
                     .await
                     .context(STORING)?,
@@ -299,12 +299,13 @@ impl Reading {
                     tracing::warn!(uid, ?why, "a message kept without its body");
                     mail::store_headers(&mut tx, clock, uid, &headers, why)
                         .await
-                        .context(STORING)?;
+                        .context(STORING)?
                 }
-            }
+            };
             self.cursor.last_uid = uid;
             self.cursor.save(&mut tx, &config.mailbox).await?;
             tx.commit().await?;
+            crate::security_record::log(made);
             self.read += 1;
         }
         Ok(())

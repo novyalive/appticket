@@ -648,7 +648,7 @@ async fn the_late_messages_that_wait_are_those_the_inbox_shows(db: PgPool) {
     ];
     desk.moves(closed, &changes).await;
     for requester in [ada, otto] {
-        crate::requesters::depart(&desk.db, requester)
+        crate::requesters::depart(&desk.db, testing::cli(), requester)
             .await
             .unwrap();
     }
@@ -721,7 +721,9 @@ async fn the_late_messages_that_wait_are_those_the_inbox_shows(db: PgPool) {
     }
 
     // Who came back leads to nobody for certain: the inbox shows her messages to Lena no more.
-    crate::requesters::bring_back(&desk.db, ada).await.unwrap();
+    crate::requesters::bring_back(&desk.db, testing::cli(), ada)
+        .await
+        .unwrap();
     agrees(ADMIN, 3).await;
     agrees(LENA, 0).await;
     assert_eq!(of(ADMIN, &of_brightfield).await, late(0));
@@ -789,7 +791,9 @@ async fn the_lists_and_the_counts_are_of_the_customers_within_the_access(db: PgP
     desk.limits_the_inbox(json!({"amount": 1, "unit": "hours"}))
         .await;
     let otto = testing::requester(&desk.db, oakmont, OTTO).await;
-    crate::requesters::depart(&desk.db, otto).await.unwrap();
+    crate::requesters::depart(&desk.db, testing::cli(), otto)
+        .await
+        .unwrap();
     let query = "from=2026-03-03&to=2026-03-04";
     let works = async |customer: Uuid| {
         let ticket = desk.opens(customer, "2026-03-02T09:00:00Z").await;
@@ -841,7 +845,9 @@ async fn a_limited_agent_s_figures_count_the_messages_the_inbox_showed_them(db: 
     let access = CustomerAccess::Only(vec![desk.brightfield]);
     agent_with(&desk.db, LENA, &[], &access).await;
     let ada = testing::requester(&desk.db, desk.brightfield, ADA).await;
-    crate::requesters::depart(&desk.db, ada).await.unwrap();
+    crate::requesters::depart(&desk.db, testing::cli(), ada)
+        .await
+        .unwrap();
     desk.limits_the_inbox(json!({"amount": 1, "unit": "hours"}))
         .await;
     let theirs = desk.opens(oakmont, "2026-03-03T08:00:00Z").await;
@@ -866,6 +872,8 @@ async fn a_limited_agent_s_figures_count_the_messages_the_inbox_showed_them(db: 
     assert_eq!(sorted_in_time(&desk.sla(&of_brightfield).await), "1/2, 0/0");
     assert_eq!(sorted_in_time(&desk.sla(&of(oakmont)).await), "1/1, 0/0");
 
-    crate::requesters::bring_back(&desk.db, ada).await.unwrap();
+    crate::requesters::bring_back(&desk.db, testing::cli(), ada)
+        .await
+        .unwrap();
     assert_eq!(lena("period=7d").await, "1/2, 0/0");
 }

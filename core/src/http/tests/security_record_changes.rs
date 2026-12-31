@@ -32,7 +32,7 @@ async fn through_the_provider(api: &Client, identity: &Identity) -> Result<Strin
 }
 
 /// The entries written since there were `before` of them.
-async fn since(api: &Client, before: usize) -> Vec<Value> {
+pub(super) async fn since(api: &Client, before: usize) -> Vec<Value> {
     all_entries(api).await.split_off(before)
 }
 
@@ -75,10 +75,6 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         "the work an add-on does with its token, within the scopes that the entry of its \
          registration says",
         &[
-            "POST /api/addon/assets",
-            "PUT /api/addon/assets/{id}",
-            "POST /api/addon/assets/{id}/retire",
-            "POST /api/addon/assets/{id}/unlink",
             "PUT /api/addon/conflicts",
             "PUT /api/addon/names",
             "POST /api/addon/proposals",
@@ -92,28 +88,9 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &[
             "PUT /api/portal/language",
             "DELETE /api/portal/session",
-            "POST /api/portal/session",
             "POST /api/portal/sign-in-link",
             "POST /api/portal/tickets",
             "POST /api/portal/tickets/{number}/messages",
-        ],
-    ),
-    (
-        "who the requesters are, what they may see and follow in the portal and whose mail is a \
-         customer's: requesters are no agents, whose record this is",
-        &[
-            "POST /api/customers/{id}/domains",
-            "DELETE /api/customers/{id}/domains/{domain}",
-            "POST /api/customers/{id}/requesters",
-            "PUT /api/requesters/{id}",
-            "POST /api/requesters/{id}/addresses",
-            "DELETE /api/requesters/{id}/addresses/{address}",
-            "POST /api/requesters/{id}/bring-back",
-            "POST /api/requesters/{id}/depart",
-            "DELETE /api/requesters/{id}/key",
-            "PUT /api/requesters/{id}/key",
-            "POST /api/requesters/{id}/merge",
-            "POST /api/requesters/{id}/move",
         ],
     ),
     (
@@ -122,15 +99,11 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &[
             "POST /api/inbox/{id}/attach",
             "POST /api/inbox/{id}/discard",
-            "POST /api/inbox/{id}/ticket",
-            "POST /api/proposals/{id}/accept",
             "POST /api/proposals/{id}/discard",
-            "POST /api/tickets",
             "POST /api/tickets/{number}/announcements",
             "DELETE /api/tickets/{number}/assets/{asset}",
             "PUT /api/tickets/{number}/assets/{asset}",
             "PUT /api/tickets/{number}/assignee",
-            "PUT /api/tickets/{number}/customer",
             "PUT /api/tickets/{number}/draft",
             "POST /api/tickets/{number}/notes",
             "DELETE /api/tickets/{number}/parent",
@@ -145,47 +118,17 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "what the help desk keeps about those it serves, customers with their SLA, sites, assets, \
-         services and references in other systems, and imports of them: they are no settings of the \
-         installation, and what an agent or an add-on may do stays as it was",
-        &[
-            "POST /api/asset-link-proposals/{id}/accept",
-            "POST /api/asset-link-proposals/{id}/discard",
-            "PUT /api/assets/{id}",
-            "POST /api/assets/{id}/link-into",
-            "POST /api/assets/{id}/retire",
-            "POST /api/customers/all",
-            "PUT /api/customers/{id}",
-            "PUT /api/customers/{id}/sla",
-            "PUT /api/customers/{id}/sla-values",
-            "POST /api/customers/{id}/assets",
-            "POST /api/customers/{id}/bring-back",
-            "POST /api/customers/{id}/external-references",
-            "POST /api/customers/{id}/offboard",
-            "POST /api/customers/{id}/sites",
-            "DELETE /api/external-references/{id}",
-            "POST /api/imports",
-            "POST /api/imports/preview",
-            "POST /api/services",
-            "PUT /api/services/{id}",
-            "DELETE /api/services/{id}/assets/{asset}",
-            "PUT /api/services/{id}/assets/{asset}",
-            "DELETE /api/services/{id}/customers/{customer}",
-            "PUT /api/services/{id}/customers/{customer}",
-            "POST /api/services/{id}/retire",
-            "PUT /api/sites/{id}",
-            "POST /api/sites/{id}/retire",
-        ],
+        "looking at what an import would do, which changes nothing",
+        &["POST /api/imports/preview"],
     ),
     (
         "counting how past deadlines would have gone under other times, which are not saved",
         &["POST /api/slas/{id}/what-if"],
     ),
     (
-        "setting out for an identity provider, and the return of a requester, who is no agent",
+        "setting out for an identity provider",
         &[
             "GET /api/portal/identity-provider",
-            "GET /api/portal/identity-provider/callback",
             "GET /api/session/identity-provider",
         ],
     ),
@@ -275,18 +218,48 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The routes that leave entries but answer only who comes from elsewhere, with the tests that look at
-/// their entries.
-const TESTED_APART: &[(&str, &str)] = &[(
-    "GET /api/session/identity-provider/callback",
-    "`a_first_sign_in_through_the_identity_provider_is_recorded_whole` and, through the route itself, \
-     `a_first_sign_in_in_the_keycloak_group_makes_an_agent`",
-)];
+/// The routes that leave entries at another time, only at times, or only to who comes from elsewhere, with
+/// the tests that look at their entries.
+const TESTED_APART: &[(&str, &[&str])] = &[
+    (
+        "`a_first_sign_in_through_the_identity_provider_is_recorded_whole` and, through the route itself, \
+         `a_first_sign_in_in_the_keycloak_group_makes_an_agent`",
+        &["GET /api/session/identity-provider/callback"],
+    ),
+    (
+        "a run of the add-on at a time: \
+         `what_an_add_on_changes_of_its_assets_is_one_entry_a_run`",
+        &[
+            "POST /api/addon/assets",
+            "PUT /api/addon/assets/{id}",
+            "POST /api/addon/assets/{id}/retire",
+            "POST /api/addon/assets/{id}/unlink",
+        ],
+    ),
+    (
+        "work on tickets, which leaves the entry of the requester it makes, names or moves: \
+         `a_ticket_that_makes_names_or_moves_a_requester_leaves_the_entry_of_that`",
+        &[
+            "POST /api/inbox/{id}/ticket",
+            "POST /api/proposals/{id}/accept",
+            "POST /api/tickets",
+            "PUT /api/tickets/{number}/customer",
+        ],
+    ),
+    (
+        "requesters are no agents, whose sign-ins the record tells of; the requester that a first one \
+         makes has an entry: `a_requester_made_by_the_portal_is_made_by_the_core`",
+        &[
+            "GET /api/portal/identity-provider/callback",
+            "POST /api/portal/session",
+        ],
+    ),
+];
 
 /// A request to a route that leaves entries.
-struct Change<'a> {
+pub(super) struct Change<'a> {
     /// As the specification has it.
-    route: &'static str,
+    pub(super) route: &'static str,
     uri: String,
     body: Option<Value>,
     /// Who asks, when it is not the Administrator: a session, and whose it is.
@@ -294,13 +267,49 @@ struct Change<'a> {
     /// The add-on that asks with its token, when no agent does.
     addon: Option<&'a Client>,
     /// The kinds of the entries it leaves.
-    leaves: &'static [&'static str],
+    pub(super) leaves: &'static [&'static str],
     /// Whether asking for the same again is answered, and changes nothing.
     repeats: bool,
 }
 
-/// What agents, roles, customer access, add-ons, the settings of the installation and the notes on tickets
-/// are in the database, passwords, sessions and tokens included, which the API does not show.
+impl Change<'_> {
+    /// Asks for it, as `administrator` unless someone else does.
+    pub(super) async fn ask(&self, administrator: &Client) -> (StatusCode, Value) {
+        let agent = self.by.map_or(administrator, |(session, _)| session);
+        let client = self.addon.unwrap_or(agent);
+        let (method, _) = self.route.split_once(' ').unwrap();
+        client.call(method, &self.uri, self.body.clone()).await
+    }
+}
+
+/// One that the Administrator asks for, and may ask for again.
+pub(super) fn change<'a>(
+    route: &'static str,
+    uri: String,
+    body: Option<Value>,
+    leaves: &'static [&'static str],
+) -> Change<'a> {
+    Change {
+        route,
+        uri,
+        body,
+        by: None,
+        addon: None,
+        leaves,
+        repeats: true,
+    }
+}
+
+/// `change`, which is refused when it is asked for again, or done again.
+pub(super) fn once(change: Change<'_>) -> Change<'_> {
+    Change {
+        repeats: false,
+        ..change
+    }
+}
+
+/// What agents, roles, customer access, add-ons, the settings of the installation, the notes on tickets,
+/// customers and all that is theirs are in the database, passwords, sessions and tokens included, which the API does not show.
 pub(super) async fn access(db: &PgPool) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(
@@ -318,7 +327,26 @@ pub(super) async fn access(db: &PgPool) -> Value {
              'topics', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM topics t),
              'asset_kinds', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM asset_kinds k),
              'syslog_server', (SELECT to_jsonb(y) FROM syslog_server y),
-             'notes', (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id) FROM notes n))",
+             'notes', (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id) FROM notes n))
+         || jsonb_build_object(
+             'served', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM customers c),
+             'domains', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.domain) FROM customer_domains d),
+             'requesters', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM requesters r),
+             'addresses', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.address)
+                           FROM requester_addresses a),
+             'key_requesters', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.requester_id)
+                                FROM key_requesters k),
+             'merges', (SELECT count(*) FROM requester_merges),
+             'sites', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM sites s),
+             'assets', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM assets a),
+             'linked_addons', (SELECT count(*) FROM asset_linked_addons),
+             'link_proposals', (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id)
+                                FROM asset_link_proposals p),
+             'services', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM services s),
+             'service_customers', (SELECT count(*) FROM customer_services),
+             'service_assets', (SELECT count(*) FROM service_assets),
+             'references', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id)
+                            FROM external_references e))",
     )
     .fetch_one(db)
     .await
@@ -376,21 +404,8 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let note = api.get(ticket("").trim_end_matches('/')).await["timeline"][0]["id"].clone();
     let leaving = another_session(&api, ADA, ADAS_PASSWORD).await;
     let of = |agent: Uuid, what: &str| format!("/api/admin/agents/{agent}{what}");
-    let change = |route, uri: String, body, leaves| Change {
-        route,
-        uri,
-        body,
-        by: None,
-        addon: None,
-        leaves,
-        repeats: true,
-    };
-    let once = |change| Change {
-        repeats: false,
-        ..change
-    };
     let march = "from=2026-03-01&to=2026-03-31";
-    let walked = [
+    let mut walked = vec![
         once(Change {
             by: Some((&session, ada)),
             ..change(
@@ -637,7 +652,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
         change(
             "PUT /api/admin/addons/live-details-order",
             "/api/admin/addons/live-details-order".to_owned(),
-            Some(json!({"addons": ["lookout", "watchtower"]})),
+            Some(json!({"addons": ["lookout", "watchtower", "scanner"]})),
             &["live_details_order.changed"],
         ),
         Change {
@@ -674,6 +689,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             &["statistics.exported"],
         )),
     ];
+    walked.extend(super::security_record_customers::walked(&api).await);
 
     let spec = serde_json::to_value(crate::http::openapi()).unwrap();
     let mut routes: Vec<String> = Vec::new();
@@ -684,7 +700,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     }
     let mut known: Vec<&str> = walked.iter().map(|change| change.route).collect();
     known.extend(WITHOUT_ENTRY.iter().flat_map(|(_, routes)| *routes));
-    known.extend(TESTED_APART.iter().map(|(route, _)| *route));
+    known.extend(TESTED_APART.iter().flat_map(|(_, routes)| *routes));
     known.sort();
     routes.sort();
     assert_eq!(
@@ -700,15 +716,10 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                 .await
                 .unwrap();
         }
-        let (client, by) = change.by.unwrap_or((&api, api.agent));
-        let ask = async || {
-            let (method, _) = route.split_once(' ').unwrap();
-            let client = change.addon.unwrap_or(client);
-            client.call(method, &change.uri, change.body.clone()).await
-        };
+        let by = change.by.map_or(api.agent, |(_, agent)| agent);
         let before = access(&db).await;
         refuse_entries(&db, true).await;
-        let (status, _) = ask().await;
+        let (status, _) = change.ask(&api).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{route}");
         refuse_entries(&db, false).await;
         assert_eq!(
@@ -718,7 +729,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
         );
 
         let written = all_entries(&api).await.len();
-        let (status, answer) = ask().await;
+        let (status, answer) = change.ask(&api).await;
         assert!(status.is_success(), "{route}: {status} {answer}");
         let entries = since(&api, written).await;
         let kinds: Vec<&str> = entries
@@ -736,7 +747,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             assert_eq!(entry["address"], "192.0.2.1", "{route}");
         }
         if change.repeats {
-            let (status, answer) = ask().await;
+            let (status, answer) = change.ask(&api).await;
             assert!(status.is_success(), "{route}: {status} {answer}");
             assert_eq!(
                 since(&api, written + entries.len()).await,
@@ -810,6 +821,7 @@ async fn changes_to_an_agent_say_what_they_were_before_and_after(db: PgPool) {
                 "has_local_password": true,
             },
             "customers": [],
+            "mentioned": [],
         })
     );
     assert_eq!(

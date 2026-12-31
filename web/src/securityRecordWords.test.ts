@@ -23,7 +23,7 @@ afterAll(() => {
 const entry = (kind: SecurityRecordEntry['kind'], said: object = {}): SecurityRecordEntry => ({
   id: 'e', category: 'security', severity: 'notice', kind, at: '2026-01-05T09:00:00Z', by_whom: 'agent', by_agent_id: 'a', by_name: 'Ada',
   address: null, concerns: 'agent', concerns_id: 'b', concerns_name: 'Bo', sign_in_method: null,
-  refused_for: null, before: null, after: null, customers: [], ...said,
+  refused_for: null, before: null, after: null, customers: [], mentioned: [], ...said,
 })
 
 const brightfield = { id: 'c-1', name: 'Brightfield', is_help_desk: false }

@@ -1782,7 +1782,7 @@ tr.addon-state p { margin: 0.2rem 0; }
    its words say it. */
 .security-record td { vertical-align: top; }
 .security-record .what { min-width: 12rem; white-space: normal; overflow-wrap: anywhere; }
-.security-record :is(.what, .category) > .muted { display: block; font-weight: 400; }
+.security-record :is(.what, .category, .name) > .muted { display: block; font-weight: 400; }
 .security-record .what.refused { color: var(--danger); font-weight: 600; }
 .security-record .name { min-width: 10.25rem; white-space: normal; overflow-wrap: anywhere; }
 .security-record .address { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }

@@ -49,14 +49,16 @@ const EVERY_SENDER: [&str; 6] = [
 
 async fn departed(db: &PgPool, customer: Uuid, address: &str) {
     let requester = testing::requester(db, customer, address).await;
-    crate::requesters::depart(db, requester).await.unwrap();
+    crate::requesters::depart(db, testing::cli(), requester)
+        .await
+        .unwrap();
 }
 
 async fn desk(db: &PgPool) -> Desk {
     let brightfield = testing::customer(db, "Brightfield").await;
     let oakmont = testing::customer(db, "Oakmont").await;
     for (customer, domain) in [(brightfield, "brightfield.test"), (oakmont, "oakmont.test")] {
-        crate::customers::add_domain(db, customer, domain, &CustomerAccess::All)
+        crate::customers::add_domain(db, testing::cli(), customer, domain, &CustomerAccess::All)
             .await
             .unwrap();
     }
@@ -191,7 +193,7 @@ async fn messages_of_an_offboarded_customer_are_attributed_to_it(db: PgPool) {
         &CustomerAccess::Only(vec![desk.oakmont]),
     )
     .await;
-    crate::customers::offboard(&db, desk.brightfield)
+    crate::customers::offboard(&db, testing::cli(), desk.brightfield)
         .await
         .unwrap();
 
@@ -212,7 +214,7 @@ async fn messages_of_an_offboarded_customer_are_attributed_to_it(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    crate::customers::bring_back(&db, desk.brightfield)
+    crate::customers::bring_back(&db, testing::cli(), desk.brightfield)
         .await
         .unwrap();
     assert_eq!(senders(&desk.lena).await, ["ada@brightfield.test"]);
@@ -572,7 +574,9 @@ async fn a_ticket_from_the_inbox_registers_a_new_address_only_at_the_customer_s_
 ) {
     let desk = desk(&db).await;
     let from_new = testing::inbox_message(&db, "new@oakmont.test").await;
-    crate::customers::offboard(&db, desk.oakmont).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), desk.oakmont)
+        .await
+        .unwrap();
     let assistant = crate::addons::register(
         &db,
         crate::security_record::Recording::command_line(),
@@ -648,7 +652,9 @@ async fn a_ticket_only_agents_with_access_to_all_customers_open_is_offered_only_
 ) {
     let desk = desk(&db).await;
     let from_new = testing::inbox_message(&db, "new@oakmont.test").await;
-    crate::customers::offboard(&db, desk.oakmont).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), desk.oakmont)
+        .await
+        .unwrap();
     assert!(!offered(&desk.ines, from_new).await);
     let refused = open(&desk.ines, from_new, desk.brightfield).await;
     assert_eq!(refused, address_refused());
@@ -657,7 +663,7 @@ async fn a_ticket_only_agents_with_access_to_all_customers_open_is_offered_only_
     assert_eq!(status, StatusCode::CREATED, "{json}");
 
     let from_newer = testing::inbox_message(&db, "newer@brightfield.test").await;
-    crate::customers::offboard(&db, desk.brightfield)
+    crate::customers::offboard(&db, testing::cli(), desk.brightfield)
         .await
         .unwrap();
     assert!(!offered(&desk.lena, from_newer).await);
@@ -697,7 +703,9 @@ async fn a_ticket_from_a_known_sender_is_offered_and_refused_with_its_own_reason
 
     testing::requester(&db, desk.oakmont, "olga@oakmont.test").await;
     let from_olga = testing::inbox_message(&db, "olga@oakmont.test").await;
-    crate::customers::offboard(&db, desk.oakmont).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), desk.oakmont)
+        .await
+        .unwrap();
     for api in [&desk.ines, &desk.omar] {
         assert!(offered(api, from_olga).await);
         assert_refused_for(
@@ -710,7 +718,7 @@ async fn a_ticket_from_a_known_sender_is_offered_and_refused_with_its_own_reason
         );
     }
 
-    crate::customers::offboard(&db, desk.brightfield)
+    crate::customers::offboard(&db, testing::cli(), desk.brightfield)
         .await
         .unwrap();
     assert!(offered(&desk.lena, desk.from_bea).await);
@@ -746,7 +754,9 @@ async fn a_message_not_offered_is_still_attached_and_discarded(db: PgPool) {
     for sender in ["one", "two", "three"] {
         messages.push(testing::inbox_message(&db, &format!("{sender}@oakmont.test")).await);
     }
-    crate::customers::offboard(&db, desk.oakmont).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), desk.oakmont)
+        .await
+        .unwrap();
     for &message in &messages {
         assert!(!offered(&desk.ines, message).await);
     }

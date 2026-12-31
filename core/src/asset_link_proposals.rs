@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::catalog::AssetRef;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 use crate::supplied_assets::reference_of_another_customer;
 
 /// What the asset the add-on would supply has in common with the asset it matched.
@@ -310,7 +311,7 @@ pub async fn require_within(db: &PgPool, id: Uuid, access: &CustomerAccess) -> R
 /// asset was retired meanwhile, when the add-on is linked to it already by another reference, or
 /// when the hardware UUID the add-on sent last and the asset's both exist and differ by now;
 /// agents do not change an offboarded customer's catalog.
-pub async fn accept(db: &PgPool, id: Uuid, agent: Uuid) -> Result<()> {
+pub async fn accept(db: &PgPool, recording: Recording<'_>, id: Uuid, agent: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let open = lock_open(&mut tx, id).await?;
     let stored = crate::catalog::lock_stored(&mut tx, open.asset).await?;
@@ -336,18 +337,18 @@ pub async fn accept(db: &PgPool, id: Uuid, agent: Uuid) -> Result<()> {
     // Accepted first: the database makes a link only for an accepted proposal.
     decide(&mut tx, id, agent, State::Accepted).await?;
     crate::linked_addons::link(&mut tx, id, &open.addon, &open.reference, &stored).await?;
-    tx.commit().await?;
-    Ok(())
+    let linked = What::AssetAddonLinked { addon: &open.addon };
+    record_and_commit(tx, recording, linked, &Concerned::Asset(open.asset)).await
 }
 
 /// Discards an open link proposal, for `agent`: the add-on's next attempt with its reference creates
 /// its own asset. Agents do not change an offboarded customer's catalog.
-pub async fn discard(db: &PgPool, id: Uuid, agent: Uuid) -> Result<()> {
+pub async fn discard(db: &PgPool, recording: Recording<'_>, id: Uuid, agent: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
-    lock_open(&mut tx, id).await?;
+    let open = lock_open(&mut tx, id).await?;
     decide(&mut tx, id, agent, State::Discarded).await?;
-    tx.commit().await?;
-    Ok(())
+    let discarded = What::AssetLinkProposalDiscarded { addon: &open.addon };
+    record_and_commit(tx, recording, discarded, &Concerned::Asset(open.asset)).await
 }
 
 /// Passes the open link proposals about `from` to `into`, the asset `agent` links it into by hand,
@@ -492,6 +493,7 @@ mod tests {
         let kind = testing::asset_kind(db, "Laptop").await;
         crate::catalog::create_asset(
             db,
+            testing::cli(),
             customer,
             &testing::asset_details(kind, name, serial, None, None),
         )
@@ -508,16 +510,26 @@ mod tests {
         let pc = by_hand(&db, brightfield, "PC-0042", None).await;
         let numbered = by_hand(&db, brightfield, "PC-0043", Some("SN-7")).await;
         let old = by_hand(&db, brightfield, "PC-0001", Some("SN-1")).await;
-        crate::catalog::retire_asset(&db, old).await.unwrap();
+        crate::catalog::retire_asset(&db, testing::cli(), old)
+            .await
+            .unwrap();
         by_hand(&db, harbor, "PC-0099", Some("SN-99")).await;
         let theirs = created(
-            supply(&db, "netscope", brightfield, "n-1", &laptop("SRV-01", None))
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "netscope",
+                brightfield,
+                "n-1",
+                &laptop("SRV-01", None),
+            )
+            .await
+            .unwrap(),
         );
         created(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-9",
@@ -531,6 +543,7 @@ mod tests {
         let by_name = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-1",
@@ -561,6 +574,7 @@ mod tests {
         let by_serial = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-2",
@@ -577,6 +591,7 @@ mod tests {
         let supplied_by_another = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-3",
@@ -594,9 +609,16 @@ mod tests {
             ("host-12", laptop("PC-0099", Some("SN-99"))),
         ] {
             created(
-                supply(&db, "watchtower", brightfield, reference, &details)
-                    .await
-                    .unwrap(),
+                supply(
+                    &db,
+                    testing::by_addon(),
+                    "watchtower",
+                    brightfield,
+                    reference,
+                    &details,
+                )
+                .await
+                .unwrap(),
             );
         }
 
@@ -605,6 +627,7 @@ mod tests {
         let again = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-1",
@@ -632,13 +655,21 @@ mod tests {
         // It stays open when the asset it matched is renamed or retired meanwhile: an agent
         // decides.
         let kind = testing::asset_kind(&db, "Laptop").await;
-        crate::catalog::update_asset(&db, pc, &testing::asset_fields(kind, "PC-0042 old"))
+        crate::catalog::update_asset(
+            &db,
+            testing::cli(),
+            pc,
+            &testing::asset_fields(kind, "PC-0042 old"),
+        )
+        .await
+        .unwrap();
+        crate::catalog::retire_asset(&db, testing::cli(), pc)
             .await
             .unwrap();
-        crate::catalog::retire_asset(&db, pc).await.unwrap();
         let after_retiring = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 brightfield,
                 "host-1",
@@ -679,6 +710,7 @@ mod tests {
             refusal(
                 supply(
                     &db,
+                    testing::by_addon(),
                     "watchtower",
                     harbor,
                     "host-1",
@@ -701,30 +733,51 @@ mod tests {
         by_hand(&db, harbor, "PC-0099", None).await;
         let host = laptop("PC-0042", Some("SN-0042"));
         let first = proposal(
-            supply(&db, "watchtower", brightfield, "host-1", &host)
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &host,
+            )
+            .await
+            .unwrap(),
         );
 
-        discard(&db, first.id, carla).await.unwrap();
+        discard(&db, testing::cli(), first.id, carla).await.unwrap();
         assert!(open_of(&db, brightfield).await.unwrap().is_empty());
         assert_eq!(
-            refusal(discard(&db, first.id, carla).await),
+            refusal(discard(&db, testing::cli(), first.id, carla).await),
             "the link proposal is no longer open"
         );
         assert!(matches!(
-            discard(&db, Uuid::new_v4(), carla).await,
+            discard(&db, testing::cli(), Uuid::new_v4(), carla).await,
             Err(Error::NotFound("link proposal"))
         ));
         let own = created(
-            supply(&db, "watchtower", brightfield, "host-1", &host)
-                .await
-                .unwrap(),
+            supply(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                brightfield,
+                "host-1",
+                &host,
+            )
+            .await
+            .unwrap(),
         );
         assert_ne!(own, pc, "a second asset, the add-on's own");
-        let supplied_again = supply(&db, "watchtower", brightfield, "host-1", &host)
-            .await
-            .unwrap();
+        let supplied_again = supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &host,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             (supplied_again.asset().id, supplied_again.created()),
             (own, false),
@@ -736,6 +789,7 @@ mod tests {
         let other = proposal(
             supply(
                 &db,
+                testing::by_addon(),
                 "watchtower",
                 harbor,
                 "host-2",
@@ -744,9 +798,11 @@ mod tests {
             .await
             .unwrap(),
         );
-        crate::customers::offboard(&db, harbor).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), harbor)
+            .await
+            .unwrap();
         assert_eq!(
-            refusal(discard(&db, other.id, carla).await),
+            refusal(discard(&db, testing::cli(), other.id, carla).await),
             "the customer is offboarded"
         );
         assert_eq!(open_of(&db, harbor).await.unwrap().len(), 1);

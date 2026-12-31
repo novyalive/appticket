@@ -650,7 +650,9 @@ mod tests {
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         let nora = testing::requester(&db, harbor, "nora@harbor.test").await;
         for key in [ada, lena, nora] {
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
@@ -702,9 +704,12 @@ mod tests {
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
         let child = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
         testing::attach(&db, child, outage).await.unwrap();
-        crate::requesters::depart(&db, ada).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), ada)
+            .await
+            .unwrap();
         crate::customers::add_requester(
             &db,
+            testing::cli(),
             harbor,
             "ada@brightfield.test",
             None,
@@ -738,9 +743,15 @@ mod tests {
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         for (requester, address) in [(ada, "ada@home.test"), (ivo, "ivo@home.test")] {
-            crate::requesters::add_address(&db, requester, address, &CustomerAccess::All)
-                .await
-                .unwrap();
+            crate::requesters::add_address(
+                &db,
+                testing::cli(),
+                requester,
+                address,
+                &CustomerAccess::All,
+            )
+            .await
+            .unwrap();
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;

@@ -43,9 +43,14 @@ pub(super) async fn waiting(db: &PgPool, agent: &Client, headers: &str) -> Uuid 
     );
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
     let mut tx = db.begin().await.unwrap();
-    let routed = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
-        .await
-        .unwrap();
+    let routed = crate::mail::route(
+        &mut tx,
+        &crate::clock::Clock::system(),
+        &incoming,
+        &mut None,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(routed, crate::mail::Routed::Inbox, "{headers}");
     let inbox = agent.get("/api/inbox").await;
@@ -183,7 +188,9 @@ async fn a_ticket_that_follows_a_closed_one_has_an_origin_of_its_own(db: PgPool)
     assert_eq!(origin(&agent, answered).await, "mail");
 
     agent.moves(in_the_portal, "closed").await;
-    crate::requesters::depart(&db, requester).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), requester)
+        .await
+        .unwrap();
     // From one who departed, so that it waits in the inbox.
     let headers = format!("From: {ADA}\r\nIn-Reply-To: <{first}>\r\nSubject: Re: Printer jams");
     let oakmont = testing::customer(&db, "Oakmont").await;
@@ -404,10 +411,9 @@ async fn the_upgrade_fills_the_origin_of_the_tickets_there_are(db: PgPool) {
     received(closed, "Old one", false, 8).await;
     expected.push((closed, "mail", "an e-mail, closed since"));
     let departed = ticket_there_was(&db, brightfield, Some(ben), "Ben's", "waiting", 20).await;
-    crate::requesters::depart(&db, ben).await.unwrap();
     expected.push((departed, "agent", "an agent, for one who departed"));
     let offboarded = ticket_there_was(&db, oakmont, Some(otto), "Otto's", "resolved", 20).await;
-    crate::customers::offboard(&db, oakmont).await.unwrap();
+    testing::leave_before_the_record(&db, ben, oakmont).await;
     expected.push((offboarded, "agent", "an agent, for one offboarded"));
 
     // Opened by an add-on, then attached an older message with its very title.

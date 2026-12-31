@@ -375,6 +375,7 @@ async fn a_change_of_the_retention_time_is_recorded(db: PgPool) {
                 "before": {"retention_months": before},
                 "after": {"retention_months": after},
                 "customers": [],
+                "mentioned": [],
             })
         );
         let id = format!("entry={}", entry["id"].as_str().unwrap());

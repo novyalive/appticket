@@ -309,6 +309,42 @@ none does.
 | Asset kind edited | `asset_kind.edited` | configuration | notice |
 | Display name of the add-on changed | `addon.display_name_changed` | configuration | notice |
 | Order of the add-ons for live details changed | `live_details_order.changed` | configuration | notice |
+| Customer added | `customer.created` | configuration | notice |
+| Customer edited | `customer.edited` | configuration | notice |
+| Mail domain added to the customer | `customer.domain_added` | configuration | notice |
+| Mail domain removed from the customer | `customer.domain_removed` | configuration | notice |
+| External reference added to the customer | `customer.reference_added` | configuration | notice |
+| External reference removed from the customer | `customer.reference_removed` | configuration | notice |
+| Customer offboarded | `customer.offboarded` | configuration | notice |
+| Customer brought back | `customer.brought_back` | configuration | notice |
+| Requester added | `requester.created` | configuration | notice |
+| Requester edited | `requester.edited` | configuration | notice |
+| E-mail address added to the requester | `requester.address_added` | configuration | notice |
+| E-mail address removed from the requester | `requester.address_removed` | configuration | notice |
+| Requester made a key requester | `requester.made_key_requester` | configuration | notice |
+| Requester no longer a key requester | `requester.no_longer_key_requester` | configuration | notice |
+| Another requester merged into this one | `requester.merged` | configuration | notice |
+| Requester moved to another customer | `requester.moved` | configuration | notice |
+| Requester marked as departed | `requester.departed` | configuration | notice |
+| Requester brought back | `requester.brought_back` | configuration | notice |
+| Site added | `site.created` | configuration | notice |
+| Site edited | `site.edited` | configuration | notice |
+| Site retired | `site.retired` | configuration | notice |
+| Asset added | `asset.created` | configuration | notice |
+| Asset edited | `asset.edited` | configuration | notice |
+| Asset retired | `asset.retired` | configuration | notice |
+| Asset linked into another | `asset.linked_into` | configuration | notice |
+| Add-on linked to the asset | `asset.addon_linked` | configuration | notice |
+| Link proposal for the asset discarded | `asset.link_proposal_discarded` | configuration | notice |
+| Assets changed by the add-on | `addon.assets_changed` | configuration | notice |
+| Service added | `service.created` | configuration | notice |
+| Service edited | `service.edited` | configuration | notice |
+| Service retired | `service.retired` | configuration | notice |
+| Service given to a customer | `service.customer_added` | configuration | notice |
+| Service taken from a customer | `service.customer_removed` | configuration | notice |
+| Service set to run on an asset | `service.asset_added` | configuration | notice |
+| Service no longer runs on an asset | `service.asset_removed` | configuration | notice |
+| Import applied | `import.applied` | configuration | notice |
 | Signed in | `agent.signed_in` | security | informational |
 | Signed out | `agent.signed_out` | security | informational |
 | Core started | `core.started` | operation | informational |

@@ -60,12 +60,14 @@ async fn outage(db: &PgPool) -> Outage {
     let ada = testing::requester(db, brightfield, "ada@brightfield.test").await;
     let otto = testing::requester(db, oakmont, "otto@oakmont.test").await;
     for key in [sara, ada, otto] {
-        crate::key_requesters::mark(db, key, None).await.unwrap();
+        crate::key_requesters::mark(db, testing::cli(), key, None)
+            .await
+            .unwrap();
     }
-    let mail = crate::catalog::create_service(db, "Hosted mail", "")
+    let mail = crate::catalog::create_service(db, testing::cli(), "Hosted mail", "")
         .await
         .unwrap();
-    crate::catalog::use_service(db, mail, oakmont)
+    crate::catalog::use_service(db, testing::cli(), mail, oakmont)
         .await
         .unwrap();
     let parent = testing::ticket(db, northgate, None, "<outage@northgate.test>").await;
@@ -405,7 +407,9 @@ async fn a_parent_lists_to_a_limited_agent_only_the_announcements_that_reached_t
 ) {
     const TOMORROW: &str = "Mailboxes are moved tomorrow night.";
     let o = outage(&db).await;
-    crate::key_requesters::unmark(&db, o.sara).await.unwrap();
+    crate::key_requesters::unmark(&db, testing::cli(), o.sara)
+        .await
+        .unwrap();
     let (status, json) = o
         .omar
         .call(
@@ -500,7 +504,7 @@ async fn on_a_parent_a_limited_agent_sees_only_the_messages_of_their_customers_r
         };
         o.omar.moves(o.parent, "waiting").await;
         let mut tx = db.begin().await.unwrap();
-        crate::mail::route(&mut tx, &crate::clock::Clock::system(), &answer)
+        crate::mail::route(&mut tx, &crate::clock::Clock::system(), &answer, &mut None)
             .await
             .unwrap();
         tx.commit().await.unwrap();

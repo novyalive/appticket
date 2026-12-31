@@ -123,6 +123,43 @@ impl Kind {
             | Kind::AssetKindEdited
             | Kind::AddonDisplayNameChanged
             | Kind::LiveDetailsOrderChanged => (Configuration, Notice),
+            // Who the help desk works for, and what it looks after.
+            Kind::CustomerCreated
+            | Kind::CustomerEdited
+            | Kind::CustomerDomainAdded
+            | Kind::CustomerDomainRemoved
+            | Kind::CustomerReferenceAdded
+            | Kind::CustomerReferenceRemoved
+            | Kind::CustomerOffboarded
+            | Kind::CustomerBroughtBack
+            | Kind::RequesterCreated
+            | Kind::RequesterEdited
+            | Kind::RequesterAddressAdded
+            | Kind::RequesterAddressRemoved
+            | Kind::RequesterMadeKeyRequester
+            | Kind::RequesterNoLongerKeyRequester
+            | Kind::RequesterMerged
+            | Kind::RequesterMoved
+            | Kind::RequesterDeparted
+            | Kind::RequesterBroughtBack
+            | Kind::SiteCreated
+            | Kind::SiteEdited
+            | Kind::SiteRetired
+            | Kind::AssetCreated
+            | Kind::AssetEdited
+            | Kind::AssetRetired
+            | Kind::AssetLinkedInto
+            | Kind::AssetAddonLinked
+            | Kind::AssetLinkProposalDiscarded
+            | Kind::ServiceCreated
+            | Kind::ServiceEdited
+            | Kind::ServiceRetired
+            | Kind::ServiceCustomerAdded
+            | Kind::ServiceCustomerRemoved
+            | Kind::ServiceAssetAdded
+            | Kind::ServiceAssetRemoved
+            | Kind::ImportApplied
+            | Kind::AddonAssetsChanged => (Configuration, Notice),
             // Nobody can use the product.
             Kind::DatabaseFaultBegan => (Operation, Critical),
             // A function does not work.
@@ -239,6 +276,42 @@ impl Kind {
         Kind::SettingMissing,
         Kind::SettingGiven,
         Kind::PassageRemoved,
+        Kind::CustomerCreated,
+        Kind::CustomerEdited,
+        Kind::CustomerDomainAdded,
+        Kind::CustomerDomainRemoved,
+        Kind::CustomerReferenceAdded,
+        Kind::CustomerReferenceRemoved,
+        Kind::CustomerOffboarded,
+        Kind::CustomerBroughtBack,
+        Kind::RequesterCreated,
+        Kind::RequesterEdited,
+        Kind::RequesterAddressAdded,
+        Kind::RequesterAddressRemoved,
+        Kind::RequesterMadeKeyRequester,
+        Kind::RequesterNoLongerKeyRequester,
+        Kind::RequesterMerged,
+        Kind::RequesterMoved,
+        Kind::RequesterDeparted,
+        Kind::RequesterBroughtBack,
+        Kind::SiteCreated,
+        Kind::SiteEdited,
+        Kind::SiteRetired,
+        Kind::AssetCreated,
+        Kind::AssetEdited,
+        Kind::AssetRetired,
+        Kind::AssetLinkedInto,
+        Kind::AssetAddonLinked,
+        Kind::AssetLinkProposalDiscarded,
+        Kind::ServiceCreated,
+        Kind::ServiceEdited,
+        Kind::ServiceRetired,
+        Kind::ServiceCustomerAdded,
+        Kind::ServiceCustomerRemoved,
+        Kind::ServiceAssetAdded,
+        Kind::ServiceAssetRemoved,
+        Kind::ImportApplied,
+        Kind::AddonAssetsChanged,
     ];
 }
 

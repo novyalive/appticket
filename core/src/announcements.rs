@@ -356,7 +356,9 @@ mod tests {
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         for key in [ada, ivo] {
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
@@ -401,14 +403,14 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let delta = testing::customer(&db, "Delta Works").await;
         let echo = testing::customer(&db, "Echo Farms").await;
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
-        let backup = crate::catalog::create_service(&db, "Backup", "")
+        let backup = crate::catalog::create_service(&db, testing::cli(), "Backup", "")
             .await
             .unwrap();
         for (service, customer) in [(mail, brightfield), (mail, delta), (backup, echo)] {
-            crate::catalog::use_service(&db, service, customer)
+            crate::catalog::use_service(&db, testing::cli(), service, customer)
                 .await
                 .unwrap();
         }
@@ -420,7 +422,9 @@ mod tests {
             (echo, "eva@echo.test"),
         ] {
             let key = testing::requester(&db, customer, address).await;
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
             people.push(key);
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
@@ -476,7 +480,9 @@ mod tests {
         let own = testing::help_desk(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::key_requesters::mark(&db, ada, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ada, None)
+            .await
+            .unwrap();
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
         let child = testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
@@ -521,16 +527,24 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let delta = testing::customer(&db, "Delta Works").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
-        crate::key_requesters::mark(&db, ada, Some("ada@brightfield.test"))
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ada, Some("ada@brightfield.test"))
             .await
             .unwrap();
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         let nora = testing::requester(&db, delta, "nora@delta.test").await;
         for key in [ivo, nora] {
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
@@ -560,10 +574,12 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::key_requesters::mark(&db, ada, Some("ada@home.test"))
+        crate::key_requesters::mark(&db, testing::cli(), ada, Some("ada@home.test"))
             .await
             .unwrap();
-        crate::key_requesters::unmark(&db, ivo).await.unwrap();
+        crate::key_requesters::unmark(&db, testing::cli(), ivo)
+            .await
+            .unwrap();
         send(
             &db,
             &Clock::system(),
@@ -609,13 +625,19 @@ mod tests {
     async fn announcements_stay_out_of_the_parents_conversation(db: PgPool) {
         let own = testing::help_desk(&db).await;
         let sara = testing::requester(&db, own, "sara@northgate.test").await;
-        crate::requesters::add_address(&db, sara, "sara@home.test", &CustomerAccess::All)
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            sara,
+            "sara@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), sara, Some("sara@home.test"))
             .await
             .unwrap();
-        crate::key_requesters::mark(&db, sara, Some("sara@home.test"))
-            .await
-            .unwrap();
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
         let agent = testing::agent(&db, "marco@northgate.test").await;
@@ -695,7 +717,9 @@ mod tests {
         let sara = testing::requester(&db, own, "sara@northgate.test").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         for key in [sara, ada] {
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
@@ -734,7 +758,7 @@ mod tests {
             text_not_kept: None,
         };
         let mut tx = db.begin().await.unwrap();
-        let routed = crate::mail::route(&mut tx, &Clock::system(), &answer)
+        let routed = crate::mail::route(&mut tx, &Clock::system(), &answer, &mut None)
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -787,11 +811,11 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let delta = testing::customer(&db, "Delta Works").await;
         let echo = testing::customer(&db, "Echo Farms").await;
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
         for customer in [brightfield, echo] {
-            crate::catalog::use_service(&db, mail, customer)
+            crate::catalog::use_service(&db, testing::cli(), mail, customer)
                 .await
                 .unwrap();
         }
@@ -801,7 +825,9 @@ mod tests {
             (echo, "eva@echo.test"),
         ] {
             let key = testing::requester(&db, customer, address).await;
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
         }
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
@@ -811,7 +837,9 @@ mod tests {
         let child = testing::ticket(&db, delta, None, "d@delta.test").await;
         testing::attach(&db, child, outage).await.unwrap();
         for customer in [delta, echo] {
-            crate::customers::offboard(&db, customer).await.unwrap();
+            crate::customers::offboard(&db, testing::cli(), customer)
+                .await
+                .unwrap();
         }
 
         let sent = send(
@@ -851,7 +879,9 @@ mod tests {
             assert!(listed(&db, number).await.is_empty());
         }
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::key_requesters::mark(&db, ada, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ada, None)
+            .await
+            .unwrap();
         let Err(Error::Rule(_)) = send(&db, &Clock::system(), &sender, outage, agent, "  ").await
         else {
             panic!("an empty announcement");
@@ -904,7 +934,9 @@ mod tests {
         let own = testing::help_desk(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::key_requesters::mark(&db, ada, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ada, None)
+            .await
+            .unwrap();
         testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
         let child = testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
@@ -933,30 +965,40 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let delta = testing::customer(&db, "Delta Works").await;
         let echo = testing::customer(&db, "Echo Farms").await;
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
         let foxglen = testing::customer(&db, "Foxglen").await;
         for customer in [delta, foxglen] {
-            crate::catalog::use_service(&db, mail, customer)
+            crate::catalog::use_service(&db, testing::cli(), mail, customer)
                 .await
                 .unwrap();
         }
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let nora = testing::requester(&db, delta, "nora@delta.test").await;
         let eva = testing::requester(&db, echo, "eva@echo.test").await;
         let finn = testing::requester(&db, foxglen, "finn@foxglen.test").await;
-        crate::key_requesters::mark(&db, ada, Some("ada@brightfield.test"))
+        crate::key_requesters::mark(&db, testing::cli(), ada, Some("ada@brightfield.test"))
             .await
             .unwrap();
         for key in [nora, eva, finn] {
-            crate::key_requesters::mark(&db, key, None).await.unwrap();
+            crate::key_requesters::mark(&db, testing::cli(), key, None)
+                .await
+                .unwrap();
         }
-        crate::customers::offboard(&db, foxglen).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), foxglen)
+            .await
+            .unwrap();
         testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
         crate::catalog::link_service(&db, outage, mail, true)
@@ -1042,7 +1084,9 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::key_requesters::mark(&db, ada, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), ada, None)
+            .await
+            .unwrap();
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
         let child = testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
@@ -1078,9 +1122,15 @@ mod tests {
         }
 
         // The recipient is merged away and the one that remains departs: the list stays.
-        crate::key_requesters::unmark(&db, ada).await.unwrap();
-        crate::requesters::merge(&db, lena, ada).await.unwrap();
-        crate::requesters::depart(&db, lena).await.unwrap();
+        crate::key_requesters::unmark(&db, testing::cli(), ada)
+            .await
+            .unwrap();
+        crate::requesters::merge(&db, testing::cli(), lena, ada)
+            .await
+            .unwrap();
+        crate::requesters::depart(&db, testing::cli(), lena)
+            .await
+            .unwrap();
         let listed = listed(&db, outage).await;
         assert_eq!(
             to_whom(&listed[0]),

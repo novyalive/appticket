@@ -36,10 +36,14 @@ async fn catalog(db: &PgPool) -> Catalog {
     let laptop = testing::held_asset(db, brightfield, "Laptop", "NB-BF-01", ada).await;
     let printer = testing::asset(db, brightfield, "Printer", "PRN-BF-01").await;
     let spare = testing::asset(db, brightfield, "Computer", "PC-BF-02").await;
-    crate::catalog::retire_asset(db, spare).await.unwrap();
+    crate::catalog::retire_asset(db, testing::cli(), spare)
+        .await
+        .unwrap();
     let oakmont_pc = testing::asset(db, oakmont, "Computer", "PC-OM-01").await;
     let scanner = testing::asset(db, harborview, "Scanner", "SCN-HV-01").await;
-    crate::customers::offboard(db, harborview).await.unwrap();
+    crate::customers::offboard(db, testing::cli(), harborview)
+        .await
+        .unwrap();
     let opener = agent_with(
         db,
         "olivia@northgate.test",
@@ -154,7 +158,9 @@ async fn a_ticket_on_an_asset_it_cannot_link_is_not_opened(db: PgPool) {
         "The customer is offboarded and gets no new tickets.",
     )
     .await;
-    crate::requesters::depart(&db, c.ada).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), c.ada)
+        .await
+        .unwrap();
     refused(
         on_asset(c.brightfield, c.laptop, Some("ada@brightfield.test")),
         "The address ada@brightfield.test belongs to a requester who has departed from \

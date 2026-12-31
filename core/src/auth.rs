@@ -83,6 +83,11 @@ impl SessionLimits {
         self.clock.now()
     }
 
+    /// The clock the limits are measured by.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
     /// The times a session must have opened after and been active after to be live `now`.
     pub(crate) fn live_since(&self, now: OffsetDateTime) -> (OffsetDateTime, OffsetDateTime) {
         (now - self.maximum, now - self.idle)
@@ -116,10 +121,6 @@ impl SessionLimits {
         SessionLimits::new(60, 10)
             .expect("the limits by default")
             .with_clock(Clock::test())
-    }
-
-    pub fn clock(&self) -> &Clock {
-        &self.clock
     }
 }
 

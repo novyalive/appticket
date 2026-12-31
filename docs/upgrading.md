@@ -42,7 +42,10 @@ the one before may not run on the database they leave: going back then means res
   sign-outs, every change to agents, roles, customer access, add-ons, local sign-in, the portal's e-mail
   link and figures per agent, also from the command line, and every export agents make.
   **Configuration** has every change to the other settings, with the values before and after: SLAs, the
-  inbox time limit, topics, asset kinds, the display names of add-ons and their order for live details.
+  inbox time limit, topics, asset kinds, the display names of add-ons and their order for live details. It
+  also has every change to customers, requesters, sites, assets and services, which card and which fields and
+  never what they hold, with one entry for each import and one for each round of an add-on that changes assets
+  ([the guide](guide/administration.md#of-customers-and-what-is-theirs)).
   **Operation** has how the product runs: the core's starts, stops and upgrades, the settings it lacks, what
   was removed at the end of its time, and one entry when reading or sending mail, an add-on, the syslog
   server or the database stops working and one when it works again
@@ -133,6 +136,12 @@ the one before may not run on the database they leave: going back then means res
 - **Each `GET /api/statistics/export` leaves an entry in the activity record,** with its period and its
   filters. A script that exports often adds as many. When the entry cannot be written there is no file
   (500). `POST /api/statistics/export/pdf` is what the page records a PDF with.
+- **A script that changes customers, requesters, sites, assets or services leaves an entry for each change** in
+  the activity record, under the agent whose session it uses. A `PUT` of what is there already changes nothing
+  and leaves none. For many rows at once `POST /api/imports` and `hd import` leave one in all.
+- An entry about one of these has `concerns_id` and no `concerns_name`; `mentioned` gives, for each identifier
+  in the entry but those of customers in its values, which `customers` has, the name of now, the customer it is
+  of, and `became`: `offboarded`, `departed`, `merged` or `retired`.
 - The changes that leave an entry, those of the settings included, fail when it cannot be written (500, or the
   `hd` command fails): nothing changes then. The core does not start either when it cannot write the entry of
   the sessions it ends as it starts with local sign-in or the portal's e-mail link off.

@@ -420,7 +420,9 @@ async fn the_figures_are_filtered_by_customer_priority_topic_and_origin(db: PgPo
         (oakmont, "PC-0043", "otto@oakmont.test"),
     ] {
         let departed = testing::requester(&team.db, customer, sender).await;
-        crate::requesters::depart(&team.db, departed).await.unwrap();
+        crate::requesters::depart(&team.db, testing::cli(), departed)
+            .await
+            .unwrap();
         let pc = team.reached(customer, pc).await;
         team.at("2026-03-03T09:00:00Z");
         team.sorted(sender, json!({"action": "discard"}), "accept")
@@ -511,7 +513,9 @@ async fn the_figures_count_only_the_customers_within_the_access(db: PgPool) {
     }
     let works = async |customer: Uuid, sender: &str| {
         let departed = testing::requester(&team.db, customer, sender).await;
-        crate::requesters::depart(&team.db, departed).await.unwrap();
+        crate::requesters::depart(&team.db, testing::cli(), departed)
+            .await
+            .unwrap();
         let pc = team.reached(customer, sender).await;
         let monitor = testing::asset(&team.db, customer, "Monitor", "MON-0042").await;
         let number = team.opens(customer, "2026-03-03T10:00:00Z").await;
@@ -652,7 +656,7 @@ async fn a_proposal_counts_under_the_offboarded_customer_of_its_sender(db: PgPoo
     team.sorted(ADA, json!({"action": "discard"}), "accept")
         .await;
     assert_eq!(by_kind(&team.team_as(LENA, DAY).await), [""; 0]);
-    crate::customers::offboard(&team.db, team.brightfield)
+    crate::customers::offboard(&team.db, testing::cli(), team.brightfield)
         .await
         .unwrap();
     assert_eq!(by_kind(&team.team_as(LENA, DAY).await), ["triage 1/1"]);

@@ -1050,7 +1050,7 @@ async fn nothing_but_a_reply_ends_the_first_response(db: PgPool) {
     let desk = Desk::new(db.clone()).await;
     let (admin, brightfield) = (&desk.admin, desk.brightfield);
     let ada = testing::requester(&db, brightfield, ADA).await;
-    crate::key_requesters::mark(&db, ada, Some(ADA))
+    crate::key_requesters::mark(&db, testing::cli(), ada, Some(ADA))
         .await
         .unwrap();
     make(admin, "Standard", office_hours()).await;
@@ -1148,7 +1148,7 @@ async fn nothing_but_a_reply_ends_the_first_response(db: PgPool) {
     // Moved without its requester, it is replied to through the key requester it finds there.
     let oakmont = testing::customer(&db, "Oakmont").await;
     let otto = testing::requester(&db, oakmont, "otto@oakmont.test").await;
-    crate::key_requesters::mark(&db, otto, Some("otto@oakmont.test"))
+    crate::key_requesters::mark(&db, testing::cli(), otto, Some("otto@oakmont.test"))
         .await
         .unwrap();
     desk.at("2026-03-02T10:30:00Z");

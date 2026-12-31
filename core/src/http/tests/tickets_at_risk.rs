@@ -148,7 +148,13 @@ async fn the_tickets_at_risk_are_read_in_full_pages_with_the_other_filters(db: P
         .await;
     // Two of them with a topic, one with an asset, and Ada's at her site: each filter also has a
     // ticket in time to leave out, but the site.
-    let site = crate::sites::create(&desk.db, desk.brightfield, "Head office", "Via dei Tigli 1");
+    let site = crate::sites::create(
+        &desk.db,
+        testing::cli(),
+        desk.brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    );
     let site = site.await.unwrap();
     let topic = json!({"names": {"en": "Printers", "it": "Stampanti"}});
     let topic = admin.does("POST", "/api/topics", topic, StatusCode::CREATED);

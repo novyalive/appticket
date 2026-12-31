@@ -322,6 +322,7 @@ async fn an_export_of_the_record_is_in_the_record(db: PgPool) {
                 "concerns": "security_record", "concerns_id": null, "concerns_name": null,
                 "sign_in_method": null, "refused_for": null, "before": null, "after": after,
                 "customers": [],
+                "mentioned": [],
             }),
             "{query}"
         );

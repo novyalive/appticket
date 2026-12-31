@@ -77,11 +77,17 @@ struct Desk {
 impl Desk {
     async fn new(db: &PgPool) -> Desk {
         let brightfield = testing::customer(db, "Brightfield").await;
-        crate::customers::add_domain(db, brightfield, "brightfield.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::customers::add_domain(
+            db,
+            testing::cli(),
+            brightfield,
+            "brightfield.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(db, brightfield, ADA).await;
-        crate::requesters::add_address(db, ada, ADA_AT_HOME, &CustomerAccess::All)
+        crate::requesters::add_address(db, testing::cli(), ada, ADA_AT_HOME, &CustomerAccess::All)
             .await
             .unwrap();
         Desk {
@@ -578,7 +584,7 @@ async fn only_the_mail_the_core_writes_by_itself_says_it_is_automatic(db: PgPool
         .unwrap()
         .parse()
         .unwrap();
-    crate::key_requesters::mark(&db, ada, Some(ADA))
+    crate::key_requesters::mark(&db, testing::cli(), ada, Some(ADA))
         .await
         .unwrap();
     for (what, expected) in [

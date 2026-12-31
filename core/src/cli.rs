@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::agents;
 use crate::auth::SessionLimitSettings;
 use crate::passwords::Passwords;
-use crate::roles::{self, Grant, Permission};
-use crate::security_record::Recording;
+use crate::roles::{self, Permission};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 #[derive(Subcommand)]
 pub enum CustomerCommand {
@@ -60,7 +60,15 @@ pub async fn customer(db: &PgPool, command: CustomerCommand) -> anyhow::Result<(
                     .await
                     .with_context(|| format!("registering domain {domain}"))?;
             }
-            tx.commit().await?;
+            let created = What::CustomerCreated(crate::customers::fields_given(&domains));
+            record_and_commit(
+                tx,
+                Recording::command_line(),
+                created,
+                &Concerned::Customer(id),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
             println!("{id}");
             Ok(())
         }
@@ -897,7 +905,7 @@ pub async fn import(db: &PgPool, args: ImportArgs, out: &mut impl Write) -> anyh
     } else {
         Mode::Preview
     };
-    let report = crate::import::run(db, &Grant::command_line(), files, mode)
+    let report = crate::import::run(db, Recording::command_line(), files, mode)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     for file in &report.files {

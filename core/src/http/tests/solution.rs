@@ -215,7 +215,7 @@ async fn a_ticket_without_a_requester_is_resolved_with_a_note(db: PgPool) {
 async fn a_reply_to_the_key_requesters_that_resolves_is_kept_as_a_note_too(db: PgPool) {
     let desk = desk(db).await;
     let ivo = testing::requester(&desk.db, desk.brightfield, "ivo@brightfield.test").await;
-    crate::key_requesters::mark(&desk.db, ivo, None)
+    crate::key_requesters::mark(&desk.db, testing::cli(), ivo, None)
         .await
         .unwrap();
     let number = opened(&desk, desk.brightfield, None).await;
@@ -446,7 +446,7 @@ async fn a_limited_agent_does_not_resolve_a_parent_without_a_requester(db: PgPoo
     assert_eq!(notes(&lena, parent, "Done.").await, refused);
     // Nor with a reply to its key requesters, whose text is kept as a note.
     let ivo = testing::requester(&desk.db, own, "ivo@northgate.test").await;
-    crate::key_requesters::mark(&desk.db, ivo, None)
+    crate::key_requesters::mark(&desk.db, testing::cli(), ivo, None)
         .await
         .unwrap();
     assert_eq!(replies(&lena, parent, "Done.", "resolved").await, refused);
@@ -508,7 +508,9 @@ async fn resolving_the_children_gives_each_its_solution(db: PgPool) {
     let own = testing::help_desk(db).await;
     let harbor = testing::customer(db, "Harbor Lane").await;
     let ivo = testing::requester(db, harbor, "ivo@harbor.test").await;
-    crate::key_requesters::mark(db, ivo, None).await.unwrap();
+    crate::key_requesters::mark(db, testing::cli(), ivo, None)
+        .await
+        .unwrap();
     let parent = opened(&desk, own, None).await;
     let first = desk.ada_writes().await;
     let second = desk.ada_writes().await;
@@ -617,9 +619,15 @@ async fn an_address_removed_while_the_children_are_resolved_is_told(db: PgPool) 
     let ada: Uuid =
         serde_json::from_value(whole(&desk.admin, children[0]).await.0["requester"]["id"].clone())
             .unwrap();
-    crate::requesters::add_address(db, ada, "ada@home.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::requesters::add_address(
+        db,
+        testing::cli(),
+        ada,
+        "ada@home.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     // The second child is settled after the message on the first is queued.
     let mut holder = db.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM ticket_deadlines WHERE ticket_id = $1 FOR UPDATE")
@@ -634,7 +642,7 @@ async fn an_address_removed_while_the_children_are_resolved_is_told(db: PgPool) 
     };
     let removing = async {
         assert!(testing::some_statement_waits_for_a_lock(db).await);
-        crate::requesters::remove_address(db, ada, ADA, None)
+        crate::requesters::remove_address(db, testing::cli(), ada, ADA, None)
             .await
             .unwrap();
         holder.commit().await.unwrap();
@@ -890,7 +898,7 @@ async fn without_mail_a_ticket_with_a_requester_is_resolved_with_a_note(db: PgPo
 async fn without_mail_a_ticket_without_a_requester_is_resolved_with_a_note(db: PgPool) {
     let desk = desk(db).await;
     let ivo = testing::requester(&desk.db, desk.brightfield, "ivo@brightfield.test").await;
-    crate::key_requesters::mark(&desk.db, ivo, None)
+    crate::key_requesters::mark(&desk.db, testing::cli(), ivo, None)
         .await
         .unwrap();
     let works = [Permission::WorkTickets];
@@ -939,11 +947,19 @@ async fn without_mail_the_children_take_the_solution_as_a_note(db: PgPool) {
     let own = testing::help_desk(db).await;
     let harbor = testing::customer(db, "Harbor Lane").await;
     let ivo = testing::requester(db, harbor, "ivo@harbor.test").await;
-    crate::key_requesters::mark(db, ivo, None).await.unwrap();
-    let mia = testing::requester(db, harbor, "mia@harbor.test").await;
-    crate::requesters::add_address(db, mia, "mia@home.test", &CustomerAccess::All)
+    crate::key_requesters::mark(db, testing::cli(), ivo, None)
         .await
         .unwrap();
+    let mia = testing::requester(db, harbor, "mia@harbor.test").await;
+    crate::requesters::add_address(
+        db,
+        testing::cli(),
+        mia,
+        "mia@home.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     let parent = opened(&desk, own, None).await;
     let children = [
         desk.ada_writes().await,

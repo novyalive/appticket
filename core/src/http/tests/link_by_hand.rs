@@ -452,7 +452,9 @@ async fn linking_by_hand_refuses_what_is_not_the_same_asset_of_one_customer(db: 
     assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
 
     // Agents change nothing of an offboarded customer's catalog.
-    crate::customers::offboard(&db, brightfield).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), brightfield)
+        .await
+        .unwrap();
     let (status, json) = link_into(&api, &host, &computer).await;
     assert_eq!(
         (status, json["error"].as_str()),
@@ -1216,7 +1218,9 @@ async fn attaching_a_message_and_a_link_by_hand_at_its_customer_are_both_done(db
         let customer = testing::customer(&db, &format!("Office {n}")).await;
         let address = format!("ada@office{n}.test");
         let ada = testing::requester(&db, customer, &address).await;
-        crate::requesters::depart(&db, ada).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), ada)
+            .await
+            .unwrap();
         let message = testing::inbox_message(&db, &address).await;
         let number = testing::ticket(&db, customer, None, &format!("<one@office{n}.test>")).await;
         let reference = format!("host-{n}");

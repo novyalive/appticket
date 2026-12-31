@@ -48,7 +48,7 @@ async fn two_customers(db: &PgPool) -> TwoCustomers {
         (brightfield, "ada@brightfield.test", "Head office"),
         (oakmont, "otto@oakmont.test", "Depot"),
     ] {
-        let site = crate::sites::create(db, customer, site, "Via dei Tigli 1")
+        let site = crate::sites::create(db, testing::cli(), customer, site, "Via dei Tigli 1")
             .await
             .unwrap();
         let requester = testing::requester(db, customer, email).await;
@@ -56,7 +56,7 @@ async fn two_customers(db: &PgPool) -> TwoCustomers {
             site_id: Some(site),
             ..Default::default()
         };
-        crate::requesters::update(db, requester, &at_site)
+        crate::requesters::update(db, testing::cli(), requester, &at_site)
             .await
             .unwrap();
         tickets.push(testing::ticket(db, customer, Some(requester), &format!("<{email}>")).await);

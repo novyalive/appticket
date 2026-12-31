@@ -83,10 +83,10 @@ impl Desk {
         let ada = testing::requester(db, brightfield, "ada@brightfield.test").await;
         let laptop = testing::asset_kind(db, "Laptop").await;
         let details = testing::asset_details(laptop, "Laptop 7", None, None, Some(ada));
-        let asset = crate::catalog::create_asset(db, brightfield, &details)
+        let asset = crate::catalog::create_asset(db, testing::cli(), brightfield, &details)
             .await
             .unwrap();
-        let service = crate::catalog::create_service(db, "Hosted mail", "")
+        let service = crate::catalog::create_service(db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
         crate::addons::register(

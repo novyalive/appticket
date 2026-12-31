@@ -12,10 +12,12 @@ use crate::auth::{
     Activity, IdToken, OpenedWith, Remaining, SessionLimits, SessionOwner, SessionStore,
     end_session, live_session, open_session_of, token_hash,
 };
+use crate::clock::Clock;
 use crate::error::{Error, Result};
 use crate::identities::AuthorizedGroup;
 use crate::outbound::Sender;
 use crate::requesters::{self, Recognised};
+use crate::security_record::{self, Concerned, MadeFrom, Recording, What, Written};
 use crate::sign_in_limits::SignInLimits;
 
 /// Name of the cookie that carries a requester's session token: apart from the agents' one, so
@@ -242,8 +244,10 @@ pub async fn follow_link(
     db: &PgPool,
     token: &str,
     language: Language,
-    now: OffsetDateTime,
+    clock: &Clock,
 ) -> Result<Option<String>> {
+    let now = clock.now();
+    let mut made = Made::by(clock);
     let mut tx = db.begin().await?;
     let hash = token_hash(token);
     // Read without a lock: the link is used up last, after the requester's customer and the
@@ -260,7 +264,7 @@ pub async fn follow_link(
         return Ok(None);
     };
     let session = if ends_at > now {
-        enter(&mut tx, sent_to, &address, language, now).await?
+        enter(&mut tx, sent_to, &address, language, now, &mut made).await?
     } else {
         None
     };
@@ -277,7 +281,22 @@ pub async fn follow_link(
         return Ok(None);
     }
     tx.commit().await?;
+    security_record::log(made.entry);
     Ok(session)
+}
+
+/// The entry of the requester a sign-in makes, if it makes one, to be logged once its transaction is
+/// committed.
+struct Made<'a> {
+    /// By which the entry is dated.
+    clock: &'a Clock,
+    entry: Option<Written>,
+}
+
+impl Made<'_> {
+    fn by(clock: &Clock) -> Made<'_> {
+        Made { clock, entry: None }
+    }
 }
 
 /// Opens a session at `now` for whoever follows a link sent to `address`, `sent_to` when it was a
@@ -288,8 +307,9 @@ async fn enter(
     address: &str,
     language: Language,
     now: OffsetDateTime,
+    made: &mut Made<'_>,
 ) -> Result<Option<String>> {
-    let Ok(requester) = admit(tx, sent_to, address, None, language, now).await? else {
+    let Ok(requester) = admit(tx, sent_to, address, None, language, now, made).await? else {
         return Ok(None);
     };
     Ok(Some(
@@ -307,8 +327,9 @@ async fn admit(
     name: Option<&str>,
     language: Language,
     now: OffsetDateTime,
+    made: &mut Made<'_>,
 ) -> Result<std::result::Result<Uuid, ProviderRefusal>> {
-    let requester = match who_signs_in(tx, sent_to, address, name).await? {
+    let requester = match who_signs_in(tx, sent_to, address, name, made).await? {
         Ok(requester) => requester,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -381,6 +402,7 @@ async fn who_signs_in(
     sent_to: Option<Uuid>,
     address: &str,
     name: Option<&str>,
+    made: &mut Made<'_>,
 ) -> Result<std::result::Result<Uuid, ProviderRefusal>> {
     match (requesters::recognise(tx, address).await?, sent_to) {
         (Recognised::Requester { id, .. }, None) => Ok(Ok(id)),
@@ -407,6 +429,18 @@ async fn who_signs_in(
             {
                 Ok(id) => {
                     attempt.commit().await?;
+                    // Made by the core, and without the address the sign-in comes from: it is that of a
+                    // requester, whom the record says nothing of but what they are known by here.
+                    let what = What::RequesterCreated {
+                        customer,
+                        from: Some(MadeFrom::Portal),
+                        address_from: None,
+                    };
+                    let (recording, concerned) =
+                        (Recording::core(made.clock), Concerned::Requester(id));
+                    let entry =
+                        security_record::write(&mut **tx, recording, what, &concerned).await?;
+                    made.entry = Some(entry);
                     Ok(Ok(id))
                 }
                 // The only rule it can break, with the customer locked and the address clean, is
@@ -487,8 +521,10 @@ pub async fn sign_in_through_provider(
     db: &PgPool,
     identity: &crate::identities::Identity,
     language: Language,
-    now: OffsetDateTime,
+    clock: &Clock,
 ) -> Result<std::result::Result<String, ProviderRefusal>> {
+    let now = clock.now();
+    let mut made = Made::by(clock);
     if identity.authorized_group == AuthorizedGroup::NotMember {
         return Ok(Err(ProviderRefusal::NotInAuthorizedGroup));
     }
@@ -504,7 +540,7 @@ pub async fn sign_in_through_provider(
                 .await?
                 .map(|address| (requester, address))
         }
-        (None, Some(verified)) => link(&mut tx, identity, verified, language, now)
+        (None, Some(verified)) => link(&mut tx, identity, verified, language, now, &mut made)
             .await?
             .map(|requester| (requester, verified.to_owned())),
         (None, None) if address.is_none() => Err(ProviderRefusal::NoAddress),
@@ -530,6 +566,7 @@ pub async fn sign_in_through_provider(
     )
     .await?;
     tx.commit().await?;
+    security_record::log(made.entry);
     Ok(Ok(token))
 }
 
@@ -559,9 +596,10 @@ async fn link(
     address: &str,
     language: Language,
     now: OffsetDateTime,
+    made: &mut Made<'_>,
 ) -> Result<std::result::Result<Uuid, ProviderRefusal>> {
     let name = crate::identities::provider_name(identity);
-    let requester = match admit(tx, None, address, name, language, now).await? {
+    let requester = match admit(tx, None, address, name, language, now, made).await? {
         Ok(requester) => requester,
         Err(refusal) => return Ok(Err(refusal)),
     };

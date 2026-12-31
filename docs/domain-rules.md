@@ -326,6 +326,29 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   them, the inbox time limit, topics (added, renamed, moved, shown to requesters or hidden, retired,
   brought back), asset kinds (added, edited), the order of the add-ons for live details, and an add-on's
   display name, which the add-on gives itself: the entry says that the add-on did it.
+- Every change to customers, requesters, sites, assets and services has one too, whoever makes it. Of customers:
+  added, edited (the choice of the SLA and the thresholds of their own included), a mail domain or an external
+  reference added or removed, offboarded, brought back. Of requesters: added, edited, an address added or
+  removed, made a key requester or no longer one, another merged into them, moved to another customer, departed,
+  brought back. Of sites: added, edited, retired. Of assets: added, edited, retired, linked into another, an
+  add-on linked by an accepted link proposal, a link proposal discarded. Of services: added, edited, retired,
+  used by a customer or no longer, running on an asset or no longer.
+- These entries have what they tell of by its internal identifier alone, and the names of the fields given or
+  changed: never a value of a card, nor a name. A requester or an asset moved, linked or merged has the
+  other customer, requester or asset by identifier too, and an address that passes from a departed requester
+  says from whom. Whoever reads the record is told the name of each as it is now, the customer it is of and
+  whether it was offboarded, retired, departed or merged since; one merged is named as the one who remains.
+- What follows from such a change by the rules here has no entry of its own: the assets that a requester who
+  departs or moves no longer holds, their being a key requester, the site that nobody is at once it is retired.
+- An import has one entry, with how many customers, sites, requesters and assets it added and edited; a preview
+  and an import that changes nothing have none.
+- What an add-on does to its assets has one entry for each run, with how many it added, edited, retired, brought
+  back and unlinked, and from when to when. A run is over once the add-on has sent no asset for 30 seconds, and
+  has its entry after an hour even if it goes on. An asset sent as it is already is no change, but the run goes
+  on. The count is kept with the changes: a restart loses none.
+- A requester whom the core makes, for an incoming e-mail or at a first sign-in to the portal, is made by the
+  core: the entry says for which, and has no address, which would be the requester's. When work on a ticket or
+  on a message in the inbox makes, names or moves a requester, the agent who does it has the entry of that, and of nothing else done to the ticket.
 - The names a help desk gives to its SLAs, topics and asset kinds, and add-ons to themselves, are in these
   entries, with the times, the days and the thresholds. Never in any entry: a password, a token or a secret, a
   text or a title of a ticket, a message or a note, the name or an address of a requester, nor the values of
@@ -406,7 +429,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - A setting that a function of the product needs has an entry when the core first starts without it, and one
   when it is given, but none when it is only no longer needed: `HD_IMAP_URL`, `HD_SMTP_URL`, `HD_MAIL_FROM`,
   `HD_PUBLIC_URL`, and `HD_TRUSTED_PROXIES` when the public URL is `https://`.
-- No other way of changing what an agent or an add-on may do, or a setting, is there without its entry: a
+- No other way of changing what an agent or an add-on may do, a setting, or a customer and what is theirs, is
+  there without its entry: a
   route of the API or a command that has none is listed in the tests, with why it needs none.
 - What changes nothing has no entry, such as a role given to an agent who has it, the same closed days in
   another order, or the display name an add-on has already. An SLA edited to what it says already has a new
@@ -434,9 +458,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   query and fragment it may hold: when only those change, the entry has the same URL before and after. Nothing
   is there of one with an `@` after its host, where a part of a password written wrong may be; the core takes
   no such URL.
-- An entry holds a customer by its internal identifier, and so does its line in the core's own log:
-  the customer's name is looked up as the entry is read, so it is the name of that day, and a
-  customer that is no longer there has none. Entries never change, while a customer's name may.
+- An entry holds a customer, a requester, a site, an asset or a service by its internal identifier, and so
+  does its line in the core's own log: the name is looked up as the entry is read, so it is the name of that
+  day, and what is no longer there has none. Entries never change, while a name may.
 - An entry holds its category, its kind, its time by the core's clock, who did it (an agent, the command line,
   the core by itself, an add-on, which is the one the entry concerns, or nobody known), the address the
   request came from, what it concerns, and the values before and after a change. The names of agents and roles
@@ -462,8 +486,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   removed ones too, and filtered on by identifier, so also when they were called something else.
 - An export of the record has every entry of the filters, not only those the page shows, under the
   limits and the rules of the other exports: its size, its turns, how long it may take, and texts that
-  a spreadsheet would take for a formula (see Statistics). It names a customer as it is called when
-  the file is made, and one that is no longer there by its identifier. Among the values of a change, a
+  a spreadsheet would take for a formula (see Statistics). It names a customer in the
+  values as it is called when the file is made, and one that is no longer there by its identifier; what an
+  entry concerns, when the entry has no name of it, and a requester, a site, an asset or a service in the
+  values are there by identifier. Among the values of a change, a
   text that could be read as more than one, or as a word of the API, is in quotation marks. It does
   not have its own entry.
 - An entry is kept for its retention time and then removed by the core, for good. Those of security have a

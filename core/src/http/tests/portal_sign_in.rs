@@ -112,6 +112,13 @@ async fn follow(
     (status, cookie, body)
 }
 
+/// Whoever has `address` signs in with a link sent to it.
+pub(super) async fn enter_by_link(state: &AppState, address: &str) {
+    let link = link_for(state, address).await;
+    let (status, _, body) = follow(&Client::anonymous(state.clone()), &link, "en").await;
+    assert!(status.is_success(), "{status} {body}");
+}
+
 /// A browser on the portal, signed in with the cookie a followed link set.
 fn signed_in(state: &AppState, set_cookie: &str) -> Client {
     Client::with_cookie(state.clone(), set_cookie.split(';').next().unwrap())

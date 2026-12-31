@@ -74,7 +74,7 @@ async fn requester(db: &PgPool, customer: Uuid, email: &str, name: &str, site: U
         site_id: Some(site),
         ..Default::default()
     };
-    crate::requesters::update(db, requester, &details)
+    crate::requesters::update(db, testing::cli(), requester, &details)
         .await
         .unwrap();
     requester
@@ -92,7 +92,7 @@ async fn catalogs(db: &PgPool) -> Catalogs {
     let brightfield = testing::customer(db, "Brightfield").await;
     let oakmont = testing::customer(db, "Oakmont").await;
     let site = |customer: Uuid, name: &'static str| async move {
-        crate::sites::create(db, customer, name, "Via dei Tigli 1")
+        crate::sites::create(db, testing::cli(), customer, name, "Via dei Tigli 1")
             .await
             .unwrap()
     };
