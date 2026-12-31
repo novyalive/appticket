@@ -22,9 +22,11 @@ use crate::catalog::Asset;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::Result;
+use crate::faults::{self, Attempted};
 use crate::live_details::{
     DetailState, Label, LabelInput, RemoteAccess, RemoteAccessInput, addons_to_ask, clean_label,
 };
+use crate::security_record::connection::SyslogFailure;
 
 /// How long the core waits for an add-on's bulk read: the whole exchange, from connecting to the
 /// last byte of the answer.
@@ -141,7 +143,7 @@ enum Read {
     /// What it said of each asset, by its reference.
     Answered(HashMap<String, Said>),
     /// It did not answer in time, or could not be reached: its assets have no answer from it.
-    NoAnswer,
+    NoAnswer(SyslogFailure),
     /// It answered anything but a 200 with asset states: it does not offer the read now, and its
     /// assets have no entry from it.
     NotOffered,
@@ -172,7 +174,13 @@ impl Cache {
     /// one, kept in its place. A read that `clock` says ended in the future, as after the system's
     /// clock was set back, is as old as one that ended long ago: kept on, it would be served for
     /// as long as the clock went back.
-    async fn read(&self, client: &reqwest::Client, clock: &Clock, addon: &ToAsk) -> Arc<Read> {
+    async fn read(
+        &self,
+        db: &PgPool,
+        client: &reqwest::Client,
+        clock: &Clock,
+        addon: &ToAsk,
+    ) -> Arc<Read> {
         let slot = self
             .addons
             .lock()
@@ -190,6 +198,7 @@ impl Cache {
             return kept.read.clone();
         }
         let read = Arc::new(read(client, addon).await);
+        note(db, clock, &addon.addon, &read).await;
         *kept = Some(Kept {
             at: clock.now(),
             read: read.clone(),
@@ -232,14 +241,13 @@ async fn entries_of(
     for one in to_ask.iter().filter(|one| one.enabled) {
         addons.entry(&one.addon).or_insert(one);
     }
-    let reads: HashMap<&str, Arc<Read>> = futures_util::future::join_all(
-        addons
-            .into_iter()
-            .map(|(name, addon)| async move { (name, cache.read(client, clock, addon).await) }),
-    )
-    .await
-    .into_iter()
-    .collect();
+    let reads: HashMap<&str, Arc<Read>> =
+        futures_util::future::join_all(addons.into_iter().map(|(name, addon)| async move {
+            (name, cache.read(db, client, clock, addon).await)
+        }))
+        .await
+        .into_iter()
+        .collect();
     Ok(entries(&to_ask, |addon| reads.get(addon).cloned()))
 }
 
@@ -264,7 +272,7 @@ fn entries(
                 },
                 None => no_answer(one),
             },
-            Some(Read::NoAnswer) => no_answer(one),
+            Some(Read::NoAnswer(_)) => no_answer(one),
             Some(Read::NotOffered) | None => continue,
         };
         entries.entry(one.asset_id).or_default().push(entry);
@@ -364,13 +372,9 @@ pub async fn tickets_with_a_problem(
 /// One bulk read of `addon`, ended within [`TIMEOUT`], with the reason in the log when it gives
 /// no asset states.
 async fn read(client: &reqwest::Client, addon: &ToAsk) -> Read {
-    let failure = match tokio::time::timeout(TIMEOUT, ask(client, addon)).await {
-        Ok(Ok(said)) => return Read::Answered(said),
-        Ok(Err(failure)) => failure,
-        Err(_) => Failure::NoAnswer(anyhow::anyhow!(
-            "no answer within {} seconds",
-            TIMEOUT.as_secs()
-        )),
+    let failure = match ask_in_time(client, &addon.url, &addon.event_secret).await {
+        Ok(said) => return Read::Answered(said),
+        Err(failure) => failure,
     };
     match failure {
         Failure::NoAnswer(why) => {
@@ -378,7 +382,7 @@ async fn read(client: &reqwest::Client, addon: &ToAsk) -> Read {
                 "no answer to the bulk read of asset states: its assets show no answer in the \
                  asset list, and the ticket list says nothing of them, until it answers GET \
                  /assets within the time sdk/README.md gives");
-            Read::NoAnswer
+            Read::NoAnswer(why_no_answer(&why))
         }
         Failure::NotOffered(status) if status == reqwest::StatusCode::NOT_FOUND => {
             // Not offering the read is no fault: told once a read, every 30 seconds at most.
@@ -415,15 +419,92 @@ enum Failure {
     BreaksTheContract(String),
 }
 
-/// Asks `addon` for its asset states.
+/// Why an add-on did not answer, as the record tells it.
+fn why_no_answer(why: &anyhow::Error) -> SyslogFailure {
+    faults::of_connection(why.as_ref()).unwrap_or(SyslogFailure::NoAnswer)
+}
+
+/// Keeps whether the add-on `name` answered a bulk read, for the entries of its faults: only of one that
+/// receives no events, as the deliveries say it of the others ([`addons::deliver_due`]). Each is judged by one
+/// thing, so that one that does the first and not the second is not said to fail and work by turns.
+async fn note(db: &PgPool, clock: &Clock, name: &str, read: &Read) {
+    let id = sqlx::query_scalar("SELECT id FROM addons WHERE name = $1 AND events = '{}'");
+    let id: Option<Uuid> = match id.bind(name).fetch_optional(db).await {
+        Ok(id) => id,
+        Err(error) => return tracing::warn!(%error, "keeping whether an add-on answers failed"),
+    };
+    let Some(addon) = id.map(Attempted::Addon) else {
+        return;
+    };
+    match read {
+        Read::NoAnswer(why) => faults::failed(db, clock, addon, *why).await,
+        Read::Answered(_) | Read::NotOffered => faults::works(db, clock, addon).await,
+    }
+}
+
+/// Looks, `every` so often, whether the add-ons that did not answer the bulk read are back: nobody may
+/// be looking at the assets then.
+pub async fn look_for_those_back(
+    db: PgPool,
+    client: reqwest::Client,
+    clock: Clock,
+    every: Duration,
+) {
+    loop {
+        tokio::time::sleep(every).await;
+        if let Err(error) = look_whether_back(&db, &client, &clock).await {
+            tracing::warn!(%error, "looking whether add-ons answer again failed");
+        }
+    }
+}
+
+/// Asks once more for their asset states the add-ons that have a fault and receive no events.
+pub async fn look_whether_back(
+    db: &PgPool,
+    client: &reqwest::Client,
+    clock: &Clock,
+) -> sqlx::Result<()> {
+    let silent: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT a.id, a.url, a.event_secret FROM faults f JOIN addons a ON a.id::text = f.which
+         WHERE f.of = 'addon' AND f.began_at IS NOT NULL AND a.enabled AND a.events = '{}'",
+    )
+    .fetch_all(db)
+    .await?;
+    let asked = silent.iter().map(|(id, url, event_secret)| async move {
+        let answer = ask_in_time(client, url, event_secret).await;
+        if !matches!(answer, Err(Failure::NoAnswer(_))) {
+            faults::works(db, clock, Attempted::Addon(*id)).await;
+        }
+    });
+    futures_util::future::join_all(asked).await;
+    Ok(())
+}
+
+/// [`ask`], ended within [`TIMEOUT`].
+async fn ask_in_time(
+    client: &reqwest::Client,
+    url: &str,
+    event_secret: &str,
+) -> std::result::Result<HashMap<String, Said>, Failure> {
+    let asked = tokio::time::timeout(TIMEOUT, ask(client, url, event_secret)).await;
+    asked.unwrap_or_else(|_| {
+        Err(Failure::NoAnswer(anyhow::anyhow!(
+            "no answer within {} seconds",
+            TIMEOUT.as_secs()
+        )))
+    })
+}
+
+/// Asks the add-on at `url` for its asset states.
 async fn ask(
     client: &reqwest::Client,
-    addon: &ToAsk,
+    url: &str,
+    event_secret: &str,
 ) -> std::result::Result<HashMap<String, Said>, Failure> {
     let response = send_signed(
         client,
-        &addon.url,
-        &addon.event_secret,
+        url,
+        event_secret,
         reqwest::Method::GET,
         &["assets"],
         None,

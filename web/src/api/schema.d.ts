@@ -3929,8 +3929,8 @@ export interface components {
             last_error_at?: string | null;
             /**
              * Format: date-time
-             * @description Reading: the last read that worked. Sending: the last message sent. Identity provider:
-             *     the last sign-in it confirmed.
+             * @description Reading: the last read that worked. Sending: the last message sent, or when the server answered
+             *     again after it had failed. Identity provider: the last sign-in it confirmed.
              */
             last_success_at?: string | null;
             /** @description The server's host and port, or the identity provider's issuer; never the credentials. */
@@ -4070,6 +4070,13 @@ export interface components {
             /** @description Why the latest failed delivery failed. */
             last_error?: string | null;
             name: string;
+            /**
+             * Format: date-time
+             * @description Since when the add-on does not answer, as the activity record tells it: the first attempt that it
+             *     did not answer, once there were three in a row over 15 seconds or more. None while it answers or is
+             *     switched off.
+             */
+            not_answering_since?: string | null;
             /**
              * Format: int64
              * @description Events not yet delivered: retried, or waiting while the add-on is switched off, until 30 days
@@ -4573,7 +4580,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order";
+        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order" | "core" | "database" | "mail_reading" | "mail_sending" | "setting";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -5219,7 +5226,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -5315,7 +5322,19 @@ export interface components {
             from_address?: string | null;
             outbox: components["schemas"]["OutboxState"];
             reading?: components["schemas"]["Activity"] | null;
+            /**
+             * Format: date-time
+             * @description Since when reading does not work, as the activity record tells it: the first failed attempt, once
+             *     there were three in a row over 15 seconds or more, also from before the core started. Null while it
+             *     works.
+             */
+            reading_failing_since?: string | null;
             sending?: components["schemas"]["Activity"] | null;
+            /**
+             * Format: date-time
+             * @description Since when sending does not work, likewise.
+             */
+            sending_failing_since?: string | null;
         };
         /**
          * @description What the asset the add-on would supply has in common with the asset it matched.
@@ -10293,7 +10312,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -10406,7 +10425,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */

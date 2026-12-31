@@ -384,7 +384,8 @@ async fn entries_wait_while_the_server_is_down_and_all_arrive_once_it_is_back(db
     let ids = |entries: &[Value]| -> Vec<Value> {
         entries.iter().map(|entry| entry["id"].clone()).collect()
     };
-    assert_eq!(written.len(), 132);
+    // With when the server began to fail and when it no longer did.
+    assert_eq!(written.len(), 134);
     assert_eq!(already, 1);
     assert_eq!(ids(&received), ids(&written));
     assert!(logs.text().contains("again"), "{}", logs.text());
@@ -425,7 +426,9 @@ async fn what_a_broken_connection_carried_is_sent_again(db: PgPool) {
     receiver.come_back(Behaviour::TakesAndHangsUp).await;
     api.state.clock.advance(Duration::from_secs(300));
     core.send_waiting().await;
-    assert_eq!(entries_in(&receiver.take()), record);
+    let received = entries_in(&receiver.take());
+    assert_eq!(received[..record.len()], record);
+    assert_eq!(received, self::record(&api).await);
 }
 
 /// The server's certificate is checked: against the authority given, no other one, or against the public
@@ -599,7 +602,8 @@ async fn what_waits_of_a_category_that_is_left_out_is_not_sent(db: PgPool) {
         core.send_waiting().await;
         api.state.clock.advance(Duration::from_secs(300));
     }
-    assert_eq!(not_arriving(&api).await["waiting"], 2);
+    // The third is that the server fails.
+    assert_eq!(not_arriving(&api).await["waiting"], 3);
 
     // Its change is not confirmed, and waits for it with the failed sign-in.
     set(&api, only(&["security"], server(&receiver, &authority))).await;
@@ -614,13 +618,18 @@ async fn what_waits_of_a_category_that_is_left_out_is_not_sent(db: PgPool) {
         [
             "inbox_time_limit.changed",
             "agent.sign_in_failed",
-            "syslog_server.changed"
+            "syslog_server.fault_began",
+            "syslog_server.changed",
+            "syslog_server.fault_ended"
         ]
     );
-    assert!(unconfirmed(&entries[3]));
-    let left_out = &entries[3]["after"]["waiting_left_out"];
-    assert_eq!(*left_out, json!({"configuration": 1}));
-    assert_eq!(entries_in(&receiver.take()), entries[2..]);
+    assert!(unconfirmed(&entries[4]));
+    let left_out = &entries[4]["after"]["waiting_left_out"];
+    assert_eq!(*left_out, json!({"configuration": 1, "operation": 1}));
+    assert_eq!(
+        entries_in(&receiver.take()),
+        [entries[2].clone(), entries[4].clone()]
+    );
 
     // One that is there is told at once, also that it is sent nothing more of the record itself.
     set(&api, only(&["operation"], server(&receiver, &authority))).await;
@@ -686,7 +695,7 @@ async fn a_server_that_nothing_waits_for_is_not_said_to_fail(db: PgPool) {
         core.send_waiting().await;
         api.state.clock.advance(Duration::from_secs(300));
     }
-    assert_eq!(not_arriving(&api).await["waiting"], 1);
+    assert_eq!(not_arriving(&api).await["waiting"], 2);
     receiver.come_back(Behaviour::Takes).await;
     set(&api, only(&["security"], server(&receiver, &authority))).await;
     assert_eq!(not_arriving(&api).await, Value::Null);
@@ -705,8 +714,9 @@ async fn a_server_left_with_the_entry_of_its_change_still_fails_since_it_did(db:
         core.send_waiting().await;
         api.state.clock.advance(Duration::from_secs(300));
     }
-    let before = not_arriving(&api).await;
-    assert_eq!(before["waiting"], 1);
+    let mut before = not_arriving(&api).await;
+    assert_eq!(before["waiting"], 2);
+    before["waiting"] = json!(1);
     set(&api, only(&["security"], server(&receiver, &authority))).await;
     assert!(unconfirmed(&record(&api).await.pop().unwrap()));
     assert_eq!(not_arriving(&api).await, before);
@@ -1033,7 +1043,11 @@ async fn an_entry_removed_before_it_was_sent_holds_nothing_up(db: PgPool) {
     let received = entries_in(&receiver.take());
     assert_eq!(
         kinds(&received),
-        ["syslog_server.set_up", "agent.sign_in_failed"]
+        [
+            "syslog_server.set_up",
+            "agent.sign_in_failed",
+            "security_record.entries_removed"
+        ]
     );
     assert_eq!(received, record(&api).await);
 }
@@ -1732,7 +1746,9 @@ async fn an_unencrypted_server_has_what_it_closed_the_connection_after(db: PgPoo
     receiver.come_back(Behaviour::Takes).await;
     api.state.clock.advance(Duration::from_secs(300));
     core.send_waiting().await;
-    assert_eq!(entries_in(&receiver.take()), entries);
+    let received = entries_in(&receiver.take());
+    assert_eq!(received[..entries.len()], entries);
+    assert_eq!(received, record(&api).await);
 }
 
 /// From the third attempt that fails, whoever reads the record is told that entries are not arriving, since
@@ -1756,7 +1772,8 @@ async fn entries_that_do_not_arrive_are_said_until_all_have_arrived(db: PgPool) 
     }
     fail_to_sign_in(&api).await;
     let said = not_arriving(&reader).await;
-    assert_eq!(said["waiting"], 2);
+    // With the entry that the server fails.
+    assert_eq!(said["waiting"], 3);
     assert_eq!(said["reason"], "refused");
     let since = instant(&said["since"]) - first_attempt;
     assert!(since < time::Duration::seconds(30), "{since}");
@@ -1772,11 +1789,12 @@ async fn entries_that_do_not_arrive_are_said_until_all_have_arrived(db: PgPool) 
     let other = Receiver::start(&authority, HERE, Behaviour::Takes).await;
     set(&api, server(&other, &authority)).await;
     now["reason"] = Value::Null;
-    now["waiting"] = json!(3);
+    now["waiting"] = json!(4);
     assert_eq!(not_arriving(&api).await, now);
     a_core(&api).send_waiting().await;
     assert_eq!(not_arriving(&api).await, Value::Null);
-    assert_eq!(other.messages(), 3);
+    // Those, and then that it no longer fails.
+    assert_eq!(other.messages(), 5);
 
     // What failed before counts no more.
     fail_to_sign_in(&api).await;
@@ -1810,7 +1828,7 @@ async fn entries_that_still_wait_are_said_while_others_arrive(db: PgPool) {
         core.send_waiting().await;
         api.state.clock.advance(Duration::from_secs(300));
     }
-    assert_eq!(not_arriving(&api).await["waiting"], 2);
+    assert_eq!(not_arriving(&api).await["waiting"], 3);
     // It takes the first entry, which goes alone after a failure, and says nothing to the next.
     receiver.come_back(Behaviour::Takes).await;
     tokio::select! {
@@ -1822,7 +1840,7 @@ async fn entries_that_still_wait_are_said_while_others_arrive(db: PgPool) {
     let said = not_arriving(&api).await;
     assert_eq!(
         (&said["waiting"], &said["reason"]),
-        (&json!(1), &Value::Null)
+        (&json!(2), &Value::Null)
     );
     api.state.clock.advance(Duration::from_secs(300));
     a_core(&api).send_waiting().await;
@@ -2117,20 +2135,135 @@ async fn entries_that_ended_before_they_were_sent_are_counted(db: PgPool) {
     api.state.clock = of_today;
     let count = async || api.get(SERVER).await["ended_unsent"].clone();
     assert_eq!(count().await, 0);
-    assert_eq!(not_arriving(&api).await["waiting"], 3);
+    // With the entry that the server fails.
+    assert_eq!(not_arriving(&api).await["waiting"], 4);
 
     remove_past(&db, &api.state.clock).await;
-    assert_eq!(count().await, 3);
-    assert_eq!(not_arriving(&api).await, Value::Null, "nothing waits");
+    assert_eq!(count().await, 4);
+    // Only the entry that they were removed.
+    assert_eq!(not_arriving(&api).await["waiting"], 1);
     a_core(&api).send_waiting().await;
-    assert_eq!(count().await, 3);
+    assert_eq!(count().await, 4);
     fail_to_sign_in(&api).await;
     let other = Receiver::start(&authority, HERE, Behaviour::Takes).await;
     set(&api, server(&other, &authority)).await;
     a_core(&api).send_waiting().await;
-    assert_eq!(count().await, 3);
+    assert_eq!(count().await, 4);
     remove(&api).await;
     assert_eq!(count().await, 0);
     set(&api, server(&other, &authority)).await;
     assert_eq!(count().await, 0);
+}
+
+/// What the entries of the server's fault say, the oldest first.
+fn of_the_fault(entries: &[Value]) -> Vec<(&str, &Value)> {
+    let of_the_fault = entries.iter().filter_map(|entry| {
+        let kind = entry["kind"].as_str().unwrap();
+        kind.starts_with("syslog_server.fault_")
+            .then_some((kind, &entry["after"]))
+    });
+    of_the_fault.collect()
+}
+
+/// The server's own fault has one entry when it begins and one when it ends, whatever the attempts in
+/// between and the restarts of the core, and both reach the server once it is back: with nothing more to
+/// send after them.
+#[sqlx::test]
+async fn the_fault_of_the_server_is_recorded_and_reaches_it_once_it_is_back(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    // One failure that passes.
+    receiver.stop().await;
+    a_core(&api).send_waiting().await;
+    receiver.come_back(Behaviour::Takes).await;
+    a_core(&api).send_waiting().await;
+    receiver.take();
+
+    receiver.stop().await;
+    fail_to_sign_in(&api).await;
+    let first = api.state.clock.now();
+    for _ in 0..10 {
+        a_core(&api).send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(60));
+    }
+    let entries = record(&api).await;
+    let since = not_arriving(&api).await["since"].clone();
+    assert_eq!(
+        of_the_fault(&entries),
+        [(
+            "syslog_server.fault_began",
+            &json!({"failing_since": since, "reason": "refused"})
+        )]
+    );
+    let began = entries.last().unwrap();
+    assert_eq!(began["severity"], "error");
+    assert_eq!(began["category"], "operation");
+
+    receiver.come_back(Behaviour::Takes).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    let lasted = (api.state.clock.now() - first).whole_seconds();
+    core.send_waiting().await;
+    let entries = record(&api).await;
+    let ended = of_the_fault(&entries)[1];
+    assert_eq!(ended.0, "syslog_server.fault_ended");
+    assert_eq!(ended.1["failing_since"], since);
+    assert_eq!(ended.1["ended_by"], "works_again");
+    let said = ended.1["lasted_seconds"].as_i64().unwrap();
+    assert!((lasted - 30..=lasted).contains(&said), "{said}, {lasted}");
+    let arrived = entries_in(&receiver.take());
+    assert_eq!(of_the_fault(&arrived), of_the_fault(&entries));
+    assert_eq!(not_arriving(&api).await, Value::Null);
+    api.state.clock.advance(Duration::from_secs(300));
+    core.send_waiting().await;
+    assert_eq!(receiver.messages(), 0);
+}
+
+/// The fault of a server that is removed ends with it, and so it does when nothing waits for it any more.
+#[sqlx::test]
+async fn the_fault_of_a_server_that_is_removed_ends(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    a_core(&api).send_waiting().await;
+    let fail = async |receiver: &mut Receiver, hours: i32| {
+        receiver.stop().await;
+        change_a_setting(&api, hours).await;
+        for _ in 0..3 {
+            a_core(&api).send_waiting().await;
+            api.state.clock.advance(Duration::from_secs(60));
+        }
+    };
+    let ended_by = async || {
+        let entries = record(&api).await;
+        let ended = of_the_fault(&entries).last().unwrap().1;
+        ended["ended_by"].clone()
+    };
+    fail(&mut receiver, 1).await;
+    assert_eq!(ended_by().await, Value::Null, "it goes on");
+    remove(&api).await;
+    assert_eq!(ended_by().await, "removed");
+
+    receiver.come_back(Behaviour::Takes).await;
+    set(&api, server(&receiver, &authority)).await;
+    a_core(&api).send_waiting().await;
+    fail(&mut receiver, 2).await;
+    receiver.come_back(Behaviour::Takes).await;
+    set(&api, only(&["security"], server(&receiver, &authority))).await;
+    assert_eq!(ended_by().await, "nothing_waits");
+    assert_eq!(of_the_fault(&record(&api).await).len(), 4);
+}
+
+/// A core that is told to stop still sends what waits then, such as the entry of its stop.
+#[sqlx::test]
+async fn the_entry_of_the_stop_reaches_the_server(db: PgPool) {
+    let (api, _, receiver) = set_up(&db).await;
+    let stop = tokio_util::sync::CancellationToken::new();
+    let core = a_core(&api).forward_every(Duration::from_secs(3600), stop.clone());
+    let run = crate::core_runs::Run::start(db.clone(), api.state.clock.clone(), "1.2.3").await;
+    let run = run.unwrap();
+    tokio::join!(core, async {
+        receiver.connected(1).await;
+        run.stop().await;
+        stop.cancel();
+    });
+    let arrived = entries_in(&receiver.take());
+    assert_eq!(kinds(&arrived).last(), Some(&"core.stopped"));
 }

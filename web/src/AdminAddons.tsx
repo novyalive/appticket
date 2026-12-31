@@ -15,6 +15,7 @@ import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
 import { RowProblem } from './RowProblem'
 import { useSession } from './session'
+import { WorkingStateMark } from './StateMark'
 import { useAction, useLoad, type Action, type Loaded } from './useAction'
 import { useKeyboardPlace } from './useKeyboardPlace'
 import { WaitingButton } from './WaitingButton'
@@ -217,7 +218,8 @@ interface UrlChange {
 
 /**
  * An add-on's row, with its URL or, while it is being changed, the form that changes it, and below
- * it why its last change was refused, if it was, and why its latest delivery failed, if one did.
+ * it since when it does not answer, if it does not, why its last change was refused, if it was, and why its
+ * latest delivery failed, if one did.
  */
 function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: {
   addon: AddonState
@@ -276,6 +278,17 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
           </label>
         </td>
       </tr>
+      {a.not_answering_since && (
+        <tr className="addon-state">
+          <td colSpan={6}>
+            <div>
+              <WorkingStateMark state="failing">
+                {t('addons.notAnswering', { since: formatTime(a.not_answering_since) })}
+              </WorkingStateMark>
+            </div>
+          </td>
+        </tr>
+      )}
       <RowProblem error={refusal} columns={6} />
       {a.last_error && (
         <tr className="row-error">

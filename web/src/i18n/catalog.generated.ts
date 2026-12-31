@@ -1842,6 +1842,24 @@ export interface Messages {
   "securityRecord.kind.asset_kind.edited": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.addon.display_name_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.live_details_order.changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.core.started": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.core.stopped": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.core.stopped_unexpectedly": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.core.upgraded": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.database.fault_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.database.fault_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.mail_reading.fault_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.mail_reading.fault_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.mail_sending.fault_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.mail_sending.fault_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.fault_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.fault_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.events_undelivered": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.syslog_server.fault_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.syslog_server.fault_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.security_record.entries_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.setting.missing": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.setting.given": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
@@ -1893,6 +1911,40 @@ export interface Messages {
   "securityRecord.about.topic": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.asset_kind": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.live_details_order": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.core": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.database": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.mail_reading": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.mail_sending": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.setting": { plural: false; placeholders: never; tags: never }
+  "securityRecord.operation.version": { plural: false; placeholders: never; tags: never }
+  "securityRecord.operation.lastSeen": { plural: false; placeholders: "time"; tags: never }
+  "securityRecord.operation.migrations": { plural: true; placeholders: "count" | "first" | "last"; tags: never }
+  "securityRecord.operation.failingSince": { plural: false; placeholders: "since"; tags: never }
+  "securityRecord.operation.lasted": { plural: false; placeholders: "since" | "time"; tags: never }
+  "securityRecord.operation.undelivered": { plural: true; placeholders: "count" | "inAll"; tags: never }
+  "securityRecord.reason.name_not_found": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.refused": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.no_answer": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.no_tls": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.certificate_of_another_authority": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.certificate_for_another_name": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.certificate_out_of_date": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.certificate_not_accepted": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.certificate_asked_for": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.closed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.never_closed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.credentials_refused": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.mailbox_not_opened": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.server_refused": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.messages_refused": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.unexpected_answer": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.message_not_stored": { plural: false; placeholders: never; tags: never }
+  "securityRecord.reason.authorities_not_read": { plural: false; placeholders: never; tags: never }
+  "securityRecord.endedBy.works_again": { plural: false; placeholders: never; tags: never }
+  "securityRecord.endedBy.switched_off": { plural: false; placeholders: never; tags: never }
+  "securityRecord.endedBy.removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.endedBy.not_set": { plural: false; placeholders: never; tags: never }
+  "securityRecord.endedBy.nothing_waits": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.none": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.yes": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.no": { plural: false; placeholders: never; tags: never }
@@ -2098,6 +2150,7 @@ export interface Messages {
   "addons.on": { plural: false; placeholders: never; tags: never }
   "addons.off": { plural: false; placeholders: never; tags: never }
   "addons.lastError": { plural: false; placeholders: "error"; tags: never }
+  "addons.notAnswering": { plural: false; placeholders: "since"; tags: never }
   "addons.endedUndelivered": { plural: true; placeholders: "count" | "since"; tags: never }
   "addons.changeUrl": { plural: false; placeholders: never; tags: never }
   "addons.urlNamed": { plural: false; placeholders: "name"; tags: never }
@@ -2123,6 +2176,7 @@ export interface Messages {
   "mail.server": { plural: false; placeholders: never; tags: never }
   "mail.lastSuccess": { plural: false; placeholders: never; tags: never }
   "mail.never": { plural: false; placeholders: never; tags: never }
+  "mail.failingSince": { plural: false; placeholders: never; tags: never }
   "mail.lastError": { plural: false; placeholders: never; tags: never }
   "mail.from": { plural: false; placeholders: never; tags: never }
   "mail.noFrom": { plural: false; placeholders: never; tags: never }
@@ -2161,6 +2215,7 @@ export interface Messages {
   "portalSignIn.providerOff": { plural: false; placeholders: never; tags: never }
   "mailState.working": { plural: false; placeholders: never; tags: never }
   "mailState.failing": { plural: false; placeholders: never; tags: never }
+  "mailState.lastFailed": { plural: false; placeholders: never; tags: never }
   "mailState.idle": { plural: false; placeholders: never; tags: never }
   "mailState.notConfigured": { plural: false; placeholders: never; tags: never }
   "mailState.configured": { plural: false; placeholders: never; tags: never }

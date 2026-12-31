@@ -64,7 +64,8 @@ of the categories you tick, one at least:
 - **Security**: sign-ins, changes to who may do what, exports.
 - **Configuration**: changes to the other settings, such as SLAs and topics.
 - **Tickets**: the work on tickets. It is off unless you tick it. This version writes no entry of it yet.
-- **Operation**: how the product itself runs. This version writes no entry of it yet.
+- **Operation**: [how the product itself runs](administration.md#of-operation), such as its starts and stops,
+  and what stops working and works again.
 
 **To send the entries of security only**, press **Change the syslog server**, take the ticks off
 **Configuration** and **Operation**, and **Save**. The server is told first, as it is sent less.
@@ -97,12 +98,16 @@ seconds.
 | *Entries stopped arriving on …: 12 still wait, and are being sent.* | The server takes entries again, or was changed, and those that waited are on their way. | Nothing: the notice goes once all have arrived. If it goes back to the one above, the server fails again. |
 | *3 entries reached the end of their retention time before they could be sent …* | The server was away for as long as the record keeps its entries. These were removed from the record, and the server never had them: they are in the core's log only, if you keep it. The count is since the server was set up, and changing the server does not start it again. An entry that ends while it is being sent may be counted until it has arrived. | Have the entries arrive again before others end, and [keep them for longer](administration.md#how-long-it-is-kept) if it takes time. |
 
+The record itself has an entry when the server begins to fail, at the same moment as the first notice, and
+one once all have arrived. They are of operation, an error and informational, and reach the server too, once
+it is back, if you have it sent those.
+
 Failures of a few seconds go unsaid, as when the server is restarted. The core's log has each new reason in
 more detail, on a line that begins with `the syslog server did not take the entries`.
 
 The help desk finds out that the server is away only when it has an entry to send: with a high lowest
 severity, or with few categories, that can be days later. **With `critical` the notice no longer appears**
-once no entry waits from before, as no new one does. Try the server now and then if you choose it.
+once no entry waits from before, as hardly any new one does. Try the server now and then if you choose it.
 
 ### When the server does not take what it is sent
 
@@ -234,13 +239,19 @@ The entry of an agent given another role, on one line:
 
 An entry has the severity of its kind. The lowest severity you choose is sent with all the more severe
 ones: with `warning`, those that are critical, errors and warnings. With `critical` the server is sent the
-entry of its own replacement or removal and nothing else, but for the entries that waited from before, and
-[the page cannot say that it is away](#when-entries-do-not-arrive) once none does.
+entry of its own replacement or removal, that the database could not be reached, and nothing else, but for the
+entries that waited from before, and [the page cannot say that it is away](#when-entries-do-not-arrive) once
+none does.
 
 | Entry | `kind` | Category | Severity |
 |---|---|---|---|
 | Syslog server removed | `syslog_server.removed` | security | critical |
+| The database could not be reached | `database.fault_began` | operation | critical |
 | Attempts refused | `agent.sign_in_refused` | security | error |
+| Reading mail stopped working | `mail_reading.fault_began` | operation | error |
+| Sending mail stopped working | `mail_sending.fault_began` | operation | error |
+| The add-on stopped answering | `addon.fault_began` | operation | error |
+| The syslog server stopped taking entries | `syslog_server.fault_began` | operation | error |
 | Sign-in failed | `agent.sign_in_failed` | security | warning |
 | Role of the agent changed | `agent.role_changed` | security | warning |
 | Customer access changed | `agent.customer_access_changed` | security | warning |
@@ -258,6 +269,9 @@ entry of its own replacement or removal and nothing else, but for the entries th
 | Figures per agent turned off | `figures_per_agent.turned_off` | security | warning |
 | Retention time changed | `security_record.retention_changed` | security | warning |
 | Syslog server changed | `syslog_server.changed` | security | warning |
+| Core ended without stopping | `core.stopped_unexpectedly` | operation | warning |
+| Events for the add-on ended undelivered | `addon.events_undelivered` | operation | warning |
+| Setting missing | `setting.missing` | operation | warning |
 | Agent added | `agent.added` | security | notice |
 | Agent edited | `agent.edited` | security | notice |
 | Password changed | `agent.password_changed` | security | notice |
@@ -296,6 +310,17 @@ entry of its own replacement or removal and nothing else, but for the entries th
 | Order of the add-ons for live details changed | `live_details_order.changed` | configuration | notice |
 | Signed in | `agent.signed_in` | security | informational |
 | Signed out | `agent.signed_out` | security | informational |
+| Core started | `core.started` | operation | informational |
+| Core stopped | `core.stopped` | operation | informational |
+| Core upgraded | `core.upgraded` | operation | informational |
+| End of the database's fault | `database.fault_ended` | operation | informational |
+| End of the fault in reading mail | `mail_reading.fault_ended` | operation | informational |
+| End of the fault in sending mail | `mail_sending.fault_ended` | operation | informational |
+| End of the add-on's fault | `addon.fault_ended` | operation | informational |
+| End of the syslog server's fault | `syslog_server.fault_ended` | operation | informational |
+| Entries of the record removed | `security_record.entries_removed` | operation | informational |
+| Setting given | `setting.given` | operation | informational |
 
-Have the server itself tell you when an entry `syslog_server.removed` or `syslog_server.changed` arrives,
+Have the server itself tell you when an entry `syslog_server.removed` or `syslog_server.changed` arrives, or
+one whose kind ends in `.fault_began`,
 and when nothing arrives from the help desk for longer than usual.

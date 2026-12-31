@@ -408,6 +408,12 @@ Which part of the Activity record an entry is of: **security** (the Security rec
 product itself runs). It decides how long the entry is kept and whether it goes to the Syslog server.
 _Avoid_: Type, class, area
 
+**Fault**:
+Something of the product that has not worked for longer than a moment: reading mail, sending it, an add-on,
+the Syslog server or the database. It is counted from the first failed attempt and ends when it works again,
+or when it is switched off or removed. What fails once and then works is none.
+_Avoid_: Outage, incident, alarm, error
+
 **Security record**:
 The entries of the Activity record in the category security: who signed in, or tried to, who changed
 what others may do or what is kept of people, and who exported data. They have a retention time of their

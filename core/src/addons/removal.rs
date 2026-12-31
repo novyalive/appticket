@@ -13,10 +13,15 @@ use uuid::Uuid;
 use super::KEPT;
 use crate::advisory_locks::{ADDON_EVENTS_REMOVAL, try_the_turn};
 use crate::clock::Clock;
+use crate::security_record::{self, Concerned, Recording, What};
 
 /// How many events are looked at, and removed if their time has come, at once, in a transaction of
 /// their own.
 const BATCH: i64 = 500;
+
+/// How long after an entry of the record told of the events that ended undelivered for an add-on another
+/// one may: one that is away for long loses some at every round.
+const TOLD_EVERY: time::Duration = time::Duration::hours(24);
 
 /// Removes the events that have ended, again and again, `every` so often.
 pub async fn remove_ended_every(db: PgPool, clock: Clock, every: Duration) {
@@ -58,6 +63,48 @@ pub async fn remove_ended(db: &PgPool, clock: &Clock) {
     if let Some(error) = failure {
         tracing::warn!(%error, "removing events for add-ons failed: trying again later");
     }
+    if let Err(error) = tell_of_the_undelivered(db, clock).await {
+        tracing::warn!(%error, "recording the events that ended undelivered failed: trying again later");
+    }
+}
+
+/// Writes the entry of the events that ended undelivered, one for each add-on that has some no entry told
+/// of: the count in its row says which, so that none is lost or told twice, whatever failed before.
+async fn tell_of_the_undelivered(db: &PgPool, clock: &Clock) -> sqlx::Result<()> {
+    let now = clock.now();
+    let mut tx = db.begin().await?;
+    let untold: Vec<(Uuid, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, name, ended_undelivered - ended_undelivered_told, ended_undelivered FROM addons
+         WHERE ended_undelivered > ended_undelivered_told
+           AND (ended_undelivered_told_at IS NULL OR ended_undelivered_told_at NOT BETWEEN $1 AND $2)
+         ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(now - TOLD_EVERY)
+    .bind(now)
+    .fetch_all(&mut *tx)
+    .await?;
+    if untold.is_empty() {
+        return Ok(());
+    }
+    let mut entries = Vec::with_capacity(untold.len());
+    for (id, name, events, in_all) in untold {
+        sqlx::query(
+            "UPDATE addons SET ended_undelivered_told = $2, ended_undelivered_told_at = $3
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(in_all)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        let what = What::AddonEventsUndelivered { events, in_all };
+        let concerned = Concerned::Addon { id, name };
+        let recording = Recording::core(clock);
+        entries.push(security_record::write(&mut *tx, recording, what, &concerned).await?);
+    }
+    tx.commit().await?;
+    security_record::log(entries);
+    Ok(())
 }
 
 struct Batch {

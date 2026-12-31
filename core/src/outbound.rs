@@ -15,6 +15,9 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::faults::{self, Answered, Attempted, Reason};
+use crate::security_record::connection::SyslogFailure;
+
 /// After this many failed attempts a message stays in the outbox with its last error.
 pub const MAX_ATTEMPTS: i32 = 8;
 
@@ -137,6 +140,71 @@ pub async fn deliver(
         }
         tokio::time::sleep(interval).await;
     }
+}
+
+/// Why sending failed, as the record tells it.
+enum Failure {
+    /// Of the mail server, whatever the message.
+    OfServer(Reason),
+    /// The server refused this message, and may take another.
+    OfMessage,
+    /// The message could not be made; the server was not asked.
+    NotMade,
+}
+
+fn why_not_sent(error: &anyhow::Error) -> Failure {
+    let Some(error) = error.downcast_ref::<lettre::transport::smtp::Error>() else {
+        return Failure::NotMade;
+    };
+    match error.status().map(u16::from) {
+        Some(530 | 534 | 535 | 538) => Failure::OfServer(Answered::CredentialsRefused.into()),
+        // It closes, or cannot check the password or encrypt now.
+        Some(421 | 454) => Failure::OfServer(Answered::ServerRefused.into()),
+        Some(_) => Failure::OfMessage,
+        None => Failure::OfServer(match faults::of_connection(error) {
+            _ if error.is_timeout() => SyslogFailure::NoAnswer.into(),
+            Some(why) => why.into(),
+            None if error.is_tls() => SyslogFailure::NoTls.into(),
+            None => Answered::UnexpectedAnswer.into(),
+        }),
+    }
+}
+
+/// Looks, `every` so often, whether the mail server that failed is back: no message may be due then.
+pub async fn look_for_it_back(
+    db: PgPool,
+    transport: Transport,
+    clock: crate::clock::Clock,
+    every: Duration,
+    status: crate::mail_status::Tracker,
+) {
+    loop {
+        tokio::time::sleep(every).await;
+        if look_whether_back(&db, &transport, &clock).await {
+            status.succeeded();
+        }
+    }
+}
+
+/// Connects to the mail server, as to send, when sending has a fault. That it answers says nothing of one that
+/// refuses the messages, whose fault ends with a message sent. Says whether it is back.
+pub async fn look_whether_back(
+    db: &PgPool,
+    transport: &Transport,
+    clock: &crate::clock::Clock,
+) -> bool {
+    let failing = match faults::messages_refused(db).await {
+        Ok(failing) => failing,
+        Err(error) => {
+            tracing::warn!(%error, "looking whether mail can be sent failed");
+            return false;
+        }
+    };
+    let back = failing == Some(false) && matches!(transport.test_connection().await, Ok(true));
+    if back {
+        faults::works(db, clock, Attempted::MailSending).await;
+    }
+    back
 }
 
 /// The outbox's queues, each delivered the same way: one e-mail at a time in a transaction of its
@@ -342,6 +410,8 @@ where
                 .map_err(anyhow::Error::from),
             Err(error) => Err(error),
         };
+        // What it says of the server, kept once the message's own transaction is over.
+        let (mut worked, mut fault) = (true, None);
         match outcome {
             Ok(()) => {
                 queue.sent(&mut tx, &queued).await?;
@@ -351,6 +421,18 @@ where
                 if let Some(status) = status {
                     status.failed(&error);
                 }
+                fault = match why_not_sent(&error) {
+                    Failure::OfServer(why) => Some(why),
+                    // Each message once, however often it is tried: one address that the server does not
+                    // take is no fault. Nor are those of sign-in links, which anybody can ask for.
+                    Failure::OfMessage
+                        if queued.message_id.is_some() && queued.send_attempts == 0 =>
+                    {
+                        Some(Answered::MessagesRefused.into())
+                    }
+                    Failure::OfMessage | Failure::NotMade => None,
+                };
+                worked = false;
                 let attempts = queued.send_attempts + 1;
                 queue
                     .failed(&mut tx, clock, &queued, attempts, &format!("{error:#}"))
@@ -358,6 +440,11 @@ where
             }
         }
         tx.commit().await?;
+        if worked {
+            faults::works(db, clock, Attempted::MailSending).await;
+        } else if let Some(why) = fault {
+            faults::failed(db, clock, Attempted::MailSending, why).await;
+        }
     }
 }
 

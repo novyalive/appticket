@@ -26,7 +26,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What a fake add-on does with an event.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Does {
+pub(super) enum Does {
     #[default]
     Takes,
     Refuses,
@@ -36,7 +36,7 @@ enum Does {
 
 /// A fake add-on that keeps what it was sent.
 #[derive(Clone, Default)]
-struct Taker(Arc<Mutex<Sent>>);
+pub(super) struct Taker(Arc<Mutex<Sent>>);
 
 #[derive(Default)]
 struct Sent {
@@ -55,7 +55,7 @@ type Turns = Arc<Mutex<Vec<String>>>;
 
 impl Taker {
     /// Registers it as `name` for the events of `kinds`.
-    async fn registered(db: &PgPool, name: &str, kinds: &[&str]) -> Taker {
+    pub(super) async fn registered(db: &PgPool, name: &str, kinds: &[&str]) -> Taker {
         let taker = Taker::default();
         let app = axum::Router::new().route(
             "/events",
@@ -96,7 +96,7 @@ impl Taker {
         taker
     }
 
-    fn now(&self, does: Does) {
+    pub(super) fn now(&self, does: Does) {
         self.0.lock().unwrap().does = does;
     }
 
@@ -123,16 +123,16 @@ impl Taker {
 }
 
 /// An Administrator and a customer to open tickets for.
-struct Desk {
+pub(super) struct Desk {
     db: PgPool,
-    api: Client,
-    customer: Uuid,
-    clock: Clock,
+    pub(super) api: Client,
+    pub(super) customer: Uuid,
+    pub(super) clock: Clock,
     client: reqwest::Client,
 }
 
 impl Desk {
-    async fn new(db: &PgPool) -> Desk {
+    pub(super) async fn new(db: &PgPool) -> Desk {
         Desk {
             db: db.clone(),
             api: Client::new(db).await,
@@ -143,7 +143,7 @@ impl Desk {
     }
 
     /// Opens a ticket, as an agent does; its number.
-    async fn opens(&self) -> i64 {
+    pub(super) async fn opens(&self) -> i64 {
         let new = json!({"customer_id": self.customer, "title": "Printer jams"});
         let (status, opened) = self.api.call("POST", "/api/tickets", Some(new)).await;
         assert_eq!(status, StatusCode::CREATED, "{opened}");
@@ -151,17 +151,17 @@ impl Desk {
     }
 
     /// One round of deliveries: how many arrived.
-    async fn delivers(&self) -> usize {
+    pub(super) async fn delivers(&self) -> usize {
         deliver_due(&self.db, &self.client, &self.clock)
             .await
             .unwrap()
     }
 
-    async fn removes(&self) {
+    pub(super) async fn removes(&self) {
         remove_ended(&self.db, &self.clock).await;
     }
 
-    async fn switches(&self, name: &str, on: bool) {
+    pub(super) async fn switches(&self, name: &str, on: bool) {
         let uri = format!("/api/admin/addons/{name}/enabled");
         let (status, answer) = self
             .api

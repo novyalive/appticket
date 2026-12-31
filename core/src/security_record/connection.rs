@@ -132,12 +132,14 @@ impl Failed {
 }
 
 /// The error of TLS inside `cause`, if it is one.
-fn tls_error<'a>(cause: &'a (dyn std::error::Error + 'static)) -> Option<&'a rustls::Error> {
+pub(crate) fn tls_error<'a>(
+    cause: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a rustls::Error> {
     cause.downcast_ref::<io::Error>()?.get_ref()?.downcast_ref()
 }
 
 /// What a TLS handshake that failed says of the server.
-fn of_handshake(error: &io::Error) -> SyslogFailure {
+pub(crate) fn of_handshake(error: &io::Error) -> SyslogFailure {
     match tls_error(error) {
         Some(rustls::Error::InvalidCertificate(why)) => match why {
             CertificateError::UnknownIssuer => SyslogFailure::CertificateOfAnotherAuthority,

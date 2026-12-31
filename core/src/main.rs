@@ -25,6 +25,7 @@ mod catalog;
 mod cli;
 mod clock;
 mod conflicts;
+mod core_runs;
 mod customer_access;
 mod customers;
 mod database;
@@ -32,6 +33,7 @@ mod drafts;
 mod email_link;
 mod error;
 mod external_references;
+mod faults;
 mod figures_per_agent;
 mod http;
 mod http_client;
@@ -236,7 +238,17 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
     postgres_version::check(&db).await?;
-    migrations::apply(&db).await?;
+    let before = migrations::apply(&db).await?;
+    let by_clock = clock::Clock::system();
+    let serves = matches!(command, Command::Serve { .. });
+    let recording = if serves {
+        security_record::Recording::core(&by_clock)
+    } else {
+        security_record::Recording::command_line()
+    };
+    core_runs::upgraded(&db, recording, core_runs::VERSION, before, serves)
+        .await
+        .context("recording the upgrade")?;
 
     match command {
         Command::Migrate | Command::Openapi => Ok(()),
@@ -292,10 +304,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => None,
             };
-            let core = security_record::Recording {
-                by: &actor::Actor::core(),
-                clock: &clock::Clock::system(),
-            };
+            let core = security_record::Recording::core(&by_clock);
             let limits = &session_limits;
             local_sign_in::at_startup(&db, core, limits, identity_provider.is_some())
                 .await
@@ -320,10 +329,33 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             let smtp_url = smtp_url.read()?;
+            let imap_url = imap_url.read()?;
+            let set = faults::Set {
+                reads_mail: imap_url.is_some(),
+                sends_mail: smtp_url.is_some(),
+                settings: &[
+                    ("HD_IMAP_URL", imap_url.is_none()),
+                    ("HD_SMTP_URL", smtp_url.is_none()),
+                    ("HD_MAIL_FROM", sender.is_none()),
+                    (
+                        "HD_PUBLIC_URL",
+                        public_url
+                            .as_deref()
+                            .is_none_or(|url| url.trim().is_empty()),
+                    ),
+                    (
+                        "HD_TRUSTED_PROXIES",
+                        trusted_proxies.is_empty() && behind_a_proxy(public_url.as_deref()),
+                    ),
+                ],
+            };
+            faults::at_startup(&db, &by_clock, &set)
+                .await
+                .context("recording the settings that are missing")?;
             let portal_links =
                 portal_links(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
             let mut mail = mail_status::MailStatus::default();
-            match imap_url.read()? {
+            match imap_url {
                 Some(url) => {
                     let mut config = imap::MailboxConfig::from_url(&url, mail_ca_file.clone())?;
                     config.import_existing = imap_import_existing;
@@ -349,6 +381,13 @@ async fn main() -> anyhow::Result<()> {
                     let transport = outbound::transport(&url, mail_ca_file.as_ref())?;
                     let tracker = outbound::tracker(&url)?;
                     mail.sending = Some(tracker.clone());
+                    tokio::spawn(outbound::look_for_it_back(
+                        db.clone(),
+                        transport.clone(),
+                        clock::Clock::system(),
+                        faults::LOOKING,
+                        tracker.clone(),
+                    ));
                     tokio::spawn(outbound::deliver(
                         db.clone(),
                         transport,
@@ -365,6 +404,12 @@ async fn main() -> anyhow::Result<()> {
                 addon_client.clone(),
                 clock::Clock::system(),
                 Duration::from_secs(5),
+            ));
+            tokio::spawn(asset_states::look_for_those_back(
+                db.clone(),
+                addon_client.clone(),
+                clock::Clock::system(),
+                faults::LOOKING,
             ));
             tokio::spawn(addons::removal::remove_ended_every(
                 db.clone(),
@@ -399,6 +444,13 @@ async fn main() -> anyhow::Result<()> {
                     tracing::info!("{consequence}");
                 }
             }
+            // Whatever stops a start has by now.
+            let listener = http::listener(listen).await?;
+            let run = core_runs::Run::start(db.clone(), clock::Clock::system(), core_runs::VERSION)
+                .await
+                .context("recording the start")?;
+            let stop_running = tokio_util::sync::CancellationToken::new();
+            let running = tokio::spawn(run.until(stop_running.clone()));
             let state = http::AppState {
                 db,
                 sender,
@@ -425,7 +477,12 @@ async fn main() -> anyhow::Result<()> {
                 what_ifs: Default::default(),
                 syslog_tries: Default::default(),
             };
-            let served = http::serve(state, listen, web_dir, frame_ancestors).await;
+            let served = http::serve(state, listener, web_dir, frame_ancestors).await;
+            // One that ends for an error has not stopped, as the next one then tells.
+            if served.is_ok() {
+                stop_running.cancel();
+                let _ = tokio::time::timeout(core_runs::STOPPING, running).await;
+            }
             // Whatever is not sent by then waits in the database for the next core.
             stop.cancel();
             let limit = security_record::forwarding::STOPPING + Duration::from_secs(1);

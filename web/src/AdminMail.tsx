@@ -15,7 +15,7 @@ import {
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { InboxTimeLimitCard } from './InboxTimeLimit'
-import { activityState, emailLinkState, localSignInState, outboxState } from './mailStates'
+import { activityState, emailLinkState, localSignInState, mailActivityState, outboxState } from './mailStates'
 import { Problem } from './Problem'
 import { ticketHref } from './route'
 import { useSession } from './session'
@@ -66,12 +66,12 @@ function MailAndSignIn({ onSignedOut }: { onSignedOut: () => void }) {
       <div className="mail-cards">
         {m && (
           <>
-            <Card title={t('mail.reading')} line={<ActivityMark activity={m.reading ?? null} />}>
-              {m.reading ? <ActivityFacts activity={m.reading} /> : <p className="hint">{t('mail.readingOff')}</p>}
+            <Card title={t('mail.reading')} line={<MailMark activity={m.reading ?? null} failingSince={m.reading_failing_since} />}>
+              {m.reading ? <ActivityFacts activity={m.reading} failingSince={m.reading_failing_since} /> : <p className="hint">{t('mail.readingOff')}</p>}
             </Card>
-            <Card title={t('mail.sending')} line={<ActivityMark activity={m.sending ?? null} />}>
+            <Card title={t('mail.sending')} line={<MailMark activity={m.sending ?? null} failingSince={m.sending_failing_since} />}>
               {!m.sending && <p className="hint">{t('mail.sendingOff')}</p>}
-              <ActivityFacts activity={m.sending ?? null}>
+              <ActivityFacts activity={m.sending ?? null} failingSince={m.sending_failing_since}>
                 <div>
                   <dt>{t('mail.from')}</dt>
                   <dd>{m.from_address ?? <span className="muted">{t('mail.noFrom')}</span>}</dd>
@@ -93,7 +93,15 @@ function MailAndSignIn({ onSignedOut }: { onSignedOut: () => void }) {
   )
 }
 
-/** How reading, sending or signing in through the identity provider goes; null: not configured. */
+/** How reading or sending mail goes, as the activity record tells it; null: not configured. */
+function MailMark({ activity, failingSince }: { activity: Activity | null; failingSince: string | null | undefined }) {
+  const { t } = useI18n()
+  const state = mailActivityState(activity, failingSince)
+  const shape = { working: 'on', failing: 'failing', lastFailed: 'warning', idle: 'idle', notConfigured: 'off' } as const
+  return <WorkingStateMark state={shape[state]}>{t(`mailState.${state}`)}</WorkingStateMark>
+}
+
+/** How signing in through the identity provider goes; null: not configured. */
 function ActivityMark({ activity }: { activity: Activity | null }) {
   const { t } = useI18n()
   const state = activityState(activity)
@@ -102,9 +110,11 @@ function ActivityMark({ activity }: { activity: Activity | null }) {
 }
 
 /** The server, the last success and the last error; the caller's own facts come before the error. */
-function ActivityFacts({ activity: a, serverLabel, successLabel, children }: {
+function ActivityFacts({ activity: a, failingSince, serverLabel, successLabel, children }: {
   /** null, when it is not configured, leaves only the caller's facts. */
   activity: Activity | null
+  /** Since when it has not worked, for as long as it does not. */
+  failingSince?: string | null
   /** What `server` is called; the mail server by default. */
   serverLabel?: string
   /** What the last success is called; by default, as for mail. */
@@ -117,6 +127,7 @@ function ActivityFacts({ activity: a, serverLabel, successLabel, children }: {
       {a && (
         <>
           <div><dt>{serverLabel ?? t('mail.server')}</dt><dd>{a.server}</dd></div>
+          {failingSince && <div><dt>{t('mail.failingSince')}</dt><dd>{formatTime(failingSince)}</dd></div>}
           <div>
             <dt>{successLabel ?? t('mail.lastSuccess')}</dt>
             <dd>{a.last_success_at ? formatTime(a.last_success_at) : t('mail.never')}</dd>

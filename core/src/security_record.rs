@@ -3,8 +3,10 @@
 //! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
 //! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
 //! are on, of how long the record itself is kept and of the syslog server it is sent to, and what agents
-//! export; of configuration, the changes to the installation's other settings. Nobody changes an entry, and
-//! only the core removes it, once its retention time has passed ([`retention`]).
+//! export; of configuration, the changes to the installation's other settings; of operation, how the product
+//! runs: the core's starts and stops ([`crate::core_runs`]) and what fails and works again
+//! ([`crate::faults`]). Nobody changes an entry, and only the core removes it, once its retention time has
+//! passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -39,6 +41,7 @@ use crate::catalog::CustomerRef;
 use crate::clock::Clock;
 use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
+use crate::faults::{EndedBy, FaultOf, Reason};
 use crate::pages::{self, Before};
 use crate::roles::Permission;
 use crate::sentences::PerLanguage;
@@ -328,6 +331,93 @@ pub enum Kind {
     #[serde(rename = "live_details_order.changed")]
     #[sqlx(rename = "live_details_order.changed")]
     LiveDetailsOrderChanged,
+    /// The core started: `after` has its `version` and, in `core_id`, which start it is, which the entry of
+    /// its stop has too.
+    #[serde(rename = "core.started")]
+    #[sqlx(rename = "core.started")]
+    CoreStarted,
+    /// The core stopped as it was asked to: `after` as when it started.
+    #[serde(rename = "core.stopped")]
+    #[sqlx(rename = "core.stopped")]
+    CoreStopped,
+    /// A core ended without stopping, as one that was killed, or was cut off from the database for good:
+    /// `after` has what its start had, and in `last_seen_at` when it was last at work. Written by the next
+    /// core.
+    #[serde(rename = "core.stopped_unexpectedly")]
+    #[sqlx(rename = "core.stopped_unexpectedly")]
+    CoreStoppedUnexpectedly,
+    /// Another version of the core runs than before, or migrations were applied to the database: `before`
+    /// has the `version` until then, null when it is not known, and `after` the one now and, in
+    /// `migrations`, the `first` and the `last` applied and how many they are (`count`), when there were
+    /// any.
+    #[serde(rename = "core.upgraded")]
+    #[sqlx(rename = "core.upgraded")]
+    CoreUpgraded,
+    /// The core cannot reach the database: nobody can use the product. Written once it can again, with the
+    /// time of when it began. `after` has, as for every fault, the first failed attempt in `failing_since`
+    /// and why in `reason`.
+    #[serde(rename = "database.fault_began")]
+    #[sqlx(rename = "database.fault_began")]
+    DatabaseFaultBegan,
+    /// The core reaches the database again. `after` has, as for every fault that ends, the first failed
+    /// attempt in `failing_since`, how long it lasted since then in `lasted_seconds`, and in `ended_by` what
+    /// ended it: `works_again`, or what is not working again, `switched_off`, `removed`, `not_set` or
+    /// `nothing_waits`.
+    #[serde(rename = "database.fault_ended")]
+    #[sqlx(rename = "database.fault_ended")]
+    DatabaseFaultEnded,
+    /// The core cannot read the help desk's mailbox.
+    #[serde(rename = "mail_reading.fault_began")]
+    #[sqlx(rename = "mail_reading.fault_began")]
+    MailReadingFaultBegan,
+    /// The core reads the help desk's mailbox again, or no mailbox is set any more (`not_set`).
+    #[serde(rename = "mail_reading.fault_ended")]
+    #[sqlx(rename = "mail_reading.fault_ended")]
+    MailReadingFaultEnded,
+    /// The core cannot send e-mail.
+    #[serde(rename = "mail_sending.fault_began")]
+    #[sqlx(rename = "mail_sending.fault_began")]
+    MailSendingFaultBegan,
+    /// The core can send e-mail again, or no server is set any more (`not_set`).
+    #[serde(rename = "mail_sending.fault_ended")]
+    #[sqlx(rename = "mail_sending.fault_ended")]
+    MailSendingFaultEnded,
+    /// An add-on does not answer the core.
+    #[serde(rename = "addon.fault_began")]
+    #[sqlx(rename = "addon.fault_began")]
+    AddonFaultBegan,
+    /// An add-on answers the core again, or was switched off (`switched_off`).
+    #[serde(rename = "addon.fault_ended")]
+    #[sqlx(rename = "addon.fault_ended")]
+    AddonFaultEnded,
+    /// Events for an add-on ended undelivered: `after` has how many since the last entry of this kind, in
+    /// `events`, and how many in all, in `in_all`.
+    #[serde(rename = "addon.events_undelivered")]
+    #[sqlx(rename = "addon.events_undelivered")]
+    AddonEventsUndelivered,
+    /// The syslog server does not take the entries of this record.
+    #[serde(rename = "syslog_server.fault_began")]
+    #[sqlx(rename = "syslog_server.fault_began")]
+    SyslogServerFaultBegan,
+    /// The syslog server has taken all the entries that waited, or was removed (`removed`), or none waits
+    /// for it any more though it took none (`nothing_waits`).
+    #[serde(rename = "syslog_server.fault_ended")]
+    #[sqlx(rename = "syslog_server.fault_ended")]
+    SyslogServerFaultEnded,
+    /// Entries of this record were removed at the end of their retention time: `after` has, in `removed`,
+    /// how many of each category since the last entry of this kind.
+    #[serde(rename = "security_record.entries_removed")]
+    #[sqlx(rename = "security_record.entries_removed")]
+    EntriesRemoved,
+    /// The core started without a setting that a function of the product needs: `after` has its name in
+    /// `setting`.
+    #[serde(rename = "setting.missing")]
+    #[sqlx(rename = "setting.missing")]
+    SettingMissing,
+    /// The core started with a setting that was missing until then.
+    #[serde(rename = "setting.given")]
+    #[sqlx(rename = "setting.given")]
+    SettingGiven,
 }
 
 /// How an agent signs in.
@@ -528,6 +618,50 @@ pub enum What<'a> {
         before: &'a [String],
         after: &'a [String],
     },
+    CoreStarted(Core<'a>),
+    CoreStopped(Core<'a>),
+    CoreStoppedUnexpectedly {
+        core: Core<'a>,
+        last_seen_at: OffsetDateTime,
+    },
+    CoreUpgraded {
+        /// The version until now, when it is known.
+        before: Option<&'a str>,
+        after: &'a str,
+        /// The migrations applied, in order.
+        migrations: &'a [i64],
+    },
+    FaultBegan {
+        of: FaultOf,
+        /// The first failed attempt.
+        since: OffsetDateTime,
+        reason: Reason,
+    },
+    FaultEnded {
+        of: FaultOf,
+        since: OffsetDateTime,
+        /// Until when.
+        until: OffsetDateTime,
+        by: EndedBy,
+    },
+    /// How many events ended undelivered for an add-on, since the last entry and in all.
+    AddonEventsUndelivered {
+        events: i64,
+        in_all: i64,
+    },
+    /// How many entries of each category were removed.
+    EntriesRemoved(&'a BTreeMap<Category, i64>),
+    /// The setting, by its name, such as `HD_IMAP_URL`; never its value.
+    SettingMissing(&'a str),
+    SettingGiven(&'a str),
+}
+
+/// A core at work, from its start to its stop.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Core<'a> {
+    #[serde(rename = "core_id")]
+    pub id: Uuid,
+    pub version: &'a str,
 }
 
 /// What an export covers.
@@ -652,6 +786,14 @@ pub(crate) fn at_after_the_host(url: &url::Url) -> bool {
     rest.contains('@') || rest.contains("%40")
 }
 
+/// An instant as the values of an entry hold it.
+fn instant(at: OffsetDateTime) -> Value {
+    json!(
+        at.format(&time::format_description::well_known::Rfc3339)
+            .ok()
+    )
+}
+
 /// The values `before` and `after` without those that are the same, as an entry of a change holds them; so
 /// too in the values that are objects, down to `levels`.
 fn only_changed(mut before: Value, mut after: Value, levels: u8) -> (Value, Value) {
@@ -733,6 +875,28 @@ impl What<'_> {
             What::AssetKindEdited { .. } => Kind::AssetKindEdited,
             What::AddonDisplayNameChanged { .. } => Kind::AddonDisplayNameChanged,
             What::LiveDetailsOrderChanged { .. } => Kind::LiveDetailsOrderChanged,
+            What::CoreStarted(_) => Kind::CoreStarted,
+            What::CoreStopped(_) => Kind::CoreStopped,
+            What::CoreStoppedUnexpectedly { .. } => Kind::CoreStoppedUnexpectedly,
+            What::CoreUpgraded { .. } => Kind::CoreUpgraded,
+            What::FaultBegan { of, .. } => match of {
+                FaultOf::Database => Kind::DatabaseFaultBegan,
+                FaultOf::MailReading => Kind::MailReadingFaultBegan,
+                FaultOf::MailSending => Kind::MailSendingFaultBegan,
+                FaultOf::Addon => Kind::AddonFaultBegan,
+                FaultOf::SyslogServer => Kind::SyslogServerFaultBegan,
+            },
+            What::FaultEnded { of, .. } => match of {
+                FaultOf::Database => Kind::DatabaseFaultEnded,
+                FaultOf::MailReading => Kind::MailReadingFaultEnded,
+                FaultOf::MailSending => Kind::MailSendingFaultEnded,
+                FaultOf::Addon => Kind::AddonFaultEnded,
+                FaultOf::SyslogServer => Kind::SyslogServerFaultEnded,
+            },
+            What::AddonEventsUndelivered { .. } => Kind::AddonEventsUndelivered,
+            What::EntriesRemoved(_) => Kind::EntriesRemoved,
+            What::SettingMissing(_) => Kind::SettingMissing,
+            What::SettingGiven(_) => Kind::SettingGiven,
         }
     }
 
@@ -952,6 +1116,46 @@ impl What<'_> {
             What::LiveDetailsOrderChanged { before, after } => {
                 both(json!({"addons": before}), json!({"addons": after}))
             }
+            What::CoreStarted(core) | What::CoreStopped(core) => (None, Some(json!(core))),
+            What::CoreStoppedUnexpectedly { core, last_seen_at } => {
+                let mut ended = json!(core);
+                ended["last_seen_at"] = instant(last_seen_at);
+                (None, Some(ended))
+            }
+            What::CoreUpgraded {
+                before,
+                after,
+                migrations,
+            } => {
+                let mut now = json!({"version": after});
+                if let (Some(first), Some(last)) = (migrations.first(), migrations.last()) {
+                    now["migrations"] =
+                        json!({"first": first, "last": last, "count": migrations.len()});
+                }
+                both(json!({"version": before}), now)
+            }
+            What::FaultBegan { since, reason, .. } => (
+                None,
+                Some(json!({"failing_since": instant(since), "reason": reason})),
+            ),
+            What::FaultEnded {
+                since, until, by, ..
+            } => (
+                None,
+                Some(json!({
+                    "failing_since": instant(since),
+                    // A clock put back meanwhile does not make it negative.
+                    "lasted_seconds": (until - since).whole_seconds().max(0),
+                    "ended_by": by,
+                })),
+            ),
+            What::AddonEventsUndelivered { events, in_all } => {
+                (None, Some(json!({"events": events, "in_all": in_all})))
+            }
+            What::EntriesRemoved(removed) => (None, Some(json!({"removed": removed}))),
+            What::SettingMissing(name) | What::SettingGiven(name) => {
+                (None, Some(json!({"setting": name})))
+            }
         }
     }
 
@@ -1001,6 +1205,16 @@ pub enum Concerned {
     AssetKind { id: Uuid, name: String },
     /// Which add-on's live details agents read when several give the same.
     LiveDetailsOrder,
+    /// The core itself.
+    Core,
+    /// The database the core keeps everything in.
+    Database,
+    /// Reading the help desk's mailbox.
+    MailReading,
+    /// Sending the help desk's e-mail.
+    MailSending,
+    /// A setting of the installation, which the values name.
+    Setting,
 }
 
 impl Concerned {
@@ -1046,6 +1260,11 @@ impl Concerned {
             Concerned::Topic(topic) => (Concerns::Topic, Some((topic.id, &topic.path))),
             Concerned::AssetKind { id, name } => (Concerns::AssetKind, Some((*id, name))),
             Concerned::LiveDetailsOrder => (Concerns::LiveDetailsOrder, None),
+            Concerned::Core => (Concerns::Core, None),
+            Concerned::Database => (Concerns::Database, None),
+            Concerned::MailReading => (Concerns::MailReading, None),
+            Concerned::MailSending => (Concerns::MailSending, None),
+            Concerned::Setting => (Concerns::Setting, None),
         }
     }
 }
@@ -1099,6 +1318,16 @@ pub enum Concerns {
     AssetKind,
     /// The order of add-ons for live details.
     LiveDetailsOrder,
+    /// The core itself: its starts, its stops and its version.
+    Core,
+    /// The database.
+    Database,
+    /// Reading the help desk's mailbox.
+    MailReading,
+    /// Sending the help desk's e-mail.
+    MailSending,
+    /// A setting of the installation, in the server's configuration.
+    Setting,
 }
 
 /// An entry of the activity record.
@@ -1204,6 +1433,14 @@ pub struct Recording<'a> {
     pub clock: &'a Clock,
 }
 
+impl Recording<'_> {
+    /// What the core does by itself.
+    pub fn core(clock: &Clock) -> Recording<'_> {
+        static CORE: LazyLock<Actor> = LazyLock::new(Actor::core);
+        Recording { by: &CORE, clock }
+    }
+}
+
 impl Recording<'static> {
     /// What an `hd` command does, by the system's clock.
     pub fn command_line() -> Recording<'static> {
@@ -1271,6 +1508,18 @@ pub async fn write(
 ) -> sqlx::Result<Written> {
     let stamp = Stamp::now(recording.clock);
     write_as(stamp, db, recording, what, concerned).await
+}
+
+/// The same as [`write`], for what happened at `at` and could not be written then.
+pub(crate) async fn write_late(
+    at: OffsetDateTime,
+    db: impl sqlx::PgExecutor<'_>,
+    recording: Recording<'_>,
+    what: What<'_>,
+    concerned: &Concerned,
+) -> sqlx::Result<Written> {
+    let id = Uuid::new_v4();
+    write_as(Stamp { id, at }, db, recording, what, concerned).await
 }
 
 /// Ends a change: writes the entry of `what` it did to `concerned`, commits `tx` and says the entry in the

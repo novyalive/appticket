@@ -1,6 +1,6 @@
 // The activity record, each entry with its category and severity: of security, agents' sign-ins, the failed and
 // refused ones, their sign-outs, the changes to agents, roles and customer access, of how long it is kept and
-// of where it is sent, and the exports; of configuration, the changes to the installation's settings. For
+// of where it is sent, and the exports; of configuration, the changes to the installation's settings; of operation, how the product runs. For
 // agents whose role allows reading it. The most recent first, 50 at a time: Refresh starts again from the
 // most recent. The address keeps what it is filtered by, and Export gives every entry of the filters.
 // Above it, how long it is kept and the syslog server it is sent to.
@@ -14,6 +14,7 @@ import { CompactSelect } from './CompactSelect'
 import { download } from './download'
 import { useI18n } from './i18n/context'
 import { LoadingOver } from './LoadingOver'
+import { operationWords } from './operationWords'
 import { PeriodDays } from './PeriodDays'
 import { Problem } from './Problem'
 import {
@@ -164,6 +165,7 @@ function Filters({ filters, narrowed, onSignedOut }: {
     settings: t('securityRecord.kinds.settings'),
     exports: t('securityRecord.kinds.exports'),
     record: t('securityRecord.about.security_record'),
+    operation: t('securityRecord.category.operation'),
   }
   return (
     <>
@@ -233,7 +235,7 @@ function Row({ entry }: { entry: SecurityRecordEntry }) {
       </td>
       <td className={refused ? 'what refused' : 'what'}>
         {kindWords(t, entry)}
-        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...exportWords(i18n, entry)].map((line, n) => <Fragment key={n}> <span className="muted">{line}</span></Fragment>)}
+        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map((line, n) => <Fragment key={n}> <span className="muted">{line}</span></Fragment>)}
       </td>
       <td className="name">{byWhomWords(t, entry)}</td>
       <td className="name">{concernsWords(t, entry)}</td>

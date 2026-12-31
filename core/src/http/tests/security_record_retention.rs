@@ -443,8 +443,12 @@ async fn many_entries_go_in_batches_and_on_after_a_restart(db: PgPool) {
         .await
         .unwrap();
     remove_past(&db, &Clock::system()).await;
-    assert_eq!(entries(&api).await, [] as [Value; 0]);
-    assert!(logs.text().contains("entries=600"));
+    // Only that they were removed.
+    let left = entries(&api).await;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["kind"], "security_record.entries_removed");
+    // And the entry that told of the first ones, as old by now.
+    assert!(logs.text().contains("entries=601"));
 }
 
 /// One core removes entries at a time: another that comes meanwhile leaves them to it, without waiting,
@@ -484,7 +488,11 @@ async fn one_core_removes_entries_at_a_time(db: PgPool) {
         remove_past(&db, clock),
     );
     assert_eq!(would_remove(&api, 12).await, 0);
-    assert_eq!(entries(&api).await.len(), 1, "the sign-in just made");
+    let left = entries(&api).await;
+    let mut left: Vec<&str> = left.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+    left.sort_unstable();
+    // The removals of the three rounds are told of once.
+    assert_eq!(left, ["agent.signed_in", "security_record.entries_removed"]);
     assert!(
         !logs.text().contains("trying again later"),
         "{}",

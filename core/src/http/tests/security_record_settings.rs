@@ -693,10 +693,11 @@ async fn each_retention_time_removes_its_own_entries_only(db: PgPool) {
         let uri = format!("{RETENTION}/{months}?entries={entries}");
         api.get(&uri).await["removes"].clone()
     };
-    // Of January, April and December 2023; that of January of configuration is gone.
+    // Of January, April and December 2023; that of January of configuration is gone, and that it was
+    // removed is told in April.
     assert_eq!(removes(6, "security").await, 2);
-    assert_eq!(removes(6, "others").await, 1);
-    assert_eq!(removes(1, "others").await, 2);
+    assert_eq!(removes(6, "others").await, 2);
+    assert_eq!(removes(1, "others").await, 3);
     let uri = format!("{RETENTION}/6");
     assert_eq!(api.get(&uri).await["removes"], 2, "of security unless said");
     let shorter = json!({"months": 1, "entries": "others", "removes": 1});
@@ -705,15 +706,18 @@ async fn each_retention_time_removes_its_own_entries_only(db: PgPool) {
     assert_eq!(refused["code"], "retention_not_confirmed");
     let why = refused["error"].as_str().unwrap();
     assert!(why.contains(" for 1 month, less than now"), "{why}");
-    let shorter = json!({"months": 1, "entries": "others", "removes": 2});
+    let shorter = json!({"months": 1, "entries": "others", "removes": 3});
     done(&api, "PUT", RETENTION, shorter).await;
     let both = json!({"months": 12, "other_entries_months": 1});
     assert_eq!(api.get(RETENTION).await, both);
     remove_past(&db, &clock).await;
     assert_eq!(of_category(&api, "configuration").await, [] as [Value; 0]);
     assert_eq!(of_category(&api, "security").await.len(), 2, "of a year");
-    let entry = all_entries(&api).await.pop().unwrap();
-    assert_eq!(entry["kind"], "security_record.retention_changed");
+    let mut entries = all_entries(&api).await;
+    entries.retain(|entry| entry["kind"] == "security_record.retention_changed");
+    let [entry] = &entries[..] else {
+        panic!("one change: {entries:?}");
+    };
     assert_eq!(entry["category"], "security");
     assert_eq!(
         entry["before"],

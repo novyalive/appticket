@@ -20,7 +20,7 @@ pub enum Category {
     Configuration,
     /// The work on tickets. No entry is of it yet.
     Tickets,
-    /// How the product runs. No entry is of it yet.
+    /// How the product runs: its starts and stops, and what fails and works again.
     Operation,
 }
 
@@ -122,6 +122,27 @@ impl Kind {
             | Kind::AssetKindEdited
             | Kind::AddonDisplayNameChanged
             | Kind::LiveDetailsOrderChanged => (Configuration, Notice),
+            // Nobody can use the product.
+            Kind::DatabaseFaultBegan => (Operation, Critical),
+            // A function does not work.
+            Kind::MailReadingFaultBegan
+            | Kind::MailSendingFaultBegan
+            | Kind::AddonFaultBegan
+            | Kind::SyslogServerFaultBegan => (Operation, Error),
+            // Something needs a look.
+            Kind::CoreStoppedUnexpectedly | Kind::AddonEventsUndelivered | Kind::SettingMissing => {
+                (Operation, Warning)
+            }
+            Kind::CoreStarted
+            | Kind::CoreStopped
+            | Kind::CoreUpgraded
+            | Kind::DatabaseFaultEnded
+            | Kind::MailReadingFaultEnded
+            | Kind::MailSendingFaultEnded
+            | Kind::AddonFaultEnded
+            | Kind::SyslogServerFaultEnded
+            | Kind::EntriesRemoved
+            | Kind::SettingGiven => (Operation, Informational),
         }
     }
 
@@ -198,6 +219,24 @@ impl Kind {
         Kind::AssetKindEdited,
         Kind::AddonDisplayNameChanged,
         Kind::LiveDetailsOrderChanged,
+        Kind::CoreStarted,
+        Kind::CoreStopped,
+        Kind::CoreStoppedUnexpectedly,
+        Kind::CoreUpgraded,
+        Kind::DatabaseFaultBegan,
+        Kind::DatabaseFaultEnded,
+        Kind::MailReadingFaultBegan,
+        Kind::MailReadingFaultEnded,
+        Kind::MailSendingFaultBegan,
+        Kind::MailSendingFaultEnded,
+        Kind::AddonFaultBegan,
+        Kind::AddonFaultEnded,
+        Kind::AddonEventsUndelivered,
+        Kind::SyslogServerFaultBegan,
+        Kind::SyslogServerFaultEnded,
+        Kind::EntriesRemoved,
+        Kind::SettingMissing,
+        Kind::SettingGiven,
     ];
 }
 
