@@ -67,6 +67,7 @@ export type SecurityRecordChoices = Schemas['SecurityRecordChoices']
 export type SyslogServer = Schemas['SyslogServer']
 export type SyslogSeverity = Schemas['SyslogSeverity']
 export type SyslogServerRequest = Schemas['SetSyslogServer']
+export type SyslogFailure = Schemas['SyslogFailure']
 export type RequesterDetail = Schemas['RequesterDetail']
 export type ResolvedChildren = Schemas['ResolvedChildren']
 export type Role = Schemas['Role']
@@ -1332,17 +1333,23 @@ export async function setSecurityRecordRetention(months: number, removes: number
   await call('PUT', '/api/admin/security-record/retention', request)
 }
 
-/** The syslog server the entries of the security record are sent to, if there is one. */
-export function getSyslogServer(): Promise<Schemas['SecurityRecordForwarding']> {
-  return json('GET', '/api/admin/security-record/syslog-server')
+/** The syslog server the entries of the security record are sent to, if there is one, and whether they arrive. */
+export function getSyslogServer(ownRefresh: OwnRefresh = false): Promise<Schemas['SecurityRecordForwarding']> {
+  return json('GET', '/api/admin/security-record/syslog-server', undefined, { ownRefresh })
 }
 
-/** Sets up the syslog server, or changes it. */
+/** Sends a test message to a syslog server and saves nothing: why the server did not take it, or null when it did. */
+export async function trySyslogServer(server: SyslogServerRequest): Promise<SyslogFailure | null> {
+  const tried = await json<Schemas['SyslogServerTried']>('POST', '/api/admin/security-record/syslog-server/try', server)
+  return tried.reason ?? null
+}
+
+/** Sets up the syslog server, or changes it: the one until now is told first, for 5 seconds at most. */
 export async function setSyslogServer(server: SyslogServerRequest): Promise<void> {
   await call('PUT', '/api/admin/security-record/syslog-server', server)
 }
 
-/** Removes the syslog server: no entry is sent any more. */
+/** Removes the syslog server: it is told, for 5 seconds at most, and no entry is sent any more. */
 export async function removeSyslogServer(): Promise<void> {
   await call('DELETE', '/api/admin/security-record/syslog-server')
 }

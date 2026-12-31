@@ -405,6 +405,7 @@ async fn main() -> anyhow::Result<()> {
                 session_limits,
                 trusted_proxies,
                 own_origin: http::OwnOrigin::of(public_url.as_deref()),
+                syslog_hostname: security_record::hostname(public_url.as_deref()),
                 identity_provider,
                 identity_provider_activity,
                 portal_identity_provider,

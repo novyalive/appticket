@@ -21,7 +21,9 @@ use crate::auth::SignedIn;
 use crate::roles::Permission;
 use crate::security_record::retention::{self, SecurityRecordRemoval, SecurityRecordRetention};
 use crate::security_record::severity::SyslogSeverity;
-use crate::security_record::syslog_server::{self, SecurityRecordForwarding, SyslogServer};
+use crate::security_record::syslog_server::{
+    self, Encryption, SecurityRecordForwarding, SyslogServer, SyslogServerTried,
+};
 use crate::security_record::{
     self, About, By, Filters, Kind, SecurityRecordChoices, SecurityRecordPage,
 };
@@ -35,6 +37,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(retention, change_retention))
         .routes(routes!(removal))
         .routes(routes!(forwarding, set_syslog_server, remove_syslog_server))
+        .routes(routes!(try_syslog_server))
 }
 
 /// Fails unless `agent` may read the record, and so how long it is kept and where it is sent.
@@ -267,8 +270,8 @@ async fn change_retention(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The syslog server that the entries of the security record are sent to. Needs what reading the
-/// record does.
+/// The syslog server that the entries of the security record are sent to, whether they arrive there, and
+/// how many ended before they could be sent. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/syslog-server", tag = "admin",
     responses((status = OK, body = SecurityRecordForwarding), (status = FORBIDDEN, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -285,11 +288,19 @@ pub struct SetSyslogServer {
     /// The server's name, such as `logs.example.com`, or its IP address, without a scheme or a port.
     /// Its certificate must be for it.
     host: String,
-    /// The port of syslog over TLS, 6514 unless given.
-    #[serde(default = "default_port")]
-    port: u16,
+    /// Unless given, that of syslog over TLS, 6514, or without encryption the one it has by custom, 514.
+    port: Option<u16>,
+    /// Whether the entries are sent over TLS, as they are unless it says false. Without encryption
+    /// `unencrypted_acknowledged` is needed.
+    #[serde(default = "yes")]
+    encrypted: bool,
+    /// For a server without encryption: that whoever asks knows that the entries can be read on the way,
+    /// and that nothing says that the server is the right one. Not needed otherwise.
+    #[serde(default)]
+    unencrypted_acknowledged: bool,
     /// The certificate of the authority that the server's own is checked against, in PEM; several one
-    /// after the other. Left out or null for the public authorities. A private key is refused.
+    /// after the other. Left out or null for the public authorities, and without encryption. A private
+    /// key is refused.
     certificate_authority: Option<String>,
     /// The entries sent are those of this severity and of the more severe ones; `informational`, which
     /// is all of them, unless given.
@@ -297,18 +308,47 @@ pub struct SetSyslogServer {
     lowest_severity: SyslogSeverity,
 }
 
-fn default_port() -> u16 {
-    syslog_server::DEFAULT_PORT
+fn yes() -> bool {
+    true
 }
 
 fn every_severity() -> SyslogSeverity {
     SyslogSeverity::Informational
 }
 
+impl SetSyslogServer {
+    fn checked(&self) -> Result<SyslogServer, ApiError> {
+        let encryption = match self.encrypted {
+            true => Encryption::Tls,
+            false => Encryption::None {
+                acknowledged: self.unencrypted_acknowledged,
+            },
+        };
+        Ok(SyslogServer::checked(
+            &self.host,
+            self.port,
+            encryption,
+            self.certificate_authority.as_deref(),
+            self.lowest_severity,
+        )?)
+    }
+}
+
+/// Fails unless `agent` may set up the syslog server, and so try one.
+fn require_who_sets_it_up(agent: &SignedIn) -> Result<(), ApiError> {
+    agent.customer_access.require_all(syslog_server::CHANGE)?;
+    agent.grant.require_administrator(syslog_server::CHANGE)?;
+    Ok(())
+}
+
 /// Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
-/// the security record made from then on are sent to it over TLS (RFC 5424 and RFC 5425), the one of the
-/// setting up first, and those that still waited for the server before. Nothing is tried now. The same
-/// server as there is changes nothing, and is not recorded.
+/// the security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
+/// encryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the
+/// server before. That one is sent the entry of the change first, unless only the lowest severity changes:
+/// when it does not take it within 5 seconds the change is made all the same, and the entry says so. The
+/// new one is not tried now. The same server as there is changes nothing, and is not recorded. Without
+/// encryption it is refused, with the code `unencrypted_not_acknowledged`, unless
+/// `unencrypted_acknowledged` is true.
 #[utoipa::path(put, path = "/api/admin/security-record/syslog-server", tag = "admin",
     request_body = SetSyslogServer,
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
@@ -318,37 +358,54 @@ async fn set_syslog_server(
     ActingAgent { agent, actor }: ActingAgent,
     Json(asked): Json<SetSyslogServer>,
 ) -> Result<StatusCode, ApiError> {
-    agent.customer_access.require_all(syslog_server::CHANGE)?;
-    agent.grant.require_administrator(syslog_server::CHANGE)?;
-    let server = SyslogServer::checked(
-        &asked.host,
-        asked.port,
-        asked.certificate_authority.as_deref(),
-        asked.lowest_severity,
-    )?;
+    require_who_sets_it_up(&agent)?;
+    let server = asked.checked()?;
     let core = state.clone();
     let changed = state.to_its_end(async move {
-        syslog_server::set(&core.db, core.recording(&actor), &server).await
+        let recording = core.recording(&actor);
+        syslog_server::set(&core.db, recording, &core.syslog_hostname, &server).await
     });
     changed.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Removes the syslog server, and records it. Only an Administrator can. No entry is sent any more, not
-/// those that still wait either: they stay in the record. Without a server it changes nothing, and is
-/// not recorded.
+/// Sends a test message to a syslog server, given as when it is set up, and says whether the server took
+/// it, or else why not: one of the reasons there are, and nothing of what the server sent. Only an
+/// Administrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message
+/// is no entry of the record, and the lowest severity has no part in it. Refused as setting that server up
+/// would be.
+#[utoipa::path(post, path = "/api/admin/security-record/syslog-server/try", tag = "admin",
+    request_body = SetSyslogServer,
+    responses((status = OK, body = SyslogServerTried), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn try_syslog_server(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Json(asked): Json<SetSyslogServer>,
+) -> Result<Json<SyslogServerTried>, ApiError> {
+    require_who_sets_it_up(&agent)?;
+    let server = asked.checked()?;
+    let tried = syslog_server::try_out(&state.clock, &state.syslog_hostname, &server);
+    Ok(Json(tried.await))
+}
+
+/// Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of
+/// its removal first: when it does not take it within 5 seconds it is removed all the same, and the entry
+/// says so. No other entry is sent any more, not those that still wait either: they stay in the record.
+/// Without a server it changes nothing, and is not recorded.
 #[utoipa::path(delete, path = "/api/admin/security-record/syslog-server", tag = "admin",
-    responses((status = NO_CONTENT), (status = FORBIDDEN, body = Problem),
-        (status = UNAUTHORIZED, body = Problem)))]
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn remove_syslog_server(
     State(state): State<AppState>,
     ActingAgent { agent, actor }: ActingAgent,
 ) -> Result<StatusCode, ApiError> {
-    agent.customer_access.require_all(syslog_server::CHANGE)?;
-    agent.grant.require_administrator(syslog_server::CHANGE)?;
+    require_who_sets_it_up(&agent)?;
     let core = state.clone();
-    let removed = state
-        .to_its_end(async move { syslog_server::remove(&core.db, core.recording(&actor)).await });
+    let removed = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        syslog_server::remove(&core.db, recording, &core.syslog_hostname).await
+    });
     removed.await??;
     Ok(StatusCode::NO_CONTENT)
 }

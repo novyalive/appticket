@@ -176,18 +176,27 @@ describe('an entry of a change', () => {
     ['figures per agent turned on', entry('figures_per_agent.turned_on', { before: { on: false }, after: { on: true } }),
       'Figures per agent turned on', []],
     ['a syslog server set up', entry('syslog_server.set_up', {
-      after: { host: 'logs.example.com', port: 6514, authority_fingerprints: ['sha-256:4F:0A'], lowest_severity: 'informational' },
+      after: { host: 'logs.example.com', port: 6514, encrypted: true, authority_fingerprints: ['sha-256:4F:0A'], lowest_severity: 'informational' },
     }), 'Syslog server set up', ['Server: logs.example.com', 'Port: 6514',
-      'Certificate checked against: sha-256:4F:0A', 'Lowest severity sent: Informational']],
+      'Connection: encrypted, over TLS', 'Certificate checked against: sha-256:4F:0A', 'Lowest severity sent: Informational']],
     ['a syslog server changed', entry('syslog_server.changed', {
       before: { authority_fingerprints: ['sha-256:4F:0A'], lowest_severity: 'informational' },
       after: { authority_fingerprints: [], lowest_severity: 'warning' },
     }), 'Syslog server changed', ['Certificate checked against: from sha-256:4F:0A to the public authorities',
       'Lowest severity sent: from Informational to Warning']],
+    ['a syslog server reached without encryption from now on', entry('syslog_server.changed', {
+      before: { port: 6514, encrypted: true, authority_fingerprints: ['sha-256:4F:0A'] },
+      after: { port: 514, encrypted: false, authority_fingerprints: [] },
+    }), 'Syslog server changed', ['Port: from 6514 to 514',
+      'Connection: from encrypted, over TLS to without encryption, over TCP']],
     ['a syslog server removed', entry('syslog_server.removed', {
-      before: { host: '192.0.2.14', port: 6515, authority_fingerprints: [], lowest_severity: 'error' },
-    }), 'Syslog server removed', ['Server: 192.0.2.14', 'Port: 6515',
+      before: { host: '192.0.2.14', port: 6515, encrypted: true, authority_fingerprints: [], lowest_severity: 'error' },
+    }), 'Syslog server removed', ['Server: 192.0.2.14', 'Port: 6515', 'Connection: encrypted, over TLS',
       'Certificate checked against: the public authorities', 'Lowest severity sent: Error']],
+    ['a syslog server removed that was not there', entry('syslog_server.removed', {
+      before: { host: '192.0.2.14', port: 514, encrypted: false, authority_fingerprints: [], lowest_severity: 'error', received_this_entry: false },
+    }), 'Syslog server removed', ['Server: 192.0.2.14', 'Port: 514', 'Connection: without encryption, over TCP',
+      'Lowest severity sent: Error', 'That server did not receive this entry']],
   ])('%s', (_, changed, what, details) => {
     expect(kindWords(t, changed)).toBe(what)
     expect(detailWords(t, changed)).toEqual(details)

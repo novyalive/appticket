@@ -3154,7 +3154,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The syslog server that the entries of the security record are sent to. Needs what reading the\nrecord does.",
+        "summary": "The syslog server that the entries of the security record are sent to, whether they arrive there, and\nhow many ended before they could be sent. Needs what reading the record does.",
         "operationId": "forwarding",
         "responses": {
           "200": {
@@ -3190,7 +3190,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe security record made from then on are sent to it over TLS (RFC 5424 and RFC 5425), the one of the\nsetting up first, and those that still waited for the server before. Nothing is tried now. The same\nserver as there is changes nothing, and is not recorded.",
+        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without\nencryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the\nserver before. That one is sent the entry of the change first, unless only the lowest severity changes:\nwhen it does not take it within 5 seconds the change is made all the same, and the entry says so. The\nnew one is not tried now. The same server as there is changes nothing, and is not recorded. Without\nencryption it is refused, with the code `unencrypted_not_acknowledged`, unless\n`unencrypted_acknowledged` is true.",
         "operationId": "set_syslog_server",
         "requestBody": {
           "content": {
@@ -3237,7 +3237,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Removes the syslog server, and records it. Only an Administrator can. No entry is sent any more, not\nthose that still wait either: they stay in the record. Without a server it changes nothing, and is\nnot recorded.",
+        "summary": "Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of\nits removal first: when it does not take it within 5 seconds it is removed all the same, and the entry\nsays so. No other entry is sent any more, not those that still wait either: they stay in the record.\nWithout a server it changes nothing, and is not recorded.",
         "operationId": "remove_syslog_server",
         "responses": {
           "204": {},
@@ -3251,6 +3251,72 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security-record/syslog-server/try": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Sends a test message to a syslog server, given as when it is set up, and says whether the server took\nit, or else why not: one of the reasons there are, and nothing of what the server sent. Only an\nAdministrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message\nis no entry of the record, and the lowest severity has no part in it. Refused as setting that server up\nwould be.",
+        "operationId": "try_syslog_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSyslogServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyslogServerTried"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -14983,6 +15049,37 @@
           }
         }
       },
+      "EntriesNotArriving": {
+        "type": "object",
+        "description": "Entries of the security record that the syslog server has not received.",
+        "required": [
+          "since",
+          "waiting"
+        ],
+        "properties": {
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyslogFailure",
+                "description": "Why the last attempt failed; null once one succeeded, or the server was changed: those that wait are\nbeing sent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the first attempt failed."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries wait to be sent."
+          }
+        }
+      },
       "ExternalReference": {
         "type": "object",
         "description": "A name another system uses for a customer, such as a group in a monitoring tool.",
@@ -17271,6 +17368,7 @@
           "share_to_respect_out_of_range",
           "at_risk_out_of_range",
           "retention_not_confirmed",
+          "unencrypted_not_acknowledged",
           "not_from_own_pages",
           "local_sign_in_off",
           "sign_in_links_unavailable",
@@ -18380,7 +18478,26 @@
       "SecurityRecordForwarding": {
         "type": "object",
         "description": "Where the entries of the security record are sent.",
+        "required": [
+          "ended_unsent"
+        ],
         "properties": {
+          "ended_unsent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries were removed at the end of their retention time before they could be sent, since the\nserver was set up."
+          },
+          "not_arriving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntriesNotArriving",
+                "description": "Set from the third attempt to send that fails until every entry that waits has arrived; null\notherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "syslog_server": {
             "oneOf": [
               {
@@ -18552,7 +18669,11 @@
               "string",
               "null"
             ],
-            "description": "The certificate of the authority that the server's own is checked against, in PEM; several one\nafter the other. Left out or null for the public authorities. A private key is refused."
+            "description": "The certificate of the authority that the server's own is checked against, in PEM; several one\nafter the other. Left out or null for the public authorities, and without encryption. A private\nkey is refused."
+          },
+          "encrypted": {
+            "type": "boolean",
+            "description": "Whether the entries are sent over TLS, as they are unless it says false. Without encryption\n`unencrypted_acknowledged` is needed."
           },
           "host": {
             "type": "string",
@@ -18563,10 +18684,17 @@
             "description": "The entries sent are those of this severity and of the more severe ones; `informational`, which\nis all of them, unless given."
           },
           "port": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "The port of syslog over TLS, 6514 unless given.",
+            "description": "Unless given, that of syslog over TLS, 6514, or without encryption the one it has by custom, 514.",
             "minimum": 0
+          },
+          "unencrypted_acknowledged": {
+            "type": "boolean",
+            "description": "For a server without encryption: that whoever asks knows that the entries can be read on the way,\nand that nothing says that the server is the right one. Not needed otherwise."
           }
         }
       },
@@ -21120,12 +21248,30 @@
           }
         }
       },
+      "SyslogFailure": {
+        "type": "string",
+        "description": "Why a syslog server does not have what it was sent, for whoever sets it up to act on.",
+        "enum": [
+          "name_not_found",
+          "refused",
+          "no_answer",
+          "no_tls",
+          "certificate_of_another_authority",
+          "certificate_for_another_name",
+          "certificate_out_of_date",
+          "certificate_not_accepted",
+          "certificate_asked_for",
+          "closed",
+          "never_closed"
+        ]
+      },
       "SyslogServer": {
         "type": "object",
-        "description": "The syslog server that the entries of the security record are sent to, over TLS.",
+        "description": "The syslog server that the entries of the security record are sent to.",
         "required": [
           "host",
           "port",
+          "encrypted",
           "authority_fingerprints",
           "lowest_severity"
         ],
@@ -21142,7 +21288,11 @@
               "string",
               "null"
             ],
-            "description": "The certificates of the authorities that its own is checked against, in PEM; null for the\npublic authorities. When there are some, no other authority is taken."
+            "description": "The certificates of the authorities that its own is checked against, in PEM; null for the\npublic authorities. When there are some, no other authority is taken. Null without encryption, as\nno certificate is checked."
+          },
+          "encrypted": {
+            "type": "boolean",
+            "description": "Whether the entries are sent over TLS; when they are not, whoever can read the network between the\ntwo reads them, and nothing says that the server is the right one."
           },
           "host": {
             "type": "string",
@@ -21156,6 +21306,23 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SyslogServerTried": {
+        "type": "object",
+        "description": "What came of trying a syslog server.",
+        "properties": {
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyslogFailure",
+                "description": "Why the server did not take the test message; null when it did."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

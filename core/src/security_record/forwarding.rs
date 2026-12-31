@@ -1,5 +1,5 @@
-//! Sending the entries of the security record to the syslog server, over TLS (RFC 5425), by a task of
-//! the core that nobody waits for.
+//! Sending the entries of the security record to the syslog server, by a task of the core that nobody
+//! waits for.
 //!
 //! # None is lost
 //!
@@ -13,90 +13,47 @@
 //! What waits goes in the order of the record, by time. An entry that was committed only after a later
 //! one had been sent goes after it, with its own time.
 //!
-//! # What "sent" means
-//!
-//! Syslog has no answer that says "I have it": what was written to a connection that breaks may have
-//! arrived or not. The one thing a server must answer is the end of the connection (RFC 5425, section
-//! 4.4), which it reads after everything sent before. So each connection carries what waits, at most
-//! [`BATCH`] entries, and is then closed, and the entries count as sent when the server has closed it
-//! too. When anything goes wrong before that, they are all sent again: a server may have an entry
-//! twice, with the same `id`, rather than never.
-//!
-//! Only a close that answers the core's own counts. A server that wants a certificate of the core refuses it
-//! once the handshake is done here, and one that ends, or a proxy that finds nobody behind it, closes a
-//! connection it has just taken: such a close comes without being asked for, and is a failure. So the core
-//! listens for a moment ([`LISTENING`]) before it writes and again before it closes.
-//!
-//! What is left is a close that the core takes for the answer and is none, as whoever makes it has not
-//! passed on, or read, everything:
-//!
-//! - from the last time the core listens until it has the answer, for which it waits up to [`STEP`]: a
-//!   server that has stalled and is stopped meanwhile may close in order without having read the rest, and
-//!   so may whoever holds the network between the two, in its place;
-//! - at every connection, by a proxy that ends the TLS connection itself and closes it when it is asked to
-//!   while the server behind it does not answer. Every entry of such an outage counts as sent, and nothing
-//!   here can tell: the guide says how not to have one.
-//!
-//! A `close_notify` is not asked for: some servers close without the one that the RFC asks of them
-//! (rsyslog does with GnuTLS), and would be sent the same entries for ever. Nor does the answer say that
-//! the server has written them to its disk.
+//! Each connection carries what waits, at most [`BATCH`] entries, and they count as sent once the server has
+//! closed it ([`super::connection`]). When anything goes wrong before that, they are all sent again: a
+//! server may have an entry twice, with the same `id`, rather than never.
 //!
 //! An entry that the server never takes holds back those after it for as long: the order is kept and none
 //! is left out, so it is for whoever runs the server to have it take them (docs/guide/syslog.md).
 //!
 //! No connection is kept open between one time and the next, so that none can have been closed without
 //! the core noticing.
+//!
+//! # What is said of it
+//!
+//! Any core may be asked how the sending goes, not only the one that sends. So the server's row keeps the
+//! attempts that failed, since when, and why the last one did, from the first failure until nothing waits
+//! ([`super::syslog_server::current`] reads them), and how many entries were removed at the end of their
+//! retention time before they could be sent.
 
-use std::future::Future;
-use std::io::{self, ErrorKind};
-use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
-use futures_util::FutureExt;
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
-use tokio_rustls::rustls::pki_types::pem::PemObject;
-use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
-use tokio_rustls::rustls::{self, CertificateError, RootCertStore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::SecurityRecordEntry;
-use super::syslog_message::messages;
+use super::connection::{Failed, send};
+use super::syslog_message::{frames, hostname};
 use super::syslog_server::{SyslogServer, set_up_now};
 use crate::clock::Clock;
-use crate::tls;
 
 /// How many entries go over one connection. After a failure it is one, until one arrives: what a server
 /// may be sent twice stays little, and one that is slow gets on.
 const BATCH: i64 = 100;
 
-/// How long the core waits to be connected, for the TLS handshake, to write an entry, and for the server
-/// to close the connection.
-const STEP: Duration = Duration::from_secs(10);
-
-/// How long entries are written to one connection: those left go over the next.
-const WRITING: Duration = Duration::from_secs(60);
-
-/// How long the core listens for a server that closes the connection without being asked to, once before
-/// it writes and once before it closes: what a server says on the other side of the world is here by then.
-const LISTENING: Duration = Duration::from_millis(500);
-
-/// How much a server may say, in octets, each time it is listened to: it has nothing to say.
-const MOST_SAID: usize = 64 * 1024;
-
-/// How long a core has the turn: more than one connection can take.
+/// How long a core has the turn, and the longest that one connection takes.
 const TURN: Duration = Duration::from_secs(120);
 
-/// How far apart the clocks of two cores may be without either taking the other's turn. A core that ends
-/// without giving its turn back holds the others up for so long after it.
-const CLOCKS_APART: Duration = Duration::from_secs(60);
+/// How far apart the clocks of two cores may be without either taking the other's turn, or making a change
+/// of the server while the other makes one. A core that ends without giving its turn back holds the others
+/// up for so long after it.
+pub(super) const CLOCKS_APART: Duration = Duration::from_secs(60);
 
 /// How long the core waits after a failure before it tries again: twice as long each time, from the
 /// first to the longest.
@@ -134,23 +91,12 @@ pub struct Forwarder {
 }
 
 impl Forwarder {
-    /// `public_url` (HD_PUBLIC_URL) is what agents open, whose host names the installation in the
-    /// messages: the name of the machine is another one each time a container starts.
+    /// `public_url` (HD_PUBLIC_URL) is what agents open: see [`hostname`].
     pub fn new(db: PgPool, clock: Clock, public_url: Option<&str>) -> Forwarder {
-        let hostname = public_url
-            .and_then(|url| url::Url::parse(url.trim()).ok())
-            .and_then(|url| match url.host()? {
-                url::Host::Domain(name) => Some(name.to_owned()),
-                url::Host::Ipv4(address) => Some(address.to_string()),
-                url::Host::Ipv6(address) => Some(address.to_string()),
-            })
-            .filter(|host| {
-                (1..=255).contains(&host.len()) && host.bytes().all(|b| b.is_ascii_graphic())
-            });
         Forwarder {
             db,
             clock,
-            hostname: hostname.unwrap_or_else(|| "-".to_owned()),
+            hostname: hostname(public_url),
             core: Uuid::new_v4(),
             failure: None,
         }
@@ -230,23 +176,36 @@ impl Forwarder {
     }
 
     /// Clears, among the first [`BATCH`] that wait, those that can no longer be sent: whether there were any.
-    /// Their entries were removed at the end of the retention time, or are of a setting up that was over
-    /// when they were committed.
+    /// Their entries were removed at the end of the retention time, which is counted, or are of a setting up
+    /// that was over when they were committed.
     async fn clear(&self) -> sqlx::Result<bool> {
         let mut tx = self.holding_the_server().await?;
-        let cleared = sqlx::query(
+        let cleared: Vec<Uuid> = sqlx::query_scalar(
             "DELETE FROM security_record_to_send waiting
              USING (SELECT at, entry_id FROM security_record_to_send
                     ORDER BY at, entry_id LIMIT $1) first
              WHERE (waiting.at, waiting.entry_id) = (first.at, first.entry_id)
                AND (NOT EXISTS (SELECT FROM syslog_server WHERE setup_id = waiting.setup_id)
-                    OR NOT EXISTS (SELECT FROM security_record WHERE id = waiting.entry_id))",
+                    OR NOT EXISTS (SELECT FROM security_record WHERE id = waiting.entry_id))
+             RETURNING waiting.setup_id",
         )
         .bind(BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        if cleared.is_empty() {
+            return Ok(false);
+        }
+        // Of the setting up there is, only those whose entry is gone were cleared.
+        sqlx::query(
+            "UPDATE syslog_server SET ended_unsent = ended_unsent
+                 + (SELECT count(*) FROM unnest($1::uuid[]) cleared WHERE cleared = setup_id)",
+        )
+        .bind(&cleared)
         .execute(&mut *tx)
         .await?;
+        all_well_if_nothing_waits(&mut tx).await?;
         tx.commit().await?;
-        Ok(cleared.rows_affected() > 0)
+        Ok(true)
     }
 
     /// Sends the first entries that wait: whether to go on with others.
@@ -266,10 +225,14 @@ impl Forwarder {
         if entries.is_empty() {
             return Ok(false);
         }
-        let sent = match self.send(&set_up.server, &entries).await {
+        let messages: Vec<String> = entries
+            .iter()
+            .map(|entry| frames(entry, &self.hostname))
+            .collect();
+        let sent = match send(&self.clock, &set_up.server, &messages, TURN).await {
             Ok(sent) => sent,
-            Err(error) => {
-                self.failed(set_up, reason(&error));
+            Err(failed) => {
+                self.failed(set_up, &failed).await?;
                 return Ok(false);
             }
         };
@@ -288,6 +251,10 @@ impl Forwarder {
         .bind(&ids)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("UPDATE syslog_server SET failing_for = NULL WHERE failing_for IS NOT NULL")
+            .execute(&mut *tx)
+            .await?;
+        all_well_if_nothing_waits(&mut tx).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -342,9 +309,10 @@ impl Forwarder {
         }
     }
 
-    /// Keeps why the server did not take the entries, and says it in the core's log unless it is what it
-    /// said last.
-    fn failed(&mut self, set_up: &SetUp, reason: String) {
+    /// Keeps that the server did not take the entries, and why, for who reads the record, and says it in
+    /// the core's log unless it is what it said last. A server that was changed meanwhile has not failed.
+    async fn failed(&mut self, set_up: &SetUp, failed: &Failed) -> sqlx::Result<()> {
+        let reason = failed.words();
         let last = self.failure.take().filter(|last| last.set_up == *set_up);
         if last.as_ref().is_none_or(|last| last.reason != reason) {
             // As a string, which the log quotes: it may hold names out of the server's certificate.
@@ -356,165 +324,42 @@ impl Forwarder {
                  sent again"
             );
         }
+        let now = self.clock.now();
         self.failure = Some(Failure {
             set_up: set_up.clone(),
             reason,
-            at: self.clock.now(),
+            at: now,
             wait: last.map_or(FIRST_WAIT, |last| (last.wait * 2).min(LONGEST_WAIT)),
         });
-    }
-
-    /// Sends `entries` over a connection of their own: how many of them the server has, all unless it was
-    /// slow. On an error it may have some, none of which counts.
-    async fn send(
-        &self,
-        server: &SyslogServer,
-        entries: &[SecurityRecordEntry],
-    ) -> anyhow::Result<usize> {
-        let mut connection = self.connect(server).await?;
-        still_open(&mut connection).await?;
-        let started = self.clock.now();
-        let mut sent = 0;
-        for entry in entries {
-            if sent > 0 && self.clock.now() - started > WRITING {
-                break;
-            }
-            // As far as is known here by now.
-            open(closed_by_the_server(&mut connection).now_or_never())?;
-            // Octet counting: each message after its length, so that nothing in it can end it.
-            let frames: String = messages(entry, &self.hostname)
-                .iter()
-                .map(|message| format!("{} {message}", message.len()))
-                .collect();
-            self.within("sending an entry", async {
-                connection.write_all(frames.as_bytes()).await?;
-                connection.flush().await
-            })
-            .await?;
-            sent += 1;
-        }
-        still_open(&mut connection).await?;
-        self.within("ending the connection", async {
-            connection.get_mut().1.send_close_notify();
-            connection.flush().await?;
-            closed_by_the_server(&mut connection).await
-        })
+        sqlx::query(
+            "UPDATE syslog_server SET failed_attempts = failed_attempts + 1,
+                 failing_since = coalesce(failing_since, $1), failing_for = $2
+             WHERE setup_id = $3 AND (host, port, encrypted) = ($4, $5, $6)
+               AND certificate_authority IS NOT DISTINCT FROM $7",
+        )
+        .bind(now)
+        .bind(failed.why)
+        .bind(set_up.id)
+        .bind(&set_up.server.host)
+        .bind(i32::from(set_up.server.port))
+        .bind(set_up.server.encrypted)
+        .bind(&set_up.server.certificate_authority)
+        .execute(&self.db)
         .await?;
-        Ok(sent)
-    }
-
-    async fn connect(&self, server: &SyslogServer) -> anyhow::Result<TlsStream<TcpStream>> {
-        let name = ServerName::try_from(server.host.clone()).context("the server's name")?;
-        let authorities = authorities(server.certificate_authority.as_deref())?;
-        let tls = TlsConnector::from(Arc::new(tls::client_config(authorities)?));
-        let tcp = TcpStream::connect((server.host.as_str(), server.port));
-        let tcp = self.within("connecting", tcp).await?;
-        self.within("the TLS handshake", tls.connect(name, tcp))
-            .await
-    }
-
-    /// Does `work`, a step of sending, within [`STEP`]; an error says which step it was. The time is looked at
-    /// first: work that always has something to go on with, as when the server never stops talking, would
-    /// leave no moment for it.
-    async fn within<T>(
-        &self,
-        step: &'static str,
-        work: impl Future<Output = io::Result<T>>,
-    ) -> anyhow::Result<T> {
-        tokio::select! {
-            biased;
-            () = self.clock.deadline(STEP) => bail!("{step}: no answer within {} seconds", STEP.as_secs()),
-            done = work => done.context(step),
-        }
+        Ok(())
     }
 }
 
-/// Passes once the server has closed `connection`, with a `close_notify` or without; a connection that broke
-/// is an error, as when the server refuses it. What the server says is read and left aside.
-async fn closed_by_the_server(connection: &mut TlsStream<TcpStream>) -> io::Result<()> {
-    let mut said = [0; 1024];
-    let mut in_all = 0;
-    while in_all <= MOST_SAID {
-        match connection.read(&mut said).await {
-            Ok(0) => return Ok(()),
-            Err(end) if end.kind() == ErrorKind::UnexpectedEof => return Ok(()),
-            Ok(octets) => in_all += octets,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::other("the server goes on talking"))
-}
-
-/// Fails when the server closes `connection` while it is listened to, for [`LISTENING`].
-async fn still_open(connection: &mut TlsStream<TcpStream>) -> anyhow::Result<()> {
-    open(
-        tokio::time::timeout(LISTENING, closed_by_the_server(connection))
-            .await
-            .ok(),
+/// Forgets the attempts that failed once nothing waits for the server any more, whose row `tx` holds.
+async fn all_well_if_nothing_waits(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE syslog_server
+         SET failed_attempts = 0, failing_since = NULL, failing_for = NULL
+         WHERE failing_since IS NOT NULL AND NOT EXISTS (
+             SELECT FROM security_record_to_send waiting
+             WHERE waiting.setup_id = syslog_server.setup_id)",
     )
-}
-
-/// Fails when the server has `closed` a connection that it was not asked to close.
-fn open(closed: Option<io::Result<()>>) -> anyhow::Result<()> {
-    match closed {
-        None => Ok(()),
-        Some(Ok(())) => bail!("the server closed the connection before it had everything"),
-        Some(Err(error)) => Err(error).context("the connection broke"),
-    }
-}
-
-/// Why sending failed, in the same words each time it is for the same reason: what the library says of a
-/// certificate out of date has the time of the attempt in it.
-fn reason(error: &anyhow::Error) -> String {
-    let tls = error.chain().find_map(|cause| {
-        let cause = cause.downcast_ref::<io::Error>()?.get_ref()?;
-        cause.downcast_ref::<rustls::Error>()
-    });
-    let (when, bound) = match tls {
-        Some(rustls::Error::InvalidCertificate(CertificateError::ExpiredContext {
-            not_after,
-            ..
-        })) => ("it expired on", not_after),
-        Some(rustls::Error::InvalidCertificate(CertificateError::NotValidYetContext {
-            not_before,
-            ..
-        })) => ("it is not valid before", not_before),
-        _ => return format!("{error:#}"),
-    };
-    let bound = i64::try_from(bound.as_secs())
-        .ok()
-        .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .and_then(|time| time.format(&Rfc3339).ok())
-        .unwrap_or_default();
-    format!("{error}: invalid peer certificate: {when} {bound}")
-}
-
-/// Those a server's certificate is checked against: the ones whose certificates are given, and no other;
-/// without any, the public ones.
-fn authorities(certificates: Option<&str>) -> anyhow::Result<RootCertStore> {
-    let Some(certificates) = certificates else {
-        return Ok(tls::public_authorities());
-    };
-    let mut authorities = RootCertStore::empty();
-    for certificate in CertificateDer::pem_slice_iter(certificates.as_bytes()) {
-        authorities.add(certificate.context("reading the authority's certificate")?)?;
-    }
-    Ok(authorities)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A server of a public authority is refused when an authority is given: the public ones are not there.
-    #[test]
-    fn an_authority_given_takes_the_place_of_the_public_ones() {
-        let made = rcgen::generate_simple_self_signed(vec!["logs.example.com".to_owned()]).unwrap();
-        let given = authorities(Some(&made.cert.pem())).unwrap();
-        assert_eq!(given.len(), 1);
-        assert_eq!(
-            authorities(None).unwrap().len(),
-            webpki_roots::TLS_SERVER_ROOTS.len()
-        );
-    }
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }

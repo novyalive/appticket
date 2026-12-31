@@ -49,6 +49,7 @@ macro_rules! entry_columns {
 }
 
 // After the macro above, which they use too.
+pub mod connection;
 mod export;
 mod filters;
 pub mod forwarding;
@@ -57,6 +58,7 @@ pub mod severity;
 mod syslog_message;
 pub mod syslog_server;
 
+pub use syslog_message::hostname;
 use syslog_server::SyslogServer;
 
 use export::RecordCovered;
@@ -231,12 +233,15 @@ pub enum Kind {
     #[serde(rename = "syslog_server.set_up")]
     #[sqlx(rename = "syslog_server.set_up")]
     SyslogServerSetUp,
-    /// The syslog server's address, the authority its certificate is checked against or the lowest
-    /// severity sent changed.
+    /// The syslog server's address, whether the entries are sent encrypted, the authority its certificate is
+    /// checked against or the lowest severity sent changed. Unless only the last did, the server until then
+    /// was told first: `received_this_entry` in `before` is false when it did not receive this entry, and
+    /// is left out otherwise.
     #[serde(rename = "syslog_server.changed")]
     #[sqlx(rename = "syslog_server.changed")]
     SyslogServerChanged,
-    /// The syslog server was removed: no entry goes to it any more, this one included.
+    /// The syslog server was removed: this is the last entry that goes to it, and `received_this_entry` in
+    /// `before` is false when it did not receive it, and is left out otherwise.
     #[serde(rename = "syslog_server.removed")]
     #[sqlx(rename = "syslog_server.removed")]
     SyslogServerRemoved,
@@ -364,8 +369,14 @@ pub enum What<'a> {
     SyslogServerChanged {
         before: &'a SyslogServer,
         after: &'a SyslogServer,
+        /// Whether the server before did not receive this entry.
+        missed: bool,
     },
-    SyslogServerRemoved(&'a SyslogServer),
+    SyslogServerRemoved {
+        before: &'a SyslogServer,
+        /// Whether it did not receive this entry.
+        missed: bool,
+    },
 }
 
 /// What an export covers.
@@ -497,7 +508,7 @@ impl What<'_> {
             What::Exported(Exported::Statistics(_)) => Kind::StatisticsExported,
             What::SyslogServerSetUp(_) => Kind::SyslogServerSetUp,
             What::SyslogServerChanged { .. } => Kind::SyslogServerChanged,
-            What::SyslogServerRemoved(_) => Kind::SyslogServerRemoved,
+            What::SyslogServerRemoved { .. } => Kind::SyslogServerRemoved,
         }
     }
 
@@ -523,6 +534,13 @@ impl What<'_> {
         let providers = |issuers: &[String]| json!({"identity_providers": issuers});
         let permissions = |held: &[Permission]| json!({"permissions": held});
         let url = |url: &str| json!({"url": without_secrets(url)});
+        // The copy that the server received cannot say that it did, and is the same as the record's.
+        let told = |mut server: Value, missed| {
+            if missed {
+                server["received_this_entry"] = json!(false);
+            }
+            server
+        };
         match *self {
             What::SignedIn(_)
             | What::SignInFailed(_)
@@ -615,7 +633,11 @@ impl What<'_> {
             ),
             What::Exported(exported) => (None, Some(exported.value())),
             What::SyslogServerSetUp(server) => (None, Some(server.recorded())),
-            What::SyslogServerChanged { before, after } => {
+            What::SyslogServerChanged {
+                before,
+                after,
+                missed,
+            } => {
                 let (mut old, mut new) = (before.recorded(), after.recorded());
                 if let (Some(old), Some(new)) = (old.as_object_mut(), new.as_object_mut()) {
                     // Only what changed.
@@ -626,9 +648,11 @@ impl What<'_> {
                         new.remove(&value);
                     }
                 }
-                both(old, new)
+                both(told(old, missed), new)
             }
-            What::SyslogServerRemoved(server) => (Some(server.recorded()), None),
+            What::SyslogServerRemoved { before, missed } => {
+                (Some(told(before.recorded(), missed)), None)
+            }
         }
     }
 
@@ -880,11 +904,40 @@ fn cut_all(values: Value) -> Value {
     }
 }
 
+/// Which entry it is, and its time.
+#[derive(Debug, Clone, Copy)]
+struct Stamp {
+    id: Uuid,
+    at: OffsetDateTime,
+}
+
+impl Stamp {
+    /// That of an entry made now.
+    fn now(clock: &Clock) -> Stamp {
+        Stamp {
+            id: Uuid::new_v4(),
+            at: clock.now(),
+        }
+    }
+}
+
 /// Writes the entry of `what`, done to `concerned`, and keeps it to be sent when there is a syslog
 /// server that takes its severity. `db` is the transaction of what it tells of, if that changes anything.
 pub async fn write(
     db: impl sqlx::PgExecutor<'_>,
-    Recording { by, clock }: Recording<'_>,
+    recording: Recording<'_>,
+    what: What<'_>,
+    concerned: &Concerned,
+) -> sqlx::Result<Written> {
+    let stamp = Stamp::now(recording.clock);
+    write_as(stamp, db, recording, what, concerned).await
+}
+
+/// The same, for an entry whose identifier and time are given already: they were told outside.
+async fn write_as(
+    stamp: Stamp,
+    db: impl sqlx::PgExecutor<'_>,
+    Recording { by, .. }: Recording<'_>,
     what: What<'_>,
     concerned: &Concerned,
 ) -> sqlx::Result<Written> {
@@ -916,9 +969,9 @@ pub async fn write(
         entry_columns!(),
         " FROM entry"
     ))
-    .bind(Uuid::new_v4())
+    .bind(stamp.id)
     .bind(what.kind())
-    .bind(clock.now())
+    .bind(stamp.at)
     .bind(by_whom)
     .bind(by.agent_id())
     .bind(by.address().map(|address| address.to_string()))

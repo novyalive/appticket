@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use self::receiver::{Authority, Behaviour, Message, Receiver, entries_in};
+use self::receiver::{Authority, Behaviour, GREETING, Message, Receiver, entries_in};
 use super::own_password::MARCO;
 use super::security_record::{OFFICE, RECORD, all_entries, go_away_while_it_waits, refuse_entries};
 use super::statistics::Desk;
@@ -21,13 +21,15 @@ use crate::actor::Actor;
 use crate::addons::{TICKETS_READ, TICKETS_WRITE};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
-use crate::roles::Permission;
+use crate::roles::{Grant, Permission};
 use crate::security_record::forwarding::Forwarder;
 use crate::security_record::retention::remove_past;
+use crate::security_record::syslog_server;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What};
 use crate::testing;
 
 const SERVER: &str = "/api/admin/security-record/syslog-server";
+const TRY: &str = "/api/admin/security-record/syslog-server/try";
 /// What the tests' server is reached at, and has its certificate for unless a test says otherwise.
 const HERE: &[&str] = &["127.0.0.1", "localhost"];
 const PUBLIC_URL: &str = "https://helpdesk.example.com/desk";
@@ -41,6 +43,38 @@ fn a_core(api: &Client) -> Forwarder {
 /// What sets `receiver` up, its certificate checked against `authority`.
 fn server(receiver: &Receiver, authority: &Authority) -> Value {
     json!({"host": "127.0.0.1", "port": receiver.port, "certificate_authority": authority.pem()})
+}
+
+/// What sets `receiver` up without encryption, by an Administrator who knows what that means.
+fn unencrypted(receiver: &Receiver) -> Value {
+    json!({"host": "127.0.0.1", "port": receiver.port, "encrypted": false,
+           "unencrypted_acknowledged": true})
+}
+
+/// Why the server that `body` sets up does not take a test message; null when it does.
+async fn tried(api: &Client, body: Value) -> Value {
+    let (status, answer) = api.call("POST", TRY, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer.as_object().unwrap().len(),
+        1,
+        "nothing else: {answer}"
+    );
+    answer["reason"].clone()
+}
+
+/// What Administration says of the entries that do not arrive.
+async fn not_arriving(api: &Client) -> Value {
+    api.get(SERVER).await["not_arriving"].clone()
+}
+
+/// `entry` as the record has it when the server before did not receive it.
+fn missed(entry: &Value) -> bool {
+    match &entry["before"]["received_this_entry"] {
+        Value::Null => false,
+        Value::Bool(false) => true,
+        other => panic!("{other}"),
+    }
 }
 
 /// `body` with the lowest severity sent.
@@ -732,7 +766,8 @@ async fn after_a_removal_nothing_is_sent_until_a_server_is_set_up_again(db: PgPo
     written.await.unwrap().log();
     remove(&api).await;
     slow.commit().await.unwrap();
-    assert_eq!(api.get(SERVER).await, json!({"syslog_server": null}));
+    let nothing = json!({"syslog_server": null, "not_arriving": null, "ended_unsent": 0});
+    assert_eq!(api.get(SERVER).await, nothing);
 
     receiver.come_back(Behaviour::Takes).await;
     api.state.clock.advance(Duration::from_secs(300));
@@ -824,6 +859,8 @@ async fn what_can_no_longer_be_sent_is_cleared_without_the_server(db: PgPool) {
         .execute(&db)
         .await
         .unwrap();
+    // The entry of the removal.
+    receiver.take();
     set(&api, server(&receiver, &authority)).await;
     let mut core = a_core(&api);
     core.send_waiting().await;
@@ -843,16 +880,16 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
     let api = Client::new(&db).await;
     let authority = Authority::new();
     let pem = authority.pem();
-    let given =
-        json!({"host": " Logs.Example.com ", "certificate_authority": format!("CA\n{pem}\n")});
+    let given = json!({"host": " Logs.Invalid ", "certificate_authority": format!("CA\n{pem}\n")});
     remove(&api).await;
     set(&api, given.clone()).await;
     let shown = api.get(SERVER).await["syslog_server"].clone();
     let fingerprint = shown["authority_fingerprints"][0].as_str().unwrap();
     assert_eq!(fingerprint.len(), "sha-256:".len() + 32 * 3 - 1);
     let whole = json!({
-        "host": "logs.example.com",
+        "host": "logs.invalid",
         "port": 6514,
+        "encrypted": true,
         "authority_fingerprints": [fingerprint],
         "lowest_severity": "informational",
     });
@@ -860,7 +897,8 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
     with_certificate["certificate_authority"] = json!(pem.replace("\r\n", "\n"));
     assert_eq!(shown, with_certificate);
     set(&api, given).await;
-    let public = json!({"host": "192.0.2.14", "port": 6515, "lowest_severity": "error"});
+    let closed = a_closed_port().await;
+    let public = json!({"host": "127.0.0.1", "port": closed, "lowest_severity": "error"});
     set(&api, public.clone()).await;
     set(&api, public).await;
     remove(&api).await;
@@ -876,15 +914,25 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
         ]
     );
     let now = json!({
-        "host": "192.0.2.14",
-        "port": 6515,
+        "host": "127.0.0.1",
+        "port": closed,
+        "encrypted": true,
         "authority_fingerprints": [],
         "lowest_severity": "error",
     });
+    // Neither server was there to be told.
+    let missing = |mut server: Value| {
+        server["received_this_entry"] = json!(false);
+        server
+    };
+    let mut other = whole.clone();
+    other.as_object_mut().unwrap().remove("encrypted");
+    let mut another = now.clone();
+    another.as_object_mut().unwrap().remove("encrypted");
     for (entry, (before, after)) in entries.iter().zip([
-        (Value::Null, whole.clone()),
-        (whole, now.clone()),
-        (now, Value::Null),
+        (Value::Null, whole),
+        (missing(other), another),
+        (missing(now), Value::Null),
     ]) {
         assert_eq!(
             *entry,
@@ -909,17 +957,25 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
     }
 }
 
-/// Who reads the record reads where it is sent, and only an Administrator sets that up, changes or
-/// removes it, whatever else a role allows.
+/// A port of this machine that nothing listens on.
+async fn a_closed_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// Who reads the record reads where it is sent, and only an Administrator tries a server, sets
+/// one up, changes or removes it, whatever else a role allows.
 #[sqlx::test]
 async fn who_reads_the_record_sees_the_server_and_only_an_administrator_sets_it(db: PgPool) {
     let admin = Client::new(&db).await;
     let body = json!({"host": "logs.example.com"});
     set(&admin, body.clone()).await;
     let shown = admin.get(SERVER).await;
+    let receiver = Receiver::start_unencrypted(Behaviour::Takes).await;
     let changes = async |agent: &Client| {
-        let other = Some(json!({"host": "elsewhere.example.com"}));
+        let other = Some(unencrypted(&receiver));
         [
+            agent.call("POST", TRY, other.clone()).await,
             agent.call("PUT", SERVER, other).await,
             agent.call("DELETE", SERVER, None).await,
         ]
@@ -959,6 +1015,7 @@ async fn who_reads_the_record_sees_the_server_and_only_an_administrator_sets_it(
             assert_eq!(status, refused);
         }
     }
+    assert_eq!(receiver.connections(), 0);
     assert_eq!(admin.get(SERVER).await, shown);
 }
 
@@ -1047,6 +1104,12 @@ async fn what_cannot_be_a_server_is_refused_with_what_to_give(db: PgPool) {
         ("192.0.2.7", "192.0.2.7"),
         ("bücher.example", "xn--bcher-kva.example"),
     ] {
+        // Set up anew each time: a server that is replaced is told first, and none of these is there.
+        let db = &api.state.db;
+        sqlx::query("DELETE FROM syslog_server")
+            .execute(db)
+            .await
+            .unwrap();
         set(&api, json!({"host": given})).await;
         assert_eq!(api.get(SERVER).await["syslog_server"]["host"], kept);
     }
@@ -1057,7 +1120,7 @@ async fn what_cannot_be_a_server_is_refused_with_what_to_give(db: PgPool) {
 #[sqlx::test]
 async fn the_server_and_its_entry_change_together(db: PgPool) {
     let api = Client::new(&db).await;
-    let body = json!({"host": "logs.example.com"});
+    let body = json!({"host": "logs.invalid"});
     let internal = StatusCode::INTERNAL_SERVER_ERROR;
     refuse_entries(&db, true).await;
     let refused = api.call("PUT", SERVER, Some(body.clone())).await;
@@ -1075,7 +1138,7 @@ async fn the_server_and_its_entry_change_together(db: PgPool) {
     };
     go_away_while_it_waits(&api, holding().await, api.call("PUT", SERVER, Some(body))).await;
     let shown = api.get(SERVER).await;
-    assert_eq!(shown["syslog_server"]["host"], "logs.example.com");
+    assert_eq!(shown["syslog_server"]["host"], "logs.invalid");
     refuse_entries(&db, true).await;
     assert_eq!(api.call("DELETE", SERVER, None).await.0, internal);
     refuse_entries(&db, false).await;
@@ -1162,15 +1225,12 @@ async fn an_export_reaches_the_server_with_what_it_covers(db: PgPool) {
 async fn the_entries_of_the_server_are_filtered_and_exported(db: PgPool) {
     let api = Client::new(&db).await;
     let authority = Authority::new();
-    let body = json!({"host": "logs.example.com", "certificate_authority": authority.pem()});
+    let body = json!({"host": "logs.invalid", "certificate_authority": authority.pem()});
     set(&api, body).await;
     let shown = api.get(SERVER).await["syslog_server"].clone();
     let fingerprint = shown["authority_fingerprints"][0].as_str().unwrap();
-    set(
-        &api,
-        from("warning", json!({"host": "192.0.2.14", "port": 6515})),
-    )
-    .await;
+    let receiver = Receiver::start_unencrypted(Behaviour::Takes).await;
+    set(&api, from("warning", unencrypted(&receiver))).await;
     remove(&api).await;
     sign_in(&api).await;
 
@@ -1189,10 +1249,476 @@ async fn the_entries_of_the_server_are_filtered_and_exported(db: PgPool) {
     let file = File::at(&api, &format!("{RECORD}/export?concerns=syslog_server")).await;
     assert_eq!(file.column("kind"), [removed, changed, set_up]);
     let first = format!(
-        "authority_fingerprints: {fingerprint}; host: logs.example.com; \
+        "authority_fingerprints: {fingerprint}; encrypted: true; host: logs.invalid; \
          lowest_severity: informational; port: 6514"
     );
-    let last = "authority_fingerprints: ; host: 192.0.2.14; lowest_severity: warning; port: 6515";
-    assert_eq!(file.column("before"), [last, &first, ""]);
+    let last = "authority_fingerprints: ; encrypted: false; host: 127.0.0.1; \
+                lowest_severity: warning; port: ";
+    let last = &format!("{last}{}", receiver.port);
+    let not_there = first.replace("port: 6514", "port: 6514; received_this_entry: false");
+    assert_eq!(file.column("before"), [last, &not_there, ""]);
     assert_eq!(file.column("after"), ["", last, &first]);
+}
+
+/// A server that is tried receives one test message, which is no entry, over TLS or not, and the answer
+/// says that it took it. Nothing is saved: not the server, nor an entry, and the server that is set up gets
+/// nothing for it.
+#[sqlx::test]
+async fn trying_a_server_sends_one_test_message_and_saves_nothing(db: PgPool) {
+    let (api, authority, set_up) = set_up(&db).await;
+    let (shown, entries) = (api.get(SERVER).await, record(&api).await);
+    let over_tls = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    let in_clear = Receiver::start_unencrypted(Behaviour::Takes).await;
+    for (body, receiver) in [
+        (from("critical", server(&over_tls, &authority)), &over_tls),
+        (unencrypted(&in_clear), &in_clear),
+    ] {
+        assert_eq!(tried(&api, body).await, Value::Null);
+        assert_eq!(receiver.connections(), 1);
+        let messages = receiver.take();
+        let [message] = &messages[..] else {
+            panic!("one message: {messages:?}");
+        };
+        assert_eq!((message.facility, message.severity), (10, 6));
+        assert_eq!(message.hostname, "helpdesk.example.com");
+        assert_eq!(message.app_name, "hd-core");
+        assert_eq!(message.msgid, "security_record_test");
+        assert_eq!(message.sd_id, "-");
+        assert_eq!(
+            message.text,
+            "security record: test message, no entry of the record"
+        );
+    }
+    assert_eq!(set_up.connections(), 0);
+    assert_eq!(api.get(SERVER).await, shown);
+    assert_eq!(record(&api).await, entries);
+}
+
+/// A server that does not take the test message is told by one of the reasons there are, over TLS or not,
+/// and by nothing that it sent: neither the answer nor the log has a name of its certificate or its
+/// greeting.
+#[sqlx::test]
+async fn trying_a_server_says_why_it_does_not_take_the_message(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let ours = Authority::new();
+    let private = "rack-seven.example.com";
+    let another = Receiver::start(&Authority::new(), HERE, Behaviour::Takes).await;
+    let elsewhere = Receiver::start(&ours, &[private], Behaviour::Takes).await;
+    let ended = instant(&json!("2026-03-01T12:30:00Z"));
+    let out_of_date = Receiver::start_until(ended, &ours, HERE, Behaviour::Takes).await;
+    let asking = Receiver::start(&ours, HERE, Behaviour::WantsACertificate).await;
+    let closing = Receiver::start(&ours, HERE, Behaviour::ClosesAtOnce).await;
+    let breaking = Receiver::start(&ours, HERE, Behaviour::BreaksAfter(1)).await;
+    let talking = Receiver::start(&ours, HERE, Behaviour::TalksOnAndOn).await;
+    let greeting = Receiver::start_unencrypted(Behaviour::Greets).await;
+    let closing_in_clear = Receiver::start_unencrypted(Behaviour::ClosesAtOnce).await;
+    let nobody = |mut body: Value, port: u16| {
+        body["port"] = json!(port);
+        body
+    };
+    let closed = a_closed_port().await;
+    let mut public = server(&elsewhere, &ours);
+    public["certificate_authority"] = Value::Null;
+    for (body, reason) in [
+        (json!({"host": "logs.invalid"}), "name_not_found"),
+        (nobody(server(&another, &ours), closed), "refused"),
+        (nobody(unencrypted(&greeting), closed), "refused"),
+        (server(&another, &ours), "certificate_of_another_authority"),
+        (public, "certificate_of_another_authority"),
+        (server(&elsewhere, &ours), "certificate_for_another_name"),
+        (server(&out_of_date, &ours), "certificate_out_of_date"),
+        (server(&asking, &ours), "certificate_asked_for"),
+        (server(&greeting, &ours), "no_tls"),
+        (server(&closing_in_clear, &ours), "no_tls"),
+        (server(&closing, &ours), "closed"),
+        (server(&breaking, &ours), "closed"),
+        (unencrypted(&closing_in_clear), "closed"),
+        (server(&talking, &ours), "never_closed"),
+    ] {
+        assert_eq!(tried(&api, body.clone()).await, reason, "{body}");
+    }
+    assert_eq!(tried(&api, unencrypted(&greeting)).await, Value::Null);
+    let log = logs.text();
+    assert!(!log.contains(private) && !log.contains(GREETING), "{log}");
+    assert_eq!(record(&api).await, [] as [Value; 0]);
+}
+
+/// A server that says nothing is given up on within 15 seconds, whichever step it is silent at.
+#[sqlx::test]
+async fn trying_a_server_that_does_not_answer_comes_to_an_end(db: PgPool) {
+    let api = Client::new(&db).await;
+    let ours = Authority::new();
+    let silent = Receiver::start(&ours, HERE, Behaviour::Silent).await;
+    let never = Receiver::start(&ours, HERE, Behaviour::NeverCloses).await;
+    let never_in_clear = Receiver::start_unencrypted(Behaviour::NeverCloses).await;
+    for (body, receiver, reason) in [
+        (server(&silent, &ours), &silent, "no_answer"),
+        (server(&never, &ours), &never, "never_closed"),
+        (
+            unencrypted(&never_in_clear),
+            &never_in_clear,
+            "never_closed",
+        ),
+    ] {
+        let (answer, ()) = tokio::join!(tried(&api, body), async {
+            receiver.connected(1).await;
+            while reason == "never_closed" && receiver.messages() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            api.state.clock.advance(Duration::from_secs(15));
+        });
+        assert_eq!(answer, reason);
+    }
+}
+
+/// Without encryption the API wants to be told that whoever asks knows what that means, to try a server as
+/// to set it up. Then the entries go in clear, that of the change included, which says so. No certificate is
+/// checked, so none is taken, and the port is the one that such servers have by custom.
+#[sqlx::test]
+async fn an_unencrypted_server_needs_the_warning_acknowledged(db: PgPool) {
+    let api = Client::new(&db).await;
+    let authority = Authority::new();
+    let receiver = Receiver::start_unencrypted(Behaviour::Takes).await;
+    let mut unsaid = unencrypted(&receiver);
+    unsaid
+        .as_object_mut()
+        .unwrap()
+        .remove("unencrypted_acknowledged");
+    let mut denied = unsaid.clone();
+    denied["unencrypted_acknowledged"] = json!(false);
+    let mut with_authority = unencrypted(&receiver);
+    with_authority["certificate_authority"] = json!(authority.pem());
+    for (method, uri) in [("PUT", SERVER), ("POST", TRY)] {
+        for body in [&unsaid, &denied] {
+            let (status, answer) = api.call(method, uri, Some(body.clone())).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(answer["code"], "unencrypted_not_acknowledged");
+        }
+        let (status, answer) = api.call(method, uri, Some(with_authority.clone())).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let why = "Without encryption no certificate is checked";
+        assert!(
+            answer["error"].as_str().unwrap().starts_with(why),
+            "{answer}"
+        );
+    }
+    assert_eq!(receiver.connections(), 0);
+    assert_eq!(api.get(SERVER).await["syslog_server"], Value::Null);
+    assert_eq!(record(&api).await, [] as [Value; 0]);
+
+    set(&api, unencrypted(&receiver)).await;
+    assert_eq!(api.get(SERVER).await["syslog_server"]["encrypted"], false);
+    fail_to_sign_in(&api).await;
+    a_core(&api).send_waiting().await;
+    let entries = record(&api).await;
+    assert_eq!(entries_in(&receiver.take()), entries);
+    assert_eq!(entries[0]["after"]["encrypted"], false);
+
+    // From then on encrypted, on the same port: the change says that too.
+    let mut encrypted = server(&receiver, &authority);
+    set(&api, encrypted.clone()).await;
+    let changed = record(&api).await.pop().unwrap();
+    assert_eq!(changed["before"]["encrypted"], false);
+    assert_eq!(changed["after"]["encrypted"], true);
+    encrypted["encrypted"] = json!(false);
+    encrypted["certificate_authority"] = Value::Null;
+    let (status, _) = api.call("PUT", SERVER, Some(encrypted)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "nor is it taken away unsaid");
+
+    remove(&api).await;
+    let by_custom = json!({"host": "logs.invalid", "encrypted": false,
+                           "unencrypted_acknowledged": true});
+    set(&api, by_custom).await;
+    assert_eq!(api.get(SERVER).await["syslog_server"]["port"], 514);
+}
+
+/// Without encryption an entry counts as sent as it does over TLS: once the server has closed the connection
+/// after the core did.
+#[sqlx::test]
+async fn an_unencrypted_server_has_what_it_closed_the_connection_after(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mut receiver = Receiver::start_unencrypted(Behaviour::Takes).await;
+    set(&api, unencrypted(&receiver)).await;
+    fail_to_sign_in(&api).await;
+    let entries = record(&api).await;
+    let mut core = a_core(&api);
+    for behaviour in [
+        Behaviour::ClosesAtOnce,
+        Behaviour::BreaksAfter(1),
+        Behaviour::TalksOnAndOn,
+    ] {
+        receiver.come_back(behaviour).await;
+        api.state.clock.advance(Duration::from_secs(300));
+        core.send_waiting().await;
+        receiver.take();
+    }
+    receiver.come_back(Behaviour::Takes).await;
+    api.state.clock.advance(Duration::from_secs(300));
+    core.send_waiting().await;
+    assert_eq!(entries_in(&receiver.take()), entries);
+}
+
+/// From the third attempt that fails, whoever reads the record is told that entries are not arriving, since
+/// the first of them, how many wait and why, by whichever core: a core that starts again goes on counting.
+/// It is said until all have arrived, also once the server takes some again or is another one.
+#[sqlx::test]
+async fn entries_that_do_not_arrive_are_said_until_all_have_arrived(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let read = [Permission::ViewSecurityRecord];
+    let reader = agent_with(&db, "rhea@northgate.test", &read, &CustomerAccess::All).await;
+    a_core(&api).send_waiting().await;
+    receiver.take();
+    receiver.stop().await;
+    fail_to_sign_in(&api).await;
+    let first_attempt = api.state.clock.now();
+    for attempt in 1..=3 {
+        assert_eq!(not_arriving(&api).await, Value::Null, "before {attempt}");
+        a_core(&api).send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(60));
+    }
+    fail_to_sign_in(&api).await;
+    let said = not_arriving(&reader).await;
+    assert_eq!(said["waiting"], 2);
+    assert_eq!(said["reason"], "refused");
+    let since = instant(&said["since"]) - first_attempt;
+    assert!(since < time::Duration::seconds(30), "{since}");
+
+    receiver.come_back(Behaviour::ClosesAtOnce).await;
+    a_core(&api).send_waiting().await;
+    let mut now = said.clone();
+    now["reason"] = json!("closed");
+    assert_eq!(not_arriving(&api).await, now);
+
+    // Another server takes over: whether it takes them is not known yet.
+    receiver.come_back(Behaviour::BreaksAfter(1)).await;
+    let other = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    set(&api, server(&other, &authority)).await;
+    now["reason"] = Value::Null;
+    now["waiting"] = json!(3);
+    assert_eq!(not_arriving(&api).await, now);
+    a_core(&api).send_waiting().await;
+    assert_eq!(not_arriving(&api).await, Value::Null);
+    assert_eq!(other.messages(), 3);
+
+    // What failed before counts no more.
+    fail_to_sign_in(&api).await;
+    drop(other);
+    a_core(&api).send_waiting().await;
+    assert_eq!(not_arriving(&api).await, Value::Null);
+}
+
+/// Once the server takes entries again, those that still wait are said until they have arrived too.
+#[sqlx::test]
+async fn entries_that_still_wait_are_said_while_others_arrive(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    receiver.stop().await;
+    fail_to_sign_in(&api).await;
+    let mut core = a_core(&api);
+    for _ in 0..3 {
+        core.send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(300));
+    }
+    assert_eq!(not_arriving(&api).await["waiting"], 2);
+    // It takes the first entry, which goes alone after a failure, and says nothing to the next.
+    receiver.come_back(Behaviour::Takes).await;
+    tokio::select! {
+        () = core.send_waiting() => panic!("it was to be stopped in between"),
+        () = async {
+            receiver.connected(2).await;
+        } => {}
+    }
+    let said = not_arriving(&api).await;
+    assert_eq!(
+        (&said["waiting"], &said["reason"]),
+        (&json!(1), &Value::Null)
+    );
+    api.state.clock.advance(Duration::from_secs(300));
+    a_core(&api).send_waiting().await;
+    assert_eq!(not_arriving(&api).await, Value::Null);
+}
+
+/// The server until now receives the entry of its replacement, and then of its removal, before another takes
+/// over or none does: as the record has it, whatever the lowest severity it is sent, and over the connection
+/// it had. Entries that wait for it do not hold it back, and go to the new one.
+#[sqlx::test]
+async fn the_server_until_now_receives_the_entry_of_its_replacement_and_of_its_removal(db: PgPool) {
+    let (api, authority, old) = set_up(&db).await;
+    a_core(&api).send_waiting().await;
+    old.take();
+    set(&api, from("critical", server(&old, &authority))).await;
+    let new = Receiver::start_unencrypted(Behaviour::Silent).await;
+    set(&api, unencrypted(&new)).await;
+    let entries = record(&api).await;
+    let [_, quieter, replaced] = &entries[..] else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(replaced["kind"], "syslog_server.changed");
+    assert_eq!(replaced["after"]["encrypted"], false);
+    assert!(!missed(replaced) && !missed(quieter));
+    assert_eq!(&entries_in(&old.take())[..], std::slice::from_ref(replaced));
+    assert_eq!(new.connections(), 0);
+
+    let mut new = new;
+    new.come_back(Behaviour::Takes).await;
+    remove(&api).await;
+    let removed = record(&api).await.pop().unwrap();
+    assert_eq!(removed["kind"], "syslog_server.removed");
+    assert!(!missed(&removed));
+    let messages = new.take();
+    assert_eq!(messages[0].severity, 2);
+    // What waited for it is no longer sent.
+    assert_eq!(entries_in(&messages), [removed]);
+}
+
+/// A change of the lowest severity alone leaves the server where it is: its entry is sent as any other.
+#[sqlx::test]
+async fn a_server_that_stays_is_told_of_its_change_in_its_turn(db: PgPool) {
+    let (api, authority, receiver) = set_up(&db).await;
+    set(&api, from("warning", server(&receiver, &authority))).await;
+    assert_eq!(receiver.connections(), 0);
+    a_core(&api).send_waiting().await;
+    assert_eq!(entries_in(&receiver.take()), record(&api).await);
+}
+
+/// A server that does not answer holds its replacement or removal up for 5 seconds. Meanwhile agents sign in
+/// and entries are sent, while another change of the server is refused. The entry then says that the
+/// server did not receive it, also to the new one.
+#[sqlx::test]
+async fn a_server_that_does_not_answer_is_left_all_the_same_and_the_entry_says_so(db: PgPool) {
+    let (api, authority, mut old) = set_up(&db).await;
+    a_core(&api).send_waiting().await;
+    let new = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    let everyone = CustomerAccess::All;
+    let ada = agent_with(&db, "ada@northgate.test", &[Permission::Reply], &everyone).await;
+    old.come_back(Behaviour::Silent).await;
+    let connections = old.connections();
+    tokio::join!(set(&api, server(&new, &authority)), async {
+        old.connected(connections + 1).await;
+        sign_in(&api).await;
+        let agent = format!("/api/admin/agents/{}/deactivate", ada.agent);
+        assert!(api.call("POST", &agent, None).await.0.is_success());
+        for (method, body) in [
+            ("PUT", Some(from("error", server(&old, &authority)))),
+            ("PUT", Some(server(&new, &authority))),
+            ("DELETE", None),
+        ] {
+            let (status, answer) = api.call(method, SERVER, body).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            let why = answer["error"].as_str().unwrap();
+            assert!(why.contains("being changed by someone else"), "{why}");
+        }
+        let there = &api.get(SERVER).await["syslog_server"]["port"];
+        assert_eq!(*there, old.port, "until it is told");
+        api.state.clock.advance(Duration::from_secs(5));
+    });
+    a_core(&api).send_waiting().await;
+    let entries = record(&api).await;
+    let changed: Vec<&Value> = entries
+        .iter()
+        .filter(|entry| entry["kind"] == "syslog_server.changed")
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert!(missed(changed[0]));
+    assert!(entries_in(&new.take()).contains(changed[0]));
+
+    drop(new);
+    remove(&api).await;
+    let removed = record(&api).await.pop().unwrap();
+    assert_eq!(removed["kind"], "syslog_server.removed");
+    assert!(missed(&removed));
+}
+
+/// A change that cannot be recorded is refused before the server is told of it; one that can no longer be
+/// once it was leaves the server as it was, to be changed again at once.
+#[sqlx::test]
+async fn a_server_is_not_told_of_a_change_that_cannot_be_made(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let (api, _, mut receiver) = set_up(&db).await;
+    let shown = api.get(SERVER).await;
+    refuse_entries(&db, true).await;
+    let internal = StatusCode::INTERNAL_SERVER_ERROR;
+    assert_eq!(api.call("DELETE", SERVER, None).await.0, internal);
+    assert_eq!(receiver.connections(), 0);
+    refuse_entries(&db, false).await;
+
+    receiver.come_back(Behaviour::NeverCloses).await;
+    let (answer, ()) = tokio::join!(api.call("DELETE", SERVER, None), async {
+        receiver.connected(1).await;
+        refuse_entries(&db, true).await;
+        api.state.clock.advance(Duration::from_secs(5));
+    });
+    assert_eq!(answer.0, internal);
+    refuse_entries(&db, false).await;
+    assert_eq!(api.get(SERVER).await, shown);
+    receiver.take();
+    receiver.come_back(Behaviour::Takes).await;
+    remove(&api).await;
+    assert_eq!(entries_in(&receiver.take()), record(&api).await[1..]);
+}
+
+/// A core that ends while it tells the server leaves it as it was, and keeps the others from changing it for
+/// a minute and a half.
+#[sqlx::test]
+async fn a_change_whose_core_ended_leaves_the_server_to_the_next_one(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    receiver.come_back(Behaviour::Silent).await;
+    let clock = &api.state.clock;
+    let by = &Actor::for_tests(api.agent, Grant::command_line());
+    tokio::select! {
+        _ = syslog_server::remove(&db, Recording { by, clock }, "-") => panic!("it waits for the server"),
+        () = receiver.connected(1) => {}
+    }
+    assert_eq!(kinds(&record(&api).await), ["syslog_server.set_up"]);
+    receiver.come_back(Behaviour::Takes).await;
+    assert_eq!(
+        api.call("DELETE", SERVER, None).await.0,
+        StatusCode::CONFLICT
+    );
+    clock.advance(Duration::from_secs(91));
+    remove(&api).await;
+    assert_eq!(api.get(SERVER).await["syslog_server"], Value::Null);
+}
+
+/// Entries whose retention time ends before they could be sent are counted from that moment, whether the core
+/// has tried the server since or not, and stay counted, also when the server is changed; those that were
+/// sent are not. One set up anew starts from none.
+#[sqlx::test]
+async fn entries_that_ended_before_they_were_sent_are_counted(db: PgPool) {
+    let (mut api, authority, mut receiver) = set_up(&db).await;
+    let of_today = std::mem::replace(&mut api.state.clock, Clock::test());
+    let years = Duration::from_secs(3 * 366 * 24 * 60 * 60);
+    api.state.clock.set_back(years);
+    fail_to_sign_in(&api).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.stop().await;
+    for _ in 0..3 {
+        fail_to_sign_in(&api).await;
+    }
+    for _ in 0..3 {
+        core.send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(300));
+    }
+    api.state.clock = of_today;
+    let count = async || api.get(SERVER).await["ended_unsent"].clone();
+    assert_eq!(count().await, 0);
+    assert_eq!(not_arriving(&api).await["waiting"], 3);
+
+    remove_past(&db, &api.state.clock).await;
+    assert_eq!(count().await, 3);
+    assert_eq!(not_arriving(&api).await, Value::Null, "nothing waits");
+    a_core(&api).send_waiting().await;
+    assert_eq!(count().await, 3);
+    fail_to_sign_in(&api).await;
+    let other = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    set(&api, server(&other, &authority)).await;
+    a_core(&api).send_waiting().await;
+    assert_eq!(count().await, 3);
+    remove(&api).await;
+    assert_eq!(count().await, 0);
+    set(&api, server(&other, &authority)).await;
+    assert_eq!(count().await, 0);
 }

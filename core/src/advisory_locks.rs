@@ -61,7 +61,9 @@
 //! the entries that wait to be sent, which it deletes. Writing an entry reads that row without a lock
 //! and adds the entry to those. The core that sends them deletes them too, with that row taken first and
 //! nothing else, so that it and a removal wait for one another at the row alone. It takes its turn in the
-//! same row, in a statement of its own, and holds nothing while it sends.
+//! same row, in a statement of its own, and holds nothing while it sends. Nor does a change of the server
+//! while the server until then is told of it: it takes the row for itself in the same way, and any other
+//! change that finds it so is refused.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before

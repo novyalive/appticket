@@ -57,6 +57,10 @@ async fn role_called(api: &Client, name: &str) -> Uuid {
 /// The routes that need no entry, with why.
 const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
     (
+        "trying a syslog server, which changes nothing and sends no entry",
+        &["POST /api/admin/security-record/syslog-server/try"],
+    ),
+    (
         "an agent's own choice of how the UI answers their keys",
         &["PUT /api/session/single-key-shortcuts"],
     ),
