@@ -1,4 +1,4 @@
-//! The security record as a CSV file (docs/domain-rules.md, "Security record"): the entries that the
+//! The activity record as a CSV file (docs/domain-rules.md, "Security record"): the entries that the
 //! filters leave, all of them, written as the file of the statistics is and within the same limits.
 
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::classes::{Category, SyslogSeverity};
+use super::categories::{Category, SyslogSeverity};
 use super::filters::{About, By, Filters, choices, entry_is_filtered, filtering};
 use super::{ByWhom, Concerns, Exported, Kind, SecurityRecordEntry};
 use crate::error::Result;

@@ -1731,7 +1731,7 @@ tr.addon-state p { margin: 0.2rem 0; }
 .figures-notice { display: grid; gap: 0.6rem; }
 .figures-notice h3 { margin: 0; color: var(--text); font-size: 1rem; font-weight: 700; }
 .figures-record { margin: 0.4rem 0 0; padding-left: 1.2rem; }
-/* The inbox time limit, and the retention time of the security record, where they are set: the sentence
+/* The inbox time limit, and the retention time of the activity record, where they are set: the sentence
    with its fields, then what is done. */
 .setting-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; }
 .setting-form :is(input, select) { width: auto; height: 2.4rem; margin: 0.15rem; }
@@ -1764,7 +1764,7 @@ tr.addon-state p { margin: 0.2rem 0; }
 .remote-session-record .outcome.refused { color: var(--danger); font-weight: 600; }
 .remote-session-record .identifier { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
 
-/* The security record: how, for which limits, or what changed stands under what happened, a line
+/* The activity record: how, for which limits, or what changed stands under what happened, a line
    each; names, addresses and the URL of an identity provider wrap rather than widen the table, the
    names with room for a long surname on one line. A failure or a refusal is in the danger colour, and
    its words say it. */
@@ -2137,7 +2137,7 @@ button.compact-select.reason::after { content: ''; flex: none; width: 5px; heigh
 /* A chart in its card (ChartCard.tsx): the legend and the switch to the table at the end of its
    heading, then the chart or the table. */
 .chart-card { grid-template-columns: minmax(0, 1fr); }
-/* The same end of the heading holds the two buttons of the security record. */
+/* The same end of the heading holds the two buttons of the activity record. */
 :is(.chart-card, .security-record-card) .card-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
 .chart-card .card-head button { font-size: 0.8667rem; }
 .chart-card > .card-line { margin-top: -0.7rem; }

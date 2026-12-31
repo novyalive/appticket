@@ -110,6 +110,7 @@ interface Values {
   authority_fingerprints?: string[]
   lowest_severity?: SyslogSeverity
   categories?: RecordCategory[]
+  waiting_left_out?: Partial<Record<RecordCategory, number>>
 }
 
 type Detailed = Pick<SecurityRecordEntry,
@@ -226,6 +227,11 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   value(t('syslogServer.lowest'), severity(old.lowest_severity), severity(now.lowest_severity))
   const sent = (categories: RecordCategory[] | undefined) => categories && categoriesWords(t, categories)
   value(t('syslogServer.categories'), sent(old.categories), sent(now.categories))
+  const leftOut = categories.flatMap((category) => {
+    const waited = now.waiting_left_out?.[category]
+    return waited ? [t('securityRecord.waitingOfCategory', { category: t(`securityRecord.category.${category}`), number: String(waited) })] : []
+  })
+  if (leftOut.length > 0) lines.push(t('securityRecord.waitingLeftOut', { entries: leftOut.join(', ') }))
   if (old.confirmed_this_entry === false) lines.push(t('securityRecord.serverDidNotConfirm'))
 
   // The core changes an agent by itself only as they sign in through the identity provider.

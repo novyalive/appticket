@@ -233,7 +233,7 @@ pub async fn register(
     Ok(registered)
 }
 
-/// The add-on `id`, registered as `name`, as an entry of the security record concerns it.
+/// The add-on `id`, registered as `name`, as an entry of the activity record concerns it.
 fn concerned(id: Uuid, name: &str) -> Concerned {
     Concerned::Addon {
         id,
@@ -398,10 +398,7 @@ pub async fn set_display_name(
         after: display_name,
     };
     let concerned = concerned(addon, &before.name);
-    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &concerned).await
 }
 
 /// The display names add-ons gave, by their names; an add-on that gave none is not there.
@@ -616,11 +613,7 @@ pub async fn set_live_details_order(
         before: &before,
         after: order,
     };
-    let entry =
-        security_record::write(&mut *tx, recording, what, &Concerned::LiveDetailsOrder).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &Concerned::LiveDetailsOrder).await
 }
 
 /// Records an event in the caller's transaction, for every add-on that receives its kind, also one

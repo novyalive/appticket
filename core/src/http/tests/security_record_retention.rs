@@ -223,7 +223,7 @@ async fn who_reads_the_record_sees_its_time_and_only_an_administrator_changes_it
         for months in [6, 12, 24] {
             let (status, body) = keep(agent, json!({"months": months, "removes": 0})).await;
             assert_eq!(status, StatusCode::FORBIDDEN);
-            let why = "Only an Administrator can change how long the security record is kept.";
+            let why = "Only an Administrator can change how long the activity record is kept.";
             assert_eq!(body, json!({"error": why}));
         }
     }

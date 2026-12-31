@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::PrivateKeyDer;
@@ -88,6 +89,8 @@ pub enum Behaviour {
     Takes,
     /// The same, without the `close_notify` it owes the client, as rsyslog does with GnuTLS.
     TakesAndHangsUp,
+    /// Does as `Takes`, but closes the connection only once the test [lets it](Receiver::let_close).
+    TakesWhenLet,
     /// Takes the connection and says nothing, not even the TLS handshake.
     Silent,
     /// Reads all there is and never closes.
@@ -113,6 +116,8 @@ pub const GREETING: &str = "220 rack-seven.example.com ready";
 struct Received {
     connections: usize,
     messages: Vec<String>,
+    /// Told when a connection may be closed.
+    may_close: Arc<Notify>,
 }
 
 pub struct Receiver {
@@ -204,6 +209,11 @@ impl Receiver {
         self.received.lock().unwrap().messages.len()
     }
 
+    /// Lets one connection of `TakesWhenLet` be closed.
+    pub fn let_close(&self) {
+        self.received.lock().unwrap().may_close.notify_one();
+    }
+
     /// The messages received until now, which are then forgotten.
     pub fn take(&self) -> Vec<Message> {
         let messages = std::mem::take(&mut self.received.lock().unwrap().messages);
@@ -278,6 +288,11 @@ async fn receive(
     assert!(unread.is_empty(), "no message is left in part");
     match behaviour {
         Behaviour::Takes | Behaviour::Greets => {
+            connection.shutdown().await.unwrap_or_default();
+        }
+        Behaviour::TakesWhenLet => {
+            let may_close = received.lock().unwrap().may_close.clone();
+            may_close.notified().await;
             connection.shutdown().await.unwrap_or_default();
         }
         Behaviour::NeverCloses => std::future::pending().await,

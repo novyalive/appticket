@@ -7,14 +7,14 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sqlx::error::DatabaseError;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, crossed_another_change, rule};
 use crate::proposals::UI_LANGUAGES;
-use crate::security_record::{self, Concerned, NamedTopic, Recording, What};
+use crate::security_record::{Concerned, NamedTopic, Recording, What, record_and_commit};
 use crate::sentences::{PerLanguage, breaks_the_line};
 
 /// The SQL condition that `$column`, a topic's id, is that of the topic in the parameter `$topic`
@@ -48,8 +48,11 @@ pub(crate) use topic_or_under;
 /// The longest name, in characters, in each language.
 const MAX_NAME: usize = 100;
 
+/// The most topics that the entry of one retired names of those retired with it.
+const NAMED_AT_MOST: i64 = 20;
+
 /// What separates the topics of a path: Account › Unlock.
-const PATH_SEPARATOR: &str = " › ";
+pub(crate) const PATH_SEPARATOR: &str = " › ";
 
 /// A topic as the list shows it, with the topics under it.
 #[derive(Debug, Serialize, ToSchema)]
@@ -310,10 +313,11 @@ async fn hold(tx: &mut PgConnection, id: Uuid) -> Result<Row> {
     }
 }
 
-/// The topic `id` by its place in the list now, as an entry of the security record names it.
+/// The topic `id` by its place in the list now, as an entry of the activity record names it.
 async fn named(tx: &mut PgConnection, id: Uuid) -> Result<NamedTopic> {
-    let path = path_of(tx, Some(id)).await?;
-    Ok(NamedTopic { id, path })
+    let ancestors = ancestors(tx, Some(id)).await?;
+    let levels: Vec<&str> = ancestors.iter().rev().map(|(_, name)| &**name).collect();
+    Ok(NamedTopic::new(id, &levels))
 }
 
 /// [`named`], none for the top of the list.
@@ -324,18 +328,32 @@ async fn named_parent(tx: &mut PgConnection, id: Option<Uuid>) -> Result<Option<
     }
 }
 
-/// Ends a change of the list, with the entry of `what` changed of the topic `concerned`.
-async fn commit(
-    mut tx: Transaction<'_, Postgres>,
-    recording: Recording<'_>,
-    what: What<'_>,
-    concerned: NamedTopic,
-) -> Result<()> {
-    let concerned = Concerned::Topic(concerned);
-    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+/// The topics under `id` that the database retired with it: the first [`NAMED_AT_MOST`] by their place in
+/// the list, and how many they are in all. One that was retired before has another time, and so have those
+/// under it.
+async fn retired_with(tx: &mut PgConnection, id: Uuid) -> Result<(Vec<NamedTopic>, i64)> {
+    let above = ancestors(&mut *tx, Some(id)).await?;
+    let levels: Vec<&str> = above.iter().rev().map(|(_, name)| &**name).collect();
+    let retired: Vec<(Uuid, Vec<String>, i64)> = sqlx::query_as(
+        "WITH RECURSIVE down (id, retired_at, levels) AS (
+             SELECT id, retired_at, $2::text[] FROM topics WHERE id = $1
+             UNION ALL
+             SELECT t.id, t.retired_at, d.levels || (t.names ->> 'en') FROM topics t
+             JOIN down d ON t.parent_id = d.id AND t.retired_at = d.retired_at
+         )
+         SELECT id, levels, count(*) OVER () FROM down WHERE id <> $1 ORDER BY levels, id LIMIT $3",
+    )
+    .bind(id)
+    .bind(levels)
+    .bind(NAMED_AT_MOST)
+    .fetch_all(tx)
+    .await?;
+    let in_all = retired.first().map_or(0, |(_, _, in_all)| *in_all);
+    let named = retired.iter().map(|(id, levels, _)| {
+        let levels: Vec<&str> = levels.iter().map(|name| &**name).collect();
+        NamedTopic::new(*id, &levels)
+    });
+    Ok((named.collect(), in_all))
 }
 
 /// Adds a topic under `parent`, or at the top of the list.
@@ -374,7 +392,7 @@ pub async fn create(
         parent: under.as_ref(),
         seen_by_requesters,
     };
-    commit(tx, recording, what, concerned).await?;
+    record_and_commit(tx, recording, what, &Concerned::Topic(concerned)).await?;
     Ok(id)
 }
 
@@ -405,7 +423,7 @@ pub async fn rename(
         before: &topic.names.0,
         after: &names,
     };
-    commit(tx, recording, what, concerned).await
+    record_and_commit(tx, recording, what, &Concerned::Topic(concerned)).await
 }
 
 /// A change of the list as the database answered it: done, with `T`, or refused for the caller to put into
@@ -456,7 +474,7 @@ pub async fn move_to(
                 before: before.as_ref(),
                 after: after.as_ref(),
             };
-            return commit(tx, recording, what, concerned).await;
+            return record_and_commit(tx, recording, what, &Concerned::Topic(concerned)).await;
         }
         Err(e) => e,
     };
@@ -546,7 +564,7 @@ pub async fn set_seen_by_requesters(
         seen_by_requesters: seen,
     };
     let concerned = named(&mut tx, id).await?;
-    commit(tx, recording, what, concerned).await
+    record_and_commit(tx, recording, what, &Concerned::Topic(concerned)).await
 }
 
 /// Retires a topic and the topics under it, which the database retires with it: they stay on the
@@ -564,7 +582,12 @@ pub async fn retire(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<(
         return Err(sqlx::Error::Database(e).into());
     }
     let concerned = named(&mut tx, id).await?;
-    commit(tx, recording, What::TopicRetired, concerned).await
+    let (with_it, in_all) = &retired_with(&mut tx, id).await?;
+    let what = What::TopicRetired {
+        with_it,
+        in_all: *in_all,
+    };
+    record_and_commit(tx, recording, what, &Concerned::Topic(concerned)).await
 }
 
 /// Brings a retired topic back, where it was, under a topic that is not retired or at the top; the
@@ -581,7 +604,13 @@ pub async fn bring_back(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Resu
     match refuse_if_crossed(brought_back)? {
         Ok(_) => {
             let concerned = named(&mut tx, id).await?;
-            commit(tx, recording, What::TopicBroughtBack, concerned).await
+            record_and_commit(
+                tx,
+                recording,
+                What::TopicBroughtBack,
+                &Concerned::Topic(concerned),
+            )
+            .await
         }
         Err(e) if e.constraint() == Some("topics_not_under_retired") => {
             drop(tx);

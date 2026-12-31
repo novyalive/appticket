@@ -69,7 +69,8 @@ of the categories you tick, one at least:
 **To send the entries of security only**, press **Change the syslog server**, take the ticks off
 **Configuration** and **Operation**, and **Save**. The server is told first, as it is sent less.
 
-What still waits of a category you leave out is not sent any more, and stays in the record. A category you
+What still waits of a category you leave out is not sent any more, and stays in the record: the entry of the
+change says how many entries that is, for each category, as they were waiting at that moment. A category you
 tick again is sent from then on, without the entries made meanwhile. The categories and the lowest severity
 work together: an entry is sent when both let it.
 
@@ -133,7 +134,8 @@ the server itself sent.
 - **An entry can arrive twice.** Syslog has no answer that says that a message was received. The core
   closes each connection once it has sent what waits, and counts it as sent when the server closes its
   side too; when the connection breaks before that, it sends the same entries again. Both copies have the
-  same `id`.
+  same `id`. The entry of a change that leaves a category out also arrives twice when the number of entries
+  waiting changed while the server was told: the second copy has the number that the record has.
 - **One entry can hold back those after it.** The order is kept and no entry is left out: when the server
   never takes one, that one is sent again and again and all the others wait behind it, which
   [the page says](#when-entries-do-not-arrive). As a rule the server takes no message of that length, or

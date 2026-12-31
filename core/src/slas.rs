@@ -310,10 +310,7 @@ pub async fn change_settings(
         before: &before,
         after: settings,
     };
-    let entry = security_record::write(&mut *tx, recording, what, &Concerned::SlaSettings).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &Concerned::SlaSettings).await
 }
 
 /// A day of the week.
@@ -1143,9 +1140,7 @@ pub async fn create(
         content,
     };
     let concerned = Concerned::Sla(NamedSla { id, name });
-    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
+    security_record::record_and_commit(tx, recording, what, &concerned).await?;
     Ok(id)
 }
 
@@ -1175,10 +1170,7 @@ pub async fn rename(db: &PgPool, recording: Recording<'_>, id: Uuid, name: &str)
         after: &name,
     };
     let concerned = Concerned::Sla(standing.sla.clone());
-    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &concerned).await
 }
 
 /// Edits an SLA: makes a new version of it and leaves every version before as it was; the new version's
@@ -1216,9 +1208,7 @@ pub async fn edit(
         after: content,
     };
     let concerned = Concerned::Sla(standing.sla);
-    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
+    security_record::record_and_commit(tx, recording, what, &concerned).await?;
     Ok(version)
 }
 
@@ -1246,10 +1236,7 @@ pub async fn make_default(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Re
         after: &standing.sla,
     };
     let concerned = Concerned::Sla(standing.sla.clone());
-    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &concerned).await
 }
 
 /// Retires an SLA: it stays on the tickets that have it and is chosen for no customer. The default is
@@ -1269,10 +1256,7 @@ pub async fn retire(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<(
         .execute(&mut *tx)
         .await?;
     let concerned = Concerned::Sla(standing.sla);
-    let entry = security_record::write(&mut *tx, recording, What::SlaRetired, &concerned).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, What::SlaRetired, &concerned).await
 }
 
 #[cfg(test)]

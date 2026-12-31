@@ -19,6 +19,7 @@ use super::ticket_turns::instant;
 use super::{Client, before_the_upgrade};
 use crate::actor::Actor;
 use crate::addons::NAMES_WRITE;
+use crate::advisory_locks::{SECURITY_RECORD_REMOVAL, take_the_turn};
 use crate::clock::Clock;
 use crate::security_record::retention::remove_past;
 use crate::security_record::{self, Concerned, NamedSla, Recording, SignInMethod, What};
@@ -267,6 +268,119 @@ async fn changes_to_topics_say_what_they_were_before_and_after(db: PgPool) {
     );
 }
 
+/// The topics that retiring one retires with it are in its entry, each by its place in the list, and not one
+/// under it that was retired before, nor what is under that.
+#[sqlx::test]
+async fn a_topic_retired_says_which_ones_it_retired_with_it(db: PgPool) {
+    let api = Client::new(&db).await;
+    let made = async |name: &str, parent: Option<&str>| {
+        let body = json!({"names": {"en": name, "it": name}, "parent_id": parent});
+        let made = api
+            .does("POST", "/api/topics", body, StatusCode::CREATED)
+            .await;
+        made["id"].as_str().unwrap().to_owned()
+    };
+    let retire = async |id: &str| {
+        let uri = format!("/api/topics/{id}/retire");
+        done(&api, "POST", &uri, Value::Null).await;
+    };
+    let account = made("Account", None).await;
+    let unlock = made("Unlock", Some(&account)).await;
+    let phone = made("By phone", Some(&unlock)).await;
+    let password = made("Password", Some(&account)).await;
+    let expired = made("Expired", Some(&password)).await;
+    made("Printing", None).await;
+    retire(&password).await;
+    retire(&account).await;
+
+    let entries = settings_changed(&api).await;
+    let with_it = |topics: &[(&str, &str)]| -> Value {
+        let one = |(id, path): &(&str, &str)| json!({"topic_id": id, "topic_path": path});
+        json!({
+            "retired": true,
+            "retired_with_it": topics.iter().map(one).collect::<Value>(),
+            "retired_with_it_count": topics.len(),
+        })
+    };
+    let active = &json!({"retired": false});
+    let under_password = &with_it(&[(&expired, "Account › Password › Expired")]);
+    let under_account = &with_it(&[
+        (&unlock, "Account › Unlock"),
+        (&phone, "Account › Unlock › By phone"),
+    ]);
+    assert_eq!(
+        changes(&entries)[6..],
+        [
+            ("topic.retired", active, under_password),
+            ("topic.retired", active, under_account),
+        ]
+    );
+}
+
+/// Of many topics retired with one, the entry has the first 20 of the list and how many they are in all.
+#[sqlx::test]
+async fn a_topic_retired_with_many_names_the_first_and_counts_them_all(db: PgPool) {
+    let api = Client::new(&db).await;
+    let top: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO topics (id, names)
+           VALUES (gen_random_uuid(), '{"en": "Account", "it": "Account"}') RETURNING id"#,
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // From the last to the first.
+    sqlx::query(
+        "INSERT INTO topics (id, parent_id, names)
+         SELECT gen_random_uuid(), $1, jsonb_build_object('en', name, 'it', name)
+         FROM (SELECT to_char(n, 'FM00') AS name FROM generate_series(23, 1, -1) n)",
+    )
+    .bind(top)
+    .execute(&db)
+    .await
+    .unwrap();
+    done(
+        &api,
+        "POST",
+        &format!("/api/topics/{top}/retire"),
+        Value::Null,
+    )
+    .await;
+    let entries = settings_changed(&api).await;
+    let after = &entries.last().unwrap()["after"];
+    assert_eq!(after["retired_with_it_count"], 23);
+    let named = after["retired_with_it"].as_array().unwrap();
+    let paths: Vec<&str> = named
+        .iter()
+        .map(|topic| topic["topic_path"].as_str().unwrap())
+        .collect();
+    let first: Vec<String> = (1..=20).map(|n| format!("Account › {n:02}")).collect();
+    assert_eq!(paths, first);
+}
+
+/// The path of a topic whose names are long is cut in each of them, so that its own is always there.
+#[sqlx::test]
+async fn a_long_path_of_a_topic_has_each_of_its_names(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mut parent = Value::Null;
+    for character in ["a", "ò", "c"] {
+        let name = character.repeat(100);
+        let body = json!({"names": {"en": name, "it": name}, "parent_id": parent});
+        let made = api
+            .does("POST", "/api/topics", body, StatusCode::CREATED)
+            .await;
+        parent = made["id"].clone();
+    }
+    let entries = settings_changed(&api).await;
+    let whole = |character: &str| character.repeat(100);
+    let two = format!("{} › {}", whole("a"), whole("ò"));
+    assert_eq!(entries[1]["concerns_name"], two);
+    let three = ["a", "ò", "c"].map(|character| format!("{}…", character.repeat(82)));
+    let three = three.join(" › ");
+    assert_eq!(three.chars().count(), 255);
+    assert_eq!(entries[2]["concerns_name"], three);
+    assert_eq!(entries[2]["after"]["parent_path"], two);
+}
+
 /// An asset kind made and edited: only what an edit changed.
 #[sqlx::test]
 async fn changes_to_asset_kinds_say_what_they_were_before_and_after(db: PgPool) {
@@ -508,6 +622,46 @@ async fn of_category(api: &Client, category: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A core that comes upon another's batch leaves it the entries of every category, also when the other has
+/// ended its batch by the time the next category would be looked at.
+#[sqlx::test]
+async fn a_round_that_comes_upon_another_s_removes_nothing_of_any_category(db: PgPool) {
+    let mut api = Client::new(&db).await;
+    let clock = Clock::test();
+    clock.set_back(400 * DAY);
+    api.state.clock = clock.clone();
+    one_of_each(&api).await;
+    clock.advance(400 * DAY);
+    let mut other = db.begin().await.unwrap();
+    take_the_turn(&mut other, SECURITY_RECORD_REMOVAL)
+        .await
+        .unwrap();
+
+    // The round has one connection, and gives it back after each batch to whoever asked for it first: so the
+    // other's batch ends right after the round's first one.
+    let one = db.options().clone().max_connections(1).min_connections(0);
+    let one = one.connect_with((*db.connect_options()).clone());
+    let one = one.await.unwrap();
+    let held = one.acquire().await.unwrap();
+    tokio::join!(
+        biased;
+        remove_past(&one, &clock),
+        async {
+            let after_the_first = one.acquire().await.unwrap();
+            other.rollback().await.unwrap();
+            drop(after_the_first);
+        },
+        async { drop(held) },
+    );
+    for category in ["security", "configuration"] {
+        assert_eq!(of_category(&api, category).await.len(), 1, "{category}");
+    }
+    remove_past(&one, &clock).await;
+    for category in ["security", "configuration"] {
+        assert_eq!(of_category(&api, category).await.len(), 0, "{category}");
+    }
+}
+
 /// Each time removes its own entries and no other: three months those of configuration, to the second, and
 /// twelve those of security. A shorter time of either counts and removes only its own.
 #[sqlx::test]
@@ -549,6 +703,8 @@ async fn each_retention_time_removes_its_own_entries_only(db: PgPool) {
     let (status, refused) = api.call("PUT", RETENTION, Some(shorter)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(refused["code"], "retention_not_confirmed");
+    let why = refused["error"].as_str().unwrap();
+    assert!(why.contains(" for 1 month, less than now"), "{why}");
     let shorter = json!({"months": 1, "entries": "others", "removes": 2});
     done(&api, "PUT", RETENTION, shorter).await;
     let both = json!({"months": 12, "other_entries_months": 1});
@@ -686,4 +842,26 @@ async fn after_the_upgrade_the_entries_there_are_of_security_and_as_they_were(db
     }
     let deleted = "DELETE FROM security_record WHERE category = 'security'";
     assert!(sqlx::query(deleted).execute(&db).await.is_err());
+}
+
+/// A core of the version before, at work until this one takes its place, writes its entries, of security, and
+/// sets up a syslog server, which is sent the usual categories.
+#[sqlx::test]
+async fn a_core_of_the_version_before_still_writes_its_entries(db: PgPool) {
+    for as_it_did in [
+        "INSERT INTO security_record (id, at, kind, by_whom, address, concerns, sign_in_method)
+         VALUES (gen_random_uuid(), now(), 'agent.sign_in_failed', 'nobody', '203.0.113.7',
+                 'unknown_account', 'password')",
+        "INSERT INTO syslog_server (setup_id, host, port, encrypted, lowest_severity)
+         VALUES (gen_random_uuid(), 'logs.invalid', 6514, true, 6)",
+    ] {
+        sqlx::query(as_it_did).execute(&db).await.unwrap();
+    }
+    let api = Client::new(&db).await;
+    let entries = all_entries(&api).await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["category"], "security");
+    let sent = api.get("/api/admin/security-record/syslog-server").await;
+    let usual = json!(["security", "configuration", "operation"]);
+    assert_eq!(sent["syslog_server"]["categories"], usual);
 }

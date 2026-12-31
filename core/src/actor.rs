@@ -2,7 +2,7 @@
 //! add-ons may do takes an [`Actor`]: agents, their passwords and identities, roles, customer access,
 //! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent; so does
 //! every one that changes a setting of the installation. So do those that sign an agent in or out, also
-//! when the attempt fails, and the entries of the security record say who it is.
+//! when the attempt fails, and the entries of the activity record say who it is.
 
 use std::net::IpAddr;
 

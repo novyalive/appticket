@@ -36,7 +36,7 @@ export function usePrintedTabs({ asked, filters, onPage, onSignedOut }: {
   const print = (read: () => Promise<Pick<Printed, 'sections' | 'lists' | 'report'>>) => void run(async () => {
     const readFrom = Date.now()
     const printed = { ...await read(), filters, readFrom }
-    // Not printed without its entry in the security record, which has the days that the tabs told of: those
+    // Not printed without its entry in the activity record, which has the days that the tabs told of: those
     // of a ready-made period may be others by now.
     const { from, to } = printed.sections[0].answer.period
     await whileWanted(wanted, () => recordStatisticsPdf(

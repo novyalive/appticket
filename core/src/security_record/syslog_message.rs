@@ -1,4 +1,4 @@
-//! An entry of the security record as syslog messages (RFC 5424).
+//! An entry of the activity record as syslog messages (RFC 5424).
 //!
 //! The entry travels as structured data, under one SD-ID, with the names the API gives its values;
 //! what it does not have is left out. The severity is that of its kind.
@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::SecurityRecordEntry;
-use super::classes::SyslogSeverity;
+use super::categories::SyslogSeverity;
 
 /// "security/authorization messages", the second of the two: the one that is by custom for what not
 /// everybody may read.

@@ -1860,6 +1860,8 @@ export interface Messages {
   "securityRecord.noCustomer": { plural: false; placeholders: never; tags: never }
   "securityRecord.customersGone": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.withoutPassword": { plural: false; placeholders: never; tags: never }
+  "securityRecord.waitingLeftOut": { plural: false; placeholders: "entries"; tags: never }
+  "securityRecord.waitingOfCategory": { plural: false; placeholders: "category" | "number"; tags: never }
   "securityRecord.serverDidNotConfirm": { plural: false; placeholders: never; tags: never }
   "securityRecord.firstPassword": { plural: false; placeholders: never; tags: never }
   "securityRecord.atSignIn": { plural: false; placeholders: never; tags: never }
@@ -1897,6 +1899,8 @@ export interface Messages {
   "securityRecord.setting.toRespect": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.atRisk": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.limit": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.retiredWithIt": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.firstOf": { plural: false; placeholders: "number" | "values"; tags: never }
   "securityRecord.setting.displayName": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.order": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }

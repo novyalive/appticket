@@ -27,10 +27,10 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         }
         ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
         ("GET", path) if path.starts_with("/api/admin/security-record") => {
-            Some("read the security record")
+            Some("read the activity record")
         }
         ("PUT", "/api/admin/security-record/retention") => {
-            Some("change how long the security record is kept")
+            Some("change how long the activity record is kept")
         }
         ("PUT" | "DELETE", "/api/admin/security-record/syslog-server")
         | ("POST", "/api/admin/security-record/syslog-server/try") => {

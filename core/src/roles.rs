@@ -68,7 +68,7 @@ pub enum Permission {
     /// (ADR 0021).
     #[serde(rename = "agents.view_figures")]
     ViewFiguresOfOtherAgents,
-    /// Reading and exporting the security record, with access to all customers: also who exported data.
+    /// Reading and exporting the activity record, with access to all customers: also who exported data.
     #[serde(rename = "security_record.view")]
     ViewSecurityRecord,
 }
@@ -140,7 +140,7 @@ impl Permission {
             Permission::ViewMail => "seeing the state of the mail",
             Permission::ControlAssetsRemotely => "controlling assets remotely",
             Permission::ViewFiguresOfOtherAgents => "seeing the figures of other agents",
-            Permission::ViewSecurityRecord => "reading the security record",
+            Permission::ViewSecurityRecord => "reading the activity record",
         }
     }
 }
@@ -352,7 +352,7 @@ pub(crate) async fn grant_of(
     Ok((Grant::from_stored(administrator, &permissions), default))
 }
 
-/// The role with its name as it is now, for an entry of the security record.
+/// The role with its name as it is now, for an entry of the activity record.
 pub(crate) async fn named(
     tx: &mut Transaction<'_, Postgres>,
     role: Uuid,
@@ -424,7 +424,7 @@ pub async fn create(
 }
 
 /// Renames a role and replaces its permissions; whoever does it must hold every permission it had
-/// and gets. The new name and the new permissions have an entry each in the security record.
+/// and gets. The new name and the new permissions have an entry each in the activity record.
 pub async fn update(
     db: &PgPool,
     recording: Recording<'_>,

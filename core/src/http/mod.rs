@@ -375,7 +375,7 @@ pub struct AppState {
     /// The client the core calls add-ons with ([`crate::addons::http_client`]).
     pub addon_client: reqwest::Client,
     /// The time tickets are opened, written on and changed at, remote sessions are recorded and read
-    /// by, the entries of the security record dated by, the add-ons' bulk reads of asset states
+    /// by, the entries of the activity record dated by, the add-ons' bulk reads of asset states
     /// kept, and the values of live details told current or old.
     pub clock: crate::clock::Clock,
     /// The add-ons' bulk reads of asset states, kept in memory and shared by every agent.
@@ -624,7 +624,7 @@ pub enum ApiError {
     /// An SLA, a value of the settings that go with the SLAs or a customer's own value does not
     /// change as asked.
     Sla(SlaRefused),
-    /// A shorter retention time of the security record that does not say how many entries it removes,
+    /// A shorter retention time of the activity record that does not say how many entries it removes,
     /// or says fewer.
     RetentionNotConfirmed(RetentionNotConfirmed),
     /// A syslog server without encryption that does not say that whoever asks knows what that means.
@@ -1028,7 +1028,7 @@ pub enum ProblemCode {
     ShareToRespectOutOfRange,
     /// A threshold for at risk, the installation's or a customer's own, not from 0 to 100.
     AtRiskOutOfRange,
-    /// A shorter retention time of the security record sent without the number of entries it removes,
+    /// A shorter retention time of the activity record sent without the number of entries it removes,
     /// or with a smaller one.
     RetentionNotConfirmed,
     /// A syslog server without encryption sent without `unencrypted_acknowledged`.

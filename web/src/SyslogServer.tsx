@@ -1,4 +1,4 @@
-// The syslog server that the entries of the security record are sent to, and whether they arrive: read by
+// The syslog server that the entries of the activity record are sent to, and whether they arrive: read by
 // who reads the record; tried, set up, changed and removed by the Administrator role alone. The core sends
 // the entries by itself: saving does not try the server, which is what trying it before is for.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'

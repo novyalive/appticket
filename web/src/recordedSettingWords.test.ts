@@ -60,6 +60,13 @@ it.each<[string, SecurityRecordEntry, string[]]>([
   ['Under: from Account to At the top of the list']],
   ['a topic hidden', entry('topic.visibility_changed', { seen_by_requesters: true }, { seen_by_requesters: false }),
     ['Hidden from requesters']],
+  ['a topic retired', entry('topic.retired', { retired: false }, { retired: true }), []],
+  ['a topic retired with those under it', entry('topic.retired', { retired: false }, { retired: true, retired_with_it: [
+    { topic_id: 'u', topic_path: 'Account › Unlock' }, { topic_id: 'p', topic_path: 'Account › Unlock › By phone' }], retired_with_it_count: 2 }),
+  ['Retired with it: Account › Unlock, Account › Unlock › By phone']],
+  ['a topic retired with more than the entry names', entry('topic.retired', { retired: false }, { retired: true,
+    retired_with_it: [{ topic_id: 'u', topic_path: 'Account › Unlock' }], retired_with_it_count: 23 }),
+  ['Retired with it: Account › Unlock… (23 in all)']],
   ['an asset kind edited', entry('asset_kind.edited',
     { name: 'Laptop', moves_with_holder: false, icon: 'generic' }, { name: 'Notebook', moves_with_holder: true, icon: 'laptop' }),
   ['Name: from Laptop to Notebook', 'Where its assets are: from Stays at its site to Moves with its holder',

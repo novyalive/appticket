@@ -444,7 +444,7 @@ export function statisticsExport(query: StatisticsQuery, language: string, forCu
 }
 
 /**
- * Records in the security record that the agent makes a PDF of the figures of `query`; refused as the CSV file
+ * Records in the activity record that the agent makes a PDF of the figures of `query`; refused as the CSV file
  * is. `forCustomer`: the report for the customer filtered on.
  */
 export async function recordStatisticsPdf(query: StatisticsQuery, forCustomer: boolean): Promise<void> {
@@ -1288,7 +1288,7 @@ export function listRemoteSessions(query: RemoteSessionQuery = {}): Promise<Remo
   return json('GET', withQuery('/api/admin/remote-sessions', query))
 }
 
-/** What the security record is filtered by; a filter left out does not narrow. */
+/** What the activity record is filtered by; a filter left out does not narrow. */
 export type SecurityRecordQuery = {
   /** The first and the last day, both included, in the installation's time zone. */
   from?: string
@@ -1304,14 +1304,14 @@ export type SecurityRecordQuery = {
 }
 
 /**
- * A page of the security record filtered by `query`, the most recent first, 50 at a time: those before
+ * A page of the activity record filtered by `query`, the most recent first, 50 at a time: those before
  * `before`, the `next` of the page read last, when given.
  */
 export function listSecurityRecord(query: SecurityRecordQuery, before: string | null): Promise<SecurityRecordPage> {
   return json('GET', withQuery('/api/admin/security-record', { ...query, before: before ?? undefined }))
 }
 
-/** The agents and the roles to filter the security record on. */
+/** The agents and the roles to filter the activity record on. */
 export function securityRecordChoices(): Promise<SecurityRecordChoices> {
   return json('GET', '/api/admin/security-record/choices')
 }
@@ -1322,7 +1322,7 @@ export function securityRecordExport(query: SecurityRecordQuery, language: strin
 }
 
 /** The entries that have a retention time together: those of security, or all the others. */
-export type RecordKept = Schemas['SecurityRecordKept']
+export type EntriesKept = Schemas['SecurityRecordEntriesKept']
 
 /** How long the entries of the record are kept. */
 export function getSecurityRecordRetention(): Promise<Schemas['SecurityRecordRetention']> {
@@ -1330,17 +1330,17 @@ export function getSecurityRecordRetention(): Promise<Schemas['SecurityRecordRet
 }
 
 /** How many entries keeping those of security, or the others, for `months` would remove now. */
-export function getSecurityRecordRemoval(entries: RecordKept, months: number): Promise<Schemas['SecurityRecordRemoval']> {
+export function getSecurityRecordRemoval(entries: EntriesKept, months: number): Promise<Schemas['SecurityRecordRemoval']> {
   return json('GET', withQuery(`/api/admin/security-record/retention/${months}`, { entries }))
 }
 
 /** Changes how long those of security, or the others, are kept; a shorter time with how many entries the agent knows it `removes`. */
-export async function setSecurityRecordRetention(entries: RecordKept, months: number, removes: number | null): Promise<void> {
+export async function setSecurityRecordRetention(entries: EntriesKept, months: number, removes: number | null): Promise<void> {
   const request: Schemas['ChangeSecurityRecordRetention'] = { entries, months, removes }
   await call('PUT', '/api/admin/security-record/retention', request)
 }
 
-/** The syslog server the entries of the security record are sent to, if there is one, and whether they arrive. */
+/** The syslog server the entries of the activity record are sent to, if there is one, and whether they arrive. */
 export function getSyslogServer(ownRefresh: OwnRefresh = false): Promise<Schemas['SecurityRecordForwarding']> {
   return json('GET', '/api/admin/security-record/syslog-server', undefined, { ownRefresh })
 }

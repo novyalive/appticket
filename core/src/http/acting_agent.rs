@@ -1,4 +1,4 @@
-//! The agent who asks for what the security record tells of, a change or an export, with the address they
+//! The agent who asks for what the activity record tells of, a change or an export, with the address they
 //! ask from.
 
 use axum::extract::FromRequestParts;

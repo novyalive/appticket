@@ -1,4 +1,4 @@
-//! How long the entries of the security record are kept, and their removal once that time has passed
+//! How long the entries of the activity record are kept, and their removal once that time has passed
 //! (docs/domain-rules.md, "Security record"). The entries of security have a time of their own, and those of
 //! the other categories share another.
 //!
@@ -14,20 +14,20 @@ use sqlx::{PgExecutor, PgPool};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::classes::Category;
+use super::categories::Category;
 use super::{Concerned, Recording, What};
 use crate::advisory_locks::{SECURITY_RECORD_REMOVAL, try_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
 
 /// What only an Administrator does, as its refusals say it.
-pub const CHANGE: &str = "change how long the security record is kept";
+pub const CHANGE: &str = "change how long the activity record is kept";
 
 /// Which entries have a retention time together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-#[schema(as = SecurityRecordKept)]
-pub enum Kept {
+#[schema(as = SecurityRecordEntriesKept)]
+pub enum EntriesKept {
     /// The entries of security.
     #[default]
     Security,
@@ -35,34 +35,37 @@ pub enum Kept {
     Others,
 }
 
-impl Kept {
-    fn of(category: Category) -> Kept {
+impl EntriesKept {
+    fn of(category: Category) -> EntriesKept {
         match category {
-            Category::Security => Kept::Security,
-            Category::Configuration | Category::Tickets | Category::Operation => Kept::Others,
+            Category::Security => EntriesKept::Security,
+            Category::Configuration | Category::Tickets | Category::Operation => {
+                EntriesKept::Others
+            }
         }
     }
 
     fn categories(self) -> Vec<Category> {
         let all = Category::ALL.into_iter();
-        all.filter(|category| Kept::of(*category) == self).collect()
+        all.filter(|category| EntriesKept::of(*category) == self)
+            .collect()
     }
 
     /// The shortest and the longest retention time, in months; the database holds them too.
     fn limits(self) -> std::ops::RangeInclusive<i32> {
         match self {
-            Kept::Security => 6..=120,
-            Kept::Others => 1..=24,
+            EntriesKept::Security => 6..=120,
+            EntriesKept::Others => 1..=24,
         }
     }
 }
 
 /// As the sentences of the refusals name them.
-impl fmt::Display for Kept {
+impl fmt::Display for EntriesKept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Kept::Security => "the entries of security",
-            Kept::Others => "the entries that are not of security",
+            EntriesKept::Security => "the entries of security",
+            EntriesKept::Others => "the entries that are not of security",
         })
     }
 }
@@ -70,7 +73,7 @@ impl fmt::Display for Kept {
 /// How many entries are removed at once, in a transaction of their own.
 const BATCH: i64 = 500;
 
-/// How long the entries of the security record are kept.
+/// How long the entries of the activity record are kept.
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
 pub struct SecurityRecordRetention {
     /// Those of security, in calendar months, from 6 to 120: 12 unless an Administrator changed it. An
@@ -83,10 +86,10 @@ pub struct SecurityRecordRetention {
 }
 
 impl SecurityRecordRetention {
-    fn of(&self, kept: Kept) -> i32 {
-        match kept {
-            Kept::Security => self.months,
-            Kept::Others => self.other_entries_months,
+    fn of(&self, entries: EntriesKept) -> i32 {
+        match entries {
+            EntriesKept::Security => self.months,
+            EntriesKept::Others => self.other_entries_months,
         }
     }
 }
@@ -101,7 +104,7 @@ pub struct SecurityRecordRemoval {
 /// Why a shorter time is not set: what was confirmed is not what it removes.
 #[derive(Debug)]
 pub struct RetentionNotConfirmed {
-    of: Kept,
+    of: EntriesKept,
     months: i32,
     removes: i64,
 }
@@ -113,9 +116,10 @@ impl fmt::Display for RetentionNotConfirmed {
             months,
             removes,
         } = self;
+        let unit = if *months == 1 { "month" } else { "months" };
         write!(
             f,
-            "nothing was changed: keeping {of} for {months} months, less than now, \
+            "nothing was changed: keeping {of} for {months} {unit}, less than now, \
              removes the entries that are older ({removes} at this moment), which cannot be undone; \
              to confirm it, send that number as removes"
         )
@@ -136,7 +140,7 @@ pub async fn current(db: impl PgExecutor<'_>) -> Result<SecurityRecordRetention>
     Ok(sqlx::query_as(both_times!()).fetch_one(db).await?)
 }
 
-fn check(of: Kept, months: i32) -> Result<()> {
+fn check(of: EntriesKept, months: i32) -> Result<()> {
     let limits = of.limits();
     if limits.contains(&months) {
         return Ok(());
@@ -148,7 +152,7 @@ fn check(of: Kept, months: i32) -> Result<()> {
 /// What keeping the entries `of` those that share a time for `months` would remove at `now`.
 pub async fn removal(
     db: impl PgExecutor<'_>,
-    of: Kept,
+    of: EntriesKept,
     months: i32,
     now: OffsetDateTime,
 ) -> Result<SecurityRecordRemoval> {
@@ -173,7 +177,7 @@ pub async fn removal(
 pub async fn change(
     db: &PgPool,
     recording: Recording<'_>,
-    of: Kept,
+    of: EntriesKept,
     months: i32,
     confirmed: Option<i64>,
 ) -> Result<()> {
@@ -214,8 +218,12 @@ pub async fn change(
         }
     }
     sqlx::query(match of {
-        Kept::Security => "UPDATE installation_settings SET security_record_retention_months = $1",
-        Kept::Others => "UPDATE installation_settings SET other_entries_retention_months = $1",
+        EntriesKept::Security => {
+            "UPDATE installation_settings SET security_record_retention_months = $1"
+        }
+        EntriesKept::Others => {
+            "UPDATE installation_settings SET other_entries_retention_months = $1"
+        }
     })
     .bind(months)
     .execute(&mut *tx)
@@ -225,10 +233,7 @@ pub async fn change(
         before,
         after: months,
     };
-    let entry = super::write(&mut *tx, recording, what, &Concerned::SecurityRecord).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    super::record_and_commit(tx, recording, what, &Concerned::SecurityRecord).await
 }
 
 /// Removes the entries whose retention time has passed, again and again, `every` so often.
@@ -242,17 +247,19 @@ pub async fn remove_past_every(db: PgPool, clock: Clock, every: Duration) {
 /// Removes the entries whose retention time has passed, a category after the other and the oldest first, a
 /// batch at a time: what was removed stays so when a later batch fails or the core stops, and the next
 /// call goes on from there. A failure is only logged. One core does this at a time: one that comes upon
-/// another's batch leaves the rest to it, and comes back at its next round.
+/// another's batch leaves the rest to it, of every category, and comes back at its next round. So whoever
+/// goes on has gone through the categories before, and none is left out.
 pub async fn remove_past(db: &PgPool, clock: &Clock) {
     let mut removed = 0;
     let mut failure = None;
     let mut categories = Category::ALL.into_iter().peekable();
     while let Some(category) = categories.peek() {
         match remove_batch(db, *category, clock.now()).await {
-            Ok(0) => {
+            Ok(Batch::AnothersTurn) => break,
+            Ok(Batch::Removed(0)) => {
                 categories.next();
             }
-            Ok(entries) => removed += entries,
+            Ok(Batch::Removed(entries)) => removed += entries,
             Err(error) => {
                 failure = Some(error);
                 break;
@@ -262,24 +269,32 @@ pub async fn remove_past(db: &PgPool, clock: &Clock) {
     if removed > 0 {
         tracing::info!(
             entries = removed,
-            "removed entries of the security record past their retention time"
+            "removed entries of the activity record past their retention time"
         );
     }
     if let Some(error) = failure {
-        tracing::warn!(%error, "removing entries of the security record past their retention time failed: trying again later");
+        tracing::warn!(%error, "removing entries of the activity record past their retention time failed: trying again later");
     }
 }
 
-/// Removes at most [`BATCH`] entries of `category` whose time has passed at `now`, and says how many: none
-/// also while another core is removing some. The settings are read under a share lock, for as long as this
+/// What came of a batch.
+enum Batch {
+    /// So many entries were removed: none when none is left.
+    Removed(u64),
+    /// Another core is removing some.
+    AnothersTurn,
+}
+
+/// Removes at most [`BATCH`] entries of `category` whose time has passed at `now`, unless another core is
+/// removing some. The settings are read under a share lock, for as long as this
 /// takes: a longer time being set at the same moment comes before all of these or after. With one core
 /// at a time that lock is free between two batches, for whoever waits to change the settings.
-async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> sqlx::Result<u64> {
+async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> sqlx::Result<Batch> {
     let mut tx = db.begin().await?;
     if !try_the_turn(&mut tx, SECURITY_RECORD_REMOVAL).await? {
-        return Ok(0);
+        return Ok(Batch::AnothersTurn);
     }
-    let kept: SecurityRecordRetention = sqlx::query_as(concat!(both_times!(), " FOR SHARE"))
+    let times: SecurityRecordRetention = sqlx::query_as(concat!(both_times!(), " FOR SHARE"))
         .fetch_one(&mut *tx)
         .await?;
     let removed = sqlx::query(
@@ -288,7 +303,7 @@ async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> s
              WHERE security_record_retention_passed(at, $1, least($2, now())) AND category = $4
              ORDER BY at LIMIT $3))",
     )
-    .bind(kept.of(Kept::of(category)))
+    .bind(times.of(EntriesKept::of(category)))
     .bind(now)
     .bind(BATCH)
     .bind(category)
@@ -298,5 +313,5 @@ async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> s
     .await?
     .rows_affected();
     tx.commit().await?;
-    Ok(removed)
+    Ok(Batch::Removed(removed))
 }

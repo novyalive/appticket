@@ -52,6 +52,17 @@ pub async fn asset_kind(db: &PgPool, name: &str) -> Uuid {
     .unwrap()
 }
 
+/// An asset kind called `name`, whose assets move with their holder.
+pub async fn asset_kind_that_moves(db: &PgPool, name: &str) -> Uuid {
+    let kind = asset_kind(db, name).await;
+    sqlx::query("UPDATE asset_kinds SET moves_with_holder = true WHERE id = $1")
+        .bind(kind)
+        .execute(db)
+        .await
+        .unwrap();
+    kind
+}
+
 /// An add-on called `name`, whose token may write the assets it supplies.
 pub async fn addon(db: &PgPool, name: &str) -> crate::addons::Registered {
     crate::addons::register(

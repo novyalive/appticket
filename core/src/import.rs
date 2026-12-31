@@ -1849,7 +1849,6 @@ async fn write_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asset_kinds::AssetKindIcon;
     use crate::customer_access::CustomerAccess;
 
     /// The UI and the import's docs list the columns these files are read with.
@@ -1994,33 +1993,9 @@ mod tests {
             .await
             .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        let laptop = crate::asset_kinds::create(
-            &db,
-            crate::security_record::Recording::command_line(),
-            "Laptop",
-            true,
-            AssetKindIcon::Generic,
-        )
-        .await
-        .unwrap();
-        crate::asset_kinds::create(
-            &db,
-            crate::security_record::Recording::command_line(),
-            "Desktop",
-            false,
-            AssetKindIcon::Generic,
-        )
-        .await
-        .unwrap();
-        crate::asset_kinds::create(
-            &db,
-            crate::security_record::Recording::command_line(),
-            "Printer",
-            false,
-            AssetKindIcon::Generic,
-        )
-        .await
-        .unwrap();
+        let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
+        crate::testing::asset_kind(&db, "Desktop").await;
+        crate::testing::asset_kind(&db, "Printer").await;
         let details = crate::testing::asset_details;
         for fields in [
             details(laptop, "PC-0042", Some("SN-0042"), None, None),

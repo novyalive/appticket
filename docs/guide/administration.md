@@ -206,7 +206,8 @@ Each change to a setting has an entry, with who made it, from where, and the val
 - **The SLA settings**: the country, the time zone, the share of deadlines to respect and the threshold for
   at risk; and the **inbox time limit**.
 - **Topics**: added, renamed in either language, moved, shown to requesters or hidden, retired, brought
-  back. A topic is written with the ones above it, by the English names of that moment.
+  back. A topic is written with the ones above it, by the English names of that moment. The entry of one
+  retired has the topics under it that were retired with it: the first 20, and how many they are in all.
 - **Asset kinds**: added and edited.
 - **Add-ons**: the display name an add-on gives itself, which the entry says that the add-on did, and the
   order for live details.

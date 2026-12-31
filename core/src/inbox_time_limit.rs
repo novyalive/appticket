@@ -116,11 +116,7 @@ pub async fn set_limit(db: &PgPool, recording: Recording<'_>, limit: Option<Amou
         before,
         after: limit,
     };
-    let entry =
-        security_record::write(&mut *tx, recording, what, &Concerned::InboxTimeLimit).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &Concerned::InboxTimeLimit).await
 }
 
 /// The working time `limit` comes to, which in minutes and hours is the same in every coverage.

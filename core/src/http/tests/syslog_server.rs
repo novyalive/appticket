@@ -618,17 +618,59 @@ async fn what_waits_of_a_category_that_is_left_out_is_not_sent(db: PgPool) {
         ]
     );
     assert!(unconfirmed(&entries[3]));
+    let left_out = &entries[3]["after"]["waiting_left_out"];
+    assert_eq!(*left_out, json!({"configuration": 1}));
     assert_eq!(entries_in(&receiver.take()), entries[2..]);
 
     // One that is there is told at once, also that it is sent nothing more of the record itself.
     set(&api, only(&["operation"], server(&receiver, &authority))).await;
     let told = record(&api).await.pop().unwrap();
     assert!(!unconfirmed(&told));
+    assert_eq!(told["after"], json!({"categories": ["operation"]}));
     assert_eq!(entries_in(&receiver.take()), [told]);
     fail_to_sign_in(&api).await;
     change_a_setting(&api, 2).await;
     core.send_waiting().await;
     assert_eq!(receiver.messages(), 0);
+}
+
+/// A server that stays is told how many entries of a category left out wait at that moment. Should another be
+/// written while it is told, it is sent the entry again, the same one with the count of the record, and once.
+#[sqlx::test]
+async fn a_server_told_of_fewer_entries_left_out_than_there_were_is_sent_the_count(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.take();
+    change_a_setting(&api, 1).await;
+    receiver.come_back(Behaviour::TakesWhenLet).await;
+    let less = set(&api, only(&["security"], server(&receiver, &authority)));
+    tokio::join!(less, async {
+        while receiver.messages() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        change_a_setting(&api, 2).await;
+        receiver.let_close();
+    });
+    let entries = record(&api).await;
+    let changed = entries
+        .iter()
+        .find(|entry| entry["kind"] == "syslog_server.changed")
+        .unwrap();
+    assert!(!unconfirmed(changed));
+    assert_eq!(
+        changed["after"]["waiting_left_out"],
+        json!({"configuration": 2})
+    );
+    let mut told = changed.clone();
+    told["after"]["waiting_left_out"] = json!({"configuration": 1});
+    assert_eq!(entries_in(&receiver.take()), [told]);
+
+    receiver.come_back(Behaviour::Takes).await;
+    core.send_waiting().await;
+    core.send_waiting().await;
+    assert_eq!(entries_in(&receiver.take()), std::slice::from_ref(changed));
+    assert_eq!(not_arriving(&api).await, Value::Null);
 }
 
 /// When only entries of a category that is left out wait, nothing waits any more, and nothing is said of a
@@ -648,6 +690,55 @@ async fn a_server_that_nothing_waits_for_is_not_said_to_fail(db: PgPool) {
     receiver.come_back(Behaviour::Takes).await;
     set(&api, only(&["security"], server(&receiver, &authority))).await;
     assert_eq!(not_arriving(&api).await, Value::Null);
+}
+
+/// A server that does not answer is said to fail as long as anything waits for it, since the same moment: also
+/// when all that waited is left out and only the entry of that change waits now.
+#[sqlx::test]
+async fn a_server_left_with_the_entry_of_its_change_still_fails_since_it_did(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.stop().await;
+    change_a_setting(&api, 1).await;
+    for _ in 0..3 {
+        core.send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(300));
+    }
+    let before = not_arriving(&api).await;
+    assert_eq!(before["waiting"], 1);
+    set(&api, only(&["security"], server(&receiver, &authority))).await;
+    assert!(unconfirmed(&record(&api).await.pop().unwrap()));
+    assert_eq!(not_arriving(&api).await, before);
+}
+
+/// An entry written while its category was being left out, by a core that read the choice before, is not
+/// sent and waits no more; the entry of a change of the server that it did not confirm goes all the same.
+#[sqlx::test]
+async fn an_entry_that_crosses_the_change_that_leaves_its_category_out_is_not_sent(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.stop().await;
+    set(&api, only(&["operation"], server(&receiver, &authority))).await;
+    receiver.come_back(Behaviour::Takes).await;
+    fail_to_sign_in(&api).await;
+    change_a_setting(&api, 1).await;
+    let crossing = "INSERT INTO security_record_to_send (at, entry_id, setup_id)
+                    SELECT e.at, e.id, s.setup_id FROM security_record e, syslog_server s
+                    ON CONFLICT DO NOTHING";
+    sqlx::query(crossing).execute(&db).await.unwrap();
+    receiver.take();
+    core.send_waiting().await;
+    core.send_waiting().await;
+    let entries = record(&api).await;
+    let changed = &entries[1];
+    assert!(unconfirmed(changed));
+    assert_eq!(entries_in(&receiver.take()), entries[1..2]);
+    let waiting = "SELECT count(*) FROM security_record_to_send";
+    let waiting: i64 = sqlx::query_scalar(waiting).fetch_one(&db).await.unwrap();
+    assert_eq!(waiting, 0);
+    assert_eq!(api.get(SERVER).await["ended_unsent"], 0);
 }
 
 /// A server is sent one category at least, of those there are.
