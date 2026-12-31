@@ -231,7 +231,9 @@ is also under **Mail and sign-in**, **Add-ons** and **Syslog server**, since the
 
 A **fault** is something that has not worked for longer than a moment: three attempts in a row have failed,
 over 15 seconds or more. There is one entry when it begins and one when it ends, whatever the attempts in
-between, and none for a failure that passes at once, such as a server that restarts. Both say since when it
+between, and none for a failure that passes at once, such as a server that restarts. Only a file of
+certificate authorities that cannot be read (`HD_MAIL_CA_FILE`) is a fault of reading mail at the first
+attempt, as there is no other until the core is restarted. Both say since when it
 did not work, which is the first failed attempt, some time before the entry; the last one also says how long
 it lasted. A restart of the help desk in the middle changes nothing of this. A fault without the entry of its end
 is still there.
@@ -247,9 +249,9 @@ is still there.
 | **Reading mail stopped working** | New e-mail does not become messages in the inbox. None is lost: it stays in the mailbox, and is read once it works again. | [What the reason says](#why-something-does-not-work). |
 | **End of the fault in reading mail** | It works again, or no mailbox is set any more: the entry says which, and for how long it had not worked. | Nothing: what arrived meanwhile is read now. |
 | **Sending mail stopped working** | Replies to requesters and links to the portal wait. A reply is tried again less and less often, and given up in the end. | [What the reason says](#why-something-does-not-work), then look under **Mail and sign-in** at the replies given up. |
-| **End of the fault in sending mail** | It works again, or no server is set any more. While it does not, the help desk tries once a minute, also with nothing to send. | Nothing: what waits goes by itself. |
-| **The add-on stopped answering** | What that add-on does has stopped: its events wait, and its assets show no state. One that answers with a refusal has no such entry. | Check that it runs and that its URL is right, [under Add-ons](#add-ons), and what the reason says. If you no longer use it, switch it off. |
-| **End of the add-on's fault** | It answers again, or it was switched off. | Nothing: the events that waited are delivered now. |
+| **End of the fault in sending mail** | It works again, or no server is set any more. While the server cannot be reached the help desk tries it once a minute, also with nothing to send; when it refuses the password, every 30 minutes and at a restart, so as not to have the account locked. When it answers but takes no message, the fault ends with the next message it takes. | Nothing: what waits goes by itself. |
+| **The add-on stopped answering** | What that add-on does has stopped: its events wait, and its assets show no state. It is told by the events and by its assets' states, whichever it does not answer. One that answers with an error has no such entry. | Check that it runs and that its URL is right, [under Add-ons](#add-ons), and what the reason says. If you no longer use it, switch it off. |
+| **End of the add-on's fault** | It answers again, both to its events and when asked for its assets' states, or it was switched off. While it does not, the help desk asks it once a minute, and tries its events again at least every 5 minutes. | Nothing: the events that waited are delivered now. |
 | **Events for the add-on ended undelivered** | They were removed 30 days after they were made, and the add-on never heard of those messages and tickets. The entry says how many since the last such entry, one a day at most, and how many in all. | See why it does not get them: it does not run, it refuses them or it was left switched off. |
 | **The syslog server stopped taking entries** | Entries wait, and none is lost until its retention time ends. The server gets this one too, once it is back, if its category and severity are sent. | [When entries do not arrive](syslog.md#when-entries-do-not-arrive). |
 | **End of the syslog server's fault** | All those that waited have arrived; or the server was removed, or nothing waits for it any more. | Nothing. |
@@ -264,7 +266,7 @@ answered, or the error in full.
 
 | The reason | What to do |
 |---|---|
-| Its name was not found; the connection was refused; there was no answer; anything on its certificate or on encryption; it closed the connection | The same as [for a syslog server](syslog.md#when-the-server-does-not-take-what-it-is-sent): check the address, the port, the firewall, the certificate. |
+| Its name was not found; the connection was refused; there was no answer; anything on its certificate or on encryption; it closed the connection | The same as [for a syslog server](syslog.md#when-the-server-does-not-take-what-it-is-sent): check the address, the port, the firewall, the certificate. If the server that sends mail can be reached, it takes the connection and then drops the messages: look at its log. |
 | It did not take the user name or the password | Has the password of the mailbox, or of the database, been changed or has it expired? Give the new one on the server. |
 | The mailbox could not be opened | Check the name of the mailbox in `HD_IMAP_URL`, and that the account may read it. |
 | It answered that it cannot do it now | The server has a problem of its own, or too many connections: look at its log. |

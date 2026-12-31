@@ -12558,7 +12558,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Reading: the last read that worked. Sending: the last message sent, or when the server answered\nagain after it had failed. Identity provider: the last sign-in it confirmed."
+            "description": "Reading: the last read that worked. Sending: the last message sent. Identity provider:\nthe last sign-in it confirmed."
           },
           "server": {
             "type": "string",
@@ -15368,6 +15368,42 @@
           }
         }
       },
+      "FaultAnswered": {
+        "type": "string",
+        "description": "Why something that answers, or was not even asked, does not work.",
+        "enum": [
+          "credentials_refused",
+          "mailbox_not_opened",
+          "server_refused",
+          "messages_refused",
+          "unexpected_answer",
+          "message_not_stored",
+          "authorities_not_read"
+        ]
+      },
+      "FaultEndedBy": {
+        "type": "string",
+        "description": "What ended a fault.",
+        "enum": [
+          "works_again",
+          "switched_off",
+          "removed",
+          "not_set",
+          "nothing_waits"
+        ]
+      },
+      "FaultReason": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SyslogFailure",
+            "description": "The connection did not come about or broke, for the same reasons as one to a syslog server."
+          },
+          {
+            "$ref": "#/components/schemas/FaultAnswered"
+          }
+        ],
+        "description": "Why something does not work, as an entry of its fault says in `after.reason`."
+      },
       "FiguresPerAgent": {
         "type": "object",
         "description": "Whether figures per agent are on, as every agent reads it.",
@@ -16281,7 +16317,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Since when reading does not work, as the activity record tells it: the first failed attempt, once\nthere were three in a row over 15 seconds or more, also from before the core started. Null while it\nworks."
+            "description": "Since when reading does not work, as the activity record tells it: the first failed attempt, once\nthere were three in a row over 15 seconds or more, also from before the core started; at once when the\nfile of the certificate authorities (HD_MAIL_CA_FILE) cannot be read. Null while it works."
           },
           "sending": {
             "oneOf": [
@@ -18783,7 +18819,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EntriesNotArriving",
-                "description": "Set from the third attempt to send that fails, once 15 seconds have passed since the first one, until\nevery entry that waits has arrived; null otherwise."
+                "description": "Set while the record tells of a fault of the server: from the third attempt to send that fails, once 15\nseconds have passed since the first one, until every entry that waits has arrived; null otherwise."
               },
               {
                 "type": "null"
@@ -21555,7 +21591,7 @@
       },
       "SyslogFailure": {
         "type": "string",
-        "description": "Why a syslog server does not have what it was sent, for whoever sets it up to act on.",
+        "description": "Why a connection to a server did not come about or broke, for whoever set it up to act on.",
         "enum": [
           "name_not_found",
           "refused",

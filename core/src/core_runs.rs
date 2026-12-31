@@ -5,10 +5,11 @@
 //! # A stop that was none
 //!
 //! A core that starts has a row, which it says every [`BEAT`] that it is still at work in, and takes away as
-//! it stops. One that is killed leaves it there: the next core finds it, and tells of it once it was not
+//! it stops. One that is killed leaves it there: the next core finds it, and tells of it when it was not
 //! seen for [`LOST_AFTER`], at its start or up to that long after it. It waits because the row alone does not
 //! say whether the other has ended: where a second core runs beside the first, neither's start nor its stop
-//! says anything of the other.
+//! says anything of the other. When a core was last seen goes by the database's clock, the one they share,
+//! and each is told of once, also when it was only held still and goes on.
 //!
 //! # The database out of reach
 //!
@@ -24,8 +25,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::clock::Clock;
-use crate::faults::{Answered, EndedBy, FaultOf, Reason, is_a_fault, of_connection};
-use crate::security_record::connection::SyslogFailure;
+use crate::connection_failure::{ConnectionFailure, of_no_answer};
+use crate::faults::{Answered, EndedBy, FaultOf, Reason, is_a_fault};
 use crate::security_record::{self, Concerned, Core, Recording, What, Written};
 
 /// The version of this core.
@@ -43,8 +44,7 @@ const STOPS_WITHIN: Duration = Duration::from_secs(5);
 /// How long a core that stops waits for all of that: a look at the database may be under way.
 pub const STOPPING: Duration = Duration::from_secs(10);
 
-/// How long after a core was last seen it is said to have ended: some beats, and as far apart as the clocks
-/// of two cores may be.
+/// How long after a core was last seen it is said to have ended: some beats, by the database's clock.
 pub const LOST_AFTER: Duration = Duration::from_secs(120);
 
 /// Tells of the migrations that `hd` has just applied, and, for a core that starts (`serves`), of a version
@@ -170,7 +170,7 @@ impl Run {
             }
             Err(_) => {
                 tracing::warn!("the database does not answer the core in time");
-                SyslogFailure::NoAnswer.into()
+                ConnectionFailure::NoAnswer.into()
             }
         };
         let now = self.clock.now();
@@ -250,16 +250,14 @@ impl Run {
         Ok(entries)
     }
 
-    /// Keeps that this core is at work now: also one that another core has said to be lost, as one that was
-    /// held still for minutes.
+    /// Keeps that this core is at work now, by the database's clock.
     async fn seen(&self, tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
         sqlx::query(
-            "INSERT INTO core_runs (id, version, last_seen_at) VALUES ($1, $2, $3)
-             ON CONFLICT (id) DO UPDATE SET last_seen_at = $3",
+            "INSERT INTO core_runs (id, version, last_seen_at) VALUES ($1, $2, now())
+             ON CONFLICT (id) DO UPDATE SET last_seen_at = now()",
         )
         .bind(self.id)
         .bind(&self.version)
-        .bind(self.clock.now())
         .execute(&mut **tx)
         .await?;
         Ok(())
@@ -270,12 +268,28 @@ impl Run {
         &self,
         tx: &mut Transaction<'_, Postgres>,
     ) -> sqlx::Result<Vec<Written>> {
+        // Those told of long ago do not go on any more, and one whose row is held is at work.
+        sqlx::query(
+            "DELETE FROM core_runs
+             WHERE id IN (
+                 SELECT id FROM core_runs
+                 WHERE id <> $1 AND told_as_lost AND last_seen_at < now() - interval '30 days'
+                 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(self.id)
+        .execute(&mut **tx)
+        .await?;
         let lost: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
-            "DELETE FROM core_runs WHERE id <> $1 AND last_seen_at < $2
+            "UPDATE core_runs SET told_as_lost = true
+             WHERE id IN (
+                 SELECT id FROM core_runs
+                 WHERE id <> $1 AND NOT told_as_lost
+                   AND last_seen_at < now() - make_interval(secs => $2)
+                 FOR UPDATE SKIP LOCKED)
              RETURNING id, version, last_seen_at",
         )
         .bind(self.id)
-        .bind(self.clock.now() - LOST_AFTER)
+        .bind(LOST_AFTER.as_secs_f64())
         .fetch_all(&mut **tx)
         .await?;
         let mut entries = Vec::with_capacity(lost.len());
@@ -341,9 +355,7 @@ fn why(error: &sqlx::Error) -> Reason {
             Some(code) if code.starts_with("28") => Answered::CredentialsRefused.into(),
             _ => Answered::ServerRefused.into(),
         },
-        sqlx::Error::PoolTimedOut => SyslogFailure::NoAnswer.into(),
-        other => of_connection(other)
-            .unwrap_or(SyslogFailure::NoAnswer)
-            .into(),
+        sqlx::Error::PoolTimedOut => ConnectionFailure::NoAnswer.into(),
+        other => of_no_answer(other).into(),
     }
 }

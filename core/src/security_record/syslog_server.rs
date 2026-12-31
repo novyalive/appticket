@@ -32,14 +32,15 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::categories::{Category, SyslogSeverity};
-use super::connection::{SyslogFailure, send};
+use super::connection::send;
 use super::forwarding::{CLOCKS_APART, all_well_if_nothing_waits, end_of_fault, is_left_out};
 use super::syslog_message::{frames, test_frame};
 use super::{Concerned, Recording, Stamp, What, Written};
 use crate::advisory_locks::{SYSLOG_SERVER, take_the_turn};
 use crate::clock::Clock;
+use crate::connection_failure::ConnectionFailure;
 use crate::error::{Error, Result, rule};
-use crate::faults::{EndedBy, is_a_fault};
+use crate::faults::EndedBy;
 
 /// What only an Administrator does, as its refusals say it.
 pub const CHANGE: &str = "set up, change or remove the syslog server";
@@ -99,8 +100,8 @@ pub const USUAL_CATEGORIES: [Category; 3] = [
 pub struct SecurityRecordForwarding {
     /// Null when no server is set up, and the entries go nowhere but the record and the core's log.
     pub syslog_server: Option<SyslogServer>,
-    /// Set from the third attempt to send that fails, once 15 seconds have passed since the first one, until
-    /// every entry that waits has arrived; null otherwise.
+    /// Set while the record tells of a fault of the server: from the third attempt to send that fails, once 15
+    /// seconds have passed since the first one, until every entry that waits has arrived; null otherwise.
     pub not_arriving: Option<EntriesNotArriving>,
     /// How many entries were removed at the end of their retention time before they could be sent, since the
     /// server was set up.
@@ -117,14 +118,14 @@ pub struct EntriesNotArriving {
     pub waiting: i64,
     /// Why the last attempt failed; null once one succeeded, or the server was changed: those that wait are
     /// being sent.
-    pub reason: Option<SyslogFailure>,
+    pub reason: Option<ConnectionFailure>,
 }
 
 /// What came of trying a syslog server.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyslogServerTried {
     /// Why the server did not take the test message; null when it did.
-    pub reason: Option<SyslogFailure>,
+    pub reason: Option<ConnectionFailure>,
 }
 
 impl SyslogServer {
@@ -313,12 +314,12 @@ fn fingerprints(certificates: Option<&str>) -> Vec<String> {
 }
 
 /// The server there is now, if one is set up, and whether the entries arrive.
-pub async fn current(db: &PgPool, clock: &Clock) -> Result<SecurityRecordForwarding> {
+pub async fn current(db: &PgPool) -> Result<SecurityRecordForwarding> {
     // In one statement, so that an entry removed meanwhile is counted once: with those that wait for it to be
     // cleared or with those cleared.
     let how_it_goes: Option<HowItGoes> = sqlx::query_as(
         "SELECT host, port, encrypted, certificate_authority, lowest_severity, categories,
-                failed_attempts, failing_since, failing_for, waiting,
+                CASE WHEN fault_recorded THEN failing_since END AS failing_since, failing_for, waiting,
                 ended_unsent + ended AS ended_unsent
          FROM syslog_server,
               LATERAL (SELECT count(entry.id) AS waiting,
@@ -336,22 +337,15 @@ pub async fn current(db: &PgPool, clock: &Clock) -> Result<SecurityRecordForward
             ended_unsent: 0,
         });
     };
-    // Said when it is a fault: a server that restarts goes unsaid, also when several cores make the attempts
-    // one right after the other.
-    let said = now.waiting > 0
-        && now
-            .failing_since
-            .is_some_and(|since| is_a_fault(now.failed_attempts, since, clock.now()));
     Ok(SecurityRecordForwarding {
         syslog_server: Some(now.server.into()),
-        not_arriving: now
-            .failing_since
-            .filter(|_| said)
-            .map(|since| EntriesNotArriving {
+        not_arriving: now.failing_since.filter(|_| now.waiting > 0).map(|since| {
+            EntriesNotArriving {
                 since,
                 waiting: now.waiting,
                 reason: now.failing_for,
-            }),
+            }
+        }),
         ended_unsent: now.ended_unsent,
     })
 }
@@ -360,9 +354,9 @@ pub async fn current(db: &PgPool, clock: &Clock) -> Result<SecurityRecordForward
 struct HowItGoes {
     #[sqlx(flatten)]
     server: Stored,
-    failed_attempts: i32,
+    /// Since when it has a fault, whose beginning the record tells of.
     failing_since: Option<OffsetDateTime>,
-    failing_for: Option<SyslogFailure>,
+    failing_for: Option<ConnectionFailure>,
     waiting: i64,
     ended_unsent: i64,
 }

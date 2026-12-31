@@ -89,8 +89,9 @@ the one before may not run on the database they leave: going back then means res
   says for each add-on how many events ended undelivered, those from before the upgrade included, and since
   when ([the guide](guide/administration.md#add-ons)).
 
-- While sending mail does not work the core connects to the mail server once a minute, to tell when it is
-  back, and so it asks an add-on that receives no events, while it does not answer, for its assets' states.
+- While the mail server that sends cannot be reached the core connects to it once a minute, to tell when it is
+  back; every 30 minutes, and as it starts, when the server refuses the password, so as not to have the account
+  locked. While an add-on does not answer, the core asks it once a minute for its assets' states.
 
 ### Scripts that use the API
 

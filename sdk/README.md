@@ -354,9 +354,9 @@ stores it. Meanwhile it asks the add-on no more: one read in 30 seconds, and eve
 arrives while that read is under way, of the ticket list as of the list of assets, waits for it,
 at most 5 seconds. Each replica of the core keeps its own.
 
-An add-on that receives no events and does not answer this read for longer than a moment has a fault in the
-activity record; until it answers again each replica also asks it once a minute, whether or not anyone looks.
-Of an add-on that receives events the deliveries tell that, and any answer to them counts, a refusal too.
+An add-on that does not answer this read, or the deliveries of its events, for longer than a moment has a
+fault in the activity record: any answer counts as one, an error too. Once a read or a delivery had no answer,
+each replica also asks for this read once a minute, whether or not anyone looks, until the add-on answers.
 
 What agents see of each of the add-on's assets in the list:
 

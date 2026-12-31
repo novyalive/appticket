@@ -3,7 +3,7 @@
 //! and one when it ends; what is removed at the end of its time; and the settings that are missing. The
 //! syslog server's own fault is among the tests of the syslog server.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,13 +15,14 @@ use uuid::Uuid;
 
 use super::events_removed::{Desk, Does, Taker};
 use super::inbound_mail_limits::{ScriptedServer, read_once_at};
+use super::portal_sign_in::ask_link;
 use super::security_record::all_entries;
 use super::ticket_turns::instant;
-use super::{Client, Logs};
+use super::{AppState, Client, Logs};
 use crate::addons::TICKET_OPENED;
 use crate::clock::Clock;
 use crate::core_runs::{LOST_AFTER, Run, upgraded};
-use crate::faults;
+use crate::faults::{self, Setting};
 use crate::imap::MailboxConfig;
 use crate::outbound;
 use crate::security_record::Recording;
@@ -245,7 +246,7 @@ async fn a_reason_holds_nothing_of_what_a_server_says(db: PgPool) {
         clock.advance(30 * SECOND);
     }
     let smtp = Smtp::start().await;
-    smtp.answers("535 5.7.8");
+    smtp.refuses_the_password(true);
     let outbox = Outbox::new(&db).await;
     for _ in 0..3 {
         outbox.sends(&smtp).await;
@@ -275,7 +276,20 @@ async fn a_reason_holds_nothing_of_what_a_server_says(db: PgPool) {
 struct Smtp {
     port: u16,
     answer: Arc<Mutex<Option<&'static str>>>,
+    login: Arc<Login>,
+    /// Whether it refuses whoever connects, in place of its greeting.
+    refuses_all: Arc<AtomicBool>,
 }
+
+/// How a mail server takes the password, which is given with every connection.
+#[derive(Default)]
+struct Login {
+    refuses: AtomicBool,
+    tries: AtomicUsize,
+}
+
+/// An answer that is none: the connection is closed at each recipient.
+const CLOSES: &str = "closes";
 
 impl Smtp {
     async fn start() -> Smtp {
@@ -283,11 +297,18 @@ impl Smtp {
         let smtp = Smtp {
             port: listener.local_addr().unwrap().port(),
             answer: Arc::default(),
+            login: Arc::default(),
+            refuses_all: Arc::default(),
         };
-        let answer = smtp.answer.clone();
+        let (answer, login) = (smtp.answer.clone(), smtp.login.clone());
+        let refuses_all = smtp.refuses_all.clone();
         tokio::spawn(async move {
-            while let Ok((client, _)) = listener.accept().await {
-                tokio::spawn(Smtp::talk(client, answer.clone()));
+            while let Ok((mut client, _)) = listener.accept().await {
+                if refuses_all.load(Ordering::SeqCst) {
+                    client.write_all(b"554 5.3.2 no service\r\n").await.unwrap();
+                    continue;
+                }
+                tokio::spawn(Smtp::talk(client, answer.clone(), login.clone()));
             }
         });
         smtp
@@ -296,6 +317,7 @@ impl Smtp {
     async fn talk(
         client: TcpStream,
         answer: Arc<Mutex<Option<&'static str>>>,
+        login: Arc<Login>,
     ) -> std::io::Result<()> {
         let mut client = BufReader::new(client);
         client.write_all(b"220 mail.example.com\r\n").await?;
@@ -303,6 +325,15 @@ impl Smtp {
         while client.read_line(&mut line).await? > 0 {
             let refusal = *answer.lock().unwrap();
             let said = match (line.get(..4), refusal) {
+                (Some("EHLO"), _) => "250-mail.example.com\r\n250 AUTH PLAIN".to_owned(),
+                (Some("AUTH"), _) => {
+                    login.tries.fetch_add(1, Ordering::SeqCst);
+                    match login.refuses.load(Ordering::SeqCst) {
+                        true => format!("535 5.7.8 {}", SAID.join(" ")),
+                        false => "235 fine".to_owned(),
+                    }
+                }
+                (Some("RCPT"), Some(CLOSES)) => return Ok(()),
                 (Some("RCPT"), Some(code)) => format!("{code} {}", SAID.join(" ")),
                 (Some("DATA"), _) => {
                     client.write_all(b"354 go on\r\n").await?;
@@ -319,7 +350,16 @@ impl Smtp {
         Ok(())
     }
 
-    /// The code it answers to each recipient, with [`SAID`]; it takes them again with "".
+    fn refuses_the_password(&self, refuses: bool) {
+        self.login.refuses.store(refuses, Ordering::SeqCst);
+    }
+
+    /// How many times it was given a password.
+    fn logins(&self) -> usize {
+        self.login.tries.load(Ordering::SeqCst)
+    }
+
+    /// The code it answers to each recipient, with [`SAID`], or [`CLOSES`]; it takes them again with "".
     fn answers(&self, code: &'static str) {
         *self.answer.lock().unwrap() = Some(code).filter(|code| !code.is_empty());
     }
@@ -329,6 +369,8 @@ impl Smtp {
 struct Outbox {
     db: PgPool,
     clock: Clock,
+    /// What the core remembers of its looks at the server.
+    look: Mutex<outbound::Look>,
     agent: Uuid,
     ticket: i64,
 }
@@ -340,6 +382,7 @@ impl Outbox {
         Outbox {
             db: db.clone(),
             clock: Clock::test(),
+            look: Mutex::default(),
             agent: testing::agent(db, "lena@northgate.test").await,
             ticket: testing::ticket(db, customer, Some(ada), "first@brightfield.test").await,
         }
@@ -359,7 +402,7 @@ impl Outbox {
     }
 
     fn transport(port: u16) -> outbound::Transport {
-        outbound::transport(&format!("smtp://127.0.0.1:{port}"), None).unwrap()
+        outbound::transport(&format!("smtp://helpdesk:Tr0ub4dor@127.0.0.1:{port}"), None).unwrap()
     }
 
     /// Sends what is due: how many went.
@@ -376,8 +419,17 @@ impl Outbox {
         self.round(smtp.port).await
     }
 
+    /// Has the replies that wait tried again now: the database, which dates them, has no clock of the test.
+    async fn has_all_due(&self) {
+        let due = "UPDATE messages SET next_attempt_at = NULL WHERE direction = 'outbound'";
+        sqlx::query(due).execute(&self.db).await.unwrap();
+    }
+
     async fn looks(&self, port: u16) {
-        outbound::look_whether_back(&self.db, &Outbox::transport(port), &self.clock).await;
+        let mut look = std::mem::take(&mut *self.look.lock().unwrap());
+        look.whether_back(&self.db, &Outbox::transport(port), &self.clock)
+            .await;
+        *self.look.lock().unwrap() = look;
     }
 }
 
@@ -436,8 +488,7 @@ async fn a_message_refused_is_no_fault_and_all_of_them_are(db: PgPool) {
     outbox.sends(&smtp).await;
     for _ in 0..6 {
         outbox.clock.advance(HOUR);
-        let due = "UPDATE messages SET next_attempt_at = NULL WHERE direction = 'outbound'";
-        sqlx::query(due).execute(&db).await.unwrap();
+        outbox.has_all_due().await;
         assert_eq!(outbox.round(smtp.port).await, 0);
     }
     assert_eq!(operation(&api).await, Vec::<Value>::new());
@@ -456,6 +507,182 @@ async fn a_message_refused_is_no_fault_and_all_of_them_are(db: PgPool) {
         kinds(&operation(&api).await),
         ["mail_sending.fault_began", "mail_sending.fault_ended"]
     );
+}
+
+/// Two attempts that fail and nobody makes another after are no beginning of a fault that comes days later:
+/// the core looks by itself whether the server is back, and an answer of the server to a message says it is,
+/// also when it is a refusal.
+#[sqlx::test]
+async fn attempts_that_failed_days_ago_do_not_count_once_the_server_has_answered(db: PgPool) {
+    let api = Client::new(&db).await;
+    let outbox = Outbox::new(&db).await;
+    let smtp = Smtp::start().await;
+    let way = Way::to("127.0.0.1", smtp.port).await;
+    outbox.reply().await;
+    for answers in ["", "550 5.1.1"] {
+        way.cut();
+        for _ in 0..2 {
+            outbox.has_all_due().await;
+            assert_eq!(outbox.round(way.port).await, 0);
+            outbox.clock.advance(30 * SECOND);
+        }
+        way.open();
+        smtp.answers(answers);
+        if answers.is_empty() {
+            outbox.looks(way.port).await;
+        } else {
+            outbox.has_all_due().await;
+            assert_eq!(outbox.round(way.port).await, 0);
+        }
+        outbox.clock.advance(3 * DAY);
+        way.cut();
+        outbox.has_all_due().await;
+        assert_eq!(outbox.round(way.port).await, 0);
+        assert_eq!(operation(&api).await, Vec::<Value>::new(), "{answers}");
+        way.open();
+        outbox.looks(way.port).await;
+    }
+
+    // What it looks at counts as any other attempt.
+    way.cut();
+    outbox.has_all_due().await;
+    assert_eq!(outbox.round(way.port).await, 0);
+    for _ in 0..2 {
+        outbox.clock.advance(60 * SECOND);
+        outbox.looks(way.port).await;
+    }
+    assert_eq!(kinds(&operation(&api).await), ["mail_sending.fault_began"]);
+}
+
+/// A server that takes the connection and the password, and then drops each message or puts it off, does not
+/// work: that it answers ends no such fault, only a message sent does.
+#[sqlx::test]
+async fn a_server_that_answers_and_takes_no_message_has_one_fault_until_it_takes_one(db: PgPool) {
+    let api = Client::new(&db).await;
+    let outbox = Outbox::new(&db).await;
+    let smtp = Smtp::start().await;
+    let mut told = 0;
+    for (answers, reason) in [
+        (CLOSES, "closed"),
+        ("421 4.3.2", "server_refused"),
+        ("454 4.7.0", "server_refused"),
+        ("530 5.7.0", "credentials_refused"),
+    ] {
+        smtp.answers(answers);
+        for _ in 0..6 {
+            outbox.sends(&smtp).await;
+            outbox.looks(smtp.port).await;
+            outbox.clock.advance(30 * SECOND);
+        }
+        let entries = operation(&api).await;
+        assert_eq!(kinds(&entries[told..]), ["mail_sending.fault_began"]);
+        smtp.answers("");
+        outbox.looks(smtp.port).await;
+        assert_eq!(operation(&api).await.len(), told + 1);
+        assert_eq!(outbox.sends(&smtp).await, 1);
+        let entries = operation(&api).await;
+        let lasted = 180 * SECOND;
+        a_fault(
+            &entries[told..],
+            "mail_sending",
+            reason,
+            lasted,
+            "works_again",
+        );
+        outbox.has_all_due().await;
+        outbox.round(smtp.port).await;
+        told = entries.len();
+    }
+}
+
+/// A server that refuses whoever connects has answered no message: its fault begins, also with one message
+/// that waits, and does not end while it answers so.
+#[sqlx::test]
+async fn a_server_that_refuses_the_connection_has_not_answered_a_message(db: PgPool) {
+    let api = Client::new(&db).await;
+    let outbox = Outbox::new(&db).await;
+    let smtp = Smtp::start().await;
+    smtp.refuses_all.store(true, Ordering::SeqCst);
+    outbox.sends(&smtp).await;
+    for _ in 0..3 {
+        outbox.clock.advance(60 * SECOND);
+        outbox.looks(smtp.port).await;
+    }
+    for _ in 0..3 {
+        outbox.has_all_due().await;
+        outbox.sends(&smtp).await;
+        outbox.clock.advance(60 * SECOND);
+    }
+    let entries = operation(&api).await;
+    assert_eq!(kinds(&entries), ["mail_sending.fault_began"]);
+    smtp.refuses_all.store(false, Ordering::SeqCst);
+    outbox.looks(smtp.port).await;
+    let entries = operation(&api).await;
+    let lasted = 360 * SECOND;
+    a_fault(
+        &entries,
+        "mail_sending",
+        "server_refused",
+        lasted,
+        "works_again",
+    );
+}
+
+/// A server that takes no message without a password it was not given is told of also when only sign-in links
+/// are sent; that it refuses the addresses of some is not, as anybody can ask for a link to any.
+#[sqlx::test]
+async fn a_server_that_wants_a_password_is_told_of_by_sign_in_links_too(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mut outbox = Outbox::new(&db).await;
+    let portal = Client::anonymous(AppState::for_tests(&db));
+    outbox.clock = portal.state.session_limits.clock().clone();
+    let customer = testing::customer(&db, "Oakmont").await;
+    let smtp = Smtp::start().await;
+    for answers in ["550 5.1.1", "530 5.7.0"] {
+        assert_eq!(operation(&api).await, Vec::<Value>::new());
+        smtp.answers(answers);
+        for of in 0..4 {
+            let address = format!("{of}-{}@oakmont.test", &answers[..3]);
+            testing::requester(&db, customer, &address).await;
+            ask_link(&portal, &address, "en").await;
+            assert_eq!(outbox.round(smtp.port).await, 0);
+            outbox.clock.advance(10 * SECOND);
+        }
+    }
+    let entries = operation(&api).await;
+    assert_eq!(kinds(&entries), ["mail_sending.fault_began"]);
+    assert_eq!(entries[0]["after"]["reason"], "credentials_refused");
+}
+
+/// A password that the server refuses is tried again seldom, as many tries can lock the account; but at once
+/// by a core that starts, which may have been given another.
+#[sqlx::test]
+async fn a_password_refused_is_seldom_tried_again(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mut outbox = Outbox::new(&db).await;
+    let smtp = Smtp::start().await;
+    outbox.looks(smtp.port).await;
+    assert_eq!(smtp.logins(), 0, "nothing has failed");
+    smtp.refuses_the_password(true);
+    for _ in 0..3 {
+        outbox.sends(&smtp).await;
+        outbox.clock.advance(30 * SECOND);
+    }
+    assert_eq!(kinds(&operation(&api).await), ["mail_sending.fault_began"]);
+    let tried = smtp.logins();
+    for _ in 0..60 {
+        outbox.looks(smtp.port).await;
+        outbox.clock.advance(60 * SECOND);
+    }
+    assert_eq!(smtp.logins(), tried + 2, "in an hour");
+
+    outbox.look = Mutex::default();
+    smtp.refuses_the_password(false);
+    outbox.looks(smtp.port).await;
+    let entries = operation(&api).await;
+    let lasted = (90 + 60 * 60) * SECOND;
+    let reason = "credentials_refused";
+    a_fault(&entries, "mail_sending", reason, lasted, "works_again");
 }
 
 /// An add-on that takes no connection, or ends it without an answer, has one entry when that begins and one
@@ -527,8 +754,8 @@ async fn an_add_on_that_is_switched_off_is_no_fault(db: PgPool) {
         desk.opens().await;
         desk.delivers().await;
         desk.clock.advance(5 * 60 * SECOND);
-        let why = crate::security_record::connection::SyslogFailure::NoAnswer;
-        faults::failed(&db, &desk.clock, faults::Attempted::Addon(id), why).await;
+        let why = crate::connection_failure::ConnectionFailure::NoAnswer;
+        faults::failed(&db, &desk.clock, faults::Attempted::Deliveries(id), why).await;
     }
     let entries = operation(&desk.api).await;
     let lasted = 4 * 5 * 60 * SECOND;
@@ -575,6 +802,146 @@ async fn an_add_on_without_events_is_told_of_by_the_reads_of_its_assets(db: PgPo
     a_fault(&entries, "addon", "closed", lasted, "works_again");
 }
 
+/// Two reads that nobody makes another after are no beginning of a fault that comes days later: the core
+/// asks by itself, and what it finds counts.
+#[sqlx::test]
+async fn reads_that_failed_days_ago_do_not_count_once_the_add_on_has_answered(db: PgPool) {
+    let watched = Watched::new(&db, &[]).await;
+    watched.taker.reads(Does::NotAnswer);
+    watched.reads(2).await;
+    watched.taker.reads(Does::Refuses);
+    watched.looks().await;
+    watched.desk.clock.advance(3 * DAY);
+    watched.taker.reads(Does::NotAnswer);
+    watched.reads(1).await;
+    assert_eq!(watched.operation().await, Vec::<Value>::new());
+    watched.looks().await;
+    watched.looks().await;
+    let entries = watched.operation().await;
+    assert_eq!(kinds(&entries), ["addon.fault_began"]);
+}
+
+/// An add-on that receives events and has assets, `probe-monitor`.
+struct Watched {
+    desk: Desk,
+    taker: Taker,
+}
+
+impl Watched {
+    async fn new(db: &PgPool, events: &[&str]) -> Watched {
+        let mut desk = Desk::new(db).await;
+        desk.api.state.clock = desk.clock.clone();
+        let taker = Taker::registered(db, "probe-monitor", events).await;
+        let customer = testing::customer(db, "Oakmont").await;
+        supplied_asset(db, customer, "SRV-01", "probe-monitor", "host-1").await;
+        Watched { desk, taker }
+    }
+
+    /// An agent opens the assets so many times, each past what the core keeps of the one before.
+    async fn reads(&self, times: usize) {
+        for _ in 0..times {
+            self.desk.api.get("/api/assets").await;
+            self.desk.clock.advance(31 * SECOND);
+        }
+    }
+
+    /// The core looks whether it is back.
+    async fn looks(&self) {
+        let state = &self.desk.api.state;
+        let (db, client) = (&state.db, &state.addon_client);
+        crate::asset_states::look_whether_back(db, client, &self.desk.clock)
+            .await
+            .unwrap();
+        self.desk.clock.advance(60 * SECOND);
+    }
+
+    async fn operation(&self) -> Vec<Value> {
+        operation(&self.desk.api).await
+    }
+}
+
+/// An add-on that receives events and is dead has its fault also when nothing happens on any ticket: a read
+/// without an answer says it.
+#[sqlx::test]
+async fn an_add_on_with_events_is_told_of_by_the_reads_too(db: PgPool) {
+    let watched = Watched::new(&db, &[TICKET_OPENED]).await;
+    watched.taker.now(Does::NotAnswer);
+    watched.taker.reads(Does::NotAnswer);
+    watched.reads(4).await;
+    assert_eq!(kinds(&watched.operation().await), ["addon.fault_began"]);
+    watched.taker.now(Does::Takes);
+    watched.taker.reads(Does::Takes);
+    watched.looks().await;
+    let entries = watched.operation().await;
+    let lasted = 4 * 31 * SECOND;
+    a_fault(&entries, "addon", "closed", lasted, "works_again");
+}
+
+/// An add-on that answers the one and not the other has one fault, from when the first is not answered to when
+/// both are: the answers in between do not end it and have it begin again.
+#[sqlx::test]
+async fn events_and_reads_that_differ_are_one_fault(db: PgPool) {
+    let watched = Watched::new(&db, &[TICKET_OPENED]).await;
+    let (desk, taker) = (&watched.desk, &watched.taker);
+    let by_turns = async || {
+        for _ in 0..5 {
+            desk.opens().await;
+            desk.delivers().await;
+            watched.reads(1).await;
+            watched.looks().await;
+            // Past the wait after an event without an answer.
+            desk.clock.advance(5 * 60 * SECOND);
+        }
+    };
+    // An answer with an error is one.
+    taker.now(Does::Refuses);
+    taker.reads(Does::Refuses);
+    by_turns().await;
+    assert_eq!(watched.operation().await, Vec::<Value>::new());
+
+    taker.now(Does::NotAnswer);
+    by_turns().await;
+    taker.reads(Does::NotAnswer);
+    by_turns().await;
+    taker.now(Does::Takes);
+    by_turns().await;
+    let entries = watched.operation().await;
+    assert_eq!(kinds(&entries), ["addon.fault_began"]);
+    let shown = addon(&desk.api, "probe-monitor").await;
+    let since = &entries[0]["after"]["failing_since"];
+    assert_eq!(&shown["not_answering_since"], since);
+
+    taker.reads(Does::Takes);
+    watched.looks().await;
+    let entries = watched.operation().await;
+    assert_eq!(kinds(&entries), ["addon.fault_began", "addon.fault_ended"]);
+    assert_eq!(&entries[1]["after"]["failing_since"], since);
+    by_turns().await;
+    assert_eq!(watched.operation().await.len(), 2);
+}
+
+/// The fault of an add-on whose waiting events have all ended is over when it answers the core that asks it,
+/// though there is nothing to deliver; while one waits, that one says it.
+#[sqlx::test]
+async fn the_fault_of_an_add_on_ends_also_when_no_event_waits(db: PgPool) {
+    let watched = Watched::new(&db, &[TICKET_OPENED]).await;
+    let (desk, taker) = (&watched.desk, &watched.taker);
+    taker.now(Does::NotAnswer);
+    desk.opens().await;
+    for _ in 0..4 {
+        desk.delivers().await;
+        desk.clock.advance(5 * 60 * SECOND);
+    }
+    watched.looks().await;
+    assert_eq!(kinds(&watched.operation().await), ["addon.fault_began"]);
+    desk.clock.advance(30 * DAY);
+    desk.removes().await;
+    watched.looks().await;
+    let mut entries = watched.operation().await;
+    entries.retain(|entry| entry["kind"] != "addon.events_undelivered");
+    assert_eq!(kinds(&entries), ["addon.fault_began", "addon.fault_ended"]);
+}
+
 /// The core that starts tells of a clean stop and of one that was none apart: the first has its entry, the
 /// second is told by the next start, with when the core was last at work.
 #[sqlx::test]
@@ -593,10 +960,9 @@ async fn a_clean_stop_and_one_that_was_not_are_told_apart(db: PgPool) {
     let mut second = start("1.2.3").await;
     clock.advance(HOUR);
     second.beat().await;
-    let last_seen = clock.now();
     // It is killed.
     drop(second);
-    clock.advance(LOST_AFTER + SECOND);
+    passes(&db, &clock, LOST_AFTER + SECOND).await;
     let third = start("1.3.0").await;
 
     let mut entries = operation(&api).await;
@@ -621,7 +987,10 @@ async fn a_clean_stop_and_one_that_was_not_are_told_apart(db: PgPool) {
     assert_eq!(entries[0]["after"]["version"], "1.2.3");
     let lost = &entries[3]["after"];
     assert_eq!(lost["core_id"], entries[2]["after"]["core_id"]);
-    assert_eq!(instant(&lost["last_seen_at"]), last_seen);
+    // By the database's clock.
+    let last_seen = time::OffsetDateTime::now_utc() - (LOST_AFTER + SECOND);
+    let told = instant(&lost["last_seen_at"]) - last_seen;
+    assert!(told.abs() < 30 * SECOND, "{told}");
     assert_eq!(entries[4]["after"]["version"], "1.3.0");
     third.stop().await;
 }
@@ -642,13 +1011,61 @@ async fn a_core_killed_a_moment_ago_is_told_of_a_little_later(db: PgPool) {
     next.beat().await;
     assert_eq!(kinds(&operation(&api).await), ["core.started"; 2]);
     for _ in 0..3 {
-        clock.advance(LOST_AFTER);
+        passes(&db, &clock, LOST_AFTER).await;
         next.beat().await;
     }
     assert_eq!(
         kinds(&operation(&api).await)[2..],
         ["core.stopped_unexpectedly"]
     );
+}
+
+/// `by` passes for the clock of the cores and for the database's, which says when each was last seen.
+async fn passes(db: &PgPool, clock: &Clock, by: Duration) {
+    clock.advance(by);
+    sqlx::query("UPDATE core_runs SET last_seen_at = last_seen_at - make_interval(secs => $1)")
+        .bind(by.as_secs_f64())
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// Cores whose clocks are far apart do not take each other for lost: when each was last at work goes by one
+/// clock, the database's.
+#[sqlx::test]
+async fn cores_whose_clocks_differ_do_not_take_each_other_for_lost(db: PgPool) {
+    let api = Client::new(&db).await;
+    let (one, ahead) = (Clock::test(), Clock::test());
+    ahead.advance(HOUR);
+    let start = async |clock: &Clock| Run::start(db.clone(), clock.clone(), "1.2.3").await;
+    let (mut one, mut other) = (start(&one).await.unwrap(), start(&ahead).await.unwrap());
+    for _ in 0..3 {
+        one.beat().await;
+        other.beat().await;
+    }
+    assert_eq!(kinds(&operation(&api).await), ["core.started"; 2]);
+}
+
+/// A core that was held still for minutes is told of as lost, and once: not again after it has gone on.
+#[sqlx::test]
+async fn a_core_is_told_of_as_lost_once(db: PgPool) {
+    let api = Client::new(&db).await;
+    let clock = Clock::test();
+    let start = async || Run::start(db.clone(), clock.clone(), "1.2.3").await;
+    let (mut held, mut other) = (start().await.unwrap(), start().await.unwrap());
+    for _ in 0..3 {
+        passes(&db, &clock, LOST_AFTER + SECOND).await;
+        other.beat().await;
+        held.beat().await;
+    }
+    let entries = operation(&api).await;
+    let told = entries
+        .iter()
+        .filter(|entry| entry["kind"] == "core.stopped_unexpectedly");
+    assert_eq!(told.count(), 1);
+    held.stop().await;
+    let entries = operation(&api).await;
+    assert_eq!(kinds(&entries).last(), Some(&"core.stopped"));
 }
 
 /// Two cores at once, as when one takes the other's place: the start and the stop of each say nothing of
@@ -664,12 +1081,12 @@ async fn two_cores_at_once_do_not_take_each_other_for_lost(db: PgPool) {
         .await
         .unwrap();
     for _ in 0..20 {
-        clock.advance(15 * SECOND);
+        passes(&db, &clock, 15 * SECOND).await;
         old.beat().await;
         new.beat().await;
     }
     old.stop().await;
-    clock.advance(15 * SECOND);
+    passes(&db, &clock, 15 * SECOND).await;
     new.beat().await;
     let entries = operation(&api).await;
     assert_eq!(
@@ -715,7 +1132,7 @@ async fn a_database_out_of_reach_is_told_of_once_it_is_back(db: PgPool) {
     for _ in 0..40 {
         one.beat().await;
         other.beat().await;
-        clock.advance(15 * SECOND);
+        passes(&db, &clock, 15 * SECOND).await;
     }
     let started = ["core.started", "core.started"];
     assert_eq!(kinds(&operation(&api).await), started);
@@ -837,9 +1254,9 @@ async fn a_missing_setting_is_told_of_once_and_so_when_it_is_given(db: PgPool) {
             reads_mail,
             sends_mail: true,
             settings: &[
-                ("HD_IMAP_URL", !reads_mail),
-                ("HD_MAIL_FROM", no_address),
-                ("HD_PUBLIC_URL", false),
+                ("HD_IMAP_URL", Setting::needed(reads_mail)),
+                ("HD_MAIL_FROM", Setting::needed(!no_address)),
+                ("HD_PUBLIC_URL", Setting::Given),
             ],
         };
         faults::at_startup(&db, &clock, &set).await.unwrap();
@@ -870,6 +1287,34 @@ async fn a_missing_setting_is_told_of_once_and_so_when_it_is_given(db: PgPool) {
     assert_eq!(
         settings[2],
         ("setting.given", &setting("HD_MAIL_FROM"), informational)
+    );
+}
+
+/// A setting that nothing needs any more was not given: that has no entry, and it is told of again when it is
+/// needed and missing.
+#[sqlx::test]
+async fn a_missing_setting_that_is_no_longer_needed_was_not_given(db: PgPool) {
+    let api = Client::new(&db).await;
+    let clock = Clock::test();
+    let told = async |setting: Setting| {
+        let set = faults::Set {
+            reads_mail: true,
+            sends_mail: true,
+            settings: &[("HD_TRUSTED_PROXIES", setting)],
+        };
+        faults::at_startup(&db, &clock, &set).await.unwrap();
+        clock.advance(SECOND);
+        kinds(&operation(&api).await).len()
+    };
+    assert_eq!(told(Setting::NotNeeded).await, 0);
+    assert_eq!(told(Setting::Missing).await, 1);
+    assert_eq!(told(Setting::NotNeeded).await, 1);
+    assert_eq!(told(Setting::Missing).await, 2);
+    assert_eq!(told(Setting::Given).await, 3);
+    let entries = operation(&api).await;
+    assert_eq!(
+        kinds(&entries),
+        ["setting.missing", "setting.missing", "setting.given"]
     );
 }
 

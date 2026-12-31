@@ -633,8 +633,8 @@ pub struct MailState {
     /// Reading the mailbox; null when no mailbox is configured.
     reading: Option<Activity>,
     /// Since when reading does not work, as the activity record tells it: the first failed attempt, once
-    /// there were three in a row over 15 seconds or more, also from before the core started. Null while it
-    /// works.
+    /// there were three in a row over 15 seconds or more, also from before the core started; at once when the
+    /// file of the certificate authorities (HD_MAIL_CA_FILE) cannot be read. Null while it works.
     #[serde(with = "time::serde::rfc3339::option")]
     reading_failing_since: Option<OffsetDateTime>,
     /// Sending replies; null when no server is configured, and replies wait in the outbox.
@@ -679,7 +679,7 @@ async fn mail_state(
         reading: state.mail.reading.as_ref().map(|t| t.snapshot()),
         reading_failing_since: faults::since(&state.db, Attempted::MailReading).await?,
         sending: state.mail.sending.as_ref().map(|t| t.snapshot()),
-        sending_failing_since: faults::since(&state.db, Attempted::MailSending).await?,
+        sending_failing_since: faults::since(&state.db, Attempted::MailServer).await?,
         from_address: state.sender.as_ref().map(|s| s.address.clone()),
         outbox: OutboxState {
             waiting,

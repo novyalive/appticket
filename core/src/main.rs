@@ -11,6 +11,8 @@ use clap::{Parser, Subcommand};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
+use crate::faults::Setting;
+
 mod actor;
 mod addon_tickets;
 mod addons;
@@ -25,6 +27,7 @@ mod catalog;
 mod cli;
 mod clock;
 mod conflicts;
+mod connection_failure;
 mod core_runs;
 mod customer_access;
 mod customers;
@@ -330,24 +333,17 @@ async fn main() -> anyhow::Result<()> {
             }
             let smtp_url = smtp_url.read()?;
             let imap_url = imap_url.read()?;
+            let settings = settings_needed(&SettingsGiven {
+                imap: imap_url.is_some(),
+                smtp: smtp_url.is_some(),
+                sender: sender.is_some(),
+                public_url: public_url.as_deref(),
+                trusted_proxies: !trusted_proxies.is_empty(),
+            });
             let set = faults::Set {
                 reads_mail: imap_url.is_some(),
                 sends_mail: smtp_url.is_some(),
-                settings: &[
-                    ("HD_IMAP_URL", imap_url.is_none()),
-                    ("HD_SMTP_URL", smtp_url.is_none()),
-                    ("HD_MAIL_FROM", sender.is_none()),
-                    (
-                        "HD_PUBLIC_URL",
-                        public_url
-                            .as_deref()
-                            .is_none_or(|url| url.trim().is_empty()),
-                    ),
-                    (
-                        "HD_TRUSTED_PROXIES",
-                        trusted_proxies.is_empty() && behind_a_proxy(public_url.as_deref()),
-                    ),
-                ],
+                settings: &settings,
             };
             faults::at_startup(&db, &by_clock, &set)
                 .await
@@ -386,7 +382,6 @@ async fn main() -> anyhow::Result<()> {
                         transport.clone(),
                         clock::Clock::system(),
                         faults::LOOKING,
-                        tracker.clone(),
                     ));
                     tokio::spawn(outbound::deliver(
                         db.clone(),
@@ -492,6 +487,32 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Which of the settings that the record tells of the core was given; `public_url` is HD_PUBLIC_URL.
+struct SettingsGiven<'a> {
+    imap: bool,
+    smtp: bool,
+    sender: bool,
+    public_url: Option<&'a str>,
+    trusted_proxies: bool,
+}
+
+/// Each of those settings by its name: given, missing or not needed.
+fn settings_needed(given: &SettingsGiven) -> [(&'static str, Setting); 5] {
+    let public_url = given.public_url.is_some_and(|url| !url.trim().is_empty());
+    // Only what stands in front of the core for certain has it need the proxy's addresses.
+    let trusted_proxies = match given.trusted_proxies {
+        false if !behind_a_proxy(given.public_url) => Setting::NotNeeded,
+        given => Setting::needed(given),
+    };
+    [
+        ("HD_IMAP_URL", Setting::needed(given.imap)),
+        ("HD_SMTP_URL", Setting::needed(given.smtp)),
+        ("HD_MAIL_FROM", Setting::needed(given.sender)),
+        ("HD_PUBLIC_URL", Setting::needed(public_url)),
+        ("HD_TRUSTED_PROXIES", trusted_proxies),
+    ]
+}
+
 /// Whether a reverse proxy stands in front of the core for certain: the core itself serves plain
 /// HTTP, so that something else serves a `public_url` (HD_PUBLIC_URL) that is https://.
 fn behind_a_proxy(public_url: Option<&str>) -> bool {
@@ -560,7 +581,7 @@ fn refuse_removed_settings(
 mod tests {
     use clap::{CommandFactory, FromArgMatches, Parser};
 
-    use super::{Cli, Command};
+    use super::{Cli, Command, Setting};
     use crate::cli::{AddonCommand, AgentCommand, CustomerCommand, RoleCommand};
     use crate::database::Database;
 
@@ -600,6 +621,33 @@ mod tests {
             assert!(!super::behind_a_proxy(Some(url)), "{url}");
         }
         assert!(!super::behind_a_proxy(None));
+    }
+
+    /// The proxy's addresses are missing only while the public address says that there is a proxy.
+    #[test]
+    fn the_proxy_s_addresses_are_needed_only_behind_one() {
+        let of = |public_url, trusted_proxies| {
+            let given = super::SettingsGiven {
+                imap: true,
+                smtp: true,
+                sender: true,
+                public_url,
+                trusted_proxies,
+            };
+            let [.., public_url, proxies] = super::settings_needed(&given);
+            assert_eq!(proxies.0, "HD_TRUSTED_PROXIES");
+            (public_url.1, proxies.1)
+        };
+        let (https, http) = (
+            Some("https://helpdesk.example.com"),
+            Some("http://192.0.2.10"),
+        );
+        assert_eq!(of(https, false), (Setting::Given, Setting::Missing));
+        assert_eq!(of(https, true), (Setting::Given, Setting::Given));
+        assert_eq!(of(http, false), (Setting::Given, Setting::NotNeeded));
+        assert_eq!(of(http, true), (Setting::Given, Setting::Given));
+        assert_eq!(of(None, false), (Setting::Missing, Setting::NotNeeded));
+        assert_eq!(of(Some(" "), false), (Setting::Missing, Setting::NotNeeded));
     }
 
     /// The command line `args` give, with the environment of the tests (such as CI's

@@ -49,19 +49,28 @@ ALTER TABLE security_record
 -- What fails now: a row from the first failed attempt until one works, so that a restart of the core
 -- neither forgets a fault nor tells it twice. It is written for the first three failed attempts in a row and
 -- when the fault begins, not for those after.
+--
+-- The settings that are missing are kept here too, from the first start without one to the start that has it
+-- or no longer needs it: they are no Fault as the glossary has it, but are told once in the same way.
 CREATE TABLE faults (
     -- The kind of thing that fails, and which one: the id of an add-on, the name of a setting, or nothing
     -- for what there is one of. The syslog server keeps its own in its row.
     of              text NOT NULL CHECK (of IN ('mail_reading', 'mail_sending', 'addon', 'setting')),
     which           text NOT NULL,
-    -- The first failed attempt, by the core's clock.
+    -- The way it was tried, where there are two that fail and work apart: they have a row each and one fault,
+    -- which ends when no way has it any more.
+    way             text NOT NULL DEFAULT '' CHECK (CASE of
+        WHEN 'mail_sending' THEN way IN ('server', 'messages')
+        WHEN 'addon' THEN way IN ('events', 'reads')
+        ELSE way = '' END),
+    -- The first failed attempt, by the core's clock; once it is a fault, that of the fault.
     failing_since   timestamptz NOT NULL,
     failed_attempts integer NOT NULL CHECK (failed_attempts BETWEEN 1 AND 3),
-    -- When its entry was written; none while it is too short to be a fault.
+    -- When it became a fault, or part of the one there was; none while it is too short to be one.
     began_at        timestamptz,
-    -- Why, as that entry says: a word of a fixed list.
+    -- Why the last of the attempts written here failed: a word of a fixed list. None for a setting.
     reason          text,
-    PRIMARY KEY (of, which)
+    PRIMARY KEY (of, which, way)
 );
 
 ALTER TABLE syslog_server
@@ -74,8 +83,10 @@ ALTER TABLE syslog_server
 CREATE TABLE core_runs (
     id           uuid PRIMARY KEY,
     version      text NOT NULL,
-    -- By the core's clock.
-    last_seen_at timestamptz NOT NULL
+    -- By the database's clock, which all cores share.
+    last_seen_at timestamptz NOT NULL,
+    -- Whether an entry told that it ended without stopping: that is told once, also of one that goes on.
+    told_as_lost boolean NOT NULL DEFAULT false
 );
 
 -- The version of the core that ran last and the last migration that an entry told of: none is known yet of

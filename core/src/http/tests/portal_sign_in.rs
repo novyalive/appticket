@@ -33,7 +33,11 @@ async fn brightfield_with_ada(db: &PgPool) -> (Uuid, Uuid) {
 
 /// Asks for a link to `address` from a portal page in `language`, and waits for the link to be
 /// sent, which the core does once it has answered.
-async fn ask_link(portal: &Client, address: &str, language: &str) -> (StatusCode, Value) {
+pub(super) async fn ask_link(
+    portal: &Client,
+    address: &str,
+    language: &str,
+) -> (StatusCode, Value) {
     let answer = portal
         .call(
             "POST",
@@ -624,7 +628,7 @@ async fn the_e_mail_speaks_the_requester_s_language(db: PgPool) {
 /// Asks for a link to `address` in English on a connection from `from` that carries the
 /// `X-Forwarded-For` lines `forwarded`, and waits for the link to be sent: the status, the headers
 /// and the body of the answer, as they came.
-async fn ask_link_from(
+pub(super) async fn ask_link_from(
     state: &AppState,
     from: &str,
     forwarded: &[&str],
@@ -927,7 +931,7 @@ const LINKS_PER_DOMAIN: u32 = crate::sign_in_limits::DEFAULT_LINKS_PER_DOMAIN;
 /// Asks for a link to each of `addresses`, the `n`th from the network address 203.0.113.`n`
 /// counted from `first`, so that none is held back for its address or where it comes from: the
 /// answers, as they came.
-async fn ask_links_from_many(
+pub(super) async fn ask_links_from_many(
     state: &AppState,
     first: u32,
     addresses: impl IntoIterator<Item = String>,

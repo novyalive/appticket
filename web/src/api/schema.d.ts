@@ -3929,8 +3929,8 @@ export interface components {
             last_error_at?: string | null;
             /**
              * Format: date-time
-             * @description Reading: the last read that worked. Sending: the last message sent, or when the server answered
-             *     again after it had failed. Identity provider: the last sign-in it confirmed.
+             * @description Reading: the last read that worked. Sending: the last message sent. Identity provider:
+             *     the last sign-in it confirmed.
              */
             last_success_at?: string | null;
             /** @description The server's host and port, or the identity provider's issuer; never the credentials. */
@@ -4998,6 +4998,18 @@ export interface components {
             ticket_number?: number | null;
             to_address?: string | null;
         };
+        /**
+         * @description Why something that answers, or was not even asked, does not work.
+         * @enum {string}
+         */
+        FaultAnswered: "credentials_refused" | "mailbox_not_opened" | "server_refused" | "messages_refused" | "unexpected_answer" | "message_not_stored" | "authorities_not_read";
+        /**
+         * @description What ended a fault.
+         * @enum {string}
+         */
+        FaultEndedBy: "works_again" | "switched_off" | "removed" | "not_set" | "nothing_waits";
+        /** @description Why something does not work, as an entry of its fault says in `after.reason`. */
+        FaultReason: components["schemas"]["SyslogFailure"] | components["schemas"]["FaultAnswered"];
         /** @description Whether figures per agent are on, as every agent reads it. */
         FiguresPerAgent: {
             /** @description Off until the help desk turns them on; while off no agent gets any, whatever their role. */
@@ -5325,8 +5337,8 @@ export interface components {
             /**
              * Format: date-time
              * @description Since when reading does not work, as the activity record tells it: the first failed attempt, once
-             *     there were three in a row over 15 seconds or more, also from before the core started. Null while it
-             *     works.
+             *     there were three in a row over 15 seconds or more, also from before the core started; at once when the
+             *     file of the certificate authorities (HD_MAIL_CA_FILE) cannot be read. Null while it works.
              */
             reading_failing_since?: string | null;
             sending?: components["schemas"]["Activity"] | null;
@@ -7566,7 +7578,7 @@ export interface components {
             on: boolean;
         };
         /**
-         * @description Why a syslog server does not have what it was sent, for whoever sets it up to act on.
+         * @description Why a connection to a server did not come about or broke, for whoever set it up to act on.
          * @enum {string}
          */
         SyslogFailure: "name_not_found" | "refused" | "no_answer" | "no_tls" | "certificate_of_another_authority" | "certificate_for_another_name" | "certificate_out_of_date" | "certificate_not_accepted" | "certificate_asked_for" | "closed" | "never_closed";

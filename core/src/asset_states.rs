@@ -20,13 +20,13 @@ use uuid::Uuid;
 use crate::addons::{ToAsk, read_answer, send_signed};
 use crate::catalog::Asset;
 use crate::clock::Clock;
+use crate::connection_failure::{ConnectionFailure, of_no_answer};
 use crate::customer_access::CustomerAccess;
 use crate::error::Result;
 use crate::faults::{self, Attempted};
 use crate::live_details::{
     DetailState, Label, LabelInput, RemoteAccess, RemoteAccessInput, addons_to_ask, clean_label,
 };
-use crate::security_record::connection::SyslogFailure;
 
 /// How long the core waits for an add-on's bulk read: the whole exchange, from connecting to the
 /// last byte of the answer.
@@ -143,7 +143,7 @@ enum Read {
     /// What it said of each asset, by its reference.
     Answered(HashMap<String, Said>),
     /// It did not answer in time, or could not be reached: its assets have no answer from it.
-    NoAnswer(SyslogFailure),
+    NoAnswer(ConnectionFailure),
     /// It answered anything but a 200 with asset states: it does not offer the read now, and its
     /// assets have no entry from it.
     NotOffered,
@@ -382,7 +382,7 @@ async fn read(client: &reqwest::Client, addon: &ToAsk) -> Read {
                 "no answer to the bulk read of asset states: its assets show no answer in the \
                  asset list, and the ticket list says nothing of them, until it answers GET \
                  /assets within the time sdk/README.md gives");
-            Read::NoAnswer(why_no_answer(&why))
+            Read::NoAnswer(of_no_answer(why.as_ref()))
         }
         Failure::NotOffered(status) if status == reqwest::StatusCode::NOT_FOUND => {
             // Not offering the read is no fault: told once a read, every 30 seconds at most.
@@ -419,21 +419,15 @@ enum Failure {
     BreaksTheContract(String),
 }
 
-/// Why an add-on did not answer, as the record tells it.
-fn why_no_answer(why: &anyhow::Error) -> SyslogFailure {
-    faults::of_connection(why.as_ref()).unwrap_or(SyslogFailure::NoAnswer)
-}
-
-/// Keeps whether the add-on `name` answered a bulk read, for the entries of its faults: only of one that
-/// receives no events, as the deliveries say it of the others ([`addons::deliver_due`]). Each is judged by one
-/// thing, so that one that does the first and not the second is not said to fail and work by turns.
+/// Keeps whether the add-on `name` answered a bulk read, for the entries of its faults. Any answer is one, an
+/// error too.
 async fn note(db: &PgPool, clock: &Clock, name: &str, read: &Read) {
-    let id = sqlx::query_scalar("SELECT id FROM addons WHERE name = $1 AND events = '{}'");
+    let id = sqlx::query_scalar("SELECT id FROM addons WHERE name = $1 AND enabled");
     let id: Option<Uuid> = match id.bind(name).fetch_optional(db).await {
         Ok(id) => id,
         Err(error) => return tracing::warn!(%error, "keeping whether an add-on answers failed"),
     };
-    let Some(addon) = id.map(Attempted::Addon) else {
+    let Some(addon) = id.map(Attempted::Reads) else {
         return;
     };
     match read {
@@ -442,8 +436,8 @@ async fn note(db: &PgPool, clock: &Clock, name: &str, read: &Read) {
     }
 }
 
-/// Looks, `every` so often, whether the add-ons that did not answer the bulk read are back: nobody may
-/// be looking at the assets then.
+/// Looks, `every` so often, whether the add-ons that did not answer are back: nobody may be looking at the
+/// assets then, nor any event be due.
 pub async fn look_for_those_back(
     db: PgPool,
     client: reqwest::Client,
@@ -458,26 +452,33 @@ pub async fn look_for_those_back(
     }
 }
 
-/// Asks once more for their asset states the add-ons that have a fault and receive no events.
+/// Asks for their asset states the add-ons that did not answer the last read or the last event, which counts
+/// as any other read. One whose events are not answered is not back while some wait, which say it as they are
+/// delivered; once none does, an answer to this says it.
 pub async fn look_whether_back(
     db: &PgPool,
     client: &reqwest::Client,
     clock: &Clock,
 ) -> sqlx::Result<()> {
     let silent: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT a.id, a.url, a.event_secret FROM faults f JOIN addons a ON a.id::text = f.which
-         WHERE f.of = 'addon' AND f.began_at IS NOT NULL AND a.enabled AND a.events = '{}'",
+        "SELECT id, url, event_secret FROM addons
+         WHERE enabled AND id::text IN (SELECT which FROM faults WHERE of = 'addon')",
     )
     .fetch_all(db)
     .await?;
     let asked = silent.iter().map(|(id, url, event_secret)| async move {
-        let answer = ask_in_time(client, url, event_secret).await;
-        if !matches!(answer, Err(Failure::NoAnswer(_))) {
-            faults::works(db, clock, Attempted::Addon(*id)).await;
+        if let Err(Failure::NoAnswer(why)) = ask_in_time(client, url, event_secret).await {
+            faults::failed(db, clock, Attempted::Reads(*id), of_no_answer(why.as_ref())).await;
+            return Ok(());
         }
+        faults::works(db, clock, Attempted::Reads(*id)).await;
+        if !crate::addons::events_wait(db, clock, *id).await? {
+            faults::works(db, clock, Attempted::Deliveries(*id)).await;
+        }
+        Ok(())
     });
-    futures_util::future::join_all(asked).await;
-    Ok(())
+    let asked = futures_util::future::join_all(asked).await;
+    asked.into_iter().collect()
 }
 
 /// [`ask`], ended within [`TIMEOUT`].

@@ -56,7 +56,7 @@
 //! An entry of the activity record refers to nothing and waits for nobody: it is written wherever what
 //! it tells of is. Those whose retention time has passed are removed by one core at a time, which
 //! takes [`SECURITY_RECORD_REMOVAL`], without waiting for it, then a shared lock on the settings, which
-//! say that time, and nothing else. The syslog server they go to is set up, changed and removed by one
+//! say that time, and last the count of those removed (`entries_removed`). The syslog server they go to is set up, changed and removed by one
 //! agent at a time: the agent is taken first, then [`SYSLOG_SERVER`], then its row, then the entries that
 //! wait to be sent and are not to be any more, which it deletes: all of them by a removal, those of a
 //! category that is left out by a change. Writing an entry reads that row without a lock
@@ -72,11 +72,14 @@
 //! and once made takes its event, alone: whoever holds an event waits for nothing more.
 //! Whether the add-on answered is kept in its row after that, in a statement of its own.
 //!
-//! What the activity record tells of how the product runs is kept in rows that nothing else locks, each
-//! taken after what it is about and before the entry: what fails (`faults`), after the add-on, held shared,
-//! when it is of one; the core's own run (`core_runs`) and the version there was (`installed_version`), with
-//! nothing before them; how many entries were removed (`entries_removed`), by the core that has the turn to
-//! remove them. The fault of the syslog server is in the server's row.
+//! What the activity record tells of how the product runs is kept in rows of its own, taken last: whoever
+//! holds them takes nothing more, but for the entry. What fails (`faults`) is changed by one at a time, which
+//! holds the whole table, after the add-on when it is of one: held shared, or by the change that switches it
+//! off, which has written its own entry by then. A core takes the version there was (`installed_version`)
+//! first, when the database was out of reach, as an upgrade takes it alone; then its run (`core_runs`), and
+//! those of the cores lost without waiting for one that another holds. How many entries were removed (`entries_removed`) is taken with the turn to remove
+//! them, as they are, and without it by whoever tells of them, alone. The fault of the syslog server is in
+//! the server's row.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before

@@ -23,9 +23,9 @@ use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 
 use crate::clock::Clock;
+use crate::connection_failure::{ConnectionFailure, of_connection};
 use crate::faults::{self, Answered, Attempted, Reason};
 use crate::mail::{self, HeadersOnly};
-use crate::security_record::connection::SyslogFailure;
 use crate::tls;
 
 /// The largest message read whole unless HD_MAIL_MAX_MESSAGE_BYTES says otherwise: 25 MiB, what
@@ -212,9 +212,9 @@ fn why_not_read(error: &anyhow::Error) -> Option<Reason> {
         return refused.then(|| Answered::MessageNotStored.into());
     }
     if error.chain().any(|cause| cause.is::<TimedOut>()) {
-        return Some(SyslogFailure::NoAnswer.into());
+        return Some(ConnectionFailure::NoAnswer.into());
     }
-    if let Some(why) = faults::of_connection(error.as_ref()) {
+    if let Some(why) = of_connection(error.as_ref()) {
         return Some(why.into());
     }
     let refused =
@@ -233,11 +233,11 @@ fn why_not_read(error: &anyhow::Error) -> Option<Reason> {
             )
         }) =>
         {
-            SyslogFailure::Closed.into()
+            ConnectionFailure::Closed.into()
         }
         Some(&LOGGING_IN) if refused.is_some() && !later => Answered::CredentialsRefused.into(),
         Some(&SELECTING) if refused.is_some() && !later => Answered::MailboxNotOpened.into(),
-        Some(&HANDSHAKE) => SyslogFailure::NoTls.into(),
+        Some(&HANDSHAKE) => ConnectionFailure::NoTls.into(),
         Some(&STORING) => Answered::MessageNotStored.into(),
         _ if refused.is_some() || error.chain().any(|cause| cause.is::<Refused>()) => {
             Answered::ServerRefused.into()
