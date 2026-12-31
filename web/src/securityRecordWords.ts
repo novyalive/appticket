@@ -71,6 +71,7 @@ const subjects = {
   'asset_kind.edited': 'assetKinds',
   'addon.display_name_changed': 'addons',
   'live_details_order.changed': 'addons',
+  'ticket.passage_removed': 'personalData',
   'syslog_server.set_up': 'record',
   'syslog_server.changed': 'record',
   'syslog_server.removed': 'record',
@@ -98,7 +99,7 @@ const subjects = {
 
 /** The kinds of entry to filter on, by what they are about. */
 export const securityRecordKinds = ([
-  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings', 'exports', 'record', 'operation',
+  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings', 'personalData', 'exports', 'record', 'operation',
 ] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
@@ -129,6 +130,10 @@ interface Values {
   lowest_severity?: SyslogSeverity
   categories?: RecordCategory[]
   waiting_left_out?: Partial<Record<RecordCategory, number>>
+  /** Of a passage removed, what it was in: one of the two. */
+  message_id?: string
+  note_id?: string
+  also_on_tickets?: number[]
 }
 
 type Detailed = Pick<SecurityRecordEntry,
@@ -250,6 +255,12 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
     return waited ? [t('securityRecord.waitingOfCategory', { category: t(`securityRecord.category.${category}`), number: String(waited) })] : []
   })
   if (leftOut.length > 0) lines.push(t('securityRecord.waitingLeftOut', { entries: leftOut.join(', ') }))
+  if (kind === 'ticket.passage_removed') {
+    lines.push(t(now.note_id ? 'securityRecord.passage.fromNote' : 'securityRecord.passage.fromMessage'))
+    if (now.also_on_tickets?.length) {
+      lines.push(t('securityRecord.passage.alsoOn', { tickets: now.also_on_tickets.map((number) => `#${number}`).join(', ') }))
+    }
+  }
   if (old.confirmed_this_entry === false) lines.push(t('securityRecord.serverDidNotConfirm'))
 
   // The core changes an agent by itself only as they sign in through the identity provider.
@@ -345,6 +356,7 @@ export const concerned = Object.keys({
   portal_email_link: true, figures_per_agent: true, security_record: true, statistics: true, syslog_server: true,
   sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
   core: true, database: true, mail_reading: true, mail_sending: true, setting: true,
+  ticket: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Every category, that of security first; a new one does not compile until it is here. */
@@ -361,8 +373,11 @@ export const categoriesWords = (t: T, some: readonly RecordCategory[]): string =
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>
   by_name ?? t(`securityRecord.by.${by_whom}`)
 
-/** What it concerns, by the name it had; an account that no agent has, and what there is one of, are only said to be so. */
+/** What it concerns, by the name it had, a ticket by its number; an account that no agent has, and what there is one of, are only said to be so. */
 export const concernsWords = (
   t: T,
   { concerns, concerns_name }: Pick<SecurityRecordEntry, 'concerns' | 'concerns_name'>,
-): string => concerns_name ?? t(`securityRecord.about.${concerns}`)
+): string => {
+  if (!concerns_name) return t(`securityRecord.about.${concerns}`)
+  return concerns === 'ticket' ? `#${concerns_name}` : concerns_name
+}

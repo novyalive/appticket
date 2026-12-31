@@ -280,12 +280,13 @@ async fn who_reads_the_record_is_given_the_agents_and_roles_to_filter_on(db: PgP
         [
             ("Administrator", &json!(false)),
             ("Agent", &json!(false)),
+            ("Privacy and security", &json!(false)),
             ("Reception", &json!(true)),
             ("Role of rhea@northgate.test", &json!(false)),
             ("Supervisor", &json!(false)),
         ]
     );
-    assert_eq!(roles[2]["id"], json!(removed));
+    assert_eq!(roles[3]["id"], json!(removed));
 
     let brightfield = testing::customer(&db, "Brightfield").await;
     let limited = CustomerAccess::Only(vec![brightfield]);

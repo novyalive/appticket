@@ -125,6 +125,7 @@ ticket, it opens a new one, as an e-mail answering it does).
 | `ticket_number` | The ticket it joined or opened, or `null` when it waits in the inbox. |
 | `from_address`, `from_name` | The sender. An e-mail's sender name is at most 200 characters: a longer one is cut, and ends with an ellipsis. |
 | `subject`, `body_text` | The subject and the plain-text body. An e-mail's subject is at most 500 characters, cut as the name is. Its body is at most 1 MiB: a longer one is cut, and its last line says so. Of an e-mail over the core's size limit, or that the mail server does not give whole, at most the headers are read: its `body_text` says so in place of the body. |
+| `removed_passages` | Where a passage was removed from `body_text` for good before the event was delivered: where each mark, which reads `[removed]`, starts, in characters (Unicode code points) from 0. The same word anywhere else is what someone wrote. Missing, take it as none. |
 | `automatic` | `true` when a mail system wrote the message by itself, such as an out-of-office reply, as its headers say (`Auto-Submitted`, `Precedence`). It joined the ticket it answers without changing anything else there, or waits in the inbox; it never opens a ticket. A delivery report is not marked. Missing, take it as `false`: in an event from a core older than this field, or recorded before the core was upgraded. |
 
 ### `ticket.opened`
@@ -492,7 +493,7 @@ sentence saying which scope is missing.
 | `GET /api/addon/customers/{id}/services` | `directory:read` | The active services a customer uses. |
 | `GET /api/addon/topics` | `directory:read` | The topics agents can give a ticket, at every level of the list, each followed by the topics under it, with its `path` in each language of the agents' UI (`{"en": "Account › Unlock", "it": "Account › Sblocco"}`); retired ones are left out. |
 | `GET /api/addon/tickets?requester_email=…` or `?customer=…` | `tickets:read` | Tickets that are not closed, of the requester the address belongs to (any of their addresses) or of a customer. |
-| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages (each with `automatic`, as in [`message.received`](#messagereceived), and with `sent_on_ticket`, the number and title of the other ticket a reply was sent on, when the children of a parent were resolved together and the requester of several got the message once: nothing more was sent for this one), links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
+| `GET /api/addon/tickets/{number}` | `tickets:read` | A ticket with its messages (each with `automatic` and `removed_passages`, as in [`message.received`](#messagereceived), and with `sent_on_ticket`, the number and title of the other ticket a reply was sent on, when the children of a parent were resolved together and the requester of several got the message once: nothing more was sent for this one), links and open proposals, whether an agent has worked on it, in `follows` the closed ticket a message on it opened this one from (by e-mail, in the portal or by an agent from the inbox), and in `followed_by` the tickets that follow this one, newest first, each by number and title; internal notes, announcements and remote sessions are never given to add-ons. |
 | `GET /api/addon/tickets/by-reference?reference=…` | `tickets:read` | The ticket the add-on opened with that ticket reference, in any state. |
 | `GET /api/addon/tickets/opened` | `tickets:read` | Every ticket the add-on opened that is not closed, with its ticket reference. |
 | `POST /api/addon/proposals` | `proposals:write` | Proposes something to the agents. |
@@ -878,7 +879,8 @@ agent gives the ticket a topic by hand.
 A ticket read with `GET /api/addon/tickets/{number}` or by its ticket reference carries its open
 `proposals`. The `content` of one is null when this version of the core does not know it: a stored
 proposal of another kind, or of a known kind with a content it cannot read. Agents can only discard
-it. Proposing something the core does not know is refused (422).
+it. Proposing something the core does not know is refused (422). `removed_passages` says where a
+passage was removed from the `body` of a draft reply, as for a message.
 
 ### Tickets
 

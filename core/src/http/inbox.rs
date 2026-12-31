@@ -15,6 +15,7 @@ use crate::auth::SignedIn;
 use crate::customer_access::CustomerAccess;
 use crate::error::Error;
 use crate::inbox_time_limit::{self, Standing};
+use crate::removed_passages;
 use crate::roles::Permission;
 use crate::slas::Amount;
 use crate::tickets::FollowedTicket;
@@ -63,6 +64,10 @@ pub struct InboxMessage {
     preview: String,
     /// Whether the text goes on after the preview.
     preview_is_cut: bool,
+    /// Where a removed passage is marked in `preview`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    preview_removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     received_at: OffsetDateTime,
     /// By when the message should be sorted, and where it stands now, by the inbox time limit;
@@ -78,6 +83,10 @@ pub struct WholeInboxMessage {
     #[serde(flatten)]
     message: InboxMessage,
     body_text: String,
+    /// Where a removed passage is marked in `body_text`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    removed_passages: Vec<i32>,
 }
 
 /// How many messages wait in the inbox, and how many of them are near the inbox time limit or past
@@ -160,11 +169,17 @@ async fn inbox_message(
         .await?
         .pop()
         .ok_or(Error::NotFound("message"))?;
-    let body_text = sqlx::query_scalar("SELECT body_text FROM messages WHERE id = $1")
-        .bind(id)
-        .fetch_one(&state.db)
-        .await?;
-    Ok(Json(WholeInboxMessage { message, body_text }))
+    let (mut body_text, mut removed_passages) =
+        sqlx::query_as("SELECT body_text, removed_passages FROM messages WHERE id = $1")
+            .bind(id)
+            .fetch_one(&state.db)
+            .await?;
+    removed_passages::show(&mut body_text, &mut removed_passages);
+    Ok(Json(WholeInboxMessage {
+        message,
+        body_text,
+        removed_passages,
+    }))
 }
 
 /// The messages waiting in the inbox that an agent with `access` is shown, oldest first, or only
@@ -178,6 +193,7 @@ async fn waiting(
         "SELECT m.id, m.from_address, m.from_name, m.automatic, m.subject,
                 left(m.body_text, 300) AS preview,
                 char_length(left(m.body_text, 301)) > 300 AS preview_is_cut,
+                m.removed_passages AS preview_removed_passages,
                 m.created_at AS received_at, c.name AS departed_from
          FROM messages m
          LEFT JOIN requester_addresses a ON a.address = m.from_address
@@ -189,6 +205,9 @@ async fn waiting(
     .bind(id)
     .fetch_all(db)
     .await?;
+    for message in &mut messages {
+        removed_passages::show(&mut message.preview, &mut message.preview_removed_passages);
+    }
     let ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
     for (message, proposal) in crate::proposals::open_on_messages(db, &ids, access).await? {
         if let Some(m) = messages.iter_mut().find(|m| m.id == message) {

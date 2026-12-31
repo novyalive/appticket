@@ -111,6 +111,10 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   them, and triaging the inbox. Where a role of that name exists already, the upgrade leaves it as
   it is and makes none. It is a role like any other: the help desk changes it, renames it or
   removes it.
+- In the same way it makes the role Privacy and security, with the permissions to manage personal data
+  (see "Removing a passage") and to read the activity record, and nothing of the work on tickets. No role
+  there at the upgrade gets the permission to manage personal data; the Administrator has it, as every
+  other.
 - Changes to a role or to an agent apply from the agent's next request, without signing in again.
 - A deactivated agent cannot sign in, their sessions end at once and the tickets assigned to them
   that are not closed lose their assignee. No ticket can be assigned to a deactivated agent. A
@@ -145,7 +149,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   to, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
   and reading the record of it, creating, changing and removing services, creating, offboarding and
   bringing back customers, mapping a name of an add-on's system that no customer has yet, registering a
-  customer's mail domain, sending an announcement from a parent ticket and resolving its children.
+  customer's mail domain, sending an announcement from a parent ticket, resolving its children and
+  removing a passage from a message or a note, which goes from its copies on other tickets too.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -382,6 +387,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - What changes nothing has no entry, such as a role given to an agent who has it, the same closed days in
   another order, or the display name an add-on has already. An SLA edited to what it says already has a new
   version (see SLAs) and no entry. A password or an add-on's secrets set are always a change.
+- A passage removed from a message or a note has one entry of security, however many copies it went from:
+  who, when, the ticket by its number, the message or the note by its internal identifier and the other
+  tickets whose messages or notes lost it. Never the passage, nor where it was in the text.
 - Every export that agents make leaves an entry, whoever makes it: that of the statistics, as a CSV
   file or as a PDF, the report for the customer included, and that of the record itself. It says the
   days the export covers and what it was asked for with: a customer by its internal identifier only,
@@ -520,7 +528,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - What an agent writes on a ticket and has not sent yet is kept as their draft, one per agent and
   ticket, until they send it as a reply or a note; it survives leaving the page.
 - A closed ticket changes no more: no state change, no assignee change, no reply, no message
-  attached from the inbox. Agents can still add internal notes to it.
+  attached from the inbox. Agents can still add internal notes to it, and a passage can still be removed
+  from what is written on it (see "Removing a passage").
 - Opening a ticket from an inbox message makes the sender its requester, registered with the
   ticket's customer if new, with the name the message carries; a sender who is already a requester of another customer is refused.
 - A ticket links zero or more assets of its own customer and zero or more services its customer
@@ -677,6 +686,35 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the parent links. Apart from a ticket that follows a closed one of another customer's (see above),
   this is the only link between tickets of different customers. Parents are one level deep, a parent
   stays with the help desk's own organization, and closed tickets are neither attached nor detached.
+
+## Removing a passage
+
+Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md).
+
+- An agent who manages personal data and has access to all customers removes a passage, such as a password,
+  from a message received or sent, a message written in the portal or an internal note, on a ticket in any
+  state. It cannot be undone. An announcement stays as it was sent, and no title or subject is changed.
+- In its place there is a mark, which everyone reads as "[removed]" in their language. It is kept as a
+  mark and not as a word: the same word written by someone, in an e-mail or in the product, is theirs, and
+  the API says where the marks of a text are.
+- The passage goes from every copy the core keeps, at once or not at all: the same text kept once for each
+  person a reply went to, or on each child resolved together; the other messages and notes of the
+  conversation that quote it; the agents' drafts and the proposals of add-ons that say it, their reasons
+  included; the events add-ons have not received yet; a reply that waits to be sent, which goes out with the
+  mark. The conversation is the ticket, those that follow it and those it follows, one after the other, and
+  the messages in the inbox that answer them.
+- A text quotes the passage when it repeats it with what is around it, at least 20 characters in all, or, on
+  a quoted line, all there is around a shorter one. The same words written apart stay, as they may
+  be about something else, and whoever removes is told on which tickets and where they are.
+- The original of a received e-mail that has the passage goes whole, with its attachments, since nothing in
+  it can be changed; the message stays as the ticket shows it. Nothing in the product reads an original.
+- What has left stays as it was: an e-mail already sent, a message an add-on already received, a backup. An
+  e-mail that comes later and quotes the passage brings it again.
+- The ticket stays as it was: its state, deadlines, instants and history do not change. The activity record
+  has one entry (see "Security record").
+- A passage is refused, and nothing changes, when the text does not have it there any more, as someone else
+  removed one meanwhile. A draft that an agent has open from before is not saved over the one the passage
+  went from: they get that one instead.
 
 ## Topics
 

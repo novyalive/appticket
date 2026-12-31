@@ -2,13 +2,15 @@
 // marked as suggestions and carry the add-on's reason, so they never pass for the agent's own work.
 import { useId, useRef, type ReactNode } from 'react'
 import { addonName, inLanguage } from './addon'
-import { acceptProposal, discardProposal, type Permission, type Proposal, type TicketDetail } from './api/client'
+import { acceptProposal, discardProposal, type Accepted, type Permission, type Proposal, type TicketDetail } from './api/client'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
+import { inWords } from './removedPassages'
 import { useSession } from './session'
 import { Tag } from './Tag'
 import { TopicPath } from './TopicPicker'
 import { useAction } from './useAction'
+import { WithMarks } from './WithMarks'
 
 /**
  * The permission deciding on a proposal needs, as the core checks it: sorting the inbox for one on
@@ -173,8 +175,11 @@ interface DraftProps extends TicketProps {
   draftInUse: boolean
   /** Told when a draft to use is asked for, and when it came or was refused. */
   onTaking?: (taking: boolean) => void
-  /** The draft the agent uses, for the composer, with the add-on that wrote it as agents read it. */
-  onUse?: (addon: string, body: string) => void
+  /**
+   * The draft the agent uses, for the composer, with the add-on that wrote it as agents read it and
+   * the `removals` of the agent's own draft, which it now is.
+   */
+  onUse?: (addon: string, body: string, removals: number) => void
   /** Called once a draft is discarded, as its buttons, and the keyboard's place on them, go away. */
   onDiscarded?: () => void
 }
@@ -200,12 +205,13 @@ function ReplyDraft({ proposal: p, draft, usable, held = false, draftInUse, onTa
   function use() {
     if (draftInUse && !window.confirm(t('proposals.replaceDraft', { addon: name }))) return
     onTaking?.(true)
-    let body: string | null = null
-    void action.run(async () => {
-      body = (await acceptProposal(p.id)).reply_body ?? null
-    }).then(async () => {
+    let taken: Accepted | null = null
+    void action.run(async () => { taken = await acceptProposal(p.id) }).then(async () => {
       onTaking?.(false)
-      if (body !== null) onUse?.(name, body)
+      const text = taken?.reply_body
+      if (taken && typeof text === 'string') {
+        onUse?.(name, inWords({ text, marks: taken.removed_passages }, t('removedPassage.mark')), taken.removals)
+      }
       await onChanged()
     })
   }
@@ -234,7 +240,7 @@ function ReplyDraft({ proposal: p, draft, usable, held = false, draftInUse, onTa
       {rationale && <p className="rationale">{rationale}</p>}
       <details>
         <summary>{t('proposals.readDraft')}</summary>
-        <blockquote className="draft">{draft}</blockquote>
+        <blockquote className="draft"><WithMarks text={draft} marks={p.removed_passages} /></blockquote>
       </details>
       <Problem error={action.error} />
     </div>

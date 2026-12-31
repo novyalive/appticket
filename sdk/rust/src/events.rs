@@ -78,6 +78,11 @@ pub struct MessageReceived {
     pub subject: String,
     #[serde(default)]
     pub body_text: String,
+    /// Where a passage was removed from `body_text` before the event was delivered: where each mark,
+    /// which reads `[removed]`, starts, in characters (Unicode code points) from 0. The same word
+    /// anywhere else is what someone wrote. Empty when the event does not say so.
+    #[serde(default)]
+    pub removed_passages: Vec<u32>,
     /// A mail system wrote it by itself, as an out-of-office reply. It opened no ticket and, if it
     /// joined one, changed nothing else there. False from a core older than this field, and in the
     /// events recorded before the core was upgraded.
@@ -169,12 +174,17 @@ mod tests {
                 assert_eq!(m.ticket_number, None);
                 assert_eq!(m.from_address, "ada@brightfield.test");
                 assert!(!m.automatic, "an event that does not say so");
+                assert_eq!(m.removed_passages, []);
             }
             other => panic!("{other:?}"),
         }
         let mut marked = envelope.clone();
         marked.data["automatic"] = Value::Bool(true);
         assert!(matches!(marked.event().unwrap(), Event::MessageReceived(m) if m.automatic));
+        marked.data["removed_passages"] = serde_json::json!([0]);
+        assert!(
+            matches!(marked.event().unwrap(), Event::MessageReceived(m) if m.removed_passages == [0])
+        );
 
         let opened = Envelope {
             kind: TICKET_OPENED.into(),

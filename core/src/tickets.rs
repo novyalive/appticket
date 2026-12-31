@@ -14,6 +14,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
+use crate::removed_passages;
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
 use crate::slas::TicketSla;
@@ -1814,6 +1815,10 @@ pub struct MessageEntry {
     pub author_name: Option<String>,
     pub subject: String,
     pub body_text: String,
+    /// Where a removed passage is marked in `body_text`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    pub removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// When an outbound message left; empty while it waits in the outbox.
@@ -1845,6 +1850,10 @@ pub struct NoteEntry {
     /// `author_name`.
     pub addon_display_name: Option<String>,
     pub body: String,
+    /// Where a removed passage is marked in `body`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    pub removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -1967,9 +1976,9 @@ async fn detail_of(
     .await?;
 
     let is_parent = crate::parents::is_parent(db, number).await?;
-    let messages: Vec<MessageEntry> = sqlx::query_as(concat!(
+    let mut messages: Vec<MessageEntry> = sqlx::query_as(concat!(
         "SELECT m.id, m.direction, m.from_address, m.from_name, m.to_address,
-                a.name AS author_name, m.subject, m.body_text, m.created_at,
+                a.name AS author_name, m.subject, m.body_text, m.removed_passages, m.created_at,
                 coalesce(m.sent_at, s.sent_at) AS sent_at,
                 coalesce(m.last_error, s.last_error) AS last_error,
                 message_gave_up(m, $3) OR coalesce(message_gave_up(s, $3), false) AS gave_up,
@@ -1990,9 +1999,9 @@ async fn detail_of(
     .await?;
     // Notes on a parent are about every customer the failure affects, and belong to none of them:
     // a limited agent sees none there.
-    let notes: Vec<NoteEntry> = sqlx::query_as(
+    let mut notes: Vec<NoteEntry> = sqlx::query_as(
         "SELECT n.id, coalesce(a.name, ad.name) AS author_name, n.addon_id IS NOT NULL AS by_addon,
-                ad.display_name AS addon_display_name, n.body, n.created_at
+                ad.display_name AS addon_display_name, n.body, n.removed_passages, n.created_at
          FROM notes n
          LEFT JOIN agents a ON a.id = n.author_id
          LEFT JOIN addons ad ON ad.id = n.addon_id
@@ -2003,6 +2012,12 @@ async fn detail_of(
     .bind(is_parent)
     .fetch_all(db)
     .await?;
+    for message in &mut messages {
+        removed_passages::show(&mut message.body_text, &mut message.removed_passages);
+    }
+    for note in &mut notes {
+        removed_passages::show(&mut note.body, &mut note.removed_passages);
+    }
     // An announcement's messages are listed as the announcement, with its recipients.
     let announcements = crate::announcements::of_ticket(db, row.id, access).await?;
     let remote_sessions = match sessions_at {

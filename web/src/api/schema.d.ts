@@ -3371,7 +3371,11 @@ export interface paths {
         };
         /** The signed-in agent's unsent draft on the ticket, or null. */
         get: operations["get_draft"];
-        /** Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it. */
+        /**
+         * Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it. When a
+         *     passage was removed from the draft since it was read, as `removals` says, it is refused with the
+         *     `code` `passage_removed_from_draft`: read it again first.
+         */
         put: operations["save_draft"];
         post?: never;
         delete?: never;
@@ -3460,6 +3464,31 @@ export interface paths {
          */
         put: operations["set_priority"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tickets/{number}/removed-passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Removes a passage from a message or a note for good, on a ticket in any state, which stays as it is. A
+         *     mark takes its place, which `removed_passages` tells from the same word written by someone. It goes from
+         *     the copies of that text too, and where another message or note of the conversation repeats the text
+         *     around it; from drafts, proposals and events for add-ons not delivered yet; and the original of an e-mail
+         *     that has it goes whole. An e-mail already sent is not changed. Refused, with nothing changed, when the
+         *     text does not have the passage there any more. It needs the permission to manage personal data and
+         *     access to all customers.
+         */
+        post: operations["remove_passage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3913,6 +3942,17 @@ export interface components {
     schemas: {
         /** @description What accepting a proposal did. */
         Accepted: {
+            /**
+             * Format: int32
+             * @description For a draft reply: the `removals` of the agent's draft, which it now is.
+             */
+            removals: number;
+            /**
+             * @description Where a removed passage is marked in `reply_body`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
             /** @description For a draft reply: the text to put in the composer. Nothing has been sent. */
             reply_body?: string | null;
             /**
@@ -4580,7 +4620,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order" | "core" | "database" | "mail_reading" | "mail_sending" | "setting";
+        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order" | "ticket" | "core" | "database" | "mail_reading" | "mail_sending" | "setting";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -4939,6 +4979,17 @@ export interface components {
         Draft: {
             body: string;
             mode: components["schemas"]["DraftMode"];
+            /**
+             * Format: int32
+             * @description How many times passages were removed from it: what is saved over it says it.
+             */
+            removals: number;
+            /**
+             * @description Where a removed passage is marked in `body`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
             /** Format: date-time */
             updated_at: string;
         };
@@ -4946,6 +4997,11 @@ export interface components {
             /** @description The text so far; empty removes the draft. */
             body: string;
             mode: components["schemas"]["DraftMode"];
+            /**
+             * Format: int32
+             * @description The `removals` of the draft the text was written on, as it was read; 0 without one.
+             */
+            removals?: number;
         };
         /**
          * @description Whether the draft is a reply to the requester or an internal note.
@@ -5187,6 +5243,12 @@ export interface components {
             preview: string;
             /** @description Whether the text goes on after the preview. */
             preview_is_cut: boolean;
+            /**
+             * @description Where a removed passage is marked in `preview`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            preview_removed_passages: number[];
             proposal?: components["schemas"]["ProposalView"] | null;
             /** Format: date-time */
             received_at: string;
@@ -5238,7 +5300,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "ticket.passage_removed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -5385,6 +5447,12 @@ export interface components {
             id: string;
             /** @description Why the last attempt to send it failed. */
             last_error?: string | null;
+            /**
+             * @description Where a removed passage is marked in `body_text`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
             /**
              * Format: date-time
              * @description When an outbound message left; empty while it waits in the outbox.
@@ -5634,6 +5702,12 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Where a removed passage is marked in `body`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
         };
         /** @description A topic a requester may choose in the portal, with the topics under it they may choose too. */
         OfferedTopic: {
@@ -5698,6 +5772,27 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description The passage to remove, from a message or from a note. */
+        PassageToRemove: {
+            /**
+             * Format: uuid
+             * @description The message it is in, or `note_id`: one of the two. The messages of an announcement are none: it
+             *     stays as it was sent.
+             */
+            message_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The note it is in.
+             */
+            note_id?: string | null;
+            /**
+             * @description The passage itself, as the text has it from there on, with `[removed]` for each mark in it. It takes
+             *     a mark whole or not at all.
+             */
+            passage: string;
+            /** @description Where it starts in the text as the ticket gives it, in characters (Unicode code points) from 0. */
+            start: number;
+        };
         PasswordChange: {
             current_password: string;
             new_password: string;
@@ -5707,7 +5802,9 @@ export interface components {
          *     stored permissions against it (migration 0012), so a new one needs a migration too.
          * @enum {string}
          */
-        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "slas.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control" | "agents.view_figures" | "security_record.view";
+        Permission: "tickets.work" | "tickets.reply" | "tickets.open" | "tickets.assign" | "tickets.move" | "inbox.triage" | "customers.manage" | "catalog.manage" | "topics.manage" | "slas.manage" | "agents.manage" | "roles.manage" | "addons.manage" | "mail.view" | "assets.remote_control" | "agents.view_figures" | "security_record.view" | "personal_data.manage";
+        /** @enum {string} */
+        Place: "title" | "subject" | "message" | "note" | "announcement";
         /** @description An asset the requester holds, as the portal offers it for a new ticket. */
         PortalAsset: {
             /** Format: uuid */
@@ -5735,6 +5832,12 @@ export interface components {
             direction: components["schemas"]["Direction"];
             /** Format: uuid */
             id: string;
+            /**
+             * @description Where a removed passage is marked in `body`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
             /** @description The requester wrote it, from one of their addresses. */
             yours: boolean;
         };
@@ -5872,7 +5975,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "passage_removed_from_draft" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -5909,6 +6012,12 @@ export interface components {
             id: string;
             /** @description Why it is proposed, by language; show the agent's language, else English. */
             rationale: components["schemas"]["BTreeMap"];
+            /**
+             * @description Where a removed passage is marked in `content.body`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
             /** @description For a services proposal: the services' names. */
             services: components["schemas"]["ProposedService"][];
             topic?: components["schemas"]["TicketTopic"] | null;
@@ -6076,6 +6185,15 @@ export interface components {
             /** Format: date-time */
             started_at: string;
             view: components["schemas"]["View"];
+        };
+        /** @description What removing a passage did not reach. */
+        RemovedPassage: {
+            /**
+             * @description Where the same words still are in the conversation, apart from the text they were removed from: who
+             *     asked decides on each. On this ticket and on those with a copy of the text, that follow them or that
+             *     they follow.
+             */
+            still_in: components["schemas"]["StillIn"][];
         };
         /** @description A conflict as the add-on reports it. */
         ReportedConflict: {
@@ -6318,13 +6436,13 @@ export interface components {
             concerns: components["schemas"]["Concerns"];
             /**
              * Format: uuid
-             * @description The agent, the role, the add-on, the SLA, the topic or the asset kind it concerns; null for all
-             *     else, which there is one of, and for an account that no agent has.
+             * @description The agent, the role, the add-on, the SLA, the topic, the asset kind or the ticket it concerns; null
+             *     for all else, which there is one of, and for an account that no agent has.
              */
             concerns_id?: string | null;
             /**
              * @description The name, then, of what it concerns: the one before the change, when it is renamed. A topic has
-             *     its place in the list, in English, such as `Account › Unlock`. A name, an address or the URL of an
+             *     its place in the list, in English, such as `Account › Unlock`, and a ticket its number. A name, an address or the URL of an
              *     identity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of
              *     the rest. An account that no agent has is only said to be unknown, without what was typed for it. Null
              *     for what `concerns_id` is null for.
@@ -7522,6 +7640,20 @@ export interface components {
             solution: components["schemas"]["StatisticsTime"];
             topic?: components["schemas"]["TicketTopic"] | null;
         };
+        /**
+         * @description A place that still has the words of a removed passage, which is no copy of the text it was removed
+         *     from.
+         */
+        StillIn: {
+            /**
+             * Format: int64
+             * @description How many such places the ticket has.
+             */
+            count: number;
+            place: components["schemas"]["Place"];
+            /** Format: int64 */
+            ticket_number: number;
+        };
         /** @description An asset as its source supplies it, known by the add-on's own reference. */
         SuppliedAsset: components["schemas"]["SuppliedDetails"] & {
             /**
@@ -8127,6 +8259,12 @@ export interface components {
         /** @description A message waiting in the inbox, with its whole text. */
         WholeInboxMessage: components["schemas"]["InboxMessage"] & {
             body_text: string;
+            /**
+             * @description Where a removed passage is marked in `body_text`: the place of each mark, in characters (Unicode code
+             *     points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+             *     else, somebody wrote it.
+             */
+            removed_passages: number[];
         };
         /** @description The ticket the requester's message is on. */
         WrittenPortalMessage: {
@@ -10324,7 +10462,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "ticket.passage_removed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -10437,7 +10575,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "ticket.passage_removed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -16613,6 +16751,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_history: {
@@ -16816,6 +16962,64 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_passage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ticket's number */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassageToRemove"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedPassage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

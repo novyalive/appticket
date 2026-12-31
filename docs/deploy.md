@@ -279,6 +279,11 @@ monitoring workers may apply to turning them on. The guide says what the
 [roles](guide/administration.md#roles) hold and
 [what to weigh first](guide/administration.md#figures-per-agent).
 
+A third one, `Privacy and security`, holds the permissions to remove passages from messages and notes
+(`personal_data.manage`) and to read the activity record (`security_record.view`). Besides it only the
+Administrator has the first: the upgrade that brings it gives it to no other role. What removing a passage
+does not reach, backups among it, is in [the guide](guide/tickets.md#removing-a-passage).
+
 Controlling assets remotely (`assets.remote_control`) opens the desktop, terminal or files of an
 asset, beside its live details, through an add-on that offers remote access
 ([ADR 0014](adr/0014-remote-access-by-short-lived-links-an-add-on-makes-for-one-device.md)). Only

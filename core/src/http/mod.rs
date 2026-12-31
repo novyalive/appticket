@@ -676,6 +676,8 @@ pub enum ApiError {
     RetentionNotConfirmed(RetentionNotConfirmed),
     /// A syslog server without encryption that does not say that whoever asks knows what that means.
     UnencryptedNotAcknowledged,
+    /// A draft written on the text it had before a passage was removed from it.
+    PassageRemovedFromDraft,
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -781,6 +783,13 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::CONFLICT,
                     crate::error::Error::UnencryptedNotAcknowledged.to_string(),
+                )
+            }
+            ApiError::PassageRemovedFromDraft => {
+                code = Some(ProblemCode::PassageRemovedFromDraft);
+                (
+                    StatusCode::CONFLICT,
+                    crate::error::Error::PassageRemovedFromDraft.to_string(),
                 )
             }
             ApiError::NotFromOwnPages => {
@@ -1105,6 +1114,8 @@ pub enum ProblemCode {
     RetentionNotConfirmed,
     /// A syslog server without encryption sent without `unencrypted_acknowledged`.
     UnencryptedNotAcknowledged,
+    /// A draft that a passage was removed from since the agent read it.
+    PassageRemovedFromDraft,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.
     NotFromOwnPages,
@@ -1482,6 +1493,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Password(why) => ApiError::Password(why),
             crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
+            crate::error::Error::PassageRemovedFromDraft => ApiError::PassageRemovedFromDraft,
             crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
         }

@@ -10,7 +10,7 @@ use super::{Client, before_the_upgrade};
 const SEE_FIGURES: &str = "agents.view_figures";
 
 /// What the ready-made Agent role starts with.
-const AGENT: [&str; 6] = [
+pub(super) const AGENT: [&str; 6] = [
     "tickets.work",
     "tickets.reply",
     "tickets.open",
@@ -21,7 +21,7 @@ const AGENT: [&str; 6] = [
 
 /// What the ready-made Agent role starts with, and the permission to see the figures of other
 /// agents.
-const SUPERVISOR: [&str; 7] = [
+pub(super) const SUPERVISOR: [&str; 7] = [
     "tickets.work",
     "tickets.reply",
     "tickets.open",
@@ -31,8 +31,11 @@ const SUPERVISOR: [&str; 7] = [
     SEE_FIGURES,
 ];
 
+/// What the ready-made Privacy and security role starts with.
+pub(super) const PRIVACY: [&str; 2] = ["security_record.view", "personal_data.manage"];
+
 /// Every role as `(name, default, permissions)`, in the order of the list.
-async fn roles(api: &Client) -> Vec<(String, bool, Value)> {
+pub(super) async fn roles(api: &Client) -> Vec<(String, bool, Value)> {
     let roles = api.get("/api/admin/roles").await;
     roles
         .as_array()
@@ -48,7 +51,7 @@ async fn roles(api: &Client) -> Vec<(String, bool, Value)> {
         .collect()
 }
 
-fn role(name: &str, default: bool, permissions: &[&str]) -> (String, bool, Value) {
+pub(super) fn role(name: &str, default: bool, permissions: &[&str]) -> (String, bool, Value) {
     (name.to_owned(), default, json!(permissions))
 }
 
@@ -60,6 +63,7 @@ async fn a_new_help_desk_has_the_supervisor_role(db: PgPool) {
         [
             role("Administrator", false, &[]),
             role("Agent", true, &AGENT),
+            role("Privacy and security", false, &PRIVACY),
             role("Supervisor", false, &SUPERVISOR),
         ]
     );
@@ -120,6 +124,7 @@ async fn the_upgrade_makes_the_role_and_gives_the_permission_to_no_other(db: PgP
             role("Administrator", false, &[]),
             role("Agent", true, &AGENT),
             role("Everything", false, &everything),
+            role("Privacy and security", false, &PRIVACY),
             role("Supervisor", false, &SUPERVISOR),
         ]
     );
@@ -144,6 +149,7 @@ async fn the_upgrade_makes_the_same_role_where_agent_was_renamed_and_changed(db:
         [
             role("Administrator", false, &[]),
             role("First line", true, &["tickets.work", "mail.view"]),
+            role("Privacy and security", false, &PRIVACY),
             role("Supervisor", false, &SUPERVISOR),
         ]
     );
@@ -165,6 +171,7 @@ async fn the_upgrade_makes_the_same_role_where_agent_was_removed(db: PgPool) {
         roles(&admin).await,
         [
             role("Administrator", false, &[]),
+            role("Privacy and security", false, &PRIVACY),
             role("Reader", true, &[]),
             role("Supervisor", false, &SUPERVISOR),
         ]
@@ -190,6 +197,7 @@ async fn the_upgrade_leaves_a_role_of_that_name_as_it_is(db: PgPool) {
         [
             role("Administrator", false, &[]),
             role("Agent", true, &AGENT),
+            role("Privacy and security", false, &PRIVACY),
             role("SUPERVISOR", false, &["customers.manage", "mail.view"]),
         ]
     );
@@ -217,10 +225,12 @@ async fn the_supervisor_role_is_changed_renamed_and_removed_like_any_other(db: P
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let agent = role("Agent", true, &AGENT);
+    let privacy = role("Privacy and security", false, &PRIVACY);
     assert_eq!(
         roles(&admin).await[1..],
         [
             agent.clone(),
+            privacy.clone(),
             role("Team lead", false, &["tickets.work", SEE_FIGURES]),
         ]
     );
@@ -229,5 +239,5 @@ async fn the_supervisor_role_is_changed_renamed_and_removed_like_any_other(db: P
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     // The next start does not make it again.
     crate::migrations::apply(&db).await.unwrap();
-    assert_eq!(roles(&admin).await[1..], [agent]);
+    assert_eq!(roles(&admin).await[1..], [agent, privacy]);
 }

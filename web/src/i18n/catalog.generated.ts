@@ -14,6 +14,7 @@ export interface Messages {
   "error.agreedDatePast": { plural: false; placeholders: never; tags: never }
   "error.retentionNotConfirmed": { plural: false; placeholders: never; tags: never }
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
+  "error.passageRemovedFromDraft": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
   "error.solutionMissing": { plural: false; placeholders: never; tags: never }
   "error.mailNotConfigured": { plural: false; placeholders: never; tags: never }
@@ -291,6 +292,8 @@ export interface Messages {
   "permissionHint.agents.view_figures": { plural: false; placeholders: never; tags: never }
   "permission.security_record.view": { plural: false; placeholders: never; tags: never }
   "permissionHint.security_record.view": { plural: false; placeholders: never; tags: never }
+  "permission.personal_data.manage": { plural: false; placeholders: never; tags: never }
+  "permissionHint.personal_data.manage": { plural: false; placeholders: never; tags: never }
   "customer.helpDesk": { plural: false; placeholders: "name"; tags: never }
   "customer.choose": { plural: false; placeholders: never; tags: never }
   "customer.loading": { plural: false; placeholders: never; tags: never }
@@ -524,6 +527,35 @@ export interface Messages {
   "entry.retrying": { plural: false; placeholders: "error"; tags: never }
   "entry.remoteSession": { plural: false; placeholders: never; tags: never }
   "entry.remoteSessionBody": { plural: false; placeholders: "addon" | "asset" | "view"; tags: "link" }
+  "removedPassage.mark": { plural: false; placeholders: never; tags: never }
+  "removedPassage.what": { plural: false; placeholders: never; tags: never }
+  "removedPassage.offer": { plural: false; placeholders: never; tags: never }
+  "removedPassage.offerNamed": { plural: false; placeholders: "from"; tags: never }
+  "removedPassage.from.message": { plural: false; placeholders: "name" | "time"; tags: never }
+  "removedPassage.from.reply": { plural: false; placeholders: "name" | "time"; tags: never }
+  "removedPassage.from.note": { plural: false; placeholders: "name" | "time"; tags: never }
+  "removedPassage.title": { plural: false; placeholders: never; tags: never }
+  "removedPassage.how": { plural: false; placeholders: never; tags: never }
+  "removedPassage.selected": { plural: false; placeholders: never; tags: never }
+  "removedPassage.nothingSelected": { plural: false; placeholders: never; tags: never }
+  "removedPassage.goOn": { plural: false; placeholders: never; tags: never }
+  "removedPassage.confirm": { plural: false; placeholders: never; tags: never }
+  "removedPassage.goes": { plural: false; placeholders: never; tags: never }
+  "removedPassage.forGood": { plural: false; placeholders: never; tags: never }
+  "removedPassage.everyone": { plural: false; placeholders: "mark"; tags: never }
+  "removedPassage.originalToo": { plural: false; placeholders: never; tags: never }
+  "removedPassage.sentStays": { plural: false; placeholders: never; tags: never }
+  "removedPassage.changed": { plural: false; placeholders: never; tags: never }
+  "removedPassage.back": { plural: false; placeholders: never; tags: never }
+  "removedPassage.remove": { plural: false; placeholders: never; tags: never }
+  "removedPassage.done": { plural: false; placeholders: never; tags: never }
+  "removedPassage.gone": { plural: false; placeholders: "mark"; tags: never }
+  "removedPassage.stillIn": { plural: false; placeholders: never; tags: never }
+  "removedPassage.place.title": { plural: false; placeholders: "number"; tags: "link" }
+  "removedPassage.place.subject": { plural: true; placeholders: "count" | "number"; tags: "link" }
+  "removedPassage.place.message": { plural: true; placeholders: "count" | "number"; tags: "link" }
+  "removedPassage.place.note": { plural: true; placeholders: "count" | "number"; tags: "link" }
+  "removedPassage.place.announcement": { plural: true; placeholders: "count" | "number"; tags: "link" }
   "entry.announcement": { plural: false; placeholders: never; tags: never }
   "entry.announcedTo": { plural: true; placeholders: "count"; tags: never }
   "entry.announcedToCustomer": { plural: true; placeholders: "count"; tags: never }
@@ -1768,6 +1800,7 @@ export interface Messages {
   "securityRecord.anything": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.signIns": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.settings": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kinds.personalData": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.exports": { plural: false; placeholders: never; tags: never }
   "securityRecord.removedRoles": { plural: false; placeholders: never; tags: never }
   "securityRecord.at": { plural: false; placeholders: never; tags: never }
@@ -1821,6 +1854,7 @@ export interface Messages {
   "securityRecord.kind.figures_per_agent.turned_off": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.exported": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.passage_removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.statistics.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.syslog_server.set_up": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.syslog_server.changed": { plural: false; placeholders: never; tags: never }
@@ -1905,6 +1939,10 @@ export interface Messages {
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.statistics": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.syslog_server": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.ticket": { plural: false; placeholders: never; tags: never }
+  "securityRecord.passage.fromMessage": { plural: false; placeholders: never; tags: never }
+  "securityRecord.passage.fromNote": { plural: false; placeholders: never; tags: never }
+  "securityRecord.passage.alsoOn": { plural: false; placeholders: "tickets"; tags: never }
   "securityRecord.about.sla": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.sla_settings": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.inbox_time_limit": { plural: false; placeholders: never; tags: never }

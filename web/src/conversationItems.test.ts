@@ -13,7 +13,7 @@ const inItalian = createI18n({ locale: 'it', catalog: italian as Catalog }, () =
 
 const nora = { kind: 'agent', agent: { id: 'a1', name: 'Nora' } } as const
 const note = (id: string, at: string): TimelineEntry => ({
-  kind: 'note', id, author_name: 'Nora', body: 'Checked.', by_addon: false, created_at: at,
+  kind: 'note', id, author_name: 'Nora', body: 'Checked.', by_addon: false, removed_passages: [], created_at: at,
 })
 const state = (at: string, old: 'open' | 'waiting', now: 'open' | 'waiting' | 'resolved'): TicketChange => ({
   at, made_by: nora, change: { kind: 'state', old, new: now },
@@ -68,7 +68,7 @@ describe('the conversation of a ticket', () => {
 
 describe('a change, in one sentence', () => {
   const received = (id: string, from_name: string, from_address: string): TimelineEntry => ({
-    kind: 'message', id, direction: 'inbound', from_name, from_address, subject: '', body_text: 'It jams again.',
+    kind: 'message', id, direction: 'inbound', from_name, from_address, subject: '', body_text: 'It jams again.', removed_passages: [],
     created_at: '2026-12-01T09:00:00Z', automatic: false, written_in_portal: false, gave_up: false,
   })
   const ticket = {

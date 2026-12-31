@@ -2,11 +2,11 @@
 //! of security, which gives the record its name here, in the API and in the database, are agents'
 //! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
 //! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
-//! are on, of how long the record itself is kept and of the syslog server it is sent to, and what agents
-//! export; of configuration, the changes to the installation's other settings; of operation, how the product
-//! runs: the core's starts and stops ([`crate::core_runs`]) and what fails and works again
-//! ([`crate::faults`]). Nobody changes an entry, and only the core removes it, once its retention time has
-//! passed ([`retention`]).
+//! are on, of how long the record itself is kept and of the syslog server it is sent to, the passages
+//! removed from messages and notes, and what agents export; of configuration, the changes to the
+//! installation's other settings; of operation, how the product runs: the core's starts and stops
+//! ([`crate::core_runs`]) and what fails and works again ([`crate::faults`]). Nobody changes an entry, and
+//! only the core removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -43,6 +43,7 @@ use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::faults::{EndedBy, FaultOf, Reason};
 use crate::pages::{self, Before};
+use crate::removed_passages::WrittenOn;
 use crate::roles::Permission;
 use crate::sentences::PerLanguage;
 use crate::slas::{Amount, Content, Settings};
@@ -418,6 +419,13 @@ pub enum Kind {
     #[serde(rename = "setting.given")]
     #[sqlx(rename = "setting.given")]
     SettingGiven,
+    /// A passage was removed from a message or a note of a ticket: `after` says of which, by its
+    /// identifier, in `message_id` or `note_id` and, in `also_on_tickets`, the numbers of the other
+    /// tickets that had the same passage in a copy of the text; it is not there when none had. The
+    /// passage is not in the entry.
+    #[serde(rename = "ticket.passage_removed")]
+    #[sqlx(rename = "ticket.passage_removed")]
+    PassageRemoved,
 }
 
 /// How an agent signs in.
@@ -654,6 +662,11 @@ pub enum What<'a> {
     /// The setting, by its name, such as `HD_IMAP_URL`; never its value.
     SettingMissing(&'a str),
     SettingGiven(&'a str),
+    PassageRemoved {
+        from: WrittenOn,
+        /// The numbers of the other tickets it went from.
+        also_on: &'a [i64],
+    },
 }
 
 /// A core at work, from its start to its stop.
@@ -897,6 +910,7 @@ impl What<'_> {
             What::EntriesRemoved(_) => Kind::EntriesRemoved,
             What::SettingMissing(_) => Kind::SettingMissing,
             What::SettingGiven(_) => Kind::SettingGiven,
+            What::PassageRemoved { .. } => Kind::PassageRemoved,
         }
     }
 
@@ -1156,6 +1170,16 @@ impl What<'_> {
             What::SettingMissing(name) | What::SettingGiven(name) => {
                 (None, Some(json!({"setting": name})))
             }
+            What::PassageRemoved { from, also_on } => {
+                let mut removed = match from {
+                    WrittenOn::Message(id) => json!({"message_id": id}),
+                    WrittenOn::Note(id) => json!({"note_id": id}),
+                };
+                if !also_on.is_empty() {
+                    removed["also_on_tickets"] = json!(also_on);
+                }
+                (None, Some(removed))
+            }
         }
     }
 
@@ -1215,6 +1239,8 @@ pub enum Concerned {
     MailSending,
     /// A setting of the installation, which the values name.
     Setting,
+    /// A ticket, by its number. Never by its title, which a requester may have written.
+    Ticket { id: Uuid, number: String },
 }
 
 impl Concerned {
@@ -1265,6 +1291,7 @@ impl Concerned {
             Concerned::MailReading => (Concerns::MailReading, None),
             Concerned::MailSending => (Concerns::MailSending, None),
             Concerned::Setting => (Concerns::Setting, None),
+            Concerned::Ticket { id, number } => (Concerns::Ticket, Some((*id, number))),
         }
     }
 }
@@ -1328,6 +1355,7 @@ pub enum Concerns {
     MailSending,
     /// A setting of the installation, in the server's configuration.
     Setting,
+    Ticket,
 }
 
 /// An entry of the activity record.
@@ -1350,11 +1378,11 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent, the role, the add-on, the SLA, the topic or the asset kind it concerns; null for all
-    /// else, which there is one of, and for an account that no agent has.
+    /// The agent, the role, the add-on, the SLA, the topic, the asset kind or the ticket it concerns; null
+    /// for all else, which there is one of, and for an account that no agent has.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A topic has
-    /// its place in the list, in English, such as `Account › Unlock`. A name, an address or the URL of an
+    /// its place in the list, in English, such as `Account › Unlock`, and a ticket its number. A name, an address or the URL of an
     /// identity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of
     /// the rest. An account that no agent has is only said to be unknown, without what was typed for it. Null
     /// for what `concerns_id` is null for.

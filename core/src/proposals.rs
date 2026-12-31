@@ -147,8 +147,9 @@ pub async fn submit(
     let (message_id, ticket_id) = match (target, content) {
         (Target::Message(message), Content::Triage(triage)) => {
             let waiting: Option<bool> = sqlx::query_scalar(
+                // Held before the proposal it takes the place of, which is changed after it.
                 "SELECT ticket_id IS NULL AND discarded_at IS NULL FROM messages
-                 WHERE id = $1 AND direction = 'inbound'",
+                 WHERE id = $1 AND direction = 'inbound' FOR KEY SHARE",
             )
             .bind(message)
             .fetch_optional(&mut *tx)
@@ -200,7 +201,8 @@ pub async fn submit(
                     // Locked, so that a topic given by hand meanwhile is seen here, or sees and
                     // closes the proposal: none stays open on a ticket that has a topic.
                     Content::Topic { .. } => concat!(target_ticket!(), " FOR NO KEY UPDATE"),
-                    _ => target_ticket!(),
+                    // Before the proposal it takes the place of, in the order of `advisory_locks`.
+                    _ => concat!(target_ticket!(), " FOR KEY SHARE"),
                 })
                 .bind(number)
                 .fetch_optional(&mut *tx)
@@ -325,6 +327,10 @@ pub struct ProposalView {
     pub content: Option<Content>,
     /// Why it is proposed, by language; show the agent's language, else English.
     pub rationale: Rationale,
+    /// Where a removed passage is marked in `content.body`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    pub removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// For triage that opens a ticket: the customer's name.
@@ -360,6 +366,7 @@ struct Row {
     message_id: Option<Uuid>,
     content: sqlx::types::Json<serde_json::Value>,
     rationale: sqlx::types::Json<Rationale>,
+    removed_passages: Vec<i32>,
     created_at: OffsetDateTime,
 }
 
@@ -368,7 +375,7 @@ macro_rules! select_open {
     ($rest:literal) => {
         concat!(
             "SELECT p.id, a.name AS addon, a.display_name AS addon_display_name, p.message_id,
-                    p.content, p.rationale, p.created_at
+                    p.content, p.rationale, p.removed_passages, p.created_at
              FROM proposals p JOIN addons a ON a.id = p.addon_id
              WHERE p.state = 'open' AND ",
             $rest
@@ -380,7 +387,10 @@ async fn views(db: &PgPool, rows: Vec<(Row, Option<Content>)>) -> Result<Vec<Pro
     let mut out = Vec::with_capacity(rows.len());
     // The list of topics, read once and only for a topic proposal.
     let mut topics = None;
-    for (row, content) in rows {
+    for (mut row, mut content) in rows {
+        if let Some(Content::Reply { body }) = &mut content {
+            crate::removed_passages::show(body, &mut row.removed_passages);
+        }
         let topic = match &content {
             Some(Content::Topic { topic_id }) => {
                 if topics.is_none() {
@@ -429,6 +439,7 @@ async fn views(db: &PgPool, rows: Vec<(Row, Option<Content>)>) -> Result<Vec<Pro
             addon_display_name: row.addon_display_name,
             content,
             rationale: row.rationale.0,
+            removed_passages: row.removed_passages,
             created_at: row.created_at,
             customer_name,
             assets,
@@ -656,6 +667,12 @@ pub struct Accepted {
     pub ticket_number: Option<i64>,
     /// For a draft reply: the text to put in the composer. Nothing has been sent.
     pub reply_body: Option<String>,
+    /// Where a removed passage is marked in `reply_body`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    pub removed_passages: Vec<i32>,
+    /// For a draft reply: the `removals` of the agent's draft, which it now is.
+    pub removals: i32,
 }
 
 /// A stored proposal: its content, message, ticket number and state.
@@ -725,11 +742,13 @@ pub async fn accept(
             }
             accepted.ticket_number = Some(number);
         }
-        (Content::Reply { body }, _, Some(number)) => {
+        (Content::Reply { .. }, _, Some(number)) => {
             // The draft is kept for the agent until sent, even if they leave the ticket.
-            crate::drafts::save(db, number, agent, crate::drafts::DraftMode::Reply, &body).await?;
+            let draft = crate::drafts::save_proposed(db, number, agent, id).await?;
             accepted.ticket_number = Some(number);
-            accepted.reply_body = Some(body);
+            accepted.reply_body = Some(draft.body);
+            accepted.removed_passages = draft.removed_passages;
+            accepted.removals = draft.removals;
         }
         (Content::Topic { topic_id }, _, Some(number)) => {
             // Recorded as accepted with the topic it gives.

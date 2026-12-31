@@ -163,6 +163,7 @@ function Filters({ filters, narrowed, onSignedOut }: {
     topics: t('admin.topics'),
     assetKinds: t('admin.kinds'),
     settings: t('securityRecord.kinds.settings'),
+    personalData: t('securityRecord.kinds.personalData'),
     exports: t('securityRecord.kinds.exports'),
     record: t('securityRecord.about.security_record'),
     operation: t('securityRecord.category.operation'),

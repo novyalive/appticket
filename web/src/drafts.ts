@@ -1,7 +1,7 @@
 // Keeps the composer's unsent text on the core, so that it survives leaving the ticket, a reload or
 // another device. The core clears it when the reply or the note is sent.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { saveDraft, Unauthorized, type DraftMode } from './api/client'
+import { Refused, saveDraft, Unauthorized, type DraftMode } from './api/client'
 
 /** How long typing pauses before the draft is saved. */
 const saveDelay = 1000
@@ -28,22 +28,35 @@ export interface DraftKeeper {
   /**
    * Saves now what is waiting, then saves nothing more while the text is sent, until `known` says
    * that it was or `release` that it was not: a save that landed after it would bring the sent text
-   * back as a draft. Resolves once no save is on its way, whether they succeeded or not.
+   * back as a draft. What the core already has is saved once more, which is how it says that a passage
+   * was removed from it meanwhile. Resolves once no save is on its way, whether they succeeded or not:
+   * with false when one was refused for that, as the text would bring the passage back.
    */
-  hold: () => Promise<void>
+  hold: () => Promise<boolean>
   /** Whether it is held: what is being sent. */
   held: boolean
   /** The text was not sent: what changed meanwhile is saved. */
   release: () => void
-  /** The core already holds this: it was loaded, saved by accepting a proposal, or cleared by sending. */
-  known: (value: DraftValue) => void
+  /**
+   * The core already holds this: it was loaded, saved by accepting a proposal, or cleared by sending.
+   * `removals` is what the core said with it; none for one there is no more.
+   */
+  known: (value: DraftValue, removals?: number) => void
 }
 
-/** Saves the draft of ticket `number`, debounced, and once more when the ticket or the page is left. */
-export function useDraftKeeper(number: number, onSignedOut: () => void): DraftKeeper {
+/**
+ * Saves the draft of ticket `number`, debounced, and once more when the ticket or the page is left.
+ * `onOutdated` is told when a passage was removed from the draft since it was read: it has to be read
+ * again, and nothing written before is saved.
+ */
+export function useDraftKeeper(number: number, onSignedOut: () => void, onOutdated: () => void): DraftKeeper {
   const [saveState, setSaveState] = useState<SaveState>(null)
   // What the core holds, as far as this page knows; null until the draft has been loaded.
   const saved = useRef<DraftValue | null>(null)
+  // How many times passages had been removed from the draft when it was read.
+  const removals = useRef(0)
+  // The last save was refused, as a passage was removed from the draft since.
+  const outdated = useRef(false)
   // What waits to be saved.
   const pending = useRef<DraftValue | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -55,25 +68,33 @@ export function useDraftKeeper(number: number, onSignedOut: () => void): DraftKe
   const holding = useRef(false)
   const [held, setHeld] = useState(false)
 
-  const save = useCallback((keepalive: boolean) => {
+  const save = useCallback((keepalive: boolean, evenIfSame = false) => {
     clearTimeout(timer.current)
     if (holding.current) return
-    const next = pending.current
+    const next = pending.current ?? (evenIfSame && saved.current?.body ? saved.current : null)
     pending.current = null
     if (!next) return
     queue.current = queue.current.then(async () => {
-      if (same(saved.current, next)) return
+      if (outdated.current || (!evenIfSame && same(saved.current, next))) return
       setSaveState({ kind: 'saving' })
       try {
-        await saveDraft(number, next.mode, next.body, keepalive)
+        await saveDraft(number, next.mode, next.body, removals.current, keepalive)
         saved.current = next
+        // Without a text there is no draft any more, and the next one is another.
+        if (!next.body.trim()) removals.current = 0
         setSaveState(next.body ? { kind: 'saved' } : null)
       } catch (error) {
         if (error instanceof Unauthorized) onSignedOut()
-        else setSaveState({ kind: 'failed', error })
+        else {
+          setSaveState({ kind: 'failed', error })
+          if (error instanceof Refused && error.code === 'passage_removed_from_draft') {
+            outdated.current = true
+            onOutdated()
+          }
+        }
       }
     })
-  }, [number, onSignedOut])
+  }, [number, onSignedOut, onOutdated])
 
   const changed = useCallback((value: DraftValue) => {
     pending.current = value
@@ -83,12 +104,15 @@ export function useDraftKeeper(number: number, onSignedOut: () => void): DraftKe
 
   const flush = useCallback(() => save(false), [save])
 
-  const hold = useCallback(() => {
-    save(false)
+  const hold = useCallback(async () => {
+    save(false, true)
     holding.current = true
     setHeld(true)
-    return queue.current
-  }, [save])
+    // One not read again since, as when that failed, is asked for once more.
+    if (outdated.current) onOutdated()
+    await queue.current
+    return !outdated.current
+  }, [save, onOutdated])
 
   const release = useCallback(() => {
     holding.current = false
@@ -96,7 +120,9 @@ export function useDraftKeeper(number: number, onSignedOut: () => void): DraftKe
     save(false)
   }, [save])
 
-  const known = useCallback((value: DraftValue) => {
+  const known = useCallback((value: DraftValue, removed = 0) => {
+    outdated.current = false
+    removals.current = removed
     holding.current = false
     setHeld(false)
     clearTimeout(timer.current)

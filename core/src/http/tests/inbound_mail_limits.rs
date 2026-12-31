@@ -80,6 +80,7 @@ async fn the_inbox_lists_previews_and_a_message_alone_has_its_whole_text(db: PgP
         assert!(listed.get("body_text").is_none(), "{listed}");
         let mut expected = listed;
         expected["body_text"] = json!(text);
+        expected["removed_passages"] = json!([]);
         assert_eq!(whole, expected);
         let (status, _) = api
             .call("POST", &format!("/api/inbox/{id}/discard"), None)

@@ -299,8 +299,8 @@ struct Change<'a> {
     repeats: bool,
 }
 
-/// What agents, roles, customer access, add-ons and the settings of the installation are in the database,
-/// passwords, sessions and tokens included, which the API does not show.
+/// What agents, roles, customer access, add-ons, the settings of the installation and the notes on tickets
+/// are in the database, passwords, sessions and tokens included, which the API does not show.
 pub(super) async fn access(db: &PgPool) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(
@@ -317,7 +317,8 @@ pub(super) async fn access(db: &PgPool) -> Value {
              'sla_versions', (SELECT count(*) FROM sla_versions),
              'topics', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM topics t),
              'asset_kinds', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM asset_kinds k),
-             'syslog_server', (SELECT to_jsonb(y) FROM syslog_server y))",
+             'syslog_server', (SELECT to_jsonb(y) FROM syslog_server y),
+             'notes', (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id) FROM notes n))",
     )
     .fetch_one(db)
     .await
@@ -363,6 +364,16 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let topic = |what: &str| format!("/api/topics/{mail}/{what}");
     let laptop = json!({"name": "Laptop", "moves_with_holder": true});
     let laptop = made("/api/asset-kinds", laptop).await;
+    let ticket = json!({"customer_id": brightfield, "title": "Printer jams"});
+    let ticket = api
+        .does("POST", "/api/tickets", ticket, StatusCode::CREATED)
+        .await["number"]
+        .clone();
+    let ticket = |what: &str| format!("/api/tickets/{ticket}/{what}");
+    let note = json!({"body": "The pin is 1234."});
+    api.does("POST", &ticket("notes"), note, StatusCode::CREATED)
+        .await;
+    let note = api.get(ticket("").trim_end_matches('/')).await["timeline"][0]["id"].clone();
     let leaving = another_session(&api, ADA, ADAS_PASSWORD).await;
     let of = |agent: Uuid, what: &str| format!("/api/admin/agents/{agent}{what}");
     let change = |route, uri: String, body, leaves| Change {
@@ -638,6 +649,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                 &["addon.display_name_changed"],
             )
         },
+        once(change(
+            "POST /api/tickets/{number}/removed-passages",
+            ticket("removed-passages"),
+            Some(json!({"note_id": note, "start": 11, "passage": "1234"})),
+            &["ticket.passage_removed"],
+        )),
         once(change(
             "GET /api/admin/security-record/export",
             "/api/admin/security-record/export".to_owned(),

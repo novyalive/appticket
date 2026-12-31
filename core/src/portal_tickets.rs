@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
 use crate::portal::SignedInRequester;
+use crate::removed_passages;
 use crate::sentences::PerLanguage;
 use crate::tickets::{Direction, Opener, Opening, Priority, TicketState};
 use crate::topics::TicketTopic;
@@ -116,6 +117,10 @@ pub struct PortalMessage {
     /// author.
     pub automatic: bool,
     pub body: String,
+    /// Where a removed passage is marked in `body`: the place of each mark, in characters (Unicode code
+    /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
+    /// else, somebody wrote it.
+    pub removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -328,8 +333,9 @@ pub async fn detail(
     // copy when there is one: its copies are queued by one agent with one instant, so they share
     // their author, body and time (`tickets::Outgoing`), which two replies written apart never do.
     // The solution of a child sent on another child of the same requester's shows once that one left.
-    let conversation: Vec<PortalMessage> = sqlx::query_as(
-        "SELECT id, direction, author, yours, automatic, body, created_at FROM (
+    let mut conversation: Vec<PortalMessage> = sqlx::query_as(
+        "SELECT id, direction, author, yours, automatic, body, removed_passages, created_at
+         FROM (
              SELECT DISTINCT ON (m.created_at,
                                  CASE WHEN m.direction = 'inbound' THEN m.id END,
                                  m.author_id, m.body_text)
@@ -341,7 +347,7 @@ pub async fn detail(
                         AND EXISTS (SELECT 1 FROM requester_addresses a
                                     WHERE a.address = m.from_address
                                       AND a.requester_id = $2) AS yours,
-                    m.automatic, m.body_text AS body, m.created_at
+                    m.automatic, m.body_text AS body, m.removed_passages, m.created_at
              FROM messages m
              LEFT JOIN requester_addresses a
                     ON m.direction = 'outbound' AND a.address = m.to_address
@@ -367,6 +373,9 @@ pub async fn detail(
     .bind(ticket.customer_id)
     .fetch_all(db)
     .await?;
+    for message in &mut conversation {
+        removed_passages::show(&mut message.body, &mut message.removed_passages);
+    }
     // The portal reads the ticket again on a timer: the topics only for a ticket that has one.
     let topic = match ticket.topic_id {
         Some(_) => topic_path(&crate::topics::by_id(db).await?, ticket.topic_id),
