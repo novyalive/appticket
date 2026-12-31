@@ -357,7 +357,7 @@ async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> s
     .bind(BATCH)
     .bind(category)
     .bind(Kind::EntriesRemoved)
-    // Planned for this category: the index of those that are not of security serves them alone.
+    // Planned for this category: the entries of security have an index, and the others another.
     .persistent(false)
     .fetch_one(&mut *tx)
     .await?;

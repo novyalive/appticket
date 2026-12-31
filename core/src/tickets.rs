@@ -177,7 +177,7 @@ async fn write_topic(
     }
     if topic != before {
         let topics = (before, topic);
-        ticket_history::tell_topic(&mut tx, clock, ticket_id, topics, agent).await?;
+        ticket_history::record_topic_work(&mut tx, clock, ticket_id, topics, agent).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -487,7 +487,7 @@ pub(crate) async fn insert_note(
         NoteAuthor::Agent(agent) => Changer::Agent(agent),
         NoteAuthor::Addon(addon) => Changer::Addon(addon),
     };
-    ticket_history::tell_done(tx, ticket, What::TicketNoteAdded, by, at).await?;
+    ticket_history::record_written_work(tx, ticket, What::TicketNoteAdded, by, at).await?;
     Ok(id)
 }
 
@@ -956,8 +956,6 @@ pub(crate) async fn send(
     for to in recipients {
         queued.push(outgoing.queue(tx, sender, to).await?);
     }
-    let by = Changer::Agent(author);
-    ticket_history::tell_done(tx, ticket, What::TicketReplySent, by, at).await?;
     crate::drafts::clear(tx, ticket, author).await?;
     Ok(queued)
 }
@@ -973,14 +971,14 @@ pub(crate) async fn settle(
     written: Written,
     at: OffsetDateTime,
 ) -> Result<()> {
+    let by = Changer::Agent(reply.author);
     if written == Written::Reply {
+        // Here and not with each message: a child can keep one that went out on another besides its own.
+        ticket_history::record_written_work(tx, ticket, What::TicketReplySent, by, at).await?;
         // Before the ticket moves, which would end it as never replied to when the reply closes it.
         ticket_deadlines::end(tx, ticket, Kind::FirstResponse, at).await?;
     }
-    let (to, by) = (
-        NewState::after_a_reply(reply.then),
-        Changer::Agent(reply.author),
-    );
+    let to = NewState::after_a_reply(reply.then);
     let found = change_state(tx, ticket, to, by, written, at).await?;
     let resolved = to == NewState::Resolved && found.from != TicketState::Resolved;
     if resolved && (matches!(written, Written::Note(_)) || !found.reachable) {
@@ -1019,10 +1017,7 @@ pub(crate) async fn keep_sent_elsewhere(
     .bind(at)
     .execute(&mut **tx)
     .await;
-    addressed(kept, to)?;
-    let by = Changer::Agent(reply.author);
-    ticket_history::tell_done(tx, ticket, What::TicketReplySent, by, at).await?;
-    Ok(())
+    addressed(kept, to)
 }
 
 /// The subject of a reply on the ticket.
@@ -1360,7 +1355,7 @@ pub(crate) async fn insert_opened(
     if sla_version.is_some() {
         ticket_deadlines::start(tx, ticket.id, &Kind::ALL, ticket.at).await?;
     }
-    ticket_history::tell_opened(tx, &ticket, origin).await?;
+    ticket_history::record_opening_work(tx, &ticket, origin).await?;
     Ok(number)
 }
 

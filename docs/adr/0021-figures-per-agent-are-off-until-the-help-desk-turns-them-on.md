@@ -57,5 +57,9 @@ name at all, whatever is turned on: it is meant to be handed to the customer.
 
 - An agent with the permission still sees no figures per agent while they are off: the permission
   says who may see them, the switch whether they are there to see.
+- That no export names assignees beside times holds for the exports of the statistics. The file of the
+  activity record names who did each act, the assignees and the instants, on every ticket, while the work on
+  tickets is recorded. That is off until an Administrator turns it on, with a notice and a confirmation of
+  its own, neither switch turns the other on, and the file takes the permission to read that record.
 - Turning them on is recorded with who did it and when, so the help desk can show afterwards that
   it was a decision and whose.

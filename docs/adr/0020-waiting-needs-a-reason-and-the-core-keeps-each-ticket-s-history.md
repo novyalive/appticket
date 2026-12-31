@@ -70,4 +70,6 @@ could only be guessed from the ticket's first message.
   priorities nor its moves nor its assignees.
 - The history says which agent had each ticket and when, so it can tell of the work of single people
   as statistics per agent do (ADR 0021). It is read ticket by ticket, by the agents who can read the
-  ticket, and no figure is made of it.
+  ticket, and no figure is made of it. When an Administrator has the work on tickets recorded, off until
+  then, the activity record also has each of these changes, on every ticket in one list, for those who
+  may read that record: it is told in every agent's account, and still no figure is made of it.

@@ -2304,6 +2304,7 @@ export interface Messages {
   "ticketWork.notice": { plural: false; placeholders: never; tags: never }
   "ticketWork.noticeShown": { plural: false; placeholders: never; tags: never }
   "ticketWork.noticeRead": { plural: false; placeholders: never; tags: never }
+  "ticketWork.noticeSyslog": { plural: false; placeholders: never; tags: never }
   "ticketWork.noticeRules": { plural: false; placeholders: never; tags: never }
   "ticketWork.noticeTold": { plural: false; placeholders: never; tags: never }
   "ticketWork.confirm": { plural: false; placeholders: never; tags: never }

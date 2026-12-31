@@ -360,19 +360,21 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   new installation nor after an upgrade. While it is off that work leaves nothing in the record nor in what
   waits for the syslog server. While it is on, one entry is there for each ticket opened, each change of state,
   waiting reason, priority, topic, assignee and customer, each reply sent, to however many people, and each
-  note added, whoever does it: an agent, an add-on, a received message, the command line or the core. A change
+  note added, whoever does it: an agent, an add-on, a received message or the command line. A change
   of many tickets has one for each. Announcements, drafts, and the assets, services and parents of a ticket
   have none.
 - An entry of tickets is written with what it tells of, from where the ticket's history is written: a change
   that the history has is in both, at the same instant, by the same agent or add-on and with the same values.
   It names the ticket by its number, agents and topics as every entry does, a customer by its internal
   identifier, and an add-on by the name it is registered with. Of a received message it says only that it was
-  one. It has no network address, and does not go to the core's own log.
+  one. It has no network address, and does not go to the core's own log. The entries of one act are in the
+  order they were written.
 - Only an agent with the Administrator role turns the recording on, once they confirm having read what it
   does: it shows each agent's work act by act, whoever reads the record or the syslog server sees it, and rules
   on monitoring at work may ask for more, which the help desk checks with its own adviser. The same agents turn
-  it off. Both have an entry of security, and neither changes which categories the syslog server is sent. What
-  is under way as it is switched is waited for, a moment at most: then nothing changes, and they try again.
+  it off. Both have an entry of security, and neither changes which categories the syslog server is sent. The
+  work on tickets under way as it is switched, and another change of the settings, are waited for, less than
+  two seconds in all: if that is not enough, nothing changes, and they try again.
   Turned off, the entries there are stay until their retention time ends.
 - Every agent can read whether the work on tickets is recorded, and since when. A ticket's history and the
   figures per agent do not depend on it.
@@ -504,9 +506,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   sign-out or a change has begun is done to its end, with its entry, also when whoever asked does
   not wait for the answer; a core that stops waits a few seconds for what is left, and no longer. A
   failed sign-in is answered the same way, and as quickly, whether or not the account exists.
-- Nobody changes an entry, and the record cannot be switched off. It is read and exported in
-  Administration by an agent whose role allows it and who has access to all customers. Only the
-  Administrator role allows it until it is given to another one.
+- Nobody changes an entry, and the record cannot be switched off, but for the work on tickets. It is
+  read and exported in Administration by an agent whose role allows it and who has access to all
+  customers. Only the Administrator role allows it until it is given to another one.
 - The record is filtered by period, by who acted, by whom or what an entry concerns, by category, by severity
   (that one alone) and by kind, all together. The period is of whole days of the installation's time zone,
   both ends included, and may be open on either. Who acted is one agent, any agent, the command line, the
@@ -536,8 +538,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   removes more by then, or nothing was confirmed, nothing changes and they are told how many. A longer
   time takes no confirmation, and brings back nothing. The change has an entry, with the time before and
   after; setting the same retention time changes nothing and has no entry.
-- Each entry goes to the core's own log too, but for those of tickets. That of a change made with an `hd` command goes to the
-  command's standard error, as all it logs.
+- Each entry goes to the core's own log too, but for those of tickets. That of a change made with an `hd`
+  command goes to the command's standard error, as all it logs.
 - The entries are also sent to one syslog server, if one is set up: as RFC 5424 messages over TLS (RFC
   5425), with the entry as structured data. They go over plain TCP (RFC 6587) only when whoever sets the
   server up says that they know that the entries can be read on the way; the entry of the change has which of

@@ -44,7 +44,7 @@ pub(super) fn a_core(api: &Client) -> Forwarder {
 }
 
 /// What sets `receiver` up, its certificate checked against `authority`.
-fn server(receiver: &Receiver, authority: &Authority) -> Value {
+pub(super) fn server(receiver: &Receiver, authority: &Authority) -> Value {
     json!({"host": "127.0.0.1", "port": receiver.port, "certificate_authority": authority.pem()})
 }
 
@@ -87,12 +87,12 @@ fn from(severity: &str, mut body: Value) -> Value {
 }
 
 /// `body` with the categories sent.
-fn only(categories: &[&str], mut body: Value) -> Value {
+pub(super) fn only(categories: &[&str], mut body: Value) -> Value {
     body["categories"] = json!(categories);
     body
 }
 
-async fn set(api: &Client, body: Value) {
+pub(super) async fn set(api: &Client, body: Value) {
     let answer = api.call("PUT", SERVER, Some(body)).await;
     assert_eq!(answer.0, StatusCode::NO_CONTENT, "{}", answer.1);
 }
@@ -610,6 +610,7 @@ async fn the_work_on_tickets_is_sent_once_chosen_and_says_nothing_of_whom_it_is_
     ];
     let [title, person, address, message, note, solution, posted] = recognisable;
     let address = format!("{address}@brightfield.test");
+    testing::requester(&db, brightfield, &address).await;
     let all = ["security", "configuration", "tickets", "operation"];
     set(&admin, only(&all, server(&receiver, &authority))).await;
     let mut core = a_core(&admin);

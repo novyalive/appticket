@@ -183,6 +183,8 @@ impl Words {
                 ("customer_access", access) => ("customer_access", self.customer_access(access)),
                 ("topic_path", path) => (
                     "topic_path",
+                    // Of the filters of an export, the path in each language; of a change of a ticket's
+                    // topic, the one the entry names it by, alone.
                     plain(
                         path.get(self.language.tag())
                             .or(path.get("en"))
