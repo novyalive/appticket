@@ -697,24 +697,40 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 - In its place there is a mark, which everyone reads as "[removed]" in their language. It is kept as a
   mark and not as a word: the same word written by someone, in an e-mail or in the product, is theirs, and
   the API says where the marks of a text are.
-- The passage goes from every copy the core keeps, at once or not at all: the same text kept once for each
-  person a reply went to, or on each child resolved together; the other messages and notes of the
-  conversation that quote it; the agents' drafts and the proposals of add-ons that say it, their reasons
-  included; the events add-ons have not received yet; a reply that waits to be sent, which goes out with the
-  mark. The conversation is the ticket, those that follow it and those it follows, one after the other, and
-  the messages in the inbox that answer them.
+- The passage goes from every copy the core keeps, at once or not at all. It is looked for on the ticket, on
+  those that follow it and those it follows, one after the other, on the tickets that have a copy of the
+  same text, and in the messages of the inbox that answer them. It goes from the same text kept once for
+  each person a reply went to, or on each child resolved together; from the other messages and notes there
+  that quote it; from the agents' drafts and the add-ons' proposals there, their reasons included, wherever
+  they have the same words; from the events add-ons have not received yet; and from a reply that waits to be
+  sent, which goes out with the mark.
 - A text quotes the passage when it repeats it with what is around it, at least 20 characters in all, or, on
-  a quoted line, all there is around a shorter one. The same words written apart stay, as they may
-  be about something else, and whoever removes is told on which tickets and where they are.
-- The original of a received e-mail that has the passage goes whole, with its attachments, since nothing in
-  it can be changed; the message stays as the ticket shows it. Nothing in the product reads an original.
+  a quoted line, all there is around a shorter one. The same words written apart in a message or a note
+  stay, as they may be about something else, and whoever removes is told on which tickets and where they
+  are, or that they are in the inbox. A discarded message, which nobody reads any more, loses them too.
+  The text of an e-mail that is only HTML may join words that are apart on its page, as those of two cells:
+  they are told there in the same way, also when the original is gone and they may be part of a longer word,
+  and nothing takes a part of a word by itself.
+- A passage selected over an earlier mark is looked for whole, also where a text quotes the mark as a word,
+  and by the words on each side of the mark, those of at least 4 characters also where they are written
+  apart. Accents are the same however they are encoded; capitals are not the same as small letters.
+- Nothing can be changed in the original of a received e-mail, which goes whole, with its attachments, when
+  the passage goes from the message's text. When that text keeps the same words, and whoever removes is told,
+  the original stays too, until they are removed from there. When the text does not have them, the original
+  goes if they can be read in it: in its texts, in what its HTML shows, or in a link or the words that
+  describe a picture; how the HTML is written, as its styles and sizes, does not count. The message stays as
+  the ticket shows it. Nothing in the product reads an original.
 - What has left stays as it was: an e-mail already sent, a message an add-on already received, a backup. An
   e-mail that comes later and quotes the passage brings it again.
 - The ticket stays as it was: its state, deadlines, instants and history do not change. The activity record
   has one entry (see "Security record").
 - A passage is refused, and nothing changes, when the text does not have it there any more, as someone else
-  removed one meanwhile. A draft that an agent has open from before is not saved over the one the passage
-  went from: they get that one instead.
+  removed one meanwhile.
+- Each ticket counts the removals that looked at it. A reply, a note, a draft, an announcement or a solution
+  for the children says the count there was when it was begun, and is refused when it has grown, as the text
+  may have the passage still: the agent reads it again first. One that does not say it, as a script's may
+  not, is taken as written after. What an agent has typed is not lost for that: it stays in front of them
+  where it can, and is not saved again until they change it or send it.
 
 ## Topics
 

@@ -1360,6 +1360,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "Hi.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -1391,6 +1392,7 @@ mod tests {
                 &tickets::Reply {
                     author: agent,
                     body: "Hi.",
+                    removals: None,
                     then: TicketState::Waiting,
                     works: true,
                 },

@@ -81,9 +81,10 @@ the one before may not run on the database they leave: going back then means res
   hold back no other request.
 - Who has the permission to manage personal data (`personal_data.manage`) and access to all customers can
   [remove a passage](guide/tickets.md#removing-a-passage), such as a password, from a message or a note, also
-  on a closed ticket. It cannot be undone: everyone reads "[removed]" in its place, and the original of a
-  received e-mail that has it goes whole, with its attachments. An e-mail already sent is not changed. No role
-  there before gets the permission; the Administrator role allows it, as it allows every other.
+  on a closed ticket. It cannot be undone: everyone reads "[removed]" in its place, and the stored
+  original of a received e-mail goes whole, with its attachments, when the passage goes from its text or only
+  the original has it. An e-mail already sent is not changed. No role there before gets the permission; the
+  Administrator role allows it, as it allows every other.
 - It makes the role `Privacy and security`, with that permission and the one to read the activity record,
   unless a role of that name, in whatever case, exists already, which stays as it is. It is given to nobody.
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
@@ -146,14 +147,17 @@ the one before may not run on the database they leave: going back then means res
   servers are being tried it is refused (503, `too_many_syslog_tries`), to be tried again.
 - `POST /api/tickets/{number}/removed-passages` removes a passage, for an agent with `personal_data.manage` and
   access to all customers: `{"message_id": "…", "start": 12, "passage": "…"}`, or `note_id`, with the place it
-  starts at in the text the ticket gives, in characters from 0. It is refused (409) when the text does not have
-  it there. `still_in` says where the same words are still.
+  starts at in the text the ticket gives, in characters from 0. It is refused (409, `passage_changed`) when the
+  text does not have it there. `still_in` says where the same words are still; `ticket_number` is null there for
+  the inbox.
 - Messages, notes, drafts and proposals say in `removed_passages` where a passage was removed from their text,
   which has `[removed]` there; it is empty for every other. So do `message.received` events, when a passage was
   removed before they were delivered, and `GET /api/inbox` in `preview_removed_passages`.
-- A draft also has `removals`. A script that saves one over a draft it read sends that number with `PUT
-  /api/tickets/{number}/draft`: without it the draft is refused (409, `passage_removed_from_draft`) once a passage
-  was removed from it.
+- Tickets and drafts have `removals`, how many times passages were removed there. The requests that write a
+  text on a ticket (`/replies`, `/notes`, `/draft`, `/announcements` and `/resolve-children`) take it as it was when
+  the text was begun, and are refused (409, `passage_removed`) once a passage was removed since. Scripts go on
+  working without it: their text is then taken as written after whatever was removed, so one that quotes what
+  it read of the ticket had better send it.
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.

@@ -11192,7 +11192,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it. When a\npassage was removed from the draft since it was read, as `removals` says, it is refused with the\n`code` `passage_removed_from_draft`: read it again first.",
+        "summary": "Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it. When a\npassage was removed from the ticket since the text was begun, as `removals` says, it is refused with the\n`code` `passage_removed`: read the draft again first.",
         "operationId": "save_draft",
         "parameters": [
           {
@@ -11538,7 +11538,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Removes a passage from a message or a note for good, on a ticket in any state, which stays as it is. A\nmark takes its place, which `removed_passages` tells from the same word written by someone. It goes from\nthe copies of that text too, and where another message or note of the conversation repeats the text\naround it; from drafts, proposals and events for add-ons not delivered yet; and the original of an e-mail\nthat has it goes whole. An e-mail already sent is not changed. Refused, with nothing changed, when the\ntext does not have the passage there any more. It needs the permission to manage personal data and\naccess to all customers.",
+        "summary": "Removes a passage from a message or a note for good, on a ticket in any state, which stays as it is. A\nmark takes its place, which `removed_passages` tells from the same word written by someone. It goes from\nthe copies of that text too, and where another message or note of the conversation repeats the text\naround it; from drafts and proposals, wherever they have the same words; from events for add-ons not\ndelivered yet. The stored original of an e-mail goes whole when the passage goes from the text of its\nmessage, or when only the original has it. An e-mail already sent is not changed.\nWhat is written on the ticket on a text from before is refused then, as `removals` says. Refused, with\nnothing changed, with the `code` `passage_changed` when the text does not have the passage there any more or\nthe conversation changed just then. It needs the permission to manage personal data and\naccess to all customers.",
         "operationId": "remove_passage",
         "parameters": [
           {
@@ -12610,7 +12610,7 @@
           "removals": {
             "type": "integer",
             "format": "int32",
-            "description": "For a draft reply: the `removals` of the agent's draft, which it now is."
+            "description": "For a draft reply: the `removals` of the agent's draft, which it now is; 0 for any other."
           },
           "removed_passages": {
             "type": "array",
@@ -13343,7 +13343,8 @@
               "turn_since",
               "sites",
               "deadlines",
-              "can_send_mail"
+              "can_send_mail",
+              "removals"
             ],
             "properties": {
               "agreed_date": {
@@ -13379,6 +13380,11 @@
               "origin": {
                 "$ref": "#/components/schemas/TicketOrigin",
                 "description": "How the ticket came to be."
+              },
+              "removals": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many times passages were removed from what is written on the ticket, or on one of its\nconversation. A text sent or saved on the ticket says it as it was when the text was begun: one\nbegun before a removal is refused, as it may have the passage still."
               },
               "sites": {
                 "type": "array",
@@ -15328,7 +15334,7 @@
           "removals": {
             "type": "integer",
             "format": "int32",
-            "description": "How many times passages were removed from it: what is saved over it says it."
+            "description": "The ticket's `removals` as the draft was read: what goes on from it says it, saved or sent."
           },
           "removed_passages": {
             "type": "array",
@@ -15359,9 +15365,12 @@
             "$ref": "#/components/schemas/DraftMode"
           },
           "removals": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "The `removals` of the draft the text was written on, as it was read; 0 without one."
+            "description": "The `removals` of the draft it goes on from, as it was read, or of the ticket when the text was\nbegun. Left out, the text is taken as written after whatever was removed."
           }
         }
       },
@@ -16838,6 +16847,14 @@
           "body": {
             "type": "string",
             "description": "Sent to each key requester of the customers the failure affects, each person once."
+          },
+          "removals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The parent's `removals` when the text was begun: it is refused with the `code` `passage_removed` once\na passage was removed since. Left out, the text is taken as written after whatever was removed."
           }
         }
       },
@@ -16895,6 +16912,14 @@
         "properties": {
           "body": {
             "type": "string"
+          },
+          "removals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The ticket's `removals` when the text was begun: it is refused with the `code` `passage_removed` once\na passage was removed since. Left out, the text is taken as written after whatever was removed."
           },
           "resolve": {
             "type": "boolean",
@@ -16984,6 +17009,14 @@
         "properties": {
           "body": {
             "type": "string"
+          },
+          "removals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The ticket's `removals` when the text was begun: it is refused with the `code` `passage_removed` once\na passage was removed since. Left out, the text is taken as written after whatever was removed."
           },
           "then": {
             "oneOf": [
@@ -17415,6 +17448,7 @@
           "subject",
           "message",
           "note",
+          "inbox",
           "announcement"
         ]
       },
@@ -17889,7 +17923,8 @@
           "password_easily_guessed",
           "retention_not_confirmed",
           "unencrypted_not_acknowledged",
-          "passage_removed_from_draft",
+          "passage_removed",
+          "passage_changed",
           "not_from_own_pages",
           "local_sign_in_off",
           "sign_in_links_unavailable",
@@ -18450,7 +18485,7 @@
             "items": {
               "$ref": "#/components/schemas/StillIn"
             },
-            "description": "Where the same words still are in the conversation, apart from the text they were removed from: who\nasked decides on each. On this ticket and on those with a copy of the text, that follow them or that\nthey follow."
+            "description": "Where the same words still are in the conversation, apart from the text they were removed from: who\nasked decides on each. On this ticket, on those with a copy of the text, that follow them or that\nthey follow, and in the messages of the inbox that answer them."
           }
         }
       },
@@ -18766,6 +18801,14 @@
           "body": {
             "type": "string",
             "description": "The solution of the children: the message sent to each child's requester and to the key\nrequesters of each child's customer, each person once, or with `as_note` an internal note on each\nchild."
+          },
+          "removals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The parent's `removals` when the text was begun: it is refused with the `code` `passage_removed` once\na passage was removed since. Left out, the text is taken as written after whatever was removed."
           }
         }
       },
@@ -18996,7 +19039,7 @@
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A topic has\nits place in the list, in English, such as `Account › Unlock`, and a ticket its number. A name, an address or the URL of an\nidentity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of\nthe rest. An account that no agent has is only said to be unknown, without what was typed for it. Null\nfor what `concerns_id` is null for."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A topic has\nits place in the list, in English, such as `Account › Unlock`, and a ticket its number.\nA name, an address or the URL of an identity provider or an add-on of more than 255 characters is\ncut in the entry, `…` in the place of the rest. An account that no agent has is only said to be\nunknown, without what was typed for it. Null for what `concerns_id` is null for."
           },
           "customers": {
             "type": "array",
@@ -21718,7 +21761,6 @@
         "type": "object",
         "description": "A place that still has the words of a removed passage, which is no copy of the text it was removed\nfrom.",
         "required": [
-          "ticket_number",
           "place",
           "count"
         ],
@@ -21726,14 +21768,18 @@
           "count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many such places the ticket has."
+            "description": "How many such places the ticket, or the inbox, has."
           },
           "place": {
             "$ref": "#/components/schemas/Place"
           },
           "ticket_number": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "None for the inbox, whose messages are on no ticket yet."
           }
         }
       },

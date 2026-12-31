@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { inField, inWords, passageBetween, piecesOf, type MarkedText } from './removedPassages'
+import type { DraftValue } from './drafts'
+import { afterRemoval, inField, inWords, passageBetween, piecesOf, typedAfter, type MarkedText } from './removedPassages'
 
 const plain = (text: string): MarkedText => ({ text, marks: [] })
 const word = '[rimosso]'
@@ -55,5 +56,55 @@ describe('the passage selected in the field', () => {
     expect(passageBetween(text, word, 1, 12)).toBeNull()
     expect(passageBetween(text, word, 3, 3)).toBeNull()
     expect(passageBetween(plain(''), word, 0, 0)).toBeNull()
+  })
+})
+
+describe('what was typed after the text a passage was then removed from', () => {
+  const left: MarkedText = { text: 'Is [removed] right? [removed]', marks: [3, 20] }
+
+  it('is what comes after it', () => {
+    expect(typedAfter(left, 'Is pw-31 right? pw-31', 'Is pw-31 right? pw-31 Tell me')).toBe(' Tell me')
+    expect(typedAfter(left, 'Is pw-31 right? pw-31', 'Is pw-31 right? pw-31')).toBe('')
+    expect(typedAfter({ text: 'Is [removed]!', marks: [3] }, 'Is a!!', 'Is a!! b')).toBe(' b')
+  })
+
+  it('is not known when it was typed elsewhere, or when the draft is another one', () => {
+    const saved = 'Is pw-31 right? pw-31'
+    expect(typedAfter(left, saved, 'So: Is pw-31 right? pw-31')).toBeNull()
+    expect(typedAfter(left, 'Is it wrong? pw-31', 'Is it wrong? pw-31 now')).toBeNull()
+    expect(typedAfter({ text: 'From the phone', marks: [] }, saved, `${saved} now`)).toBeNull()
+    expect(typedAfter({ text: 'ab[removed]ba', marks: [2] }, 'aba', 'abac')).toBeNull()
+  })
+})
+
+describe('the text of the composer once a passage was removed', () => {
+  const reply = (body: string): DraftValue => ({ mode: 'reply', body })
+  const left = { text: 'Is [removed] yours?', marks: [3] }
+  const after = (saved: DraftValue | null, shown: DraftValue | null, read = left as MarkedText | null) =>
+    afterRemoval(read && { mode: 'reply', ...read }, saved, shown, '[rimosso]')
+
+  it('is the draft without the passage, with what was typed after it was saved', () => {
+    expect(after(reply('Is pw-31 yours?'), reply('Is pw-31 yours?'))).toEqual(
+      { became: 'without', draft: reply('Is [rimosso] yours?'), shown: reply('Is [rimosso] yours?'), unsaved: false })
+    expect(after(reply('Is pw-31 yours?'), reply('Is pw-31 yours? Bo'))).toEqual(
+      { became: 'without', draft: reply('Is [rimosso] yours?'), shown: reply('Is [rimosso] yours? Bo'), unsaved: true })
+  })
+
+  it('stays when the draft is as it was saved, or there is none', () => {
+    const plain = { text: 'Hello', marks: [] }
+    expect(after(reply('Hello'), reply('Hello'), plain)).toMatchObject({ became: 'kept', unsaved: false })
+    expect(after(reply('Hello'), reply('Hello Ada'), plain)).toEqual(
+      { became: 'kept', draft: reply('Hello'), shown: reply('Hello Ada'), unsaved: true })
+    expect(after(null, reply('Hello'), null)).toMatchObject({ became: 'kept', shown: reply('Hello'), unsaved: true })
+  })
+
+  it('says when the draft took the place of something that was not saved', () => {
+    const replaced = { became: 'replaced', shown: reply('Is [rimosso] yours?') }
+    // Typed inside the text, and not saved.
+    expect(after(reply('Is pw-31 yours?'), reply('Is it pw-31 yours?'))).toMatchObject({ ...replaced, unsaved: true })
+    // Nothing was typed since: the draft was changed on another device.
+    expect(after(reply('Hello'), reply('Hello'))).toMatchObject({ ...replaced, unsaved: false })
+    expect(after(null, null)).toMatchObject({ ...replaced, unsaved: false })
+    expect(after(null, null, null)).toMatchObject({ became: 'replaced', shown: reply(''), unsaved: false })
   })
 })

@@ -2,6 +2,9 @@
 // where those are, in characters (code points), so that the same word written by someone stays what it
 // is; the reader gets the word in their language.
 
+import type { DraftMode } from './api/client'
+import { sameText, type DraftValue } from './drafts'
+
 /** How the core writes a mark in the text it gives. */
 const written = '[removed]'
 
@@ -32,6 +35,60 @@ export const inWords = (text: MarkedText, word: string): string =>
 
 /** The text as a field holds it: a browser ends its lines with a line feed alone. */
 export const inField = (text: MarkedText, word: string): string => inWords(text, word).replace(/\r\n?/g, '\n')
+
+/**
+ * What was typed at the end of the draft after it was saved as `saved`, when `left` is that draft without
+ * a passage or more: `typed` is the whole text. Null when it cannot be told, as when something was typed
+ * elsewhere in it, or when `left` is another draft.
+ */
+export function typedAfter(left: MarkedText, saved: string, typed: string): string | null {
+  if (left.marks.length === 0 || !typed.startsWith(saved)) return null
+  const pieces = piecesOf(left)
+  let at = 0
+  // Whether something went since the last piece: a character at least.
+  let gap = 0
+  for (const [n, piece] of pieces.entries()) {
+    if (piece === null) {
+      gap += 1
+      continue
+    }
+    const from = gap === 0 ? at : n === pieces.length - 1 ? saved.length - piece.length : saved.indexOf(piece, at + gap)
+    if (from < at + gap || !saved.startsWith(piece, from)) return null
+    at = from + piece.length
+    gap = 0
+  }
+  if (gap === 0 ? at !== saved.length : at + gap > saved.length) return null
+  return typed.slice(saved.length)
+}
+
+export interface AfterRemoval {
+  /**
+   * What became of the composer's text: `kept` as it was, `without` the passage and whole for the rest, or
+   * the draft read again (`replaced`), which may miss what was typed last.
+   */
+  became: 'kept' | 'without' | 'replaced'
+  /** The draft the core has, as the composer shows it. */
+  draft: DraftValue
+  /** What the composer shows from now on. */
+  shown: DraftValue
+  /** Whether something typed was not saved: it is in `shown`, or was lost when the draft replaced it. */
+  unsaved: boolean
+}
+
+/**
+ * What the composer shows once a passage was removed from the ticket: `read` is the draft the core has now,
+ * null without one, `saved` what this page knew it had before, and `typed` the text there is.
+ */
+export function afterRemoval(
+  read: (MarkedText & { mode: DraftMode }) | null, saved: DraftValue | null, typed: DraftValue | null, word: string,
+): AfterRemoval {
+  const draft: DraftValue = { mode: read?.mode ?? 'reply', body: read ? inWords(read, word) : '' }
+  const unsaved = typed !== null && !sameText(typed, saved)
+  if (typed?.body.trim() && (!read || sameText(saved, draft))) return { became: 'kept', draft, shown: typed, unsaved }
+  const after = read && saved && typed && typedAfter(read, saved.body, typed.body)
+  if (typeof after !== 'string') return { became: 'replaced', draft, shown: draft, unsaved }
+  return { became: 'without', draft, shown: { ...draft, body: draft.body + after }, unsaved }
+}
 
 export interface SelectedPassage {
   /** As the core wants it: where it starts in the text it gave, and what it has from there. */

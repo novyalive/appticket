@@ -14,7 +14,8 @@ export interface Messages {
   "error.agreedDatePast": { plural: false; placeholders: never; tags: never }
   "error.retentionNotConfirmed": { plural: false; placeholders: never; tags: never }
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
-  "error.passageRemovedFromDraft": { plural: false; placeholders: never; tags: never }
+  "error.passageRemoved": { plural: false; placeholders: never; tags: never }
+  "error.passageChanged": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
   "error.solutionMissing": { plural: false; placeholders: never; tags: never }
   "error.mailNotConfigured": { plural: false; placeholders: never; tags: never }
@@ -543,9 +544,9 @@ export interface Messages {
   "removedPassage.goes": { plural: false; placeholders: never; tags: never }
   "removedPassage.forGood": { plural: false; placeholders: never; tags: never }
   "removedPassage.everyone": { plural: false; placeholders: "mark"; tags: never }
+  "removedPassage.quotedToo": { plural: false; placeholders: never; tags: never }
   "removedPassage.originalToo": { plural: false; placeholders: never; tags: never }
   "removedPassage.sentStays": { plural: false; placeholders: never; tags: never }
-  "removedPassage.changed": { plural: false; placeholders: never; tags: never }
   "removedPassage.back": { plural: false; placeholders: never; tags: never }
   "removedPassage.remove": { plural: false; placeholders: never; tags: never }
   "removedPassage.done": { plural: false; placeholders: never; tags: never }
@@ -554,6 +555,7 @@ export interface Messages {
   "removedPassage.place.title": { plural: false; placeholders: "number"; tags: "link" }
   "removedPassage.place.subject": { plural: true; placeholders: "count" | "number"; tags: "link" }
   "removedPassage.place.message": { plural: true; placeholders: "count" | "number"; tags: "link" }
+  "removedPassage.place.inbox": { plural: true; placeholders: "count"; tags: never }
   "removedPassage.place.note": { plural: true; placeholders: "count" | "number"; tags: "link" }
   "removedPassage.place.announcement": { plural: true; placeholders: "count" | "number"; tags: "link" }
   "entry.announcement": { plural: false; placeholders: never; tags: never }
@@ -599,6 +601,9 @@ export interface Messages {
   "composer.draftsSaved": { plural: false; placeholders: never; tags: never }
   "composer.draftSaving": { plural: false; placeholders: never; tags: never }
   "composer.draftSaved": { plural: false; placeholders: never; tags: never }
+  "composer.draftKept": { plural: false; placeholders: never; tags: never }
+  "composer.afterRemoval.without": { plural: false; placeholders: never; tags: never }
+  "composer.afterRemoval.replaced": { plural: false; placeholders: never; tags: never }
   "composer.draftNotSaved": { plural: false; placeholders: "error"; tags: never }
   "composer.notAllowed": { plural: false; placeholders: never; tags: never }
   "composer.parentNotesNeedAllCustomers": { plural: false; placeholders: never; tags: never }

@@ -565,6 +565,7 @@ mod tests {
             &crate::tickets::Reply {
                 author: marco,
                 body: "Last night's backup failed; we are rerunning it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -898,6 +899,7 @@ mod tests {
             &crate::tickets::Reply {
                 author: marco,
                 body: "We are renewing it.",
+                removals: None,
                 then: TicketState::Open,
                 works: true,
             },

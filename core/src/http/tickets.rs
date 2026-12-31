@@ -16,7 +16,7 @@ use crate::asset_states;
 use crate::auth::SignedIn;
 use crate::catalog;
 use crate::error::Error;
-use crate::removed_passages::{self, StillIn, ToRemove, WrittenOn};
+use crate::removed_passages::{self, StillIn, Text, ToRemove, WrittenOn};
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
 use crate::slas::{self, TicketSla, written_day, year_month_day};
@@ -959,6 +959,10 @@ async fn get_history(
 #[derive(Deserialize, ToSchema)]
 pub struct NewNote {
     body: String,
+    /// The ticket's `removals` when the text was begun: it is refused with the `code` `passage_removed` once
+    /// a passage was removed since. Left out, the text is taken as written after whatever was removed.
+    #[serde(default)]
+    removals: Option<i32>,
     /// Resolve the ticket with the note as its solution, both or neither. For a ticket with nobody to
     /// reply to, and for any ticket while the help desk sends no mail; any other is resolved with a
     /// reply.
@@ -992,15 +996,18 @@ async fn add_note(
     }
     agent.grant.require(Permission::WorkTickets)?;
     let AppState { db, clock, .. } = &state;
+    let text = Text {
+        body: &note.body,
+        removals: note.removals,
+    };
     if note.resolve {
         let mail = state.outgoing_mail();
-        let resolved =
-            tickets::resolve_with_note(db, clock, number, agent.id, &note.body, mail).await;
+        let resolved = tickets::resolve_with_note(db, clock, number, agent.id, text, mail).await;
         if let Err(why) = resolved {
             return Err(not_resolved(&state, &agent, number, why).await);
         }
     } else {
-        tickets::add_note(db, clock, number, agent.id, &note.body).await?;
+        tickets::add_note(db, clock, number, agent.id, text).await?;
     }
     Ok(StatusCode::CREATED)
 }
@@ -1028,6 +1035,10 @@ async fn not_resolved(state: &AppState, agent: &SignedIn, number: i64, why: Erro
 #[derive(Deserialize, ToSchema)]
 pub struct NewReply {
     body: String,
+    /// The ticket's `removals` when the text was begun: it is refused with the `code` `passage_removed` once
+    /// a passage was removed since. Left out, the text is taken as written after whatever was removed.
+    #[serde(default)]
+    removals: Option<i32>,
     /// The state the ticket moves to; waiting when omitted. A reply that leaves the ticket waiting
     /// gives it the reason `customer`, whatever it waited for before. One that resolves the ticket is
     /// its solution, and `closed` is only for a ticket already resolved: moving a ticket to either
@@ -1075,6 +1086,7 @@ async fn reply(
         &tickets::Reply {
             author: agent.id,
             body: &reply.body,
+            removals: reply.removals,
             then: reply.then.unwrap_or(TicketState::Waiting),
             works: agent.grant.has(Permission::WorkTickets),
         },
@@ -1323,6 +1335,10 @@ pub struct ResolveChildren {
     /// requesters of each child's customer, each person once, or with `as_note` an internal note on each
     /// child.
     body: String,
+    /// The parent's `removals` when the text was begun: it is refused with the `code` `passage_removed` once
+    /// a passage was removed since. Left out, the text is taken as written after whatever was removed.
+    #[serde(default)]
+    removals: Option<i32>,
     /// Write `body` as an internal note on each child, and to nobody: for while the help desk sends no
     /// mail, and refused while it does.
     #[serde(default)]
@@ -1376,7 +1392,10 @@ async fn resolve_children(
             state.sender.as_ref(),
             number,
             agent.id,
-            &request.body,
+            Text {
+                body: &request.body,
+                removals: request.removals,
+            },
         )
         .await?,
     ))
@@ -1386,6 +1405,10 @@ async fn resolve_children(
 pub struct NewAnnouncement {
     /// Sent to each key requester of the customers the failure affects, each person once.
     body: String,
+    /// The parent's `removals` when the text was begun: it is refused with the `code` `passage_removed` once
+    /// a passage was removed since. Left out, the text is taken as written after whatever was removed.
+    #[serde(default)]
+    removals: Option<i32>,
 }
 
 /// Sends an announcement from this parent ticket, which is not closed, to the key requesters of
@@ -1416,7 +1439,10 @@ async fn announce(
         sender,
         number,
         agent.id,
-        &request.body,
+        Text {
+            body: &request.body,
+            removals: request.removals,
+        },
     )
     .await?;
     Ok((StatusCode::CREATED, Json(sent)))
@@ -1597,14 +1623,15 @@ pub struct DraftChange {
     mode: crate::drafts::DraftMode,
     /// The text so far; empty removes the draft.
     body: String,
-    /// The `removals` of the draft the text was written on, as it was read; 0 without one.
+    /// The `removals` of the draft it goes on from, as it was read, or of the ticket when the text was
+    /// begun. Left out, the text is taken as written after whatever was removed.
     #[serde(default)]
-    removals: i32,
+    removals: Option<i32>,
 }
 
 /// Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it. When a
-/// passage was removed from the draft since it was read, as `removals` says, it is refused with the
-/// `code` `passage_removed_from_draft`: read it again first.
+/// passage was removed from the ticket since the text was begun, as `removals` says, it is refused with the
+/// `code` `passage_removed`: read the draft again first.
 #[utoipa::path(put, path = "/api/tickets/{number}/draft", tag = "tickets",
     params(("number" = i64, Path, description = "The ticket's number")),
     request_body = DraftChange,
@@ -1621,12 +1648,11 @@ async fn save_draft(
         crate::drafts::DraftMode::Reply => Permission::Reply,
         crate::drafts::DraftMode::Note => Permission::WorkTickets,
     })?;
-    let saved = crate::drafts::Saved {
-        mode: change.mode,
+    let text = Text {
         body: &change.body,
         removals: change.removals,
     };
-    crate::drafts::save(&state.db, number, agent.id, saved).await?;
+    crate::drafts::save(&state.db, number, agent.id, change.mode, text).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1651,17 +1677,20 @@ pub struct PassageToRemove {
 #[derive(Serialize, ToSchema)]
 pub struct RemovedPassage {
     /// Where the same words still are in the conversation, apart from the text they were removed from: who
-    /// asked decides on each. On this ticket and on those with a copy of the text, that follow them or that
-    /// they follow.
+    /// asked decides on each. On this ticket, on those with a copy of the text, that follow them or that
+    /// they follow, and in the messages of the inbox that answer them.
     still_in: Vec<StillIn>,
 }
 
 /// Removes a passage from a message or a note for good, on a ticket in any state, which stays as it is. A
 /// mark takes its place, which `removed_passages` tells from the same word written by someone. It goes from
 /// the copies of that text too, and where another message or note of the conversation repeats the text
-/// around it; from drafts, proposals and events for add-ons not delivered yet; and the original of an e-mail
-/// that has it goes whole. An e-mail already sent is not changed. Refused, with nothing changed, when the
-/// text does not have the passage there any more. It needs the permission to manage personal data and
+/// around it; from drafts and proposals, wherever they have the same words; from events for add-ons not
+/// delivered yet. The stored original of an e-mail goes whole when the passage goes from the text of its
+/// message, or when only the original has it. An e-mail already sent is not changed.
+/// What is written on the ticket on a text from before is refused then, as `removals` says. Refused, with
+/// nothing changed, with the `code` `passage_changed` when the text does not have the passage there any more or
+/// the conversation changed just then. It needs the permission to manage personal data and
 /// access to all customers.
 #[utoipa::path(post, path = "/api/tickets/{number}/removed-passages", tag = "tickets",
     params(("number" = i64, Path, description = "The ticket's number")),

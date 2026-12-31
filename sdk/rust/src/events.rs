@@ -174,7 +174,7 @@ mod tests {
                 assert_eq!(m.ticket_number, None);
                 assert_eq!(m.from_address, "ada@brightfield.test");
                 assert!(!m.automatic, "an event that does not say so");
-                assert_eq!(m.removed_passages, []);
+                assert!(m.removed_passages.is_empty());
             }
             other => panic!("{other:?}"),
         }

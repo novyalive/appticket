@@ -1,7 +1,7 @@
 // The open ticket's composer, at the bottom of its conversation (.composer in index.css): a reply or
 // an internal note, the drafts add-ons offer, the state the ticket goes to and what sends it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { addNote, reply, Unauthorized, type DraftMode, type TicketDetail, type TicketState } from './api/client'
+import { addNote, Refused, reply, Unauthorized, type DraftMode, type TicketDetail, type TicketState } from './api/client'
 import {
   canSend, isSendKey, replyPossible, replyTo, solutionNotice, thenOf, thenStates, type MayWrite,
 } from './composerRules'
@@ -23,8 +23,8 @@ export interface CaretRequest {
 const composerMaxHeight = () => Math.min(window.innerHeight * 0.6, 520)
 
 export function Composer({
-  ticket, mayWrite, mayResolve, body, mode, then: pickedState, wasNote, wasReply, draftFrom, caretAsked, saveState, onBody, onChoose, onThen,
-  onLeave, onBeforeSend, onSendFailed, onDone, onTakeDraft, onChanged, onSignedOut,
+  ticket, mayWrite, mayResolve, body, removals, mode, then: pickedState, wasNote, wasReply, draftFrom, caretAsked, saveState, onBody, onChoose, onThen,
+  onLeave, onBeforeSend, onSendFailed, onOutdated, onDone, onTakeDraft, onChanged, onSignedOut,
 }: {
   ticket: TicketDetail
   /** What the agent's role lets them write; the composer is shown only when one of them is possible. */
@@ -32,6 +32,8 @@ export function Composer({
   /** Whether the agent can write the solution the ticket is resolved with. */
   mayResolve: boolean
   body: string
+  /** How many times passages had been removed from the ticket when the text was begun. */
+  removals: () => number
   /** What it writes (`composerMode`). */
   mode: DraftMode
   /** The state the agent chose for the ticket once the text is sent; null until they do. */
@@ -54,11 +56,13 @@ export function Composer({
   /**
    * Holds the draft while the text is sent, until it is done or failed; resolves once no save of it
    * is on its way, which would land after the text is sent. With false the text is not to be sent: a
-   * passage was removed from it, which would come back.
+   * passage was removed since it was begun, which it may have still.
    */
   onBeforeSend: () => Promise<boolean>
   /** The text was not sent, and is a draft still. */
   onSendFailed: () => void
+  /** The text was not sent, as a passage was removed since it was begun: the draft is read again. */
+  onOutdated: () => void
   /** Sent; `mode` is what was sent. */
   onDone: (mode: DraftMode) => void
   /** An add-on's draft reply the agent uses, with the add-on's name as agents read it. */
@@ -147,13 +151,14 @@ export function Composer({
         onSendFailed()
         return
       }
-      if (mode === 'reply') await reply(ticket.number, body, then ?? 'waiting', requester && !requester.reply_to ? to : null)
-      else await addNote(ticket.number, body, then === 'resolved')
+      if (mode === 'reply') await reply(ticket.number, body, removals(), then ?? 'waiting', requester && !requester.reply_to ? to : null)
+      else await addNote(ticket.number, body, removals(), then === 'resolved')
       onBody('')
       onDone(mode)
     } catch (e) {
       onSendFailed()
       if (e instanceof Unauthorized) onSignedOut()
+      else if (e instanceof Refused && e.code === 'passage_removed') onOutdated()
       else setError(e)
     } finally {
       sending.current = false
@@ -242,7 +247,7 @@ export function Composer({
           </span>
         ) : (
           <span className="draft-status">
-            {t(!saveState ? 'composer.draftsSaved' : saveState.kind === 'saving' ? 'composer.draftSaving' : 'composer.draftSaved')}
+            {t(!saveState ? 'composer.draftsSaved' : saveState.kind === 'kept' ? 'composer.draftKept' : saveState.kind === 'saving' ? 'composer.draftSaving' : 'composer.draftSaved')}
           </span>
         )}
         {offered.length > 1 && (

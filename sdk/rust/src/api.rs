@@ -449,7 +449,7 @@ mod tests {
             Ok(TimelineEntry::Message(message)) => message.removed_passages,
             other => panic!("{other:?}"),
         };
-        assert_eq!(removed(&json), [], "an older core");
+        assert!(removed(&json).is_empty(), "an older core");
         json["removed_passages"] = serde_json::json!([6]);
         assert_eq!(removed(&json), [6]);
     }

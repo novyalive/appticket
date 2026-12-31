@@ -833,6 +833,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "Restart it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -871,6 +872,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "The backup failed overnight; we are on it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },

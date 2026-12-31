@@ -13,6 +13,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
+use crate::removed_passages::Text;
 use crate::solution::{OutgoingMail, Written};
 use crate::ticket_history::instant_on;
 use crate::tickets::{self, TicketState};
@@ -297,9 +298,10 @@ pub async fn resolve_children(
     sender: Option<&Sender>,
     parent: i64,
     author: Uuid,
-    body: &str,
+    text: impl Into<Text<'_>>,
 ) -> Result<ResolvedChildren> {
-    let body = body.trim();
+    let text = text.into();
+    let body = text.body.trim();
     if body.is_empty() {
         return rule(match sender {
             Some(_) => "the message to the requesters cannot be empty",
@@ -320,6 +322,18 @@ pub async fn resolve_children(
     crate::agents::lock_signed_in(&mut tx, author)
         .await?
         .require_all(RESOLVE_CHILDREN)?;
+    // The parent is held with them, and not changed: the text was written on it.
+    let held: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT id, number FROM tickets
+         WHERE number = $1 OR id = ANY($2) ORDER BY number FOR UPDATE",
+    )
+    .bind(parent)
+    .bind(children.iter().map(|c| c.id).collect::<Vec<_>>())
+    .fetch_all(&mut *tx)
+    .await?;
+    if let Some((ticket, _)) = held.iter().find(|(_, number)| *number == parent) {
+        text.hold_for(&mut tx, *ticket).await?;
+    }
     if open_children(&mut tx, parent, true).await? != children {
         return rule("the children have just changed; reload and try again");
     }
@@ -327,6 +341,8 @@ pub async fn resolve_children(
     let reply = tickets::Reply {
         author,
         body,
+        // Asked of the parent, which it was written on.
+        removals: None,
         then: TicketState::Resolved,
         works: true,
     };
@@ -764,6 +780,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "Which address?",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
