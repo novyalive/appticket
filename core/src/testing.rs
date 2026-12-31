@@ -340,8 +340,28 @@ pub async fn let_tickets_change_past_the_core(db: &PgPool) {
         .unwrap();
 }
 
-/// The data of every `ticket.state_changed` event recorded, oldest first and, within one
-/// transaction, by ticket number.
+/// An add-on, switched on, that receives every kind of event at a URL nothing answers: the core stores
+/// for it what a test then reads, as it stores no event that no add-on receives.
+pub async fn listener(db: &PgPool) {
+    let kinds: Vec<String> = crate::addons::EVENT_KINDS
+        .iter()
+        .map(|&kind| kind.into())
+        .collect();
+    crate::addons::register(
+        db,
+        crate::security_record::Recording::command_line(),
+        "listener",
+        "http://127.0.0.1:9",
+        &kinds,
+        &[],
+    )
+    .await
+    .unwrap();
+}
+
+/// The data of every `ticket.state_changed` event stored for [`listener`], or another add-on that
+/// receives them and has not taken them yet, oldest first and,
+/// within one transaction, by ticket number.
 pub async fn state_changes(db: &PgPool) -> Vec<serde_json::Value> {
     sqlx::query_scalar(
         "SELECT data FROM events WHERE kind = 'ticket.state_changed'

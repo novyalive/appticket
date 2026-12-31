@@ -353,6 +353,7 @@ async fn a_reply_that_leaves_the_ticket_waiting_waits_for_the_customer(db: PgPoo
 /// same, and what it waits for given again is no change.
 #[sqlx::test]
 async fn what_a_waiting_ticket_waits_for_can_be_changed(db: PgPool) {
+    testing::listener(&db).await;
     let desk = Desk::new(db).await;
     desk.waits_for("third_party").await;
     let since = desk.ticket().await["turn_since"].clone();
@@ -397,6 +398,7 @@ async fn what_a_waiting_ticket_waits_for_can_be_changed(db: PgPool) {
 /// as any other.
 #[sqlx::test]
 async fn a_reopened_ticket_is_not_put_back_in_waiting_by_a_change_of_reason(db: PgPool) {
+    testing::listener(&db).await;
     let desk = Desk::new(db).await;
     let ada = Client::requester(&desk.db, ADA).await;
     let ada = ada.in_state(desk.admin.state.clone());
@@ -561,6 +563,7 @@ async fn the_portal_says_what_a_ticket_waits_for(db: PgPool) {
 /// other; they do not read it on the ticket. An add-on resolves its ticket whatever it waits for.
 #[sqlx::test]
 async fn add_ons_are_told_the_reason_with_the_change(db: PgPool) {
+    testing::listener(&db).await;
     let desk = Desk::new(db).await;
     let db = &desk.db;
     desk.waits_until("2026-12-14").await;

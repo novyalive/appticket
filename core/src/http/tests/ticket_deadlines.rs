@@ -796,6 +796,7 @@ async fn an_e_mail_waits_for_no_change_of_the_slas(db: PgPool) {
 /// given nothing of either.
 #[sqlx::test]
 async fn a_ticket_s_sla_and_deadlines_are_for_agents_only(db: PgPool) {
+    testing::listener(&db).await;
     let desk = Desk::new(db.clone()).await;
     let (admin, brightfield) = (&desk.admin, desk.brightfield);
     let oakmont = testing::customer(&db, "Oakmont").await;

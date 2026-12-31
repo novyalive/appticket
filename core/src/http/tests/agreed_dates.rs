@@ -64,6 +64,7 @@ impl Desk {
 /// what the agent did.
 #[sqlx::test]
 async fn a_ticket_stays_waiting_after_its_date_which_the_bench_says(db: PgPool) {
+    testing::listener(&db).await;
     let desk = Desk::new(db).await;
     make(&desk.admin, "Standard", office_hours()).await;
     let tuesday = desk.agreed_for(TUESDAY).await;

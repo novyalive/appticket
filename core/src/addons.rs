@@ -11,9 +11,12 @@ use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
 use crate::roles::Permission;
 use crate::security_record::{self, Concerned, Recording, What};
+
+pub mod removal;
 
 /// Event kinds the core records.
 pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED, TICKET_STATE_CHANGED];
@@ -54,8 +57,13 @@ pub const CONFLICTS_WRITE: &str = "conflicts:write";
 /// Say that a remote session the add-on opened has ended.
 pub const REMOTE_SESSIONS_WRITE: &str = "remote_sessions:write";
 
-/// After this many failed attempts a delivery stops being retried.
-pub const MAX_ATTEMPTS: i32 = 12;
+/// How long an event waits to be delivered, from when it was made: then it is attempted no more, is
+/// removed and counts as ended undelivered for the add-ons that did not get it ([`removal`]).
+const KEPT: time::Duration = time::Duration::days(30);
+
+/// After this many failed attempts a delivery is retried only while no other is due: an add-on that has
+/// not answered for hours does not hold up the events of the others, which go out one at a time.
+const ATTEMPTS_IN_TURN: i32 = 12;
 
 /// Header names of an event delivery.
 pub const HEADER_EVENT_ID: &str = "hd-event-id";
@@ -263,12 +271,11 @@ pub async fn set_enabled(
     Ok(())
 }
 
-/// Makes the add-on's undelivered events due at once, with their failed attempts forgotten:
-/// they failed at the URL or with the event secret the add-on had before, and would otherwise
-/// wait out their delay, or never be attempted again once given up. A delivery in flight keeps
-/// its row locked while it sends ([`deliver_due`] selects it FOR UPDATE), so the reset waits for
-/// it: the command or the request that changes the add-on can take up to the delivery's timeout
-/// (10 seconds).
+/// Makes the add-on's undelivered events due at once, with their failed attempts forgotten: they
+/// failed at the URL or with the event secret the add-on had before, and would otherwise wait out
+/// their delay. A delivery in flight keeps its row locked while it sends ([`deliver_due`] selects
+/// it FOR UPDATE), so the reset waits for it: the command or the request that changes the add-on
+/// can take up to the delivery's timeout (10 seconds).
 async fn retry_undelivered(tx: &mut Transaction<'_, Postgres>, addon: Uuid) -> Result<()> {
     sqlx::query(
         "UPDATE event_deliveries SET attempts = 0, last_error = NULL, next_attempt_at = NULL
@@ -446,12 +453,18 @@ pub struct AddonRow {
     /// What its token may do.
     pub scopes: Vec<String>,
     pub enabled: bool,
-    /// Events not yet delivered.
+    /// Events not yet delivered, each retried until 30 days have passed since it was made.
     pub pending: i64,
     /// Undelivered events whose delivery has failed at least once.
     pub failing: i64,
     /// Why the latest failed delivery failed.
     pub last_error: Option<String>,
+    /// Events that ended undelivered: not delivered to the add-on within 30 days of when they were
+    /// made, and removed.
+    pub ended_undelivered: i64,
+    /// Since when they are counted: when the first of them ended; none while there is none.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub ended_undelivered_since: Option<OffsetDateTime>,
 }
 
 /// An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its
@@ -477,7 +490,8 @@ pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
                  WHERE d.addon_id = a.id AND d.delivered_at IS NULL AND d.attempts > 0) AS failing,
                 (SELECT d.last_error FROM event_deliveries d
                  WHERE d.addon_id = a.id AND d.delivered_at IS NULL AND d.last_error IS NOT NULL
-                 ORDER BY d.next_attempt_at DESC NULLS LAST LIMIT 1) AS last_error
+                 ORDER BY d.next_attempt_at DESC NULLS LAST LIMIT 1) AS last_error,
+                a.ended_undelivered, a.ended_undelivered_since
          FROM addons a ORDER BY a.name",
     )
     .fetch_all(db)
@@ -555,22 +569,25 @@ pub async fn set_live_details_order(db: &PgPool, order: &[String]) -> Result<()>
     Ok(())
 }
 
-/// Records an event in the caller's transaction, for every add-on that receives its kind.
+/// Records an event in the caller's transaction, for every add-on that receives its kind, also one
+/// switched off, for which it waits. With none, nothing is stored. One statement does both, so that
+/// the add-ons there are when the event is stored are those it is stored for: with one being registered
+/// meanwhile, it is never stored for nobody.
 pub async fn emit(tx: &mut Transaction<'_, Postgres>, kind: &str, data: Value) -> Result<()> {
     debug_assert!(EVENT_KINDS.contains(&kind), "unknown event kind {kind}");
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO events (id, kind, data) VALUES ($1, $2, $3)")
-        .bind(id)
-        .bind(kind)
-        .bind(&data)
-        .execute(&mut **tx)
-        .await?;
     sqlx::query(
-        "INSERT INTO event_deliveries (event_id, addon_id)
-         SELECT $1, id FROM addons WHERE $2 = ANY(events)",
+        "WITH receiving AS (
+             SELECT id FROM addons WHERE $2 = ANY(events)
+         ), event AS (
+             INSERT INTO events (id, kind, data)
+             SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM receiving) RETURNING id
+         )
+         INSERT INTO event_deliveries (event_id, addon_id)
+         SELECT event.id, receiving.id FROM event, receiving",
     )
-    .bind(id)
+    .bind(Uuid::new_v4())
     .bind(kind)
+    .bind(&data)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -716,9 +733,9 @@ pub fn http_client() -> anyhow::Result<reqwest::Client> {
 }
 
 /// Delivers due events every `interval`, forever.
-pub async fn deliver(db: PgPool, client: reqwest::Client, interval: Duration) {
+pub async fn deliver(db: PgPool, client: reqwest::Client, clock: Clock, interval: Duration) {
     loop {
-        match deliver_due(&db, &client).await {
+        match deliver_due(&db, &client, &clock).await {
             Ok(0) => {}
             Ok(n) => tracing::info!(events = n, "delivered events to add-ons"),
             Err(error) => tracing::warn!(error = format!("{error:#}"), "delivering events failed"),
@@ -769,10 +786,16 @@ async fn data_for(
     Ok(data)
 }
 
-/// Delivers every due event to enabled add-ons, one transaction each. Returns how many arrived.
-pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Result<usize> {
+/// Delivers every due event younger than [`KEPT`] to enabled add-ons, one transaction each, and removes
+/// it with its last delivery. Returns how many arrived.
+pub async fn deliver_due(
+    db: &PgPool,
+    client: &reqwest::Client,
+    clock: &Clock,
+) -> anyhow::Result<usize> {
     let mut delivered = 0;
     loop {
+        let now = clock.now();
         let mut tx = db.begin().await?;
         let due: Option<Due> = sqlx::query_as(
             "SELECT d.event_id, d.addon_id, a.name AS addon, a.url, a.event_secret,
@@ -780,13 +803,15 @@ pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Resul
              FROM event_deliveries d
              JOIN addons a ON a.id = d.addon_id
              JOIN events e ON e.id = d.event_id
-             WHERE d.delivered_at IS NULL AND a.enabled AND d.attempts < $1
-               AND coalesce(d.next_attempt_at, e.created_at) <= now()
-             ORDER BY e.created_at
+             WHERE d.delivered_at IS NULL AND a.enabled AND e.created_at > $1
+               AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= $2)
+             ORDER BY d.attempts >= $3, e.created_at
              LIMIT 1
              FOR UPDATE OF d SKIP LOCKED",
         )
-        .bind(MAX_ATTEMPTS)
+        .bind(now - KEPT)
+        .bind(now)
+        .bind(ATTEMPTS_IN_TURN)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(due) = due else {
@@ -830,15 +855,23 @@ pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Resul
             });
         match outcome {
             Ok(()) => {
+                // The event first: of two cores that deliver it to its last two add-ons at the same
+                // moment, the second waits here, and then finds the other delivery made.
+                sqlx::query("SELECT 1 FROM events WHERE id = $1 FOR UPDATE")
+                    .bind(due.event_id)
+                    .execute(&mut *tx)
+                    .await?;
                 sqlx::query(
-                    "UPDATE event_deliveries SET delivered_at = now(), attempts = attempts + 1,
+                    "UPDATE event_deliveries SET delivered_at = $3, attempts = attempts + 1,
                             last_error = NULL
                      WHERE event_id = $1 AND addon_id = $2",
                 )
                 .bind(due.event_id)
                 .bind(due.addon_id)
+                .bind(now)
                 .execute(&mut *tx)
                 .await?;
+                removal::remove_delivered(&mut tx, &[due.event_id]).await?;
                 delivered += 1;
             }
             Err(error) => {
@@ -848,14 +881,14 @@ pub async fn deliver_due(db: &PgPool, client: &reqwest::Client) -> anyhow::Resul
                 let delay = 30.0 * 2f64.powi((attempts - 1).clamp(0, 7)).min(120.0);
                 sqlx::query(
                     "UPDATE event_deliveries SET attempts = $3, last_error = $4,
-                            next_attempt_at = now() + make_interval(secs => $5)
+                            next_attempt_at = $5
                      WHERE event_id = $1 AND addon_id = $2",
                 )
                 .bind(due.event_id)
                 .bind(due.addon_id)
                 .bind(attempts)
                 .bind(format!("{error:#}"))
-                .bind(delay.min(3600.0))
+                .bind(now + time::Duration::seconds_f64(delay))
                 .execute(&mut *tx)
                 .await?;
             }
@@ -1012,7 +1045,10 @@ mod tests {
         tx.commit().await.unwrap();
 
         let client = http_client().unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            1
+        );
         let (headers, body) = seen.lock().unwrap().pop().unwrap();
         let timestamp: u64 = headers[HEADER_TIMESTAMP].to_str().unwrap().parse().unwrap();
         assert_eq!(
@@ -1035,12 +1071,18 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            0
+        );
         assert_eq!(list(&db).await.unwrap()[0].pending, 1, "the event waits");
         set_enabled(&db, Recording::command_line(), "assistant", true)
             .await
             .unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            1
+        );
         assert!(caller(&db, &addon.token).await.unwrap().is_some());
     }
 
@@ -1110,7 +1152,10 @@ mod tests {
             crate::testing::supplied_asset(&db, customer, "SRV-01", "watchtower", "host-1").await;
         emit_one(&db).await;
         let client = http_client().unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            0
+        );
         assert_eq!(list(&db).await.unwrap()[0].failing, 1);
 
         let (right, received) = fake_addon_taking_events().await;
@@ -1125,14 +1170,16 @@ mod tests {
         let shown = &list(&db).await.unwrap()[0];
         assert_eq!(shown.url, right, "kept as add keeps it, without the slash");
         assert_eq!((shown.failing, shown.last_error.as_deref()), (0, None));
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            1
+        );
         assert_eq!(received.events.lock().unwrap().len(), 1);
 
         let reads = http_client().unwrap();
-        let details =
-            crate::live_details::of_assets(&db, &reads, &[asset], &crate::clock::Clock::system())
-                .await
-                .unwrap();
+        let details = crate::live_details::of_assets(&db, &reads, &[asset], &Clock::system())
+            .await
+            .unwrap();
         assert!(details[0].details.is_some(), "{details:?}");
         assert_eq!(received.reads.lock().unwrap()[0].0, "host-1");
     }
@@ -1229,13 +1276,16 @@ mod tests {
         );
 
         let client = http_client().unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            1
+        );
         let (headers, body) = received.events.lock().unwrap().pop().unwrap();
         assert!(signed_with(&headers, &new.event_secret, &body));
         assert!(!signed_with(&headers, &old.event_secret, &body));
 
         let reads = http_client().unwrap();
-        crate::live_details::of_assets(&db, &reads, &[asset], &crate::clock::Clock::system())
+        crate::live_details::of_assets(&db, &reads, &[asset], &Clock::system())
             .await
             .unwrap();
         let (_, headers) = received.reads.lock().unwrap().pop().unwrap();
@@ -1264,7 +1314,10 @@ mod tests {
         .unwrap();
         emit_one(&db).await;
         let client = http_client().unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            0
+        );
         let (url, received) = fake_addon_taking_events().await;
         // The add-on answers from now on; the URL is changed without set_url, which would retry
         // the event itself.
@@ -1273,12 +1326,19 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 0, "its delay");
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            0,
+            "its delay"
+        );
 
         let new = new_token(&db, Recording::command_line(), "watchtower")
             .await
             .unwrap();
-        assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
+        assert_eq!(
+            deliver_due(&db, &client, &Clock::system()).await.unwrap(),
+            1
+        );
         let (headers, body) = received.events.lock().unwrap().pop().unwrap();
         assert!(signed_with(&headers, &new.event_secret, &body));
     }

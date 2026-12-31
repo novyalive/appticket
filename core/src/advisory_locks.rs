@@ -65,6 +65,11 @@
 //! while the server until then is told of it: it takes the row for itself in the same way, and any other
 //! change that finds it so is refused.
 //!
+//! The events for add-ons that have ended are removed by one core at a time as well, which takes
+//! [`ADDON_EVENTS_REMOVAL`], without waiting for it, then the add-ons whose count grows, by id, then of
+//! their deliveries and of the events those that nobody holds. A delivery holds itself while it is sent,
+//! and once made takes its event, alone: whoever holds an event waits for nothing more.
+//!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before
 //! them. An update does so only for the references it changes, but the second update of a row in one
@@ -121,6 +126,9 @@ pub const FIGURES_PER_AGENT: i32 = 12;
 pub const SECURITY_RECORD_REMOVAL: i32 = 13;
 /// Setting up, changing and removing the syslog server, so that each finds it as the one before left it.
 pub const SYSLOG_SERVER: i32 = 14;
+/// Removing the events for add-ons that are delivered or have ended undelivered: as for the security
+/// record, a core that finds another at it leaves it to that one ([`try_the_turn`]).
+pub const ADDON_EVENTS_REMOVAL: i32 = 15;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`
 /// ends.

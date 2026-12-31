@@ -107,6 +107,13 @@ they are switched on and off, and the page shows how delivering events to them g
 system that no customer's external reference covers, and the conflicts they report. Until a conflict is
 gone the add-on does not import what it is about.
 
+The core tries again to deliver an event that an add-on did not take, at most an hour later each time,
+and keeps the events of an add-on that is switched off until it is switched on. Either way an event is
+removed 30 days after it was made. A line under the add-on then says how many events ended undelivered
+and since when: the add-on did not hear of those messages and tickets. If the number grows, see why the
+latest delivery failed, which the page says too, and check that the add-on runs and that its URL is
+right.
+
 Under each add-on is the URL the core reaches it at. Only an Administrator changes it, or the command
 line: the permission to manage add-ons is not enough.
 

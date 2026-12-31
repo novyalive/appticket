@@ -553,6 +553,7 @@ mod tests {
     /// attached it; attaching one to an open ticket changes no state and records nothing.
     #[sqlx::test]
     async fn the_agent_attaching_a_message_reopens_the_ticket(db: PgPool) {
+        testing::listener(&db).await;
         let c = testing::customer(&db, "Brightfield").await;
         let marco = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, c, None, "first@brightfield.test").await;

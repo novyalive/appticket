@@ -902,7 +902,7 @@ The add-on acts on the event within the core's request, taking 8 seconds at most
 10 the core waits. This departs from the contract's advice ([`sdk/README.md`](../../sdk/README.md))
 to answer at once and do the work in the background, on purpose: an event the add-on could not
 act on, because Zabbix or the core did not answer, is answered with a failure, and the core
-delivers it again, from 30 seconds to an hour apart, twelve times in all, so the add-on keeps no
+delivers it again, from 30 seconds to an hour apart, for up to 30 days, so the add-on keeps no
 queue of its own and loses nothing when it restarts. The core delivers one event at a time, so a
 slow Zabbix holds the next event up to those 8 seconds. A change is acknowledged once: before
 acknowledging, the add-on looks for the change's key among its own user's acknowledgements of the

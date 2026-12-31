@@ -2297,6 +2297,11 @@
   "addons.on": "Attivo",
   "addons.off": "Non attivo",
   "addons.lastError": "Ultima consegna non riuscita: {error}",
+  "addons.endedUndelivered": {
+    "one": "{count} evento rimasto senza consegna il {since}: non ha raggiunto l'add-on entro 30 giorni, ed è stato rimosso.",
+    "many": "{count} eventi rimasti senza consegna dal {since}: non hanno raggiunto l'add-on entro 30 giorni, e sono stati rimossi.",
+    "other": "{count} eventi rimasti senza consegna dal {since}: non hanno raggiunto l'add-on entro 30 giorni, e sono stati rimossi."
+  },
   "addons.changeUrl": "Cambia URL",
   "addons.urlNamed": "URL di {name}",
   "addons.urlHint": "Da ora il core invia lì gli eventi e chiede lì i dettagli in tempo reale; gli eventi non consegnati vengono ritentati lì subito.",

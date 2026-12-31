@@ -363,7 +363,13 @@ async fn main() -> anyhow::Result<()> {
             tokio::spawn(addons::deliver(
                 db.clone(),
                 addon_client.clone(),
+                clock::Clock::system(),
                 Duration::from_secs(5),
+            ));
+            tokio::spawn(addons::removal::remove_ended_every(
+                db.clone(),
+                clock::Clock::system(),
+                Duration::from_secs(600),
             ));
             tokio::spawn(auth::forget_ended_every(
                 db.clone(),

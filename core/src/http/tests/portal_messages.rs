@@ -238,6 +238,7 @@ async fn a_requester_writes_on_their_own_ticket(db: PgPool) {
 /// counts as a change of the ticket.
 #[sqlx::test]
 async fn a_message_reopens_a_waiting_or_resolved_ticket(db: PgPool) {
+    testing::listener(&db).await;
     let desk = desk(&db).await;
     for state in ["waiting", "resolved", "open"] {
         desk.agent.moves(desk.ada_s, state).await;

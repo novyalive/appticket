@@ -100,7 +100,12 @@ async fn an_event_answered_with_a_redirect_is_not_delivered_and_is_retried(db: P
         (StatusCode::PERMANENT_REDIRECT, "308 Permanent Redirect"),
     ] {
         *answers.lock().unwrap() = status;
-        assert_eq!(crate::addons::deliver_due(&db, &client).await.unwrap(), 0);
+        assert_eq!(
+            crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+                .await
+                .unwrap(),
+            0
+        );
         assert_eq!(taken(&received), ["POST /events"]);
         let shown = watchtower(&api).await;
         assert_eq!(
@@ -116,7 +121,12 @@ async fn an_event_answered_with_a_redirect_is_not_delivered_and_is_retried(db: P
         );
         failed += 1;
         // Not again before its delay.
-        assert_eq!(crate::addons::deliver_due(&db, &client).await.unwrap(), 0);
+        assert_eq!(
+            crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+                .await
+                .unwrap(),
+            0
+        );
         assert!(taken(&received).is_empty());
         let attempts: i32 = sqlx::query_scalar(
             "UPDATE event_deliveries SET next_attempt_at = now() RETURNING attempts",
@@ -128,7 +138,12 @@ async fn an_event_answered_with_a_redirect_is_not_delivered_and_is_retried(db: P
     }
 
     *answers.lock().unwrap() = StatusCode::NO_CONTENT;
-    assert_eq!(crate::addons::deliver_due(&db, &client).await.unwrap(), 1);
+    assert_eq!(
+        crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+            .await
+            .unwrap(),
+        1
+    );
     let shown = watchtower(&api).await;
     assert_eq!(
         (&shown["pending"], &shown["last_error"]),

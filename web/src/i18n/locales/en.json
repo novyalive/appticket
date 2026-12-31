@@ -2248,6 +2248,10 @@
   "addons.on": "On",
   "addons.off": "Off",
   "addons.lastError": "Latest failed delivery: {error}",
+  "addons.endedUndelivered": {
+    "one": "{count} event ended undelivered on {since}: it did not reach the add-on within 30 days, and was removed.",
+    "other": "{count} events ended undelivered since {since}: they did not reach the add-on within 30 days, and were removed."
+  },
   "addons.changeUrl": "Change URL",
   "addons.urlNamed": "URL of {name}",
   "addons.urlHint": "The core sends the events and asks for the live details there from now on; undelivered events are retried there at once.",

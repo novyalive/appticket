@@ -573,10 +573,8 @@ mod tests {
         testing::set_state(&db, silent, TicketState::Waiting)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM events")
-            .execute(&db)
-            .await
-            .unwrap();
+        // The events from here on: until now no add-on received any.
+        testing::listener(&db).await;
 
         resolve_children(
             &db,
