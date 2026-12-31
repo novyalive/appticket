@@ -979,24 +979,52 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The syslog server that the entries of the security record are sent to. Needs what reading the
-         *     record does.
+         * The syslog server that the entries of the security record are sent to, whether they arrive there, and
+         *     how many ended before they could be sent. Needs what reading the record does.
          */
         get: operations["forwarding"];
         /**
          * Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
-         *     the security record made from then on are sent to it over TLS (RFC 5424 and RFC 5425), the one of the
-         *     setting up first, and those that still waited for the server before. Nothing is tried now. The same
-         *     server as there is changes nothing, and is not recorded.
+         *     the security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
+         *     encryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the
+         *     server before. That one is sent the entry of the change first, unless only the lowest severity changes:
+         *     when it does not take it within 5 seconds the change is made all the same, and the entry says so. The
+         *     new one is not tried now. The same server as there is changes nothing, and is not recorded. Without
+         *     encryption it is refused, with the code `unencrypted_not_acknowledged`, unless
+         *     `unencrypted_acknowledged` is true.
          */
         put: operations["set_syslog_server"];
         post?: never;
         /**
-         * Removes the syslog server, and records it. Only an Administrator can. No entry is sent any more, not
-         *     those that still wait either: they stay in the record. Without a server it changes nothing, and is
-         *     not recorded.
+         * Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of
+         *     its removal first: when it does not take it within 5 seconds it is removed all the same, and the entry
+         *     says so. No other entry is sent any more, not those that still wait either: they stay in the record.
+         *     Without a server it changes nothing, and is not recorded.
          */
         delete: operations["remove_syslog_server"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security-record/syslog-server/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a test message to a syslog server, given as when it is set up, and says whether the server took
+         *     it, or else why not: one of the reasons there are, and nothing of what the server sent. Only an
+         *     Administrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message
+         *     is no entry of the record, and the lowest severity has no part in it. Refused as setting that server up
+         *     would be.
+         */
+        post: operations["try_syslog_server"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4899,6 +4927,20 @@ export interface components {
             /** @description The add-on's identifier for the session, as it answered the core's request for the link. */
             id: string;
         };
+        /** @description Entries of the security record that the syslog server has not received. */
+        EntriesNotArriving: {
+            reason?: components["schemas"]["SyslogFailure"] | null;
+            /**
+             * Format: date-time
+             * @description When the first attempt failed.
+             */
+            since: string;
+            /**
+             * Format: int64
+             * @description How many entries wait to be sent.
+             */
+            waiting: number;
+        };
         /** @description A name another system uses for a customer, such as a group in a monitoring tool. */
         ExternalReference: {
             /** Format: uuid */
@@ -5772,7 +5814,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "retention_not_confirmed" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -6240,6 +6282,13 @@ export interface components {
         };
         /** @description Where the entries of the security record are sent. */
         SecurityRecordForwarding: {
+            /**
+             * Format: int64
+             * @description How many entries were removed at the end of their retention time before they could be sent, since the
+             *     server was set up.
+             */
+            ended_unsent: number;
+            not_arriving?: components["schemas"]["EntriesNotArriving"] | null;
             syslog_server?: components["schemas"]["SyslogServer"] | null;
         };
         /** @description A page of the security record, the most recent first. */
@@ -6298,9 +6347,15 @@ export interface components {
         SetSyslogServer: {
             /**
              * @description The certificate of the authority that the server's own is checked against, in PEM; several one
-             *     after the other. Left out or null for the public authorities. A private key is refused.
+             *     after the other. Left out or null for the public authorities, and without encryption. A private
+             *     key is refused.
              */
             certificate_authority?: string | null;
+            /**
+             * @description Whether the entries are sent over TLS, as they are unless it says false. Without encryption
+             *     `unencrypted_acknowledged` is needed.
+             */
+            encrypted?: boolean;
             /**
              * @description The server's name, such as `logs.example.com`, or its IP address, without a scheme or a port.
              *     Its certificate must be for it.
@@ -6313,9 +6368,14 @@ export interface components {
             lowest_severity?: components["schemas"]["SyslogSeverity"];
             /**
              * Format: int32
-             * @description The port of syslog over TLS, 6514 unless given.
+             * @description Unless given, that of syslog over TLS, 6514, or without encryption the one it has by custom, 514.
              */
-            port?: number;
+            port?: number | null;
+            /**
+             * @description For a server without encryption: that whoever asks knows that the entries can be read on the way,
+             *     and that nothing says that the server is the right one. Not needed otherwise.
+             */
+            unencrypted_acknowledged?: boolean;
         };
         /** @description An address to send a sign-in link to. */
         SignInLinkRequest: {
@@ -7439,7 +7499,12 @@ export interface components {
             /** @description Whether to switch them on, or off. */
             on: boolean;
         };
-        /** @description The syslog server that the entries of the security record are sent to, over TLS. */
+        /**
+         * @description Why a syslog server does not have what it was sent, for whoever sets it up to act on.
+         * @enum {string}
+         */
+        SyslogFailure: "name_not_found" | "refused" | "no_answer" | "no_tls" | "certificate_of_another_authority" | "certificate_for_another_name" | "certificate_out_of_date" | "certificate_not_accepted" | "certificate_asked_for" | "closed" | "never_closed";
+        /** @description The syslog server that the entries of the security record are sent to. */
         SyslogServer: {
             /**
              * @description The fingerprint of each of those certificates, such as `sha-256:4F:0A:…`; none for the public
@@ -7448,15 +7513,25 @@ export interface components {
             authority_fingerprints: string[];
             /**
              * @description The certificates of the authorities that its own is checked against, in PEM; null for the
-             *     public authorities. When there are some, no other authority is taken.
+             *     public authorities. When there are some, no other authority is taken. Null without encryption, as
+             *     no certificate is checked.
              */
             certificate_authority?: string | null;
+            /**
+             * @description Whether the entries are sent over TLS; when they are not, whoever can read the network between the
+             *     two reads them, and nothing says that the server is the right one.
+             */
+            encrypted: boolean;
             /** @description Its name, such as `logs.example.com`, or its IP address: its certificate must be for it. */
             host: string;
             /** @description The entries sent are those of this severity and of the more severe ones. */
             lowest_severity: components["schemas"]["SyslogSeverity"];
             /** Format: int32 */
             port: number;
+        };
+        /** @description What came of trying a syslog server. */
+        SyslogServerTried: {
+            reason?: components["schemas"]["SyslogFailure"] | null;
         };
         /**
          * @description The severities an entry can have, of those RFC 5424 names, with their numbers there: a lower number
@@ -10575,6 +10650,61 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    try_syslog_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSyslogServer"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyslogServerTried"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

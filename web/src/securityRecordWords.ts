@@ -84,6 +84,9 @@ interface Values {
   sessions_ended?: number
   host?: string
   port?: number
+  encrypted?: boolean
+  /** Of the syslog server before: false when it did not receive the entry of its own change. */
+  received_this_entry?: boolean
   authority_fingerprints?: string[]
   lowest_severity?: SyslogSeverity
 }
@@ -180,12 +183,19 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
 
   value(t('syslogServer.host'), old.host, now.host)
   value(t('syslogServer.port'), old.port?.toString(), now.port?.toString())
+  const connection = (encrypted: boolean | undefined) =>
+    encrypted === undefined ? undefined : t(encrypted ? 'syslogServer.encrypted' : 'syslogServer.unencrypted')
+  value(t('syslogServer.connection'), connection(old.encrypted), connection(now.encrypted))
   const authority = (fingerprints: string[] | undefined) => fingerprints && (
     fingerprints.join(', ') || t('syslogServer.publicAuthorities')
   )
-  value(t('syslogServer.authority'), authority(old.authority_fingerprints), authority(now.authority_fingerprints))
+  // Without encryption no certificate is checked.
+  if (old.encrypted !== false && now.encrypted !== false) {
+    value(t('syslogServer.authority'), authority(old.authority_fingerprints), authority(now.authority_fingerprints))
+  }
   const severity = (lowest: SyslogSeverity | undefined) => lowest && t(`syslogServer.severity.${lowest}`)
   value(t('syslogServer.lowest'), severity(old.lowest_severity), severity(now.lowest_severity))
+  if (old.received_this_entry === false) lines.push(t('securityRecord.serverMissedIt'))
 
   // The core changes an agent by itself only as they sign in through the identity provider.
   if (by_whom === 'core' && kind.startsWith('agent.')) lines.push(t('securityRecord.atSignIn'))

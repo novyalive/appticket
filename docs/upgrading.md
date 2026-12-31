@@ -48,9 +48,10 @@ the one before may not run on the database they leave: going back then means res
   ([the guide](guide/administration.md#how-long-it-is-kept)). If you must keep the entries for longer, set
   it, or collect the core's log.
 - An agent with the Administrator role can have the entries of the security record sent to a syslog server
-  over TLS ([the guide](guide/syslog.md)). None is sent until a server is set up, and then only those made
-  from that moment on. The connection starts from the core, to port 6514 as a rule
-  ([Outgoing connections](deploy.md#outgoing-connections)).
+  over TLS, or without encryption after a warning ([the guide](guide/syslog.md)). None is sent until a server
+  is set up, and then only those made from that moment on. The connection starts from the core, to port 6514
+  as a rule ([Outgoing connections](deploy.md#outgoing-connections)). Administration says when entries do not
+  arrive.
 
 ### Scripts that use the API
 
@@ -77,10 +78,15 @@ the one before may not run on the database they leave: going back then means res
   `GET /api/admin/security-record/retention/{months}` says; without it, or when it removes more, the
   change is refused (409, `retention_not_confirmed`).
 - `GET /api/admin/security-record/syslog-server` reads the syslog server the entries are sent to, with the
-  same permission and access; `syslog_server` is null when there is none. `PUT` there sets it up or changes
-  it, for an agent with the Administrator role: `{"host": "logs.example.com", "port": 6514,
-  "certificate_authority": null, "lowest_severity": "informational"}`, of which only `host` is needed.
-  `DELETE` removes it.
+  same permission and access; `syslog_server` is null when there is none. `not_arriving` is null while the
+  entries arrive, and otherwise has `since`, `waiting` and `reason`; `ended_unsent` counts those whose retention
+  time ended before they could be sent. `PUT` there sets it up or changes it, for an agent with the Administrator
+  role: `{"host": "logs.example.com", "port": 6514, "encrypted": true, "certificate_authority": null,
+  "lowest_severity": "informational"}`, of which only `host` is needed. With `"encrypted": false` it also takes
+  `"unencrypted_acknowledged": true`, or is refused (409, `unencrypted_not_acknowledged`). `DELETE` removes it.
+  Both first send the server there is the entry of the change, and can take 5 seconds more for it.
+- `POST /api/admin/security-record/syslog-server/try`, with the same body and for the same agents, sends a server
+  one test message and saves nothing: `reason` is null when the server took it, or says why it did not.
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.

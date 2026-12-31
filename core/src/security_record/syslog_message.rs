@@ -12,9 +12,11 @@ use std::fmt::Write;
 
 use serde::Serialize;
 use serde_json::Value;
+use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::SecurityRecordEntry;
+use super::severity::SyslogSeverity;
 
 /// "security/authorization messages", the second of the two: the one that is by custom for what not
 /// everybody may read.
@@ -26,6 +28,9 @@ const APP_NAME: &str = "hd-core";
 /// The type of message. The kinds are not used here: a MSGID has at most 32 characters.
 const MSGID: &str = "security_record";
 
+/// The type of the message that a server is tried with.
+const TEST_MSGID: &str = "security_record_test";
+
 /// The name of the structured data. After the `@` goes the private enterprise number of whoever defined
 /// it. The project has none: 32473 is the one reserved for documentation (RFC 5612), which nobody has.
 const SD_ID: &str = "hd-security-record@32473";
@@ -35,14 +40,61 @@ const SD_ID: &str = "hd-security-record@32473";
 /// closes the connection upon it, so that an entry that needs more goes in several.
 const LONGEST: usize = 8000;
 
+/// What the messages say they come from: the host of `public_url` (HD_PUBLIC_URL), which agents open, or
+/// `-` without it. The name of the machine is another one each time a container starts.
+pub fn hostname(public_url: Option<&str>) -> String {
+    public_url
+        .and_then(|url| url::Url::parse(url.trim()).ok())
+        .and_then(|url| match url.host()? {
+            url::Host::Domain(name) => Some(name.to_owned()),
+            url::Host::Ipv4(address) => Some(address.to_string()),
+            url::Host::Ipv6(address) => Some(address.to_string()),
+        })
+        .filter(|host| {
+            (1..=255).contains(&host.len()) && host.bytes().all(|b| b.is_ascii_graphic())
+        })
+        .unwrap_or_else(|| "-".to_owned())
+}
+
+/// The messages that say `entry` as they go over a connection.
+pub fn frames(entry: &SecurityRecordEntry, hostname: &str) -> String {
+    messages(entry, hostname)
+        .iter()
+        .map(|message| frame(message))
+        .collect()
+}
+
+/// The message that a server is tried with, at `now`, as it goes over a connection: no entry of the record,
+/// of its own type and with no structured data.
+pub fn test_frame(now: OffsetDateTime, hostname: &str) -> String {
+    let priority = u16::from(FACILITY) * 8 + SyslogSeverity::Informational as u16;
+    let at = timestamp(now);
+    frame(&format!(
+        "<{priority}>1 {at} {hostname} {APP_NAME} - {TEST_MSGID} - \
+         security record: test message, no entry of the record"
+    ))
+}
+
+/// `message` after its length ("octet counting"), so that nothing in it can end it.
+fn frame(message: &str) -> String {
+    format!("{} {message}", message.len())
+}
+
+/// `at` with microseconds at most, as many digits as RFC 5424 allows and the database keeps.
+fn timestamp(at: OffsetDateTime) -> String {
+    at.replace_nanosecond(at.microsecond() * 1000)
+        .ok()
+        .and_then(|at| at.format(&Rfc3339).ok())
+        .unwrap_or_else(|| "-".to_owned())
+}
+
 /// The messages that say `entry`, from `hostname`: one, or several when it is longer than a message may
 /// be. Each of these has everything but the values before and after, `part` and `parts`, and a piece of
 /// those values: the pieces of `before`, put together in the order of the parts, are the whole of it,
 /// and so are those of `after`.
-pub fn messages(entry: &SecurityRecordEntry, hostname: &str) -> Vec<String> {
+fn messages(entry: &SecurityRecordEntry, hostname: &str) -> Vec<String> {
     let kind = word(entry.kind);
-    // Of the database, so with microseconds at most, as many digits as the RFC allows.
-    let at = entry.at.format(&Rfc3339).unwrap_or_else(|_| "-".to_owned());
+    let at = timestamp(entry.at);
     let priority = u16::from(FACILITY) * 8 + entry.kind.severity() as u16;
     let header = format!("<{priority}>1 {at} {hostname} {APP_NAME} - {MSGID}");
 

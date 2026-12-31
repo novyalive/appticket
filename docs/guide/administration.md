@@ -144,7 +144,8 @@ Each entry says when it happened, who did it, what it concerns and the address i
 - **Retention time changed**: an Administrator changed how long the record is kept, from how many months
   to how many.
 - **Syslog server set up, changed or removed**: an Administrator changed
-  [where the entries are sent](#a-copy-on-a-syslog-server), with what it was before and after.
+  [where the entries are sent](#a-copy-on-a-syslog-server), with what it was before and after, and whether the
+  server until then did not receive the entry.
 - **Statistics exported** and **Security record exported**: an agent exported them, the statistics as a
   CSV file or as a PDF, for themselves or for the customer. The entry says which days it covers and with
   which filters and, of the statistics, which customers the agent had access to unless they chose one of
@@ -256,5 +257,6 @@ time before and after.
 ### A copy on a syslog server
 
 An agent with the Administrator role can have each entry sent to a syslog server, over an encrypted
-connection: whoever reads the record sees which one. [Sending the security record to a syslog
-server](syslog.md) says how to set it up, what the server needs and what each message says.
+connection unless they choose otherwise: whoever reads the record sees which one, and is told there when
+entries do not arrive. [Sending the security record to a syslog server](syslog.md) says how to try it and set it
+up, what each notice means, what the server needs and what each message says.

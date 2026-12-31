@@ -33,6 +33,9 @@ pub enum Error {
     /// A shorter retention time of the security record, sent without saying that it removes as many
     /// entries as it does: a rule as `Rule`, with a code in the API.
     RetentionNotConfirmed(RetentionNotConfirmed),
+    /// A syslog server without encryption, sent without saying that whoever asks knows what that means: a
+    /// rule as `Rule`, with a code in the API.
+    UnencryptedNotAcknowledged,
     /// The session the agent asked from has ended since: they are no longer signed in.
     SessionEnded,
     Internal(anyhow::Error),
@@ -83,6 +86,11 @@ impl fmt::Display for Error {
             Error::Solution(why) => write!(f, "{why}"),
             Error::Sla(why) => write!(f, "{why}"),
             Error::RetentionNotConfirmed(why) => write!(f, "{why}"),
+            Error::UnencryptedNotAcknowledged => f.write_str(
+                "without encryption, whoever can read the network on the way reads the entries, and \
+                 nothing says that the server is the right one: to have them sent all the same, say so \
+                 with unencrypted_acknowledged",
+            ),
             Error::SessionEnded => f.write_str("the session has ended"),
             Error::Internal(error) => write!(f, "{error:#}"),
         }

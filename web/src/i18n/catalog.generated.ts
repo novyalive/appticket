@@ -13,6 +13,7 @@ export interface Messages {
   "error.addressOutsideDomains": { plural: false; placeholders: never; tags: never }
   "error.agreedDatePast": { plural: false; placeholders: never; tags: never }
   "error.retentionNotConfirmed": { plural: false; placeholders: never; tags: never }
+  "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
   "error.solutionMissing": { plural: false; placeholders: never; tags: never }
   "error.mailNotConfigured": { plural: false; placeholders: never; tags: never }
@@ -1832,6 +1833,7 @@ export interface Messages {
   "securityRecord.noCustomer": { plural: false; placeholders: never; tags: never }
   "securityRecord.customersGone": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.withoutPassword": { plural: false; placeholders: never; tags: never }
+  "securityRecord.serverMissedIt": { plural: false; placeholders: never; tags: never }
   "securityRecord.firstPassword": { plural: false; placeholders: never; tags: never }
   "securityRecord.atSignIn": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.agent": { plural: false; placeholders: never; tags: never }
@@ -1869,6 +1871,11 @@ export interface Messages {
   "syslogServer.change": { plural: false; placeholders: never; tags: never }
   "syslogServer.host": { plural: false; placeholders: never; tags: never }
   "syslogServer.port": { plural: false; placeholders: never; tags: never }
+  "syslogServer.connection": { plural: false; placeholders: never; tags: never }
+  "syslogServer.encrypted": { plural: false; placeholders: never; tags: never }
+  "syslogServer.unencrypted": { plural: false; placeholders: never; tags: never }
+  "syslogServer.unencryptedWarning": { plural: false; placeholders: never; tags: never }
+  "syslogServer.acknowledge": { plural: false; placeholders: never; tags: never }
   "syslogServer.authority": { plural: false; placeholders: never; tags: never }
   "syslogServer.publicAuthorities": { plural: false; placeholders: never; tags: never }
   "syslogServer.ownAuthority": { plural: false; placeholders: never; tags: never }
@@ -1882,6 +1889,25 @@ export interface Messages {
   "syslogServer.severity.notice": { plural: false; placeholders: never; tags: never }
   "syslogServer.severity.informational": { plural: false; placeholders: never; tags: never }
   "syslogServer.confirmRemove": { plural: false; placeholders: never; tags: never }
+  "syslogServer.telling": { plural: false; placeholders: never; tags: never }
+  "syslogServer.try": { plural: false; placeholders: never; tags: never }
+  "syslogServer.trying": { plural: false; placeholders: never; tags: never }
+  "syslogServer.taken": { plural: false; placeholders: never; tags: never }
+  "syslogServer.notTaken": { plural: false; placeholders: "reason"; tags: never }
+  "syslogServer.notArriving": { plural: true; placeholders: "count" | "since"; tags: never }
+  "syslogServer.stillWaiting": { plural: true; placeholders: "count" | "since"; tags: never }
+  "syslogServer.endedUnsent": { plural: true; placeholders: "count"; tags: never }
+  "syslogServer.reason.name_not_found": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.refused": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.no_answer": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.no_tls": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.certificate_of_another_authority": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.certificate_for_another_name": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.certificate_out_of_date": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.certificate_not_accepted": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.certificate_asked_for": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.closed": { plural: false; placeholders: never; tags: never }
+  "syslogServer.reason.never_closed": { plural: false; placeholders: never; tags: never }
   "syslogServer.setUpDone": { plural: false; placeholders: never; tags: never }
   "syslogServer.changed": { plural: false; placeholders: never; tags: never }
   "syslogServer.removed": { plural: false; placeholders: never; tags: never }

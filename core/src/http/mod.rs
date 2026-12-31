@@ -363,6 +363,8 @@ pub struct AppState {
     pub trusted_proxies: TrustedProxies,
     /// Where the installation's own pages are, which changes with a session are taken from.
     pub own_origin: OwnOrigin,
+    /// What the messages to the syslog server say they come from ([`crate::security_record::hostname`]).
+    pub syslog_hostname: String,
     /// The OpenID Connect identity provider agents may sign in through, when configured.
     pub identity_provider: Option<Arc<crate::oidc::Provider>>,
     /// What signing in through the identity provider last did, when one is configured.
@@ -430,6 +432,7 @@ impl AppState {
             session_limits: SessionLimits::for_tests(),
             trusted_proxies: TrustedProxies::default(),
             own_origin: OwnOrigin::default(),
+            syslog_hostname: crate::security_record::hostname(Some("https://helpdesk.example.com")),
             identity_provider: None,
             identity_provider_activity: None,
             portal_identity_provider: None,
@@ -622,6 +625,8 @@ pub enum ApiError {
     /// A shorter retention time of the security record that does not say how many entries it removes,
     /// or says fewer.
     RetentionNotConfirmed(RetentionNotConfirmed),
+    /// A syslog server without encryption that does not say that whoever asks knows what that means.
+    UnencryptedNotAcknowledged,
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -708,6 +713,13 @@ impl IntoResponse for ApiError {
             ApiError::RetentionNotConfirmed(why) => {
                 code = Some(ProblemCode::RetentionNotConfirmed);
                 (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::UnencryptedNotAcknowledged => {
+                code = Some(ProblemCode::UnencryptedNotAcknowledged);
+                (
+                    StatusCode::CONFLICT,
+                    crate::error::Error::UnencryptedNotAcknowledged.to_string(),
+                )
             }
             ApiError::NotFromOwnPages => {
                 code = Some(ProblemCode::NotFromOwnPages);
@@ -1007,6 +1019,8 @@ pub enum ProblemCode {
     /// A shorter retention time of the security record sent without the number of entries it removes,
     /// or with a smaller one.
     RetentionNotConfirmed,
+    /// A syslog server without encryption sent without `unencrypted_acknowledged`.
+    UnencryptedNotAcknowledged,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.
     NotFromOwnPages,
@@ -1382,6 +1396,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Solution(why) => ApiError::Solution(why),
             crate::error::Error::Sla(why) => ApiError::Sla(why),
             crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
+            crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
         }

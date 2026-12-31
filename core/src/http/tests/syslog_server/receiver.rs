@@ -1,5 +1,5 @@
-//! A syslog server for the tests: it receives messages over TLS as RFC 5425 frames them and RFC 5424
-//! writes them, stops, comes back on the same port, and misbehaves when told to. It reads the messages
+//! A syslog server for the tests: it receives messages over TLS, or over plain TCP, as RFC 5425 and RFC
+//! 6587 frame them and RFC 5424 writes them, stops, comes back on the same port, and misbehaves when told to. It reads the messages
 //! strictly, by the grammar of the RFCs and not by what the core has.
 
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
@@ -94,7 +94,12 @@ pub enum Behaviour {
     WantsACertificate,
     /// Reads all there is, then goes on talking and never closes.
     TalksOnAndOn,
+    /// Says who it is before anything else, then does as `Takes`.
+    Greets,
 }
+
+/// What the server says of itself when it greets, which nobody is to be told.
+pub const GREETING: &str = "220 rack-seven.example.com ready";
 
 #[derive(Default)]
 struct Received {
@@ -104,7 +109,8 @@ struct Received {
 
 pub struct Receiver {
     pub port: u16,
-    configs: Configs,
+    /// None for one without encryption.
+    configs: Option<Configs>,
     received: Arc<Mutex<Received>>,
     /// Holds the port and the connections; none while it is stopped.
     running: Option<JoinSet<()>>,
@@ -124,9 +130,19 @@ impl Receiver {
         names: &[&str],
         behaviour: Behaviour,
     ) -> Receiver {
+        let configs = authority.server_configs(names, not_after);
+        Receiver::started(Some(configs), behaviour).await
+    }
+
+    /// Starts one that receives without encryption.
+    pub async fn start_unencrypted(behaviour: Behaviour) -> Receiver {
+        Receiver::started(None, behaviour).await
+    }
+
+    async fn started(configs: Option<Configs>, behaviour: Behaviour) -> Receiver {
         let mut receiver = Receiver {
             port: 0,
-            configs: authority.server_configs(names, not_after),
+            configs,
             received: Arc::default(),
             running: None,
         };
@@ -185,24 +201,43 @@ impl Receiver {
 
 async fn serve(
     client: TcpStream,
-    configs: Configs,
+    configs: Option<Configs>,
     received: Arc<Mutex<Received>>,
     behaviour: Behaviour,
 ) {
-    if behaviour == Behaviour::Silent {
-        let _held = client;
-        return std::future::pending().await;
+    match behaviour {
+        Behaviour::Silent => {
+            let _held = client;
+            return std::future::pending().await;
+        }
+        // Closed at once, a connection that does not linger is reset.
+        Behaviour::BreaksAfter(_) => client.set_zero_linger().unwrap(),
+        _ => {}
     }
+    let Some(configs) = configs else {
+        return receive(client, received, behaviour).await;
+    };
     let config = match behaviour {
         Behaviour::WantsACertificate => configs.asking,
         _ => configs.open,
     };
-    let Ok(mut tls) = TlsAcceptor::from(config).accept(client).await else {
-        return;
-    };
+    if let Ok(tls) = TlsAcceptor::from(config).accept(client).await {
+        receive(tls, received, behaviour).await;
+    }
+}
+
+async fn receive(
+    mut connection: impl AsyncRead + AsyncWrite + Unpin,
+    received: Arc<Mutex<Received>>,
+    behaviour: Behaviour,
+) {
     match behaviour {
-        Behaviour::ClosesAtOnce => return tls.shutdown().await.unwrap_or_default(),
+        Behaviour::ClosesAtOnce => return connection.shutdown().await.unwrap_or_default(),
         Behaviour::HangsUpAtOnce => return,
+        Behaviour::Greets => {
+            let greeting = format!("{GREETING}\r\n");
+            connection.write_all(greeting.as_bytes()).await.unwrap();
+        }
         _ => {}
     }
     let mut unread = Vec::new();
@@ -212,12 +247,10 @@ async fn serve(
             received.lock().unwrap().messages.push(message);
             messages += 1;
             if behaviour == Behaviour::BreaksAfter(messages) {
-                // Closed at once, a connection that does not linger is reset.
-                tls.get_ref().0.set_zero_linger().unwrap();
                 return;
             }
         }
-        match tls.read_buf(&mut unread).await {
+        match connection.read_buf(&mut unread).await {
             Ok(0) => break,
             Ok(_) => {}
             Err(_) => return,
@@ -225,9 +258,11 @@ async fn serve(
     }
     assert!(unread.is_empty(), "no message is left in part");
     match behaviour {
-        Behaviour::Takes => tls.shutdown().await.unwrap_or_default(),
+        Behaviour::Takes | Behaviour::Greets => {
+            connection.shutdown().await.unwrap_or_default();
+        }
         Behaviour::NeverCloses => std::future::pending().await,
-        Behaviour::TalksOnAndOn => while tls.write_all(&[b'.'; 4096]).await.is_ok() {},
+        Behaviour::TalksOnAndOn => while connection.write_all(&[b'.'; 4096]).await.is_ok() {},
         _ => {}
     }
 }
@@ -256,7 +291,7 @@ pub struct Message {
     pub app_name: String,
     pub procid: String,
     pub msgid: String,
-    /// The one element of structured data, by its name.
+    /// The one element of structured data, by its name, or `-` for none.
     pub sd_id: String,
     pub values: BTreeMap<String, String>,
     pub text: String,
@@ -286,14 +321,23 @@ impl Message {
         let (hostname, app_name, procid, msgid) = (field(255), field(48), field(128), field(32));
         let rest = header.next().unwrap();
 
-        let mut rest = rest.strip_prefix('[').unwrap().chars().peekable();
+        let structured = !rest.starts_with('-');
+        let mut rest = rest.strip_prefix(['[', '-']).unwrap().chars().peekable();
         let mut name = String::new();
-        while rest.peek().is_some_and(|c| !matches!(c, ' ' | ']')) {
+        while structured && rest.peek().is_some_and(|c| !matches!(c, ' ' | ']')) {
             name.push(rest.next().unwrap());
         }
-        let sd_id = sd_name(name);
+        let sd_id = if structured {
+            sd_name(name)
+        } else {
+            "-".to_owned()
+        };
         let mut values = BTreeMap::new();
         loop {
+            // The `-` that stands for none was all there is.
+            if !structured {
+                break;
+            }
             match rest.next().unwrap() {
                 ']' => break,
                 ' ' => {}

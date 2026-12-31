@@ -32,7 +32,8 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         ("PUT", "/api/admin/security-record/retention") => {
             Some("change how long the security record is kept")
         }
-        ("PUT" | "DELETE", "/api/admin/security-record/syslog-server") => {
+        ("PUT" | "DELETE", "/api/admin/security-record/syslog-server")
+        | ("POST", "/api/admin/security-record/syslog-server/try") => {
             Some("set up, change or remove the syslog server")
         }
         ("POST", "/api/imports" | "/api/imports/preview") => Some("import"),
@@ -243,6 +244,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/security-record/retention/{months}",
             "GET /api/admin/security-record/syslog-server",
             "GET /api/figures-per-agent/record",
+            "POST /api/admin/security-record/syslog-server/try",
             "POST /api/asset-kinds",
             "POST /api/customers/all",
             "POST /api/customers/{id}/bring-back",

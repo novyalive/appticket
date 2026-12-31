@@ -44,6 +44,9 @@ describe('what a refusal says', () => {
     ['retention_not_confirmed',
       'Nothing was changed: meanwhile the retention time was changed, or more entries have grown older than the one you chose. Save again to see how many it removes.',
       'Nulla è cambiato: nel frattempo il tempo di conservazione è stato cambiato, oppure altre voci hanno superato quello che hai scelto. Salva di nuovo per vedere quante ne rimuove.'],
+    ['unencrypted_not_acknowledged',
+      'Without encryption the entries can be read on the way: confirm that you know it.',
+      'Senza cifratura le voci si possono leggere lungo il percorso: conferma di saperlo.'],
     ['too_many_exports', 'Other exports are being made: try again in a minute.', 'Sono in corso altre esportazioni: riprova tra un minuto.'],
   ] as const)('%s in each language', (code, english, italian) => {
     expect(said(code)).toEqual([english, italian])

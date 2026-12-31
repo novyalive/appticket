@@ -3,7 +3,7 @@
 The [security record](administration.md#security-record) is in the help desk's own database, and whoever
 controls that database is beyond what the product can hold back. A copy on a syslog server of yours, run
 by other people, is for that. Every entry made from the moment you set the server up goes to it, over an
-encrypted connection.
+encrypted connection unless you choose otherwise.
 
 ## Setting it up
 
@@ -12,24 +12,84 @@ agent with the Administrator role sets it up:
 
 1. **Set up a syslog server**, and write its name, such as `logs.example.com`, or its IP address, and
    its port: 6514, unless it listens on another one.
-2. Choose what its **certificate** is **checked against**: the public authorities, or an authority given
+2. Leave the **connection** encrypted, over TLS. The other choice is for a server that has no TLS:
+   [Without encryption](#without-encryption) says what it costs.
+3. Choose what its **certificate** is **checked against**: the public authorities, or an authority given
    here, whose certificate you paste in PEM. With one given here no other authority is accepted, not the
    public ones either. Several certificates go one after the other, such as the old and the new one while
    you renew the authority. Give a certificate only, never a private key: the help desk refuses one and
    keeps nothing of it.
-3. Choose the **lowest severity sent**, if you do not want every entry ([the severities](#the-severities)).
-4. **Save**.
+4. Choose the **lowest severity sent**, if you do not want every entry ([the severities](#the-severities)).
+5. **Try the server**: it receives one test message, and the page says whether it took it, or
+   [why not](#when-the-server-does-not-take-what-it-is-sent). Nothing is saved yet, and nothing is written in the
+   record.
+6. **Save**. Saving does not try the server.
 
-The first message the server receives is the entry of the setting up, unless its severity is below the one
-you chose. Look for it there within a few seconds: saving does not try the connection. When it does not
-arrive, the core's log says why, on a line that begins with `the syslog server did not take the entries`.
+The first entry the server receives is that of the setting up, unless its severity is below the one you
+chose. Look for it there within a few seconds. The test message is no entry: its type is
+`security_record_test`, and it has no structured data.
 
-**Change the syslog server** changes any of this: the entries that still wait for the server before go to
-the new one. **Remove** stops the sending, also of the entries that still wait; they stay in the record.
-Set up again, a server gets the entries made from then on. Setting up, changing and removing the server
-are in the record, with what it was before and after and the authority's certificate by its SHA-256
-fingerprint. The entry of a change is sent when the lowest severity until then or the new one lets it: so
-a server that is to be sent less is told so first.
+### Changing and removing it
+
+**Change the syslog server** changes any of this, and **Remove** stops the sending. Either way **the server
+used until then receives the entry of the change first**, whatever the lowest severity it is sent: so the
+sending never stops without a word on the server itself. It has 5 seconds for it. When it does not take it
+in that time the change goes ahead, and its entry says *That server did not receive this entry*. If you did
+not expect that, ask whoever runs that server to look for the last entry it has.
+
+- Entries that still wait for the server before go to the new one. After a removal they are sent nowhere, and
+  stay in the record. A server set up again gets the entries made from then on.
+- When only the lowest severity changes the server stays, and the entry of the change is sent to it as any
+  other, by the lowest severity until then or the new one, whichever lets more.
+- Two agents do not change the server at the same moment: the second one is refused, and sees what it is now.
+- When the help desk cannot save the change after the server was told of it, it says so and the server stays
+  as it was. The server then has an entry that the record does not have, of a change that was not made.
+- Setting up, changing and removing the server are in the record, with what it was before and after and the
+  authority's certificate by its SHA-256 fingerprint.
+
+### Without encryption
+
+A server that has no TLS can be sent the entries over plain TCP. Then **whoever can read the network between
+the help desk and the server reads every entry**: names, network addresses, and what changed. Nothing says
+that the server is yours either, as no certificate is checked. The page says so, and wants you to confirm
+that you know it, each time you save or try such a server; the entry of the change has the kind of connection.
+Choose it only on a network that you trust whole, and prefer TLS, or a syslog server of your own beside the
+help desk that passes the messages on over TLS.
+
+The port is 514 unless you write another one, as such servers have by custom.
+
+## When entries do not arrive
+
+Whoever reads the record finds these notices on the **Syslog server** card, which looks again every 10
+seconds.
+
+| The notice | What it means | What to do |
+|---|---|---|
+| *Entries have not been arriving since …: 12 wait, and are sent once the server takes them.* | Three attempts to send failed since the time it says, some 15 seconds or more. It has how many entries wait, and why the last attempt failed. None is lost: the core goes on trying, up to every 5 minutes. | [What the reason says](#when-the-server-does-not-take-what-it-is-sent). After that wait up to 5 minutes, or change the server if it is another one now. |
+| *Entries stopped arriving on …: 12 still wait, and are being sent.* | The server takes entries again, or was changed, and those that waited are on their way. | Nothing: the notice goes once all have arrived. If it goes back to the one above, the server fails again. |
+| *3 entries reached the end of their retention time before they could be sent …* | The server was away for as long as the record keeps its entries. These were removed from the record, and the server never had them: they are in the core's log only, if you keep it. The count is since the server was set up, and does not go back. | Have the entries arrive again before others end, and [keep them for longer](administration.md#how-long-it-is-kept) if it takes time. |
+
+The first two failures go unsaid, as when the server is restarted. The core's log has each new reason in
+more detail, on a line that begins with `the syslog server did not take the entries`.
+
+### When the server does not take what it is sent
+
+The reasons are the same when you try a server and when entries do not arrive. The page never shows what
+the server itself sent.
+
+| What the page says | What to do |
+|---|---|
+| Its name was not found | Check the name, and that the DNS server which the core asks has it. |
+| The connection was refused | Check the port, and that the syslog server is running and listens on it, on that address. |
+| There was no answer | Check the address and the port. A firewall between the two must let the core out to it. A port for connections without encryption can be silent when it is spoken to over TLS, and the other way round. |
+| It answered, but not with an encrypted connection | The port is not the one for TLS, or the server has no TLS 1.2 or later. |
+| Its certificate is not of an authority that it is checked against | Give the certificate of the authority that signed the server's. Have the server send the intermediate certificates too. |
+| Its certificate is for another name or address | Write the server as its certificate has it, or give the server a certificate for the name or address you wrote. |
+| Its certificate has expired, or is not valid yet | Renew it, and check the clocks of both machines. |
+| Its certificate cannot be accepted | Give the server a certificate for servers, with its name or address among the subject alternative names. |
+| It asks the help desk for a certificate | The help desk has none: set the server not to ask for one. |
+| It closed the connection before it had everything | The server's log should say why: an address that it does not let in, or a message longer than it takes. |
+| It did not close the connection once the help desk had | Set it to close it too, as [what the server needs](#what-the-server-needs) says. Until then nothing tells whether it has what it was sent. |
 
 ## What to expect
 
@@ -44,14 +104,14 @@ a server that is to be sent less is told so first.
   side too; when the connection breaks before that, it sends the same entries again. Both copies have the
   same `id`.
 - **One entry can hold back those after it.** The order is kept and no entry is left out: when the server
-  never takes one, that one is sent again and again and all the others wait behind it. The core's log has
-  why. As a rule the server takes no message of that length, or does not close the connection when the
+  never takes one, that one is sent again and again and all the others wait behind it, which
+  [the page says](#when-entries-do-not-arrive). As a rule the server takes no message of that length, or does not close the connection when the
   help desk has: [what the server needs](#what-the-server-needs) says what to set. Once it takes the
   entry the others follow.
 - **What cannot be told**: entries count as sent when the connection is closed after the help desk has asked
   for it. One that closes before is a failure, and they are sent again. Entries can count as sent and not
   be on the server, though the record has them all,
-  - when a **proxy in front of the server ends the TLS connection itself**, and closes it when asked while
+  - when a **proxy in front of the server ends the connection itself**, TLS or not, and closes it when asked while
     the server behind it does not answer. Then **every entry of that outage is missing** on the server, and
     the core's log has no warning. Let the syslog server itself end the TLS connection, with a proxy that
     only passes it on, or have in its place one that keeps what it takes until the server has it, such as
@@ -61,7 +121,7 @@ a server that is to be sent less is told so first.
     entries of one connection;
   - when the server loses what it has received before it writes it to its disk.
 - **An entry that waits longer than the record's [retention time](administration.md#how-long-it-is-kept)**
-  is removed from it, and is not sent.
+  is removed from it, and is not sent. The page counts it.
 - **The retention time does not touch the copies**: how long they are kept is for whoever runs the server
   to decide.
 
@@ -69,7 +129,8 @@ a server that is to be sent less is told so first.
 
 - To receive **syslog over TLS**, with TLS 1.2 or later and the length before each message ("octet
   counting") as [RFC 5425](https://www.rfc-editor.org/rfc/rfc5425) frames them, and to read messages as
-  [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) has them. Of RFC 5425 the help desk does not have
+  [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) has them. Without encryption the messages are the same,
+  after their length too, as [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587) says in section 3.4.1. Of RFC 5425 the help desk does not have
   the choice of a server by the fingerprint of its certificate.
 - A **certificate for the name or the IP address** you write in the help desk, among its subject
   alternative names; a common name alone is not looked at. The server must send the intermediate
@@ -138,8 +199,8 @@ The entry of an agent given another role, on one line:
 ## The severities
 
 An entry has the severity of its kind. The lowest severity you choose is sent with all the more severe
-ones: with `warning`, those that are critical, errors and warnings. With `critical` nothing is sent for
-now: the only critical entry is that of a removal, which has no server left to go to.
+ones: with `warning`, those that are critical, errors and warnings. With `critical` the server is sent the
+entry of its own replacement or removal and nothing else.
 
 | Entry | `kind` | Severity |
 |---|---|---|
@@ -184,5 +245,5 @@ now: the only critical entry is that of a removal, which has no server left to g
 | Signed in | `agent.signed_in` | informational |
 | Signed out | `agent.signed_out` | informational |
 
-The entry of a removal is in the record only, as it is made when there is no server any more: have the
-server itself tell you when nothing arrives from the help desk for longer than usual.
+Have the server itself tell you when an entry `syslog_server.removed` or `syslog_server.changed` arrives,
+and when nothing arrives from the help desk for longer than usual.
