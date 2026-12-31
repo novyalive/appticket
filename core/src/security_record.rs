@@ -1,7 +1,8 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, their sign-outs, the changes to agents, roles and customer access, of how long the
-//! record itself is kept and of the syslog server it is sent to, and what agents export. Nobody changes
-//! an entry, and only the core removes it, once its retention time has passed ([`retention`]).
+//! refused ones, their sign-outs, the changes to agents, roles, customer access and add-ons, of whether
+//! people can sign in with a local password or an e-mail link and figures per agent are on, of how long
+//! the record itself is kept and of the syslog server it is sent to, and what agents export. Nobody
+//! changes an entry, and only the core removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -14,8 +15,9 @@
 //! made and before any of it goes out, and without it the file does not (`http::exports::export`). That of
 //! a PDF, which the browser prints, is written when the page is about to.
 //!
-//! An entry never holds a password, a token, or what was typed for an account that no agent has, and
-//! has a customer by its identifier only: entries never change, while a customer's name may have to.
+//! An entry never holds a password, a token, a secret, what in a URL may be one ([`without_secrets`]), or
+//! what was typed for an account that no agent has, and has a customer by its identifier only: entries
+//! never change, while a customer's name may have to.
 //! Each goes to the core's own log too, once it is committed, and to the syslog server if there is one
 //! ([`forwarding`]).
 
@@ -154,6 +156,61 @@ pub enum Kind {
     #[serde(rename = "new_agents.customer_access_changed")]
     #[sqlx(rename = "new_agents.customer_access_changed")]
     NewAgentsCustomerAccessChanged,
+    /// An add-on was registered: its token may do what its scopes say.
+    #[serde(rename = "addon.registered")]
+    #[sqlx(rename = "addon.registered")]
+    AddonRegistered,
+    /// An add-on was switched on: its token works and events go to it.
+    #[serde(rename = "addon.switched_on")]
+    #[sqlx(rename = "addon.switched_on")]
+    AddonSwitchedOn,
+    /// An add-on was switched off.
+    #[serde(rename = "addon.switched_off")]
+    #[sqlx(rename = "addon.switched_off")]
+    AddonSwitchedOff,
+    /// The URL the core reaches an add-on at changed. `before` and `after` are the same when what
+    /// changed is not kept: its user name, password, query or fragment.
+    #[serde(rename = "addon.url_changed")]
+    #[sqlx(rename = "addon.url_changed")]
+    AddonUrlChanged,
+    /// An add-on was issued a new token and a new event secret, in the place of those it had.
+    #[serde(rename = "addon.secrets_issued")]
+    #[sqlx(rename = "addon.secrets_issued")]
+    AddonSecretsIssued,
+    /// Local sign-in was switched on.
+    #[serde(rename = "local_sign_in.switched_on")]
+    #[sqlx(rename = "local_sign_in.switched_on")]
+    LocalSignInSwitchedOn,
+    /// Local sign-in was switched off, which ends the sessions opened with a local password.
+    #[serde(rename = "local_sign_in.switched_off")]
+    #[sqlx(rename = "local_sign_in.switched_off")]
+    LocalSignInSwitchedOff,
+    /// Agents' sessions opened with a local password ended because local sign-in was already off, as
+    /// when the core starts: `after` says how many, in `sessions_ended`.
+    #[serde(rename = "local_sign_in.sessions_ended")]
+    #[sqlx(rename = "local_sign_in.sessions_ended")]
+    LocalSignInSessionsEnded,
+    /// The portal's e-mail link was switched on.
+    #[serde(rename = "portal_email_link.switched_on")]
+    #[sqlx(rename = "portal_email_link.switched_on")]
+    PortalEmailLinkSwitchedOn,
+    /// The portal's e-mail link was switched off, which ends the sessions opened with one.
+    #[serde(rename = "portal_email_link.switched_off")]
+    #[sqlx(rename = "portal_email_link.switched_off")]
+    PortalEmailLinkSwitchedOff,
+    /// Requesters' sessions opened with an e-mail link ended because the link was already off, as when
+    /// the core starts: `after` says how many, in `sessions_ended`.
+    #[serde(rename = "portal_email_link.sessions_ended")]
+    #[sqlx(rename = "portal_email_link.sessions_ended")]
+    PortalEmailLinkSessionsEnded,
+    /// Figures per agent were turned on.
+    #[serde(rename = "figures_per_agent.turned_on")]
+    #[sqlx(rename = "figures_per_agent.turned_on")]
+    FiguresPerAgentTurnedOn,
+    /// Figures per agent were turned off.
+    #[serde(rename = "figures_per_agent.turned_off")]
+    #[sqlx(rename = "figures_per_agent.turned_off")]
+    FiguresPerAgentTurnedOff,
     /// How long the entries of the record are kept changed: `before` and `after` say it in
     /// `retention_months`.
     #[serde(rename = "security_record.retention_changed")]
@@ -269,6 +326,33 @@ pub enum What<'a> {
         before: DefaultCustomerAccess,
         after: DefaultCustomerAccess,
     },
+    /// An add-on registered, switched on, with the event kinds it receives and what its token may do.
+    AddonRegistered {
+        url: &'a str,
+        events: &'a [String],
+        scopes: &'a [String],
+    },
+    AddonSwitched {
+        on: bool,
+    },
+    AddonUrlChanged {
+        before: &'a str,
+        after: &'a str,
+    },
+    AddonSecretsIssued,
+    LocalSignInSwitched {
+        on: bool,
+    },
+    /// How many sessions ended with local sign-in already off.
+    LocalSignInSessionsEnded(i64),
+    PortalEmailLinkSwitched {
+        on: bool,
+    },
+    /// How many sessions ended with the portal's e-mail link already off.
+    PortalEmailLinkSessionsEnded(i64),
+    FiguresPerAgentTurned {
+        on: bool,
+    },
     /// The retention time of the record, in months, before and after.
     RetentionChanged {
         before: i32,
@@ -344,6 +428,20 @@ fn customers_in(values: &Option<Value>) -> Vec<Uuid> {
         .collect()
 }
 
+/// What an entry says of a new secret, in the place of its value.
+const ISSUED: &str = "issued";
+
+/// `url` without what in it may be a secret, as an entry holds it: its user name, password, query and
+/// fragment. None when it cannot be read as a web address, so that nobody can tell what it holds.
+fn without_secrets(url: &str) -> Option<String> {
+    let mut url = url::Url::parse(url).ok().filter(|url| url.has_host())?;
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.as_str().trim_end_matches('/').to_owned())
+}
+
 impl What<'_> {
     fn kind(&self) -> Kind {
         match self {
@@ -368,6 +466,19 @@ impl What<'_> {
             What::RoleMadeDefault { .. } => Kind::RoleMadeDefault,
             What::RoleRemoved(_) => Kind::RoleRemoved,
             What::NewAgentsCustomerAccessChanged { .. } => Kind::NewAgentsCustomerAccessChanged,
+            What::AddonRegistered { .. } => Kind::AddonRegistered,
+            What::AddonSwitched { on: true } => Kind::AddonSwitchedOn,
+            What::AddonSwitched { on: false } => Kind::AddonSwitchedOff,
+            What::AddonUrlChanged { .. } => Kind::AddonUrlChanged,
+            What::AddonSecretsIssued => Kind::AddonSecretsIssued,
+            What::LocalSignInSwitched { on: true } => Kind::LocalSignInSwitchedOn,
+            What::LocalSignInSwitched { on: false } => Kind::LocalSignInSwitchedOff,
+            What::LocalSignInSessionsEnded(_) => Kind::LocalSignInSessionsEnded,
+            What::PortalEmailLinkSwitched { on: true } => Kind::PortalEmailLinkSwitchedOn,
+            What::PortalEmailLinkSwitched { on: false } => Kind::PortalEmailLinkSwitchedOff,
+            What::PortalEmailLinkSessionsEnded(_) => Kind::PortalEmailLinkSessionsEnded,
+            What::FiguresPerAgentTurned { on: true } => Kind::FiguresPerAgentTurnedOn,
+            What::FiguresPerAgentTurned { on: false } => Kind::FiguresPerAgentTurnedOff,
             What::RetentionChanged { .. } => Kind::RetentionChanged,
             What::Exported(Exported::Record(_)) => Kind::RecordExported,
             What::Exported(Exported::Statistics(_)) => Kind::StatisticsExported,
@@ -398,6 +509,7 @@ impl What<'_> {
         let deactivated = |was, is| both(json!({"deactivated": was}), json!({"deactivated": is}));
         let providers = |issuers: &[String]| json!({"identity_providers": issuers});
         let permissions = |held: &[Permission]| json!({"permissions": held});
+        let url = |url: &str| json!({"url": without_secrets(url)});
         match *self {
             What::SignedIn(_)
             | What::SignInFailed(_)
@@ -458,6 +570,32 @@ impl What<'_> {
                 json!({"customer_access": before}),
                 json!({"customer_access": after}),
             ),
+            What::AddonRegistered {
+                url,
+                events,
+                scopes,
+            } => (
+                None,
+                Some(json!({
+                    "url": without_secrets(url),
+                    "events": events,
+                    "scopes": scopes,
+                    "enabled": true,
+                    "token": ISSUED,
+                    "event_secret": ISSUED,
+                })),
+            ),
+            What::AddonSwitched { on } => both(json!({"enabled": !on}), json!({"enabled": on})),
+            What::AddonUrlChanged { before, after } => both(url(before), url(after)),
+            What::AddonSecretsIssued => {
+                (None, Some(json!({"token": ISSUED, "event_secret": ISSUED})))
+            }
+            What::LocalSignInSwitched { on }
+            | What::PortalEmailLinkSwitched { on }
+            | What::FiguresPerAgentTurned { on } => both(json!({"on": !on}), json!({"on": on})),
+            What::LocalSignInSessionsEnded(ended) | What::PortalEmailLinkSessionsEnded(ended) => {
+                (None, Some(json!({"sessions_ended": ended})))
+            }
             What::RetentionChanged { before, after } => both(
                 json!({"retention_months": before}),
                 json!({"retention_months": after}),
@@ -501,6 +639,14 @@ pub enum Concerned {
     Role(NamedRole),
     /// The agents to come, for what they get when nobody says otherwise.
     NewAgents,
+    /// An add-on, by the name it is registered with.
+    Addon { id: Uuid, name: String },
+    /// Whether agents can sign in with a local password.
+    LocalSignIn,
+    /// Whether requesters can sign in to the portal with a link sent by e-mail.
+    PortalEmailLink,
+    /// The statistics that single out an agent.
+    FiguresPerAgent,
     /// The security record itself.
     SecurityRecord,
     /// The statistics.
@@ -539,6 +685,10 @@ impl Concerned {
             Concerned::Unknown => (Concerns::UnknownAccount, None),
             Concerned::Role(role) => (Concerns::Role, Some((role.id, &role.name))),
             Concerned::NewAgents => (Concerns::NewAgents, None),
+            Concerned::Addon { id, name } => (Concerns::Addon, Some((*id, name))),
+            Concerned::LocalSignIn => (Concerns::LocalSignIn, None),
+            Concerned::PortalEmailLink => (Concerns::PortalEmailLink, None),
+            Concerned::FiguresPerAgent => (Concerns::FiguresPerAgent, None),
             Concerned::SecurityRecord => (Concerns::SecurityRecord, None),
             Concerned::Statistics => (Concerns::Statistics, None),
             Concerned::SyslogServer => (Concerns::SyslogServer, None),
@@ -571,6 +721,13 @@ pub enum Concerns {
     Role,
     /// The agents to come: what they get when nobody says otherwise.
     NewAgents,
+    Addon,
+    /// Whether agents can sign in with a local password.
+    LocalSignIn,
+    /// Whether requesters can sign in to the portal with a link sent by e-mail.
+    PortalEmailLink,
+    /// The statistics that single out an agent.
+    FiguresPerAgent,
     /// The security record itself.
     SecurityRecord,
     /// The statistics.
@@ -595,13 +752,13 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent or the role it concerns; null for an account that no agent has, for new agents, for the
-    /// record, for the statistics and for the syslog server.
+    /// The agent, the role or the add-on it concerns; null for all else, which there is one of, and for
+    /// an account that no agent has.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
     /// address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
     /// the place of the rest. An account that no agent has is only said to be unknown, without what was
-    /// typed for it; new agents, the record, the statistics and the syslog server have no name.
+    /// typed for it. Null for what `concerns_id` is null for.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
@@ -610,7 +767,8 @@ pub struct SecurityRecordEntry {
     pub refused_for: Option<Vec<RefusedFor>>,
     /// The values before a change, by name, such as `role_name` or `permissions`: what the kind says
     /// changed, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,
-    /// and when nothing was there before. A customer is there by its identifier only.
+    /// and when nothing was there before. A customer is there by its identifier only, a new secret as
+    /// `issued`, and a URL without its user name, password, query and fragment, null when it cannot be read.
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub before: Option<Value>,
     /// The values after a change, by the same names; null for the entries of sign-ins and sign-outs,

@@ -2693,6 +2693,19 @@
                 "role.made_default",
                 "role.removed",
                 "new_agents.customer_access_changed",
+                "addon.registered",
+                "addon.switched_on",
+                "addon.switched_off",
+                "addon.url_changed",
+                "addon.secrets_issued",
+                "local_sign_in.switched_on",
+                "local_sign_in.switched_off",
+                "local_sign_in.sessions_ended",
+                "portal_email_link.switched_on",
+                "portal_email_link.switched_off",
+                "portal_email_link.sessions_ended",
+                "figures_per_agent.turned_on",
+                "figures_per_agent.turned_off",
                 "security_record.retention_changed",
                 "security_record.exported",
                 "statistics.exported",
@@ -2876,6 +2889,19 @@
                 "role.made_default",
                 "role.removed",
                 "new_agents.customer_access_changed",
+                "addon.registered",
+                "addon.switched_on",
+                "addon.switched_off",
+                "addon.url_changed",
+                "addon.secrets_issued",
+                "local_sign_in.switched_on",
+                "local_sign_in.switched_off",
+                "local_sign_in.sessions_ended",
+                "portal_email_link.switched_on",
+                "portal_email_link.switched_off",
+                "portal_email_link.sessions_ended",
+                "figures_per_agent.turned_on",
+                "figures_per_agent.turned_off",
                 "security_record.retention_changed",
                 "security_record.exported",
                 "statistics.exported",
@@ -13908,6 +13934,10 @@
           "unknown_account",
           "role",
           "new_agents",
+          "addon",
+          "local_sign_in",
+          "portal_email_link",
+          "figures_per_agent",
           "security_record",
           "statistics",
           "syslog_server"
@@ -15603,6 +15633,19 @@
           "role.made_default",
           "role.removed",
           "new_agents.customer_access_changed",
+          "addon.registered",
+          "addon.switched_on",
+          "addon.switched_off",
+          "addon.url_changed",
+          "addon.secrets_issued",
+          "local_sign_in.switched_on",
+          "local_sign_in.switched_off",
+          "local_sign_in.sessions_ended",
+          "portal_email_link.switched_on",
+          "portal_email_link.switched_off",
+          "portal_email_link.sessions_ended",
+          "figures_per_agent.turned_on",
+          "figures_per_agent.turned_off",
           "security_record.retention_changed",
           "security_record.exported",
           "statistics.exported",
@@ -18255,7 +18298,7 @@
               "object",
               "null"
             ],
-            "description": "The values before a change, by name, such as `role_name` or `permissions`: what the kind says\nchanged, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,\nand when nothing was there before. A customer is there by its identifier only.",
+            "description": "The values before a change, by name, such as `role_name` or `permissions`: what the kind says\nchanged, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,\nand when nothing was there before. A customer is there by its identifier only, a new secret as\n`issued`, and a URL without its user name, password, query and fragment, null when it cannot be read.",
             "additionalProperties": {},
             "propertyNames": {
               "type": "string"
@@ -18288,14 +18331,14 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The agent or the role it concerns; null for an account that no agent has, for new agents, for the\nrecord, for the statistics and for the syslog server."
+            "description": "The agent, the role or the add-on it concerns; null for all else, which there is one of, and for\nan account that no agent has."
           },
           "concerns_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it; new agents, the record, the statistics and the syslog server have no name."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it. Null for what `concerns_id` is null for."
           },
           "customers": {
             "type": "array",

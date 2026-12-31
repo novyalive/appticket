@@ -9,7 +9,6 @@ use uuid::Uuid;
 
 use super::statistics_export::File;
 use super::{Client, numbers, role_with};
-use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::testing::{self, Answer, addon_at, fake_addon, live_details_answer, supplied_asset};
@@ -131,7 +130,7 @@ async fn the_ticket_list_its_filters_and_its_search_cover_only_the_customers_wit
         t.all_customers_agent.agent,
         crate::roles::Grant::command_line(),
     );
-    crate::figures_per_agent::switch(&db, &Clock::system(), &turned_on_by, true, true)
+    crate::figures_per_agent::switch(&db, testing::recording(&turned_on_by), true, true)
         .await
         .unwrap();
     testing::let_tickets_change_past_the_core(&db).await;

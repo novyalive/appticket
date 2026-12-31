@@ -132,9 +132,14 @@ async fn an_addon_that_does_not_offer_the_bulk_read_or_breaks_its_contract_gives
         supplied_asset(&db, brightfield, &format!("SRV-{addon}"), addon, "a-1").await;
         asked.push((addon, bulk_asked));
     }
-    crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "backups", false)
-        .await
-        .unwrap();
+    crate::addons::set_enabled(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        "backups",
+        false,
+    )
+    .await
+    .unwrap();
     // Watchtower is linked to inventory's server, and answers for it.
     let (url, _, _) = fake_bulk_addon(|| {
         Answer::Json(json!({"assets": [{"reference": "w-1", "state": "warning"}]}))
@@ -236,9 +241,14 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
         }
     }));
     let cli = crate::actor::Actor::command_line();
-    crate::addons::set_url(&db, &cli, "watchtower", &serve(addon).await)
-        .await
-        .unwrap();
+    crate::addons::set_url(
+        &db,
+        crate::testing::recording(&cli),
+        "watchtower",
+        &serve(addon).await,
+    )
+    .await
+    .unwrap();
     let inventory = addon_at(&db, "inventory", "http://127.0.0.1:9").await;
     let inventory = hd_addon_sdk::server::live_details_router(
         hd_addon_sdk::Verifier::new(inventory.event_secret),
@@ -250,9 +260,14 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
             }))
         },
     );
-    crate::addons::set_url(&db, &cli, "inventory", &serve(inventory).await)
-        .await
-        .unwrap();
+    crate::addons::set_url(
+        &db,
+        crate::testing::recording(&cli),
+        "inventory",
+        &serve(inventory).await,
+    )
+    .await
+    .unwrap();
     let brightfield = testing::customer(&db, "Brightfield").await;
     supplied_asset(&db, brightfield, "SRV-01", "watchtower", "host-1").await;
     supplied_asset(&db, brightfield, "SRV-02", "watchtower", "host-2").await;

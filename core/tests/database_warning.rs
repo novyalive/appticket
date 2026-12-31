@@ -5,11 +5,9 @@
 #[allow(dead_code, reason = "not every helper is used here")]
 mod common;
 
-use std::io::{BufRead, BufReader};
 use std::net::ToSocketAddrs;
-use std::process::{Command, Stdio};
 
-use common::{OwnDatabase, dir, hd};
+use common::{OwnDatabase, dir, hd, started};
 
 const WARNING: &str = "the database is not on this machine";
 
@@ -60,36 +58,9 @@ fn the_server_warns_at_its_start() {
     let url = elsewhere(&database);
     let dir = dir();
 
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hd"));
-    command.arg("serve").current_dir(&dir).env_clear();
-    for name in ["PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
-    let mut server = command
-        .env("HD_DATABASE_URL", &url)
-        .env("HD_LISTEN", "127.0.0.1:0")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // Up to the line that says it serves, or to its end if it stops first.
-    let mut log = Vec::new();
-    for line in BufReader::new(server.stderr.take().unwrap()).lines() {
-        let line = line.unwrap();
-        let serving = line.contains("serving the HTTP API");
-        log.push(line);
-        if serving {
-            break;
-        }
-    }
-    server.kill().unwrap();
-    server.wait().unwrap();
+    let log = started(&dir, &[("HD_DATABASE_URL", &url)]);
 
     std::fs::remove_dir_all(dir).unwrap();
-    let log = log.join("\n");
-    assert!(log.contains("serving the HTTP API"), "{log}");
     assert!(
         log.lines()
             .any(|line| line.contains(WARNING) && line.contains("sslmode disable")),

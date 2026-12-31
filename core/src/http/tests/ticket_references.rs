@@ -391,7 +391,7 @@ async fn only_the_opener_receives_the_reference_in_ticket_state_changed(db: PgPo
         async move {
             crate::addons::register(
                 &db,
-                &crate::actor::Actor::command_line(),
+                crate::testing::recording(&crate::actor::Actor::command_line()),
                 name,
                 &format!("{url}/{name}"),
                 &events,
@@ -506,7 +506,7 @@ async fn an_addon_built_on_the_sdk_opens_and_finds_its_tickets_by_reference(db: 
     let brightfield = testing::customer(&db, "Brightfield").await;
     let registered = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],

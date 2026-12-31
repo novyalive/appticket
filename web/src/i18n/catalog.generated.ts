@@ -1759,6 +1759,7 @@ export interface Messages {
   "securityRecord.filters": { plural: false; placeholders: never; tags: never }
   "securityRecord.anything": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.signIns": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kinds.settings": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.exports": { plural: false; placeholders: never; tags: never }
   "securityRecord.removedRoles": { plural: false; placeholders: never; tags: never }
   "securityRecord.at": { plural: false; placeholders: never; tags: never }
@@ -1788,6 +1789,19 @@ export interface Messages {
   "securityRecord.kind.role.made_default": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.role.removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.new_agents.customer_access_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.registered": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.switched_on": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.switched_off": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.url_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.secrets_issued": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.local_sign_in.switched_on": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.local_sign_in.switched_off": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.local_sign_in.sessions_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.portal_email_link.switched_on": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.portal_email_link.switched_off": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.portal_email_link.sessions_ended": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.figures_per_agent.turned_on": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.figures_per_agent.turned_off": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.statistics.exported": { plural: false; placeholders: never; tags: never }
@@ -1805,6 +1819,9 @@ export interface Messages {
   "securityRecord.value.removed": { plural: false; placeholders: "values"; tags: never }
   "securityRecord.permissions": { plural: false; placeholders: never; tags: never }
   "securityRecord.noPermission": { plural: false; placeholders: never; tags: never }
+  "securityRecord.url": { plural: false; placeholders: never; tags: never }
+  "securityRecord.urlPartNotKept": { plural: false; placeholders: never; tags: never }
+  "securityRecord.sessionsEnded": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.export.everyDay": { plural: false; placeholders: never; tags: never }
   "securityRecord.export.from": { plural: false; placeholders: "day"; tags: never }
   "securityRecord.export.to": { plural: false; placeholders: "day"; tags: never }
@@ -1825,6 +1842,10 @@ export interface Messages {
   "securityRecord.about.unknown_account": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.role": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.new_agents": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.addon": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.local_sign_in": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.portal_email_link": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.figures_per_agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.statistics": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.syslog_server": { plural: false; placeholders: never; tags: never }

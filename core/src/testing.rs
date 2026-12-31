@@ -56,12 +56,26 @@ pub async fn asset_kind(db: &PgPool, name: &str) -> Uuid {
 pub async fn addon(db: &PgPool, name: &str) -> crate::addons::Registered {
     crate::addons::register(
         db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         name,
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::CATALOG_WRITE.into()],
     )
+    .await
+    .unwrap()
+}
+
+/// An add-on called `name` in the database of an earlier version, which had no security record for an
+/// entry of its registration.
+pub async fn addon_before_the_record(db: &PgPool, name: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO addons (id, name, url, event_secret, token_hash)
+         VALUES ($1, $2, 'http://127.0.0.1:9', '', '') RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(name)
+    .fetch_one(db)
     .await
     .unwrap()
 }
@@ -437,7 +451,7 @@ pub async fn serve(app: axum::Router) -> String {
 pub async fn addon_at(db: &PgPool, name: &str, url: &str) -> crate::addons::Registered {
     crate::addons::register(
         db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         name,
         url,
         &[],

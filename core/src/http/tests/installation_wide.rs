@@ -115,7 +115,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://192.0.2.10:8080",
         &[],
@@ -300,7 +300,7 @@ async fn an_agent_with_access_to_all_customers_uses_every_installation_wide_func
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://192.0.2.10:8080",
         &[],

@@ -1156,9 +1156,13 @@ async fn administration_shows_how_requesters_sign_in(db: PgPool) {
         portal(admin.get("/api/admin/identity-provider").await),
         configured
     );
-    crate::email_link::switch_off(&db, &crate::actor::Actor::command_line(), true)
-        .await
-        .unwrap();
+    crate::email_link::switch_off(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        true,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         portal(admin.get("/api/admin/identity-provider").await),
         json!({"email_link": false, "identity_provider":

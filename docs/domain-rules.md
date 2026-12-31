@@ -295,8 +295,20 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   first sign-in through the identity provider that makes an agent has one for the agent added, one
   for the identity linked and one for the sign-in; the core makes the first two, and the edit when
   the provider gives another name or address, from the address of the sign-in.
-- What changes nothing has no entry, such as a role given to an agent who has it. A password set is
-  always a change.
+- Every change to add-ons and to how people sign in has an entry too, and so has figures per agent
+  turned on or off, beside its own record (see Statistics). For add-ons: registered, switched on or
+  off, given another URL, issued a new token and event secret. For how people sign in: local sign-in
+  and the portal's e-mail link switched on or off. The order of the add-ons for live details and an
+  add-on's display name have none, as they change nothing an add-on may do.
+- The core itself never switches local sign-in or the e-mail link. When it starts while one is
+  off, it ends the sessions still open that were opened that way: the entry says that the core did it
+  and how many ended, not counting those that had ended on their own. Asking the command line to switch
+  off what is off already does the same, and the entry says that the command line did it. When none
+  ends there is no entry.
+- No other way of changing what someone may do is there without its entry: a route of the API or a
+  command that has none is listed in the tests, with why it needs none.
+- What changes nothing has no entry, such as a role given to an agent who has it. A password or an
+  add-on's secrets set are always a change.
 - Every export that agents make leaves an entry, whoever makes it: that of the statistics, as a CSV
   file or as a PDF, the report for the customer included, and that of the record itself. It says the
   days the export covers and what it was asked for with: a customer by its internal identifier only,
@@ -311,7 +323,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - An entry of a change says what changed only, with the values before and after; what is added,
   created or removed has all there was of it. An entry of a password says only whether the agent had
   one before and after, and one of an identity which identity providers the agent is linked to, by
-  issuer, without the provider's identifier of the person.
+  issuer, without the provider's identifier of the person. A new token and a new event secret are only
+  said to be issued. An add-on's URL is there without the user name, password, query and fragment it may
+  hold: when only those change, the entry has the same URL before and after.
 - An entry holds a customer by its internal identifier, and so does its line in the core's own log:
   the customer's name is looked up as the entry is read, so it is the name of that day, and a
   customer that is no longer there has none. Entries never change, while a customer's name may.

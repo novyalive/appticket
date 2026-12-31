@@ -151,6 +151,8 @@ function Filters({ filters, narrowed, onSignedOut }: {
     signIns: t('securityRecord.kinds.signIns'),
     agents: t('admin.agents'),
     roles: t('admin.roles'),
+    addons: t('addons.title'),
+    settings: t('securityRecord.kinds.settings'),
     exports: t('securityRecord.kinds.exports'),
     record: t('securityRecord.about.security_record'),
   }

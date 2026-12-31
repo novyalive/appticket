@@ -293,11 +293,15 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => None,
             };
-            let core = actor::Actor::core();
-            local_sign_in::at_startup(&db, &core, identity_provider.is_some())
+            let core = security_record::Recording {
+                by: &actor::Actor::core(),
+                clock: &clock::Clock::system(),
+            };
+            let limits = &session_limits;
+            local_sign_in::at_startup(&db, core, limits, identity_provider.is_some())
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            email_link::at_startup(&db, &core, portal_identity_provider.is_some())
+            email_link::at_startup(&db, core, limits, portal_identity_provider.is_some())
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             if let Some(dir) = &web_dir
@@ -535,7 +539,7 @@ mod tests {
 
     /// The command line `args` give, with the environment of the tests (such as CI's
     /// HD_DATABASE_URL) left out.
-    fn parse(args: &[&str]) -> anyhow::Result<Cli> {
+    pub(crate) fn parse(args: &[&str]) -> anyhow::Result<Cli> {
         let mut command = Cli::command();
         let ids: Vec<_> = command
             .get_arguments()

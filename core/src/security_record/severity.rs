@@ -35,8 +35,9 @@ impl Kind {
             Kind::SyslogServerRemoved => Critical,
             // Someone keeps failing to sign in.
             Kind::SignInRefused => Error,
-            // A sign-in that failed; what someone may do or see, by another's hand; what is kept of the
-            // record and where it goes.
+            // A sign-in that failed; what someone may do or see, by another's hand; where an add-on's data
+            // goes and what it proves itself with; how people sign in, and whether agents are followed one
+            // by one; what is kept of the record and where it goes.
             Kind::SignInFailed
             | Kind::AgentRoleChanged
             | Kind::AgentCustomerAccessChanged
@@ -44,6 +45,14 @@ impl Kind {
             | Kind::RolePermissionsChanged
             | Kind::RoleMadeDefault
             | Kind::NewAgentsCustomerAccessChanged
+            | Kind::AddonUrlChanged
+            | Kind::AddonSecretsIssued
+            | Kind::LocalSignInSwitchedOn
+            | Kind::LocalSignInSwitchedOff
+            | Kind::PortalEmailLinkSwitchedOn
+            | Kind::PortalEmailLinkSwitchedOff
+            | Kind::FiguresPerAgentTurnedOn
+            | Kind::FiguresPerAgentTurnedOff
             | Kind::RetentionChanged
             | Kind::SyslogServerChanged => Warning,
             Kind::AgentAdded
@@ -57,6 +66,11 @@ impl Kind {
             | Kind::RoleCreated
             | Kind::RoleRenamed
             | Kind::RoleRemoved
+            | Kind::AddonRegistered
+            | Kind::AddonSwitchedOn
+            | Kind::AddonSwitchedOff
+            | Kind::LocalSignInSessionsEnded
+            | Kind::PortalEmailLinkSessionsEnded
             | Kind::RecordExported
             | Kind::StatisticsExported
             | Kind::SyslogServerSetUp => Notice,

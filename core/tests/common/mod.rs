@@ -1,7 +1,8 @@
 //! Running the `hd` binary as a process, as an install starts it, against a database of its own.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
@@ -103,8 +104,8 @@ pub fn dir() -> PathBuf {
     dir
 }
 
-/// Runs `hd` with only the variables given, and those the system needs to start a process.
-pub fn hd(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
+/// `hd` in `dir` with only the variables given, and those the system needs to start a process.
+fn command(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hd"));
     command.args(args).current_dir(dir).env_clear();
     for name in ["PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"] {
@@ -112,5 +113,35 @@ pub fn hd(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
             command.env(name, value);
         }
     }
-    command.envs(vars.iter().copied()).output().unwrap()
+    command.envs(vars.iter().copied());
+    command
+}
+
+/// Runs `hd` as [`command`] makes it.
+pub fn hd(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
+    command(dir, args, vars).output().unwrap()
+}
+
+/// Starts the server and stops it once it serves: what it logged until then.
+pub fn started(dir: &Path, vars: &[(&str, &str)]) -> String {
+    let mut server = command(dir, &["serve"], vars)
+        .env("HD_LISTEN", "127.0.0.1:0")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Up to the line that says it serves, or to its end if it stops first.
+    let mut log = String::new();
+    for line in BufReader::new(server.stderr.take().unwrap()).lines() {
+        let line = line.unwrap();
+        log.push_str(&line);
+        log.push('\n');
+        if line.contains("serving the HTTP API") {
+            break;
+        }
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(log.contains("serving the HTTP API"), "{log}");
+    log
 }

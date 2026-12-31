@@ -447,7 +447,7 @@ async fn the_upgrade_gives_the_product_s_changes_to_nobody(db: PgPool) {
     migrator.run_to(before.unwrap().version, &db).await.unwrap();
     let nora = testing::agent(&db, "nora@northgate.test").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let addon = testing::addon(&db, "watchtower").await;
+    let addon = testing::addon_before_the_record(&db, "watchtower").await;
     let mut tickets = Vec::new();
     for (last, delivered) in [("open", true), ("waiting", false)] {
         let id = Uuid::new_v4();
@@ -516,7 +516,7 @@ async fn the_upgrade_gives_the_product_s_changes_to_nobody(db: PgPool) {
                  VALUES ($1, $2, CASE WHEN $3 THEN now() END)",
             )
             .bind(event)
-            .bind(addon.id)
+            .bind(addon)
             .bind(delivered)
             .execute(&db)
             .await

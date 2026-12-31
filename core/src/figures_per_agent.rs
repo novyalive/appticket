@@ -10,10 +10,9 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::actor::Actor;
 use crate::advisory_locks::{FIGURES_PER_AGENT, take_the_turn};
-use crate::clock::Clock;
 use crate::error::{Result, rule};
+use crate::security_record::{self, Concerned, Recording, What};
 
 /// What only an agent with access to all customers can do, as its refusal says it.
 pub const SWITCH: &str = "turn figures per agent on or off";
@@ -67,15 +66,15 @@ pub async fn record(db: &PgPool) -> Result<Vec<FiguresPerAgentRecordEntry>> {
 
 /// Turns figures per agent on, which needs the acknowledgement, or off, and records that the agent
 /// who acts did it now. Where they are so already nothing changes and nothing is recorded: the record
-/// says who did turn them on, not who asked for it after. The caller checks the agent's role and access.
+/// says who did turn them on, not who asked for it after. The security record has an entry of it too.
+/// The caller checks the agent's role and access.
 pub async fn switch(
     db: &PgPool,
-    clock: &Clock,
-    by: &Actor,
+    recording: Recording<'_>,
     on: bool,
     acknowledged: bool,
 ) -> Result<()> {
-    let agent = by.require_agent(SWITCH)?;
+    let agent = recording.by.require_agent(SWITCH)?;
     if on && !acknowledged {
         return rule(
             "turning figures per agent on needs acknowledged to be true: it says that you know \
@@ -90,18 +89,23 @@ pub async fn switch(
         .await?
         .require_all(SWITCH)?;
     take_the_turn(&mut tx, FIGURES_PER_AGENT).await?;
-    if state(&mut *tx).await?.on != on {
-        // Never before the last one, also when the server's clock was corrected back since.
-        sqlx::query(
-            "INSERT INTO figures_per_agent_switches (turned_on, at, agent_id)
-             SELECT $1, greatest($2, (SELECT max(at) FROM figures_per_agent_switches)), $3",
-        )
-        .bind(on)
-        .bind(clock.now())
-        .bind(agent)
-        .execute(&mut *tx)
-        .await?;
+    if state(&mut *tx).await?.on == on {
+        return Ok(());
     }
+    // Never before the last one, also when the server's clock was corrected back since.
+    sqlx::query(
+        "INSERT INTO figures_per_agent_switches (turned_on, at, agent_id)
+         SELECT $1, greatest($2, (SELECT max(at) FROM figures_per_agent_switches)), $3",
+    )
+    .bind(on)
+    .bind(recording.clock.now())
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
+    let what = What::FiguresPerAgentTurned { on };
+    let entry =
+        security_record::write(&mut *tx, recording, what, &Concerned::FiguresPerAgent).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }

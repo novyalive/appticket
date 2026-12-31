@@ -706,7 +706,7 @@ async fn the_upgrade_changes_nothing_else_of_the_tickets_there_are(db: PgPool) {
     .await
     .unwrap();
     // Opened by an add-on, with the reference it keeps.
-    let watchtower = testing::addon(&db, "watchtower").await;
+    let watchtower = testing::addon_before_the_record(&db, "watchtower").await;
     let by_addon: i64 = sqlx::query_scalar(
         "INSERT INTO tickets (id, customer_id, title, opened_by_addon_id, addon_reference,
                               created_at, updated_at)
@@ -714,7 +714,7 @@ async fn the_upgrade_changes_nothing_else_of_the_tickets_there_are(db: PgPool) {
          RETURNING number",
     )
     .bind(brightfield)
-    .bind(watchtower.id)
+    .bind(watchtower)
     .bind(at(8))
     .bind(at(15))
     .fetch_one(&db)

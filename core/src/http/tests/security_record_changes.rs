@@ -1,6 +1,7 @@
 //! What the security record tells of changes to agents, roles and customer access
-//! (docs/domain-rules.md, "Security record"), made through the API, on the command line and by a
-//! sign-in through the identity provider, read back through the API.
+//! (docs/domain-rules.md, "Security record"), made through the API and by a sign-in through the
+//! identity provider, read back through the API; and that every route of the API that changes what
+//! others may do leaves an entry. The commands do in `security_record_commands`.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -14,7 +15,6 @@ use super::security_record::{
 };
 use super::{Client, Logs, before_the_upgrade, role_with, with_identity_provider};
 use crate::actor::Actor;
-use crate::cli::{AgentCommand, RoleCommand};
 use crate::customer_access::CustomerAccess;
 use crate::identities::{AuthorizedGroup, Identity, Refusal};
 use crate::roles::Permission;
@@ -37,7 +37,7 @@ async fn since(api: &Client, before: usize) -> Vec<Value> {
 }
 
 /// The kind of each entry, with the values before and after.
-fn changes(entries: &[Value]) -> Vec<(&str, &Value, &Value)> {
+pub(super) fn changes(entries: &[Value]) -> Vec<(&str, &Value, &Value)> {
     entries
         .iter()
         .map(|entry| {
@@ -54,57 +54,27 @@ async fn role_called(api: &Client, name: &str) -> Uuid {
     crate::roles::id_by_name(&api.state.db, name).await.unwrap()
 }
 
-/// The routes that do not change agents, roles or customer access, and the one tested apart, with why
-/// no entry of theirs is looked for here.
-const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
-    (
-        "signing in and out, which have their own entries",
-        &["DELETE /api/session", "POST /api/session"],
-    ),
+/// The routes that need no entry, with why.
+const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
     (
         "an agent's own choice of how the UI answers their keys",
         &["PUT /api/session/single-key-shortcuts"],
     ),
     (
-        "add-ons, which are no agent",
+        "how agents read the add-ons, which changes nothing an add-on may do",
         &[
+            "PUT /api/addon/display-name",
             "PUT /api/admin/addons/live-details-order",
-            "PUT /api/admin/addons/{name}/enabled",
-            "PUT /api/admin/addons/{name}/url",
         ],
     ),
     (
-        "how long the security record is kept, which has its own entry",
-        &["PUT /api/admin/security-record/retention"],
-    ),
-    (
-        "exports, which have their own entries",
-        &[
-            "GET /api/admin/security-record/export",
-            "GET /api/statistics/export",
-            "POST /api/statistics/export/pdf",
-        ],
-    ),
-    (
-        "where the security record is sent, which has its own entries",
-        &[
-            "DELETE /api/admin/security-record/syslog-server",
-            "PUT /api/admin/security-record/syslog-server",
-        ],
-    ),
-    (
-        "whether statistics show figures per agent",
-        &["PUT /api/figures-per-agent"],
-    ),
-    (
-        "what an add-on writes with its token",
+        "the work an add-on does with its token, as its scopes let it",
         &[
             "POST /api/addon/assets",
             "PUT /api/addon/assets/{id}",
             "POST /api/addon/assets/{id}/retire",
             "POST /api/addon/assets/{id}/unlink",
             "PUT /api/addon/conflicts",
-            "PUT /api/addon/display-name",
             "PUT /api/addon/names",
             "POST /api/addon/proposals",
             "POST /api/addon/remote-sessions/end",
@@ -208,12 +178,6 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "the return from the identity provider, which makes, links and edits agents: \
-         `a_first_sign_in_through_the_identity_provider_is_recorded_whole` and, through the route \
-         itself, `a_first_sign_in_in_the_keycloak_group_makes_an_agent`",
-        &["GET /api/session/identity-provider/callback"],
-    ),
-    (
         "setting out for an identity provider, and the return of a requester, who is no agent",
         &[
             "GET /api/portal/identity-provider",
@@ -222,7 +186,7 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "reading, which changes nothing of agents, roles and customer access",
+        "reading, which changes nothing",
         &[
             "GET /api/addon/customers",
             "GET /api/addon/customers/{id}/assets",
@@ -307,20 +271,30 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// A request to a route that changes agents, roles or customer access.
-struct Change {
+/// The routes that leave entries but answer only who comes from elsewhere, with the tests that look at
+/// their entries.
+const TESTED_APART: &[(&str, &str)] = &[(
+    "GET /api/session/identity-provider/callback",
+    "`a_first_sign_in_through_the_identity_provider_is_recorded_whole` and, through the route itself, \
+     `a_first_sign_in_in_the_keycloak_group_makes_an_agent`",
+)];
+
+/// A request to a route that leaves entries.
+struct Change<'a> {
     /// As the specification has it.
     route: &'static str,
     uri: String,
     body: Option<Value>,
+    /// Who asks, when it is not the Administrator: a session, and whose it is.
+    by: Option<(&'a Client, Uuid)>,
     /// The kinds of the entries it leaves.
     leaves: &'static [&'static str],
     /// Whether asking for the same again is answered, and changes nothing.
     repeats: bool,
 }
 
-/// What agents, roles and customer access are in the database, passwords and sessions included, which
-/// the API does not show.
+/// What agents, roles, customer access, add-ons and the settings of the installation are in the database,
+/// passwords, sessions and tokens included, which the API does not show.
 pub(super) async fn access(db: &PgPool) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(
@@ -330,19 +304,22 @@ pub(super) async fn access(db: &PgPool) -> Value {
                            FROM agent_customers c),
              'sessions', (SELECT count(*) FROM agent_sessions),
              'roles', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM roles r),
-             'new_agents', (SELECT new_agents_have_all_customers FROM installation_settings))",
+             'addons', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM addons d),
+             'settings', (SELECT to_jsonb(s) FROM installation_settings s),
+             'figures_per_agent', (SELECT count(*) FROM figures_per_agent_switches),
+             'syslog_server', (SELECT to_jsonb(y) FROM syslog_server y))",
     )
     .fetch_one(db)
     .await
     .unwrap()
 }
 
-/// Every route of the API that changes agents, roles or customer access leaves the entries of what it
-/// changed, and none when it is asked for what is so already; when the entry cannot be written,
-/// nothing changes. The routes are all those of the specification, whatever their method: one added
-/// later fails here until it is among those walked, or among [`NOT_OF_ACCESS`] with why.
+/// Every route of the API leaves the entries of what it changed, or exported, and none when it is asked
+/// for what is so already; when the entry cannot be written, nothing changes. The routes are all those
+/// of the specification, whatever their method: one added later fails here until it is among those
+/// walked, or among those that need no entry ([`WITHOUT_ENTRY`]) with why.
 #[sqlx::test]
-async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
+async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let api = Client::new(&db)
         .await
         .in_state(with_identity_provider(&db, ISSUER));
@@ -356,11 +333,14 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let front_desk = role_with(&db, "Front desk", &[Permission::Reply]).await;
     let unused = role_with(&db, "Unused", &[]).await;
+    testing::addon(&db, "watchtower").await;
+    let leaving = another_session(&api, ADA, ADAS_PASSWORD).await;
     let of = |agent: Uuid, what: &str| format!("/api/admin/agents/{agent}{what}");
     let change = |route, uri: String, body, leaves| Change {
         route,
         uri,
         body,
+        by: None,
         leaves,
         repeats: true,
     };
@@ -368,7 +348,26 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
         repeats: false,
         ..change
     };
+    let march = "from=2026-03-01&to=2026-03-31";
     let walked = [
+        once(Change {
+            by: Some((&session, ada)),
+            ..change(
+                "POST /api/session",
+                "/api/session".to_owned(),
+                Some(json!({"email": ADA, "password": ADAS_PASSWORD})),
+                &["agent.signed_in"],
+            )
+        }),
+        once(Change {
+            by: Some((&leaving, ada)),
+            ..change(
+                "DELETE /api/session",
+                "/api/session".to_owned(),
+                None,
+                &["agent.signed_out"],
+            )
+        }),
         once(change(
             "POST /api/admin/agents",
             "/api/admin/agents".to_owned(),
@@ -411,12 +410,18 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
             None,
             &["agent.reactivated"],
         ),
-        once(change(
-            "PUT /api/session/password",
-            "/api/session/password".to_owned(),
-            Some(json!({"current_password": ADAS_PASSWORD, "new_password": "a long new password"})),
-            &["agent.password_changed"],
-        )),
+        once(Change {
+            by: Some((&session, ada)),
+            ..change(
+                "PUT /api/session/password",
+                "/api/session/password".to_owned(),
+                Some(json!({
+                    "current_password": ADAS_PASSWORD,
+                    "new_password": "a long new password",
+                })),
+                &["agent.password_changed"],
+            )
+        }),
         once(change(
             "POST /api/admin/agents/{id}/password",
             of(ada, "/password"),
@@ -460,6 +465,60 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
             None,
             &["role.removed"],
         )),
+        change(
+            "PUT /api/admin/addons/{name}/enabled",
+            "/api/admin/addons/watchtower/enabled".to_owned(),
+            Some(json!({"enabled": false})),
+            &["addon.switched_off"],
+        ),
+        change(
+            "PUT /api/admin/addons/{name}/url",
+            "/api/admin/addons/watchtower/url".to_owned(),
+            Some(json!({"url": "https://watchtower.example.com"})),
+            &["addon.url_changed"],
+        ),
+        change(
+            "PUT /api/figures-per-agent",
+            "/api/figures-per-agent".to_owned(),
+            Some(json!({"on": true, "acknowledged": true})),
+            &["figures_per_agent.turned_on"],
+        ),
+        change(
+            "PUT /api/admin/security-record/retention",
+            "/api/admin/security-record/retention".to_owned(),
+            Some(json!({"months": 24})),
+            &["security_record.retention_changed"],
+        ),
+        change(
+            "PUT /api/admin/security-record/syslog-server",
+            "/api/admin/security-record/syslog-server".to_owned(),
+            Some(json!({"host": "logs.example.com"})),
+            &["syslog_server.set_up"],
+        ),
+        once(change(
+            "DELETE /api/admin/security-record/syslog-server",
+            "/api/admin/security-record/syslog-server".to_owned(),
+            None,
+            &["syslog_server.removed"],
+        )),
+        once(change(
+            "GET /api/admin/security-record/export",
+            "/api/admin/security-record/export".to_owned(),
+            None,
+            &["security_record.exported"],
+        )),
+        once(change(
+            "GET /api/statistics/export",
+            format!("/api/statistics/export?{march}"),
+            None,
+            &["statistics.exported"],
+        )),
+        once(change(
+            "POST /api/statistics/export/pdf",
+            format!("/api/statistics/export/pdf?{march}"),
+            None,
+            &["statistics.exported"],
+        )),
     ];
 
     let spec = serde_json::to_value(crate::http::openapi()).unwrap();
@@ -470,13 +529,14 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
         }
     }
     let mut known: Vec<&str> = walked.iter().map(|change| change.route).collect();
-    known.extend(NOT_OF_ACCESS.iter().flat_map(|(_, routes)| *routes));
+    known.extend(WITHOUT_ENTRY.iter().flat_map(|(_, routes)| *routes));
+    known.extend(TESTED_APART.iter().map(|(route, _)| *route));
     known.sort();
     routes.sort();
     assert_eq!(
         routes, known,
-        "a route that changes agents, roles or customer access is to be walked here, any other to be \
-         named in NOT_OF_ACCESS"
+        "a route that changes what others may do, or lets data out, is to leave an entry and be walked \
+         here; any other is to be named in WITHOUT_ENTRY with why"
     );
 
     for change in walked {
@@ -486,11 +546,7 @@ async fn every_route_that_changes_access_leaves_an_entry(db: PgPool) {
                 .await
                 .unwrap();
         }
-        let (client, by) = if route == "PUT /api/session/password" {
-            (&session, ada)
-        } else {
-            (&api, api.agent)
-        };
+        let (client, by) = change.by.unwrap_or((&api, api.agent));
         let ask = async || {
             let (method, _) = route.split_once(' ').unwrap();
             client.call(method, &change.uri, change.body.clone()).await
@@ -1015,107 +1071,6 @@ async fn an_identity_linked_and_unlinked_names_the_provider(db: PgPool) {
             ("agent.identity_unlinked", &linked, &none),
         ]
     );
-}
-
-/// The `hd` commands that change agents and roles leave the same entries, made by the command line
-/// and from no address; asked for what is so already, none.
-#[sqlx::test]
-async fn changes_made_on_the_command_line_are_recorded_as_made_there(db: PgPool) {
-    let api = Client::new(&db).await;
-    let email = || "bo@northgate.test".to_owned();
-    let password = Default::default;
-    let agent = async |command| crate::cli::agent(&db, command).await.unwrap();
-    let role = async |command| crate::cli::role(&db, command).await.unwrap();
-    let front_desk = || "Front desk".to_owned();
-    role(RoleCommand::Add {
-        name: front_desk(),
-        permissions: vec!["tickets.reply".to_owned()],
-    })
-    .await;
-    agent(AgentCommand::Add {
-        email: email(),
-        name: "Bo".to_owned(),
-        role: None,
-        password: password(),
-    })
-    .await;
-    for _ in 0..2 {
-        agent(AgentCommand::SetRole {
-            email: email(),
-            role: front_desk(),
-        })
-        .await;
-    }
-    agent(AgentCommand::SetPassword {
-        email: email(),
-        password: password(),
-    })
-    .await;
-    for _ in 0..2 {
-        agent(AgentCommand::Deactivate { email: email() }).await;
-    }
-    for _ in 0..2 {
-        agent(AgentCommand::Reactivate { email: email() }).await;
-    }
-    agent(AgentCommand::SetRole {
-        email: email(),
-        role: "Agent".to_owned(),
-    })
-    .await;
-    for _ in 0..2 {
-        role(RoleCommand::Set {
-            name: front_desk(),
-            permissions: vec!["tickets.open".to_owned()],
-        })
-        .await;
-    }
-    role(RoleCommand::Rename {
-        name: front_desk(),
-        new_name: "Reception".to_owned(),
-    })
-    .await;
-    for _ in 0..2 {
-        role(RoleCommand::Default {
-            name: "Reception".to_owned(),
-        })
-        .await;
-    }
-    role(RoleCommand::Default {
-        name: "Agent".to_owned(),
-    })
-    .await;
-    role(RoleCommand::Remove {
-        name: "Reception".to_owned(),
-    })
-    .await;
-    let nobody = AgentCommand::Reactivate {
-        email: "ghost@northgate.test".to_owned(),
-    };
-    assert!(crate::cli::agent(&db, nobody).await.is_err());
-
-    let entries = all_entries(&api).await;
-    let line = "command_line";
-    assert_eq!(
-        told(&entries),
-        [
-            ("role.created", line, "Front desk"),
-            ("agent.added", line, "Bo"),
-            ("agent.role_changed", line, "Bo"),
-            ("agent.password_reset", line, "Bo"),
-            ("agent.deactivated", line, "Bo"),
-            ("agent.reactivated", line, "Bo"),
-            ("agent.role_changed", line, "Bo"),
-            ("role.permissions_changed", line, "Front desk"),
-            ("role.renamed", line, "Front desk"),
-            ("role.made_default", line, "Reception"),
-            ("role.made_default", line, "Agent"),
-            ("role.removed", line, "Reception"),
-        ]
-    );
-    for entry in &entries {
-        assert_eq!(entry["address"], Value::Null);
-        assert_eq!(entry["by_agent_id"], Value::Null);
-    }
 }
 
 /// Of two changes at once, the later one says what the earlier one left, not what both found; and of

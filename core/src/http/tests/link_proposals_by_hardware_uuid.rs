@@ -906,7 +906,7 @@ async fn an_addon_built_on_the_sdk_reads_a_proposal_by_hardware_uuid(db: PgPool)
     .await;
     let registered = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],

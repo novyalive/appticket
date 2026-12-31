@@ -67,6 +67,10 @@ describe('an entry of the security record', () => {
     expect(concernsWords(t, { concerns: 'unknown_account', concerns_name: null })).toBe('An account no agent has')
     expect(concernsWords(t, { concerns: 'role', concerns_name: 'Front desk' })).toBe('Front desk')
     expect(concernsWords(t, { concerns: 'new_agents', concerns_name: null })).toBe('New agents')
+    expect(concernsWords(t, { concerns: 'addon', concerns_name: 'watchtower' })).toBe('watchtower')
+    expect(concernsWords(t, { concerns: 'local_sign_in', concerns_name: null })).toBe('Local sign-in')
+    expect(concernsWords(t, { concerns: 'portal_email_link', concerns_name: null })).toBe("The portal's e-mail link")
+    expect(concernsWords(t, { concerns: 'figures_per_agent', concerns_name: null })).toBe('Figures per agent')
   })
 })
 
@@ -138,6 +142,39 @@ describe('an entry of a change', () => {
       concerns: 'new_agents', concerns_id: null, concerns_name: null,
       before: all, after: { customer_access: { kind: 'none' } },
     }), 'Customer access of new agents changed', ['Customer access: from all customers to no customer']],
+    ['an add-on registered', entry('addon.registered', {
+      concerns: 'addon', concerns_name: 'watchtower',
+      after: {
+        url: 'https://watchtower.example.com', events: ['message.received', 'ticket.opened'], scopes: ['tickets:read'],
+        enabled: true, token: 'issued', event_secret: 'issued',
+      },
+    }), 'Add-on registered', ['URL: https://watchtower.example.com', 'Events: message.received, ticket.opened',
+      'Scopes: tickets:read', 'New token and event secret issued']],
+    ['an add-on that receives and may do nothing', entry('addon.registered', {
+      after: { url: 'https://watchtower.example.com', events: [], scopes: [], enabled: true, token: 'issued', event_secret: 'issued' },
+    }), 'Add-on registered', ['URL: https://watchtower.example.com', 'New token and event secret issued']],
+    ['an add-on switched off', entry('addon.switched_off', { before: { enabled: true }, after: { enabled: false } }),
+      'Add-on switched off', []],
+    ['another URL', entry('addon.url_changed', {
+      before: { url: 'https://one.example.com' }, after: { url: 'https://two.example.com' },
+    }), 'URL of the add-on changed', ['URL: from https://one.example.com to https://two.example.com']],
+    ['another URL, in what is not kept', entry('addon.url_changed', {
+      before: { url: 'https://one.example.com' }, after: { url: 'https://one.example.com' },
+    }), 'URL of the add-on changed', ['URL: https://one.example.com', 'The part that changed is not kept in the record']],
+    ['a URL in the place of one that could not be read', entry('addon.url_changed', {
+      before: { url: null }, after: { url: 'https://one.example.com' },
+    }), 'URL of the add-on changed', ['URL: https://one.example.com']],
+    ['new secrets', entry('addon.secrets_issued', { after: { token: 'issued', event_secret: 'issued' } }),
+      'New token and event secret issued', []],
+    ['local sign-in switched off', entry('local_sign_in.switched_off', { before: { on: true }, after: { on: false } }),
+      'Local sign-in switched off', []],
+    ['sessions the core ended', entry('local_sign_in.sessions_ended', { by_whom: 'core', by_name: null, after: { sessions_ended: 2 } }),
+      'Sessions with a local password ended', ['2 sessions']],
+    ['a portal session the core ended', entry('portal_email_link.sessions_ended', {
+      by_whom: 'core', by_name: null, after: { sessions_ended: 1 },
+    }), 'Portal sessions with an e-mail link ended', ['1 session']],
+    ['figures per agent turned on', entry('figures_per_agent.turned_on', { before: { on: false }, after: { on: true } }),
+      'Figures per agent turned on', []],
     ['a syslog server set up', entry('syslog_server.set_up', {
       after: { host: 'logs.example.com', port: 6514, authority_fingerprints: ['sha-256:4F:0A'], lowest_severity: 'informational' },
     }), 'Syslog server set up', ['Server: logs.example.com', 'Port: 6514',

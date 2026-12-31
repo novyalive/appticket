@@ -141,9 +141,14 @@ async fn an_addon_that_does_not_answer_leaves_the_list_of_tickets_working(db: Pg
     })
     .await;
     addon_at(&db, "printers", &url).await;
-    crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "printers", false)
-        .await
-        .unwrap();
+    crate::addons::set_enabled(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        "printers",
+        false,
+    )
+    .await
+    .unwrap();
     let srv = supplied_asset(&db, brightfield, "SRV-01", "watchtower", "host-1").await;
     let printer = supplied_asset(&db, brightfield, "PRN-01", "printers", "p-1").await;
     let silent = opened(&api, brightfield, "The server is down", &[srv]).await;

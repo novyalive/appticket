@@ -879,7 +879,7 @@ mod tests {
         // Switched off, the add-on's latest list still counts.
         crate::addons::set_enabled(
             &db,
-            &crate::actor::Actor::command_line(),
+            crate::testing::recording(&crate::actor::Actor::command_line()),
             "watchtower",
             false,
         )

@@ -839,9 +839,14 @@ async fn the_other_addons_of_an_asset_linked_by_hand_pass_to_the_chosen_one(db: 
     testing::set_state(&db, closed, TicketState::Closed)
         .await
         .unwrap();
-    crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "rackmon", false)
-        .await
-        .unwrap();
+    crate::addons::set_enabled(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        "rackmon",
+        false,
+    )
+    .await
+    .unwrap();
 
     let (status, json) = link_into(&api, &host, &seen).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
@@ -869,9 +874,14 @@ async fn the_other_addons_of_an_asset_linked_by_hand_pass_to_the_chosen_one(db: 
             ("watchtower", "host-1")
         ])
     );
-    crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "rackmon", true)
-        .await
-        .unwrap();
+    crate::addons::set_enabled(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        "rackmon",
+        true,
+    )
+    .await
+    .unwrap();
     for (addon, reference) in [
         (&labscan, "l-1"),
         (&netscope, "n-1"),
@@ -1817,9 +1827,14 @@ async fn switching_an_addon_off_does_not_wait_for_a_link_by_hand(db: PgPool) {
         .unwrap();
     let switching = async {
         assert!(testing::some_statement_waits_for_a_lock(&db).await);
-        crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "netscope", false)
-            .await
-            .unwrap();
+        crate::addons::set_enabled(
+            &db,
+            crate::testing::recording(&crate::actor::Actor::command_line()),
+            "netscope",
+            false,
+        )
+        .await
+        .unwrap();
         holding.commit().await.unwrap();
     };
     let ((status, json), ()) = tokio::join!(link_into(&api, &host, &computer), switching);

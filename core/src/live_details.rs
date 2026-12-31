@@ -1033,7 +1033,7 @@ mod tests {
         use hd_addon_sdk::live_details::{self as sdk, in_english};
         let watchtower = crate::addons::register(
             &db,
-            &crate::actor::Actor::command_line(),
+            crate::testing::recording(&crate::actor::Actor::command_line()),
             "watchtower",
             "http://127.0.0.1:9",
             &[],
@@ -1218,7 +1218,7 @@ mod tests {
         addon_at(&db, "inventory", &off_url).await;
         crate::addons::set_enabled(
             &db,
-            &crate::actor::Actor::command_line(),
+            crate::testing::recording(&crate::actor::Actor::command_line()),
             "inventory",
             false,
         )
@@ -1300,9 +1300,14 @@ mod tests {
         let srv = supplied(&db, brightfield, "SRV-01", "watchtower", "host-1042").await;
         testing::link_addon(&db, srv, "inventory", "inv-77").await;
         testing::link_addon(&db, srv, "alarms", "alarm-5").await;
-        crate::addons::set_enabled(&db, &crate::actor::Actor::command_line(), "alarms", false)
-            .await
-            .unwrap();
+        crate::addons::set_enabled(
+            &db,
+            crate::testing::recording(&crate::actor::Actor::command_line()),
+            "alarms",
+            false,
+        )
+        .await
+        .unwrap();
         // The printers add-on supplies an asset of its own, but is neither the source of SRV-01
         // nor linked to it.
         supplied(&db, brightfield, "PRN-01", "printers", "prn-1").await;

@@ -69,7 +69,8 @@ cannot check it: the help desk answers for its own obligations, to look into wit
 consultant first.
 
 Who turned them on or off, and when, is recorded each time. Nobody changes or deletes the record, and
-only those who can turn them on read it. Every agent can read whether they are on, and since when.
+only those who can turn them on read it. The [security record](#security-record) has it too, for as long
+as it is kept. Every agent can read whether they are on, and since when.
 
 - Only the Administrator and **Supervisor** have the permission to see the figures of other agents,
   until another role is given it. While figures per agent are off it shows nothing more.
@@ -125,11 +126,12 @@ deletes this record.
 
 ## Security record
 
-Who signed in to the help desk and who tried to, who changed agents, roles, customer access, how long
-the record itself is kept or where it is sent, and who exported data, the most recent first. Reading it
-takes the permission to read the security record, which only the Administrator role has until you give it
-to another one: a role with that permission alone lets someone check without managing agents or roles.
-The record starts empty: nothing from before the upgrade that brings it is in it.
+Who signed in to the help desk and who tried to, who changed agents, roles, customer access, add-ons, how
+people sign in, whether there are figures per agent, how long the record itself is kept or where it is
+sent, and who exported data, the most recent first. Reading it takes the permission to read the security
+record, which only the Administrator role has until you give it to another one: a role with that
+permission alone lets someone check without managing agents or roles. The record starts empty: nothing
+from before the upgrade that brings it is in it.
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
@@ -163,6 +165,19 @@ identity provider. Under what happened, the entry says what it was before and af
 - **Roles**: added; renamed; given other permissions, with those added and removed; made the default for
   new agents; removed.
 - **Customer access**: an agent's, and the one new agents get.
+- **Add-ons**: registered, with the events it receives and the scopes of its token; switched on or off;
+  given another URL; issued a new token and event secret. The entry never holds these two, and has the
+  URL without the user name, password, query and fragment it may hold: when only those changed, it says
+  that the part that changed is not kept.
+- **How people sign in**: local sign-in switched on or off, and the portal's e-mail link, both from the
+  command line. When the core starts while one of the two is off, it ends the sessions still open that
+  were opened that way, such as those that a restored backup brought back: the entry **Sessions with a
+  local password ended**, or **Portal sessions with an e-mail link ended**, says how many, and that the
+  core did it. A start that ends none leaves no entry.
+- **Figures per agent**: turned on or off.
+
+The order of the add-ons for live details and an add-on's display name leave no entry, and nor do changes
+to the rest of what the help desk is set up with, such as topics and SLAs.
 
 One request may leave two entries, such as a role renamed and given other permissions at once, or an
 agent with a list of customers who becomes an Administrator. A change that changes nothing, or that is
@@ -178,14 +193,13 @@ sets out, because too many from its address are under way; and a return from the
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in, nothing is exported, and changes to agents, roles, customer access, the
-retention time and the syslog server fail, those made from the command line as well. Whoever controls the
-database itself is beyond what the product can hold back, so give that access to few people, and
-[send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry also goes to the core's own log, with the
-message `security record`: a platform that collects the logs of the installation has a copy, which the
-retention time does not touch. A customer is there by its internal identifier. An `hd` command writes its
-entries' lines where it is run, on standard error: the copy of those may not be in the log that the
-platform collects, while the record has them all.
+written, nobody signs in, nothing is exported, and none of the changes above is made, from the command
+line either. Whoever controls the database itself is beyond what the product can hold back, so give that
+access to few people, and [send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry also goes to the
+core's own log, with the message `security record`: a platform that collects the logs of the installation
+has a copy, which the retention time does not touch. A customer is there by its internal identifier. An
+`hd` command writes its entries' lines where it is run, on standard error: the copy of those may not be in
+the log that the platform collects, while the record has them all.
 
 ### Filter it
 
@@ -195,8 +209,8 @@ Above the entries, choose what to look for. The filters work together:
   zone. One alone is enough.
 - **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, or
   nobody known, as for a failed sign-in.
-- **What it concerns**: an agent, a role, also one removed since, or something else, such as the accounts
-  no agent has.
+- **What it concerns**: an agent, a role, also one removed since, or something else, such as any add-on or
+  the accounts no agent has.
 - **What happened**: one kind of entry.
 
 The list has the names agents and roles have now, and finds their entries under earlier names too. The
