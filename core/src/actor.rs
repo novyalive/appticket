@@ -1,8 +1,8 @@
 //! Who changes access or signs in or out, and from where. Every function that changes what agents or
 //! add-ons may do takes an [`Actor`]: agents, their passwords and identities, roles, customer access,
-//! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent. So do
-//! those that sign an agent in or out, also when the attempt fails, and the entries of the security
-//! record say who it is.
+//! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent; so does
+//! every one that changes a setting of the installation. So do those that sign an agent in or out, also
+//! when the attempt fails, and the entries of the security record say who it is.
 
 use std::net::IpAddr;
 
@@ -22,6 +22,8 @@ pub enum Who {
     Core,
     /// Nobody known: whoever tries to sign in, until they do.
     Nobody,
+    /// An add-on, on itself, with its token.
+    Addon,
 }
 
 /// Who makes a change of access, or signs in or out, with what they are allowed and the address they
@@ -83,6 +85,16 @@ impl Actor {
         }
     }
 
+    /// An add-on that changes something of its own from `address`, with its token. Allowed nothing: what it
+    /// may do is for its scopes to say.
+    pub fn addon(address: IpAddr) -> Actor {
+        Actor {
+            who: Who::Addon,
+            grant: Grant::nothing(),
+            address: Some(address),
+        }
+    }
+
     /// `agent`, whose session is what the same request opens or ends. Allowed nothing: signing in
     /// and out asks nothing of a role.
     pub fn as_agent(&self, agent: Uuid) -> Actor {
@@ -111,7 +123,7 @@ impl Actor {
     pub fn agent_id(&self) -> Option<Uuid> {
         match self.who {
             Who::Agent(id) => Some(id),
-            Who::CommandLine | Who::Core | Who::Nobody => None,
+            Who::CommandLine | Who::Core | Who::Nobody | Who::Addon => None,
         }
     }
 

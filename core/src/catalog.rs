@@ -1482,12 +1482,24 @@ mod tests {
             ..Default::default()
         };
         crate::requesters::update(&db, ada, &at_lab).await.unwrap();
-        let laptop = crate::asset_kinds::create(&db, "Laptop", true, AssetKindIcon::Generic)
-            .await
-            .unwrap();
-        let printer = crate::asset_kinds::create(&db, "Printer", false, AssetKindIcon::Generic)
-            .await
-            .unwrap();
+        let laptop = crate::asset_kinds::create(
+            &db,
+            crate::security_record::Recording::command_line(),
+            "Laptop",
+            true,
+            AssetKindIcon::Generic,
+        )
+        .await
+        .unwrap();
+        let printer = crate::asset_kinds::create(
+            &db,
+            crate::security_record::Recording::command_line(),
+            "Printer",
+            false,
+            AssetKindIcon::Generic,
+        )
+        .await
+        .unwrap();
         let add = |kind: Uuid, name: &'static str, holder: Option<Uuid>| {
             let db = db.clone();
             async move {
@@ -1537,12 +1549,26 @@ mod tests {
         );
 
         // Where it is follows the kind and the holder.
-        crate::asset_kinds::update(&db, laptop, "Laptop", false, None)
-            .await
-            .unwrap();
-        crate::asset_kinds::update(&db, printer, "Printer", true, None)
-            .await
-            .unwrap();
+        crate::asset_kinds::update(
+            &db,
+            crate::security_record::Recording::command_line(),
+            laptop,
+            "Laptop",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        crate::asset_kinds::update(
+            &db,
+            crate::security_record::Recording::command_line(),
+            printer,
+            "Printer",
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         let assets = assets_of(&db, brightfield).await.unwrap();
         assert_eq!(at(&assets, with_ada).as_deref(), Some("Head office"));
         assert_eq!(at(&assets, printer_2f).as_deref(), Some("Lab"));

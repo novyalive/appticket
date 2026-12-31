@@ -12,7 +12,9 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem};
+use crate::actor::Actor;
 use crate::addon_tickets::{self, MAX_REFERENCE_LENGTH};
 use crate::addons::{self, Caller, DIRECTORY_READ, PROPOSALS_WRITE, TICKETS_READ, TICKETS_WRITE};
 use crate::catalog::Asset;
@@ -111,9 +113,22 @@ pub struct DisplayName {
 async fn give_display_name(
     State(state): State<AppState>,
     caller: Caller,
+    ClientAddress(address): ClientAddress,
     Json(given): Json<DisplayName>,
 ) -> Result<StatusCode, ApiError> {
-    addons::set_display_name(&state.db, caller.id, given.display_name.as_deref()).await?;
+    let core = state.clone();
+    let kept = state.to_its_end(async move {
+        let actor = Actor::addon(address);
+        let recording = core.recording(&actor);
+        addons::set_display_name(
+            &core.db,
+            recording,
+            caller.id,
+            given.display_name.as_deref(),
+        )
+        .await
+    });
+    kept.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 

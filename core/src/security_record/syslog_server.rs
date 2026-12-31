@@ -28,11 +28,11 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::classes::{Category, SyslogSeverity};
 use super::connection::{SyslogFailure, send};
-use super::forwarding::CLOCKS_APART;
-use super::severity::SyslogSeverity;
+use super::forwarding::{CLOCKS_APART, all_well_if_nothing_waits};
 use super::syslog_message::{frames, test_frame};
-use super::{Concerned, Recording, Stamp, What, Written};
+use super::{Concerned, Kind, Recording, Stamp, What, Written};
 use crate::advisory_locks::{SYSLOG_SERVER, take_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
@@ -84,7 +84,17 @@ pub struct SyslogServer {
     pub authority_fingerprints: Vec<String>,
     /// The entries sent are those of this severity and of the more severe ones.
     pub lowest_severity: SyslogSeverity,
+    /// The entries sent are those of these categories: one at least, each once.
+    pub categories: Vec<Category>,
 }
+
+/// The categories sent unless others are chosen: all but the work on tickets, which tells what each agent
+/// does.
+pub const USUAL_CATEGORIES: [Category; 3] = [
+    Category::Security,
+    Category::Configuration,
+    Category::Operation,
+];
 
 /// Where the entries of the security record are sent.
 #[derive(Debug, Serialize, ToSchema)]
@@ -129,6 +139,7 @@ impl SyslogServer {
         encryption: Encryption,
         certificate_authority: Option<&str>,
         lowest_severity: SyslogSeverity,
+        mut categories: Vec<Category>,
     ) -> Result<SyslogServer> {
         let encrypted = match encryption {
             Encryption::Tls => true,
@@ -154,6 +165,14 @@ impl SyslogServer {
             );
         }
         let certificate_authority = certificate_authority.map(only_certificates).transpose()?;
+        // The same ones in another order are no change.
+        categories.sort();
+        categories.dedup();
+        if categories.is_empty() {
+            return rule(
+                "choose at least one category of entries to send, or remove the syslog server",
+            );
+        }
         Ok(SyslogServer {
             host,
             port,
@@ -161,6 +180,7 @@ impl SyslogServer {
             authority_fingerprints: fingerprints(certificate_authority.as_deref()),
             certificate_authority,
             lowest_severity,
+            categories,
         })
     }
 
@@ -175,10 +195,17 @@ impl SyslogServer {
                 certificate_authority,
                 authority_fingerprints: _,
                 lowest_severity: _,
+                categories: _,
             } = server;
             (host, *port, *encrypted, certificate_authority.as_deref())
         }
         how(self) == how(other)
+    }
+
+    /// Whether it is sent every entry that `other` would be.
+    fn is_sent_as_much_as(&self, other: &SyslogServer) -> bool {
+        self.lowest_severity.lets_as_much_as(other.lowest_severity)
+            && other.categories.iter().all(|c| self.categories.contains(c))
     }
 
     /// Its values as an entry holds them.
@@ -189,6 +216,7 @@ impl SyslogServer {
             "encrypted": self.encrypted,
             "authority_fingerprints": self.authority_fingerprints,
             "lowest_severity": self.lowest_severity,
+            "categories": self.categories,
         })
     }
 }
@@ -291,7 +319,7 @@ pub async fn current(db: &PgPool, clock: &Clock) -> Result<SecurityRecordForward
     // In one statement, so that an entry removed meanwhile is counted once: with those that wait for it to be
     // cleared or with those cleared.
     let how_it_goes: Option<HowItGoes> = sqlx::query_as(
-        "SELECT host, port, encrypted, certificate_authority, lowest_severity,
+        "SELECT host, port, encrypted, certificate_authority, lowest_severity, categories,
                 failed_attempts, failing_since, failing_for, waiting,
                 ended_unsent + ended AS ended_unsent
          FROM syslog_server,
@@ -348,6 +376,7 @@ struct Stored {
     encrypted: bool,
     certificate_authority: Option<String>,
     lowest_severity: SyslogSeverity,
+    categories: Vec<Category>,
 }
 
 impl From<Stored> for SyslogServer {
@@ -360,6 +389,7 @@ impl From<Stored> for SyslogServer {
             authority_fingerprints: fingerprints(stored.certificate_authority.as_deref()),
             certificate_authority: stored.certificate_authority,
             lowest_severity: stored.lowest_severity,
+            categories: stored.categories,
         }
     }
 }
@@ -375,7 +405,7 @@ pub(super) async fn set_up_now(
         server: Stored,
     }
     let now: Option<SetUp> = sqlx::query_as(
-        "SELECT setup_id, host, port, encrypted, certificate_authority, lowest_severity
+        "SELECT setup_id, host, port, encrypted, certificate_authority, lowest_severity, categories
          FROM syslog_server",
     )
     .fetch_optional(db)
@@ -500,10 +530,7 @@ impl<'a> Change<'a> {
     fn told_first(self) -> Option<&'a SyslogServer> {
         self.before.filter(|before| {
             self.after.is_none_or(|after| {
-                !after.is_reached_as(before)
-                    || !after
-                        .lowest_severity
-                        .lets_as_much_as(before.lowest_severity)
+                !after.is_reached_as(before) || !after.is_sent_as_much_as(before)
             })
         })
     }
@@ -517,9 +544,10 @@ impl<'a> Change<'a> {
     /// Writes the change and its entry, which says when the server until now, told first, left it
     /// `unconfirmed`.
     ///
-    /// The entry is then sent as any other, when the lowest severity there is from now on lets it; that of a
-    /// removal goes to nobody from here. A server that stays and will be sent less is sent it whatever its
-    /// severity until it has it, and no more once it confirmed it.
+    /// The entry is then sent as any other, when what the server is to be sent from now on includes it; that
+    /// of a removal goes to nobody from here. A server that stays and will be sent less is sent it all the
+    /// same until it has it, and no more once it confirmed it. The entries that wait of a category that is no
+    /// longer chosen are not sent.
     async fn write(
         self,
         tx: &mut Transaction<'_, Postgres>,
@@ -541,7 +569,10 @@ impl<'a> Change<'a> {
             (None, None) => return rule("there is no syslog server to change"),
         };
         match self.after {
-            Some(server) => self.keep(tx, server).await?,
+            Some(server) => {
+                self.keep(tx, server).await?;
+                self.leave_out(tx).await?;
+            }
             None => {
                 for statement in [
                     "DELETE FROM syslog_server",
@@ -571,17 +602,42 @@ impl<'a> Change<'a> {
         Ok(entry)
     }
 
+    /// Has the entries that wait of a category that is no longer chosen wait no more; but one of a change of
+    /// the server, that it did not confirm, still goes.
+    async fn leave_out(self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
+        let chosen = |server: Option<&SyslogServer>| {
+            server.map_or(Vec::new(), |server| server.categories.clone())
+        };
+        let (mut left_out, still) = (chosen(self.before), chosen(self.after));
+        left_out.retain(|category| !still.contains(category));
+        if left_out.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "DELETE FROM security_record_to_send waiting USING security_record entry
+             WHERE entry.id = waiting.entry_id AND entry.category = ANY($1) AND entry.kind <> $2",
+        )
+        .bind(left_out)
+        .bind(Kind::SyslogServerChanged)
+        .execute(&mut **tx)
+        .await?;
+        all_well_if_nothing_waits(tx).await?;
+        Ok(())
+    }
+
     /// Keeps `server` as the one there is: the same setting up while it is changed, so that what waits for the
     /// one before is still sent. Why the one before failed says nothing of another.
     async fn keep(self, tx: &mut Transaction<'_, Postgres>, server: &SyslogServer) -> Result<()> {
         sqlx::query(
             "INSERT INTO syslog_server AS there
-                 (setup_id, host, port, encrypted, certificate_authority, lowest_severity)
-             VALUES ($1, $2, $3, $4, $5, $6)
+                 (setup_id, host, port, encrypted, certificate_authority, lowest_severity,
+                  categories)
+             VALUES ($1, $2, $3, $4, $5, $6, $8)
              ON CONFLICT (only_one) DO UPDATE SET host = excluded.host, port = excluded.port,
                  encrypted = excluded.encrypted,
                  certificate_authority = excluded.certificate_authority,
                  lowest_severity = excluded.lowest_severity,
+                 categories = excluded.categories,
                  failing_for = CASE WHEN $7 THEN NULL ELSE there.failing_for END,
                  changing = NULL, changing_until = NULL",
         )
@@ -592,6 +648,7 @@ impl<'a> Change<'a> {
         .bind(&server.certificate_authority)
         .bind(server.lowest_severity)
         .bind(!self.stays())
+        .bind(&server.categories)
         .execute(&mut **tx)
         .await?;
         Ok(())

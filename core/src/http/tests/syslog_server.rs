@@ -83,6 +83,12 @@ fn from(severity: &str, mut body: Value) -> Value {
     body
 }
 
+/// `body` with the categories sent.
+fn only(categories: &[&str], mut body: Value) -> Value {
+    body["categories"] = json!(categories);
+    body
+}
+
 async fn set(api: &Client, body: Value) {
     let answer = api.call("PUT", SERVER, Some(body)).await;
     assert_eq!(answer.0, StatusCode::NO_CONTENT, "{}", answer.1);
@@ -106,6 +112,13 @@ async fn set_up(db: &PgPool) -> (Client, Authority, Receiver) {
 async fn fail_to_sign_in(api: &Client) {
     let answer = sign_in_from(&api.state, OFFICE, &[], MARCO, "guess").await;
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+/// The inbox time limit becomes of so many hours: an entry of configuration.
+async fn change_a_setting(api: &Client, hours: i32) {
+    let limit = json!({"limit": {"amount": hours, "unit": "hours"}});
+    let answer = api.call("PUT", "/api/inbox-time-limit", Some(limit)).await;
+    assert_eq!(answer.0, StatusCode::NO_CONTENT, "{}", answer.1);
 }
 
 /// An Administrator signs in: informational.
@@ -536,6 +549,122 @@ async fn a_server_is_told_first_that_it_will_be_sent_less(db: PgPool) {
     }
 }
 
+/// An entry of a category that is not chosen is not sent and does not wait, as one under the lowest severity:
+/// the category chosen later is for the entries made from then on. Without a choice all are sent but those of
+/// tickets, and the choice is in the entry of the change.
+#[sqlx::test]
+async fn entries_of_a_category_that_is_not_chosen_are_neither_sent_nor_kept_waiting(db: PgPool) {
+    let api = Client::new(&db).await;
+    let authority = Authority::new();
+    let receiver = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    let server = server(&receiver, &authority);
+    set(&api, only(&["security"], server.clone())).await;
+    change_a_setting(&api, 1).await;
+    // The same ones, in another order and one twice, are no change.
+    let all = ["operation", "security", "configuration", "security"];
+    set(&api, only(&all, server.clone())).await;
+    set(&api, server.clone()).await;
+    change_a_setting(&api, 2).await;
+    fail_to_sign_in(&api).await;
+    a_core(&api).send_waiting().await;
+    let received = entries_in(&receiver.take());
+    let record = record(&api).await;
+    let [set_up, unsent, changed, setting, failed] = &record[..] else {
+        panic!("{record:?}");
+    };
+    assert_eq!(set_up["after"]["categories"], json!(["security"]));
+    assert_eq!(unsent["kind"], "inbox_time_limit.changed");
+    assert_eq!(changed["before"], json!({"categories": ["security"]}));
+    let usual = json!({"categories": ["security", "configuration", "operation"]});
+    assert_eq!(changed["after"], usual);
+    assert_eq!(setting["category"], "configuration");
+    assert_eq!(
+        received,
+        [set_up, changed, setting, failed].map(Clone::clone)
+    );
+}
+
+/// A server that will be sent no more of a category is told first, and what waits of that category is not
+/// sent and is not counted among what waits; what waits of the others still goes.
+#[sqlx::test]
+async fn what_waits_of_a_category_that_is_left_out_is_not_sent(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.take();
+    receiver.stop().await;
+    change_a_setting(&api, 1).await;
+    fail_to_sign_in(&api).await;
+    for _ in 0..3 {
+        core.send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(300));
+    }
+    assert_eq!(not_arriving(&api).await["waiting"], 2);
+
+    // Its change is not confirmed, and waits for it with the failed sign-in.
+    set(&api, only(&["security"], server(&receiver, &authority))).await;
+    assert_eq!(not_arriving(&api).await["waiting"], 2);
+    receiver.come_back(Behaviour::Takes).await;
+    api.state.clock.advance(Duration::from_secs(300));
+    core.send_waiting().await;
+    core.send_waiting().await;
+    let entries = record(&api).await;
+    assert_eq!(
+        kinds(&entries[1..]),
+        [
+            "inbox_time_limit.changed",
+            "agent.sign_in_failed",
+            "syslog_server.changed"
+        ]
+    );
+    assert!(unconfirmed(&entries[3]));
+    assert_eq!(entries_in(&receiver.take()), entries[2..]);
+
+    // One that is there is told at once, also that it is sent nothing more of the record itself.
+    set(&api, only(&["operation"], server(&receiver, &authority))).await;
+    let told = record(&api).await.pop().unwrap();
+    assert!(!unconfirmed(&told));
+    assert_eq!(entries_in(&receiver.take()), [told]);
+    fail_to_sign_in(&api).await;
+    change_a_setting(&api, 2).await;
+    core.send_waiting().await;
+    assert_eq!(receiver.messages(), 0);
+}
+
+/// When only entries of a category that is left out wait, nothing waits any more, and nothing is said of a
+/// server that does not answer.
+#[sqlx::test]
+async fn a_server_that_nothing_waits_for_is_not_said_to_fail(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.stop().await;
+    change_a_setting(&api, 1).await;
+    for _ in 0..3 {
+        core.send_waiting().await;
+        api.state.clock.advance(Duration::from_secs(300));
+    }
+    assert_eq!(not_arriving(&api).await["waiting"], 1);
+    receiver.come_back(Behaviour::Takes).await;
+    set(&api, only(&["security"], server(&receiver, &authority))).await;
+    assert_eq!(not_arriving(&api).await, Value::Null);
+}
+
+/// A server is sent one category at least, of those there are.
+#[sqlx::test]
+async fn a_server_is_sent_one_category_at_least(db: PgPool) {
+    let api = Client::new(&db).await;
+    let body = json!({"host": "logs.invalid"});
+    let none = api.call("PUT", SERVER, Some(only(&[], body.clone()))).await;
+    let why = "Choose at least one category of entries to send, or remove the syslog server.";
+    assert_eq!(none, (StatusCode::CONFLICT, json!({"error": why})));
+    let unknown = api
+        .call("PUT", SERVER, Some(only(&["settings"], body)))
+        .await;
+    assert_eq!(unknown.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(api.get(SERVER).await["syslog_server"], Value::Null);
+}
+
 /// While the core waits for a server that says nothing, agents sign in and changes are made, that of the
 /// server included, without waiting for it; and the core gives up on it after a while.
 #[sqlx::test]
@@ -902,6 +1031,7 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
         "encrypted": true,
         "authority_fingerprints": [fingerprint],
         "lowest_severity": "informational",
+        "categories": ["security", "configuration", "operation"],
     });
     let mut with_certificate = whole.clone();
     with_certificate["certificate_authority"] = json!(pem.replace("\r\n", "\n"));
@@ -929,6 +1059,7 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
         "encrypted": true,
         "authority_fingerprints": [],
         "lowest_severity": "error",
+        "categories": ["security", "configuration", "operation"],
     });
     // Neither server was there to be told.
     let missing = |mut server: Value| {
@@ -939,16 +1070,21 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
     other.as_object_mut().unwrap().remove("encrypted");
     let mut another = now.clone();
     another.as_object_mut().unwrap().remove("encrypted");
-    for (entry, (before, after)) in entries.iter().zip([
-        (Value::Null, whole),
-        (missing(other), another),
-        (missing(now), Value::Null),
+    for same in [&mut other, &mut another] {
+        same.as_object_mut().unwrap().remove("categories");
+    }
+    for (entry, (severity, before, after)) in entries.iter().zip([
+        ("notice", Value::Null, whole),
+        ("warning", missing(other), another),
+        ("critical", missing(now), Value::Null),
     ]) {
         assert_eq!(
             *entry,
             json!({
                 "id": entry["id"],
                 "kind": entry["kind"],
+                "category": "security",
+                "severity": severity,
                 "at": entry["at"],
                 "by_whom": "agent",
                 "by_agent_id": api.agent,
@@ -1259,18 +1395,22 @@ async fn the_entries_of_the_server_are_filtered_and_exported(db: PgPool) {
     let file = File::at(&api, &format!("{RECORD}/export?concerns=syslog_server")).await;
     assert_eq!(file.column("kind"), [removed, changed, set_up]);
     let first = format!(
-        "authority_fingerprints: {fingerprint}; encrypted: true; host: logs.invalid; \
+        "authority_fingerprints: {fingerprint}; \
+         categories: security, configuration, operation; encrypted: true; host: logs.invalid; \
          lowest_severity: informational; port: 6514"
     );
-    let last = "authority_fingerprints: ; encrypted: false; host: 127.0.0.1; \
-                lowest_severity: warning; port: ";
+    let last = "authority_fingerprints: ; categories: security, configuration, operation; \
+                encrypted: false; host: 127.0.0.1; lowest_severity: warning; port: ";
     let last = &format!("{last}{}", receiver.port);
-    let not_there = first.replace(
+    // The change says nothing of the categories, which stayed the same.
+    let categories = "categories: security, configuration, operation; ";
+    let (before, after) = (first.replace(categories, ""), last.replace(categories, ""));
+    let not_there = before.replace(
         "encrypted: true",
         "confirmed_this_entry: false; encrypted: true",
     );
     assert_eq!(file.column("before"), [last, &not_there, ""]);
-    assert_eq!(file.column("after"), ["", last, &first]);
+    assert_eq!(file.column("after"), ["", &after, &first]);
 }
 
 /// A server that is tried receives one test message, which is no entry, over TLS or not, and the answer

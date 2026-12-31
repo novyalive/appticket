@@ -1,5 +1,6 @@
-// How an entry of the security record reads in Administration.
-import type { SecurityRecordEntry, SyslogSeverity } from './api/client'
+// How an entry of the activity record reads in Administration; what a setting was before and after is in
+// recordedSettingWords.ts. The API and this code go on calling the whole record by its first category, security.
+import type { RecordCategory, SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
 import { inLocale } from './i18n/locale'
@@ -53,6 +54,23 @@ const subjects = {
   'figures_per_agent.turned_on': 'settings',
   'figures_per_agent.turned_off': 'settings',
   'security_record.retention_changed': 'record',
+  'sla.created': 'slas',
+  'sla.renamed': 'slas',
+  'sla.edited': 'slas',
+  'sla.made_default': 'slas',
+  'sla.retired': 'slas',
+  'sla_settings.changed': 'slas',
+  'inbox_time_limit.changed': 'settings',
+  'topic.created': 'topics',
+  'topic.renamed': 'topics',
+  'topic.moved': 'topics',
+  'topic.visibility_changed': 'topics',
+  'topic.retired': 'topics',
+  'topic.brought_back': 'topics',
+  'asset_kind.created': 'assetKinds',
+  'asset_kind.edited': 'assetKinds',
+  'addon.display_name_changed': 'addons',
+  'live_details_order.changed': 'addons',
   'syslog_server.set_up': 'record',
   'syslog_server.changed': 'record',
   'syslog_server.removed': 'record',
@@ -61,7 +79,9 @@ const subjects = {
 } as const satisfies Record<Kind, string>
 
 /** The kinds of entry to filter on, by what they are about. */
-export const securityRecordKinds = (['signIns', 'agents', 'roles', 'addons', 'settings', 'exports', 'record'] as const).map((subject) => (
+export const securityRecordKinds = ([
+  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings', 'exports', 'record',
+] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
 /** The kind of entry that `written` names, '' for none. */
@@ -89,15 +109,17 @@ interface Values {
   confirmed_this_entry?: boolean
   authority_fingerprints?: string[]
   lowest_severity?: SyslogSeverity
+  categories?: RecordCategory[]
 }
 
 type Detailed = Pick<SecurityRecordEntry,
-  'kind' | 'by_whom' | 'refused_for' | 'sign_in_method' | 'before' | 'after' | 'customers'>
+  'category' | 'kind' | 'by_whom' | 'refused_for' | 'sign_in_method' | 'before' | 'after' | 'customers'>
 
 /**
  * What stands under it, a line each: for which limits attempts began to be refused, or how the
  * sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
- * says whole, and for an export, which {@link exportWords} tells of.
+ * says whole, for an export, which {@link exportWords} tells of, and for the other settings, which
+ * `settingWords` does.
  */
 export function detailWords(t: T, entry: Detailed): string[] {
   const { refused_for, sign_in_method } = entry
@@ -107,10 +129,22 @@ export function detailWords(t: T, entry: Detailed): string[] {
   }
   if (sign_in_method) return [t(`securityRecord.method.${sign_in_method}`)]
   if (entry.kind === 'security_record.retention_changed') {
-    const months = (values: SecurityRecordEntry['before']) => String(values?.retention_months)
-    return [t('securityRecord.retention.changed', { before: months(entry.before), after: months(entry.after) })]
+    const ofOthers = entry.after?.other_entries_retention_months !== undefined
+    const months = (values: SecurityRecordEntry['before']) =>
+      t('securityRecord.retention.months', { count: Number(ofOthers ? values?.other_entries_retention_months : values?.retention_months) })
+    return [
+      t(ofOthers ? 'securityRecord.retention.others' : 'securityRecord.retention.security'),
+      t('securityRecord.retention.changed', { before: months(entry.before), after: months(entry.after) }),
+    ]
   }
-  return isExport(entry) ? [] : changeWords(t, entry)
+  return isExport(entry) || entry.category === 'configuration' ? [] : changeWords(t, entry)
+}
+
+/** The value called `what`, from what it was to what it is, or as it is when it was not there; nothing without either. */
+export function valueWords(t: T, what: string, was: string | undefined, is: string | undefined): string[] {
+  if (was !== undefined && is !== undefined) return [t('securityRecord.value.changed', { what, before: was, after: is })]
+  const value = was ?? is
+  return value === undefined ? [] : [t('securityRecord.value.whole', { what, value })]
 }
 
 const isExport = ({ kind }: Pick<SecurityRecordEntry, 'kind'>) => subjects[kind] === 'exports'
@@ -119,13 +153,8 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   const old = (before ?? {}) as Values
   const now = (after ?? {}) as Values
   const lines: string[] = []
-  /** The value called `what`, from what it was to what it is, or as it is when it was not there. */
   const value = (what: string, was: string | undefined, is: string | undefined) => {
-    if (was !== undefined && is !== undefined) {
-      lines.push(t('securityRecord.value.changed', { what, before: was, after: is }))
-    } else if (was !== undefined || is !== undefined) {
-      lines.push(t('securityRecord.value.whole', { what, value: was ?? is ?? '' }))
-    }
+    lines.push(...valueWords(t, what, was, is))
   }
   /** What a list gained and lost: said apart, so that nobody compares two long ones by eye. */
   const gainedAndLost = <Item>(was: Item[], is: Item[], words: (items: Item[]) => string) => {
@@ -195,6 +224,8 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   }
   const severity = (lowest: SyslogSeverity | undefined) => lowest && t(`syslogServer.severity.${lowest}`)
   value(t('syslogServer.lowest'), severity(old.lowest_severity), severity(now.lowest_severity))
+  const sent = (categories: RecordCategory[] | undefined) => categories && categoriesWords(t, categories)
+  value(t('syslogServer.categories'), sent(old.categories), sent(now.categories))
   if (old.confirmed_this_entry === false) lines.push(t('securityRecord.serverDidNotConfirm'))
 
   // The core changes an agent by itself only as they sign in through the identity provider.
@@ -215,6 +246,8 @@ interface Exported {
   concerns_name?: string
   concerns?: Schemas['Concerns']
   kind?: Kind
+  category?: RecordCategory
+  severity?: SyslogSeverity
   customer_id?: string
   customer_access?: Values['customer_access']
   topic_id?: string
@@ -247,6 +280,8 @@ export function exportWords({ t, locale }: Pick<I18n, 't' | 'locale'>, entry: Se
   filter(t('securityRecord.concerns'),
     chosen(asked.concerns_id, asked.concerns_name) ?? (asked.concerns && t(`securityRecord.about.${asked.concerns}`)))
   filter(t('securityRecord.what'), asked.kind && t(`securityRecord.kind.${asked.kind}`))
+  filter(t('securityRecord.category'), asked.category && t(`securityRecord.category.${asked.category}`))
+  filter(t('securityRecord.severity'), asked.severity && t(`syslogServer.severity.${asked.severity}`))
   filter(t('filters.customer'), asked.customer_id && customerWords(t, [asked.customer_id], customers))
   filter(t('filters.topic'), chosen(asked.topic_id, asked.topic_path && inLocale(asked.topic_path, locale)))
   filter(t('ticket.priority'), asked.priority && t(`priority.${asked.priority}`))
@@ -279,12 +314,23 @@ function customerWords(t: T, ids: string[], customers: SecurityRecordEntry['cust
 
 /** The words that filter on whoever acted of a sort, and on whatever an entry can concern of one; a new one does not compile until it is here. */
 export const byWhom = Object.keys({
-  agent: true, command_line: true, core: true, nobody: true,
+  agent: true, command_line: true, core: true, addon: true, nobody: true,
 } satisfies Record<Schemas['ByWhom'], true>) as Schemas['ByWhom'][]
 export const concerned = Object.keys({
   agent: true, unknown_account: true, role: true, new_agents: true, addon: true, local_sign_in: true,
   portal_email_link: true, figures_per_agent: true, security_record: true, statistics: true, syslog_server: true,
+  sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
+
+/** Every category, that of security first; a new one does not compile until it is here. */
+export const categories = Object.keys({
+  security: true, configuration: true, tickets: true, operation: true,
+} satisfies Record<RecordCategory, true>) as RecordCategory[]
+/** From the most severe, as RFC 5424 orders them. */
+export const severities: SyslogSeverity[] = ['critical', 'error', 'warning', 'notice', 'informational']
+
+export const categoriesWords = (t: T, some: readonly RecordCategory[]): string =>
+  categories.filter((category) => some.includes(category)).map((category) => t(`securityRecord.category.${category}`)).join(', ')
 
 /** Who did it: an agent by the name they had, or whoever was no agent. */
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>

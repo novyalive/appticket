@@ -6,15 +6,15 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use sqlx::error::DatabaseError;
-use sqlx::postgres::PgQueryResult;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgExecutor, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, crossed_another_change, rule};
 use crate::proposals::UI_LANGUAGES;
+use crate::security_record::{self, Concerned, NamedTopic, Recording, What};
 use crate::sentences::{PerLanguage, breaks_the_line};
 
 /// The SQL condition that `$column`, a topic's id, is that of the topic in the parameter `$topic`
@@ -294,57 +294,129 @@ fn in_languages(names: &PerLanguage, languages: &[&str]) -> PerLanguage {
         .collect()
 }
 
-/// Adds a topic under `parent`, or at the top of the list.
-pub async fn create(db: &PgPool, parent: Option<Uuid>, names: &PerLanguage) -> Result<Uuid> {
-    let names = clean(names)?;
-    let id = Uuid::new_v4();
-    let inserted = sqlx::query("INSERT INTO topics (id, parent_id, names) VALUES ($1, $2, $3)")
-        .bind(id)
-        .bind(parent)
-        .bind(Json(&names))
-        .execute(db)
-        .await;
-    match refuse_if_crossed(inserted)? {
-        Ok(_) => Ok(id),
-        Err(e) if e.constraint() == Some("topics_parent_id_fkey") => {
-            Err(Error::NotFound("parent topic"))
-        }
-        Err(e) => refused(db, e, parent, &names).await,
+/// The topic `id` as a change finds it, its row held until the transaction ends, so that the entry of the
+/// change says what it was; not found if there is none.
+async fn hold(tx: &mut PgConnection, id: Uuid) -> Result<Row> {
+    let held = sqlx::query_as(
+        "SELECT id, parent_id, names, seen_by_requesters, retired_at FROM topics WHERE id = $1
+         FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(tx)
+    .await;
+    match refuse_if_crossed(held)? {
+        Ok(topic) => topic.ok_or(Error::NotFound("topic")),
+        Err(e) => Err(sqlx::Error::Database(e).into()),
     }
 }
 
-/// Gives a topic other names, in one language or more.
-pub async fn rename(db: &PgPool, id: Uuid, names: &PerLanguage) -> Result<()> {
+/// The topic `id` by its place in the list now, as an entry of the security record names it.
+async fn named(tx: &mut PgConnection, id: Uuid) -> Result<NamedTopic> {
+    let path = path_of(tx, Some(id)).await?;
+    Ok(NamedTopic { id, path })
+}
+
+/// [`named`], none for the top of the list.
+async fn named_parent(tx: &mut PgConnection, id: Option<Uuid>) -> Result<Option<NamedTopic>> {
+    match id {
+        Some(id) => Ok(Some(named(tx, id).await?)),
+        None => Ok(None),
+    }
+}
+
+/// Ends a change of the list, with the entry of `what` changed of the topic `concerned`.
+async fn commit(
+    mut tx: Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    what: What<'_>,
+    concerned: NamedTopic,
+) -> Result<()> {
+    let concerned = Concerned::Topic(concerned);
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
+    tx.commit().await?;
+    entry.log();
+    Ok(())
+}
+
+/// Adds a topic under `parent`, or at the top of the list.
+pub async fn create(
+    db: &PgPool,
+    recording: Recording<'_>,
+    parent: Option<Uuid>,
+    names: &PerLanguage,
+) -> Result<Uuid> {
     let names = clean(names)?;
-    let parent: Option<Option<Uuid>> =
-        sqlx::query_scalar("SELECT parent_id FROM topics WHERE id = $1")
-            .bind(id)
-            .fetch_optional(db)
-            .await?;
-    let Some(parent) = parent else {
-        return Err(Error::NotFound("topic"));
+    let id = Uuid::new_v4();
+    let mut tx = db.begin().await?;
+    let inserted = sqlx::query_scalar(
+        "INSERT INTO topics (id, parent_id, names) VALUES ($1, $2, $3)
+         RETURNING seen_by_requesters",
+    )
+    .bind(id)
+    .bind(parent)
+    .bind(Json(&names))
+    .fetch_one(&mut *tx)
+    .await;
+    let seen_by_requesters = match refuse_if_crossed(inserted)? {
+        Ok(seen) => seen,
+        Err(e) => {
+            drop(tx);
+            return match e.constraint() {
+                Some("topics_parent_id_fkey") => Err(Error::NotFound("parent topic")),
+                _ => refused(db, e, parent, &names).await,
+            };
+        }
     };
+    let under = named_parent(&mut tx, parent).await?;
+    let concerned = named(&mut tx, id).await?;
+    let what = What::TopicCreated {
+        names: &names,
+        parent: under.as_ref(),
+        seen_by_requesters,
+    };
+    commit(tx, recording, what, concerned).await?;
+    Ok(id)
+}
+
+/// Gives a topic other names, in one language or more. Those it has already change nothing.
+pub async fn rename(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    names: &PerLanguage,
+) -> Result<()> {
+    let names = clean(names)?;
+    let mut tx = db.begin().await?;
+    let topic = hold(&mut tx, id).await?;
+    if topic.names.0 == names {
+        return Ok(());
+    }
+    let concerned = named(&mut tx, id).await?;
     let updated = sqlx::query("UPDATE topics SET names = $2 WHERE id = $1")
         .bind(id)
         .bind(Json(&names))
-        .execute(db)
+        .execute(&mut *tx)
         .await;
-    match refuse_if_crossed(updated)? {
-        Ok(done) if done.rows_affected() == 0 => Err(Error::NotFound("topic")),
-        Ok(_) => Ok(()),
-        Err(e) => refused(db, e, parent, &names).await,
+    if let Err(e) = refuse_if_crossed(updated)? {
+        drop(tx);
+        return refused(db, e, topic.parent_id, &names).await;
     }
+    let what = What::TopicRenamed {
+        before: &topic.names.0,
+        after: &names,
+    };
+    commit(tx, recording, what, concerned).await
 }
 
-/// A write of the list as the database answered it: done, or refused for the caller to put into
+/// A change of the list as the database answered it: done, with `T`, or refused for the caller to put into
 /// words.
-type Written = std::result::Result<PgQueryResult, Box<dyn DatabaseError>>;
+type Written<T> = std::result::Result<T, Box<dyn DatabaseError>>;
 
-/// A write's result, as `Written`, but for a write that crossed another change of the list, which
+/// A change's result, as `Written`, but for a write that crossed another change of the list, which
 /// is refused, to be tried again, and an error that is not the database's, which is internal:
 /// retiring a topic locks the topics under it while adding or moving one locks the topics above,
 /// so two agents changing the same branch at once may cross (`crossed_another_change`).
-fn refuse_if_crossed(written: sqlx::Result<PgQueryResult>) -> Result<Written> {
+fn refuse_if_crossed<T>(written: sqlx::Result<T>) -> Result<Written<T>> {
     match written {
         Ok(done) => Ok(Ok(done)),
         Err(sqlx::Error::Database(e)) if crossed_another_change(e.as_ref()) => {
@@ -356,34 +428,39 @@ fn refuse_if_crossed(written: sqlx::Result<PgQueryResult>) -> Result<Written> {
     }
 }
 
-/// The refusal of a change that found nothing to change on the topic `id`: `why` when the topic
-/// exists, and not found when it does not.
-async fn unchanged<T>(db: &PgPool, id: Uuid, why: &str) -> Result<T> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM topics WHERE id = $1)")
-        .bind(id)
-        .fetch_one(db)
-        .await?;
-    if exists {
-        rule(why)
-    } else {
-        Err(Error::NotFound("topic"))
-    }
-}
-
 /// Puts a topic under `parent`, or at the top of the list, with the topics under it, which keeps
 /// its tickets. A retired topic moves too and stays retired, so that one retired with the topic
-/// above it can be brought back elsewhere.
-pub async fn move_to(db: &PgPool, id: Uuid, parent: Option<Uuid>) -> Result<()> {
+/// above it can be brought back elsewhere. Where it is already changes nothing.
+pub async fn move_to(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    parent: Option<Uuid>,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let topic = hold(&mut tx, id).await?;
+    if topic.parent_id == parent {
+        return Ok(());
+    }
+    let concerned = named(&mut tx, id).await?;
+    let before = named_parent(&mut tx, topic.parent_id).await?;
     let moved = sqlx::query("UPDATE topics SET parent_id = $2 WHERE id = $1")
         .bind(id)
         .bind(parent)
-        .execute(db)
+        .execute(&mut *tx)
         .await;
     let e = match refuse_if_crossed(moved)? {
-        Ok(done) if done.rows_affected() == 0 => return Err(Error::NotFound("topic")),
-        Ok(_) => return Ok(()),
+        Ok(_) => {
+            let after = named_parent(&mut tx, parent).await?;
+            let what = What::TopicMoved {
+                before: before.as_ref(),
+                after: after.as_ref(),
+            };
+            return commit(tx, recording, what, concerned).await;
+        }
         Err(e) => e,
     };
+    drop(tx);
     // The database counts the levels before it looks for the parent, so that a parent that does
     // not exist may be refused as too deep: it is looked for first.
     let above = ancestors(db, parent).await?;
@@ -413,21 +490,14 @@ pub async fn move_to(db: &PgPool, id: Uuid, parent: Option<Uuid>) -> Result<()> 
             path(&ancestors(db, Some(id)).await?),
             path(&above)
         )),
-        _ => {
-            let names: Json<PerLanguage> =
-                sqlx::query_scalar("SELECT names FROM topics WHERE id = $1")
-                    .bind(id)
-                    .fetch_one(db)
-                    .await?;
-            refused(db, e, parent, &names.0).await
-        }
+        _ => refused(db, e, parent, &topic.names.0).await,
     }
 }
 
 /// The topic `id` and the topics above it, from it up to the top of the list, each with its
 /// English name; none when there is no such topic or `id` is none. Walking up stops past three
 /// levels, so that it ends even on a list the database would refuse.
-async fn ancestors(db: &PgPool, id: Option<Uuid>) -> Result<Vec<(Uuid, String)>> {
+async fn ancestors(db: impl PgExecutor<'_>, id: Option<Uuid>) -> Result<Vec<(Uuid, String)>> {
     Ok(sqlx::query_as(
         "WITH RECURSIVE up (id, parent_id, name, depth) AS (
              SELECT id, parent_id, names ->> 'en', 0 FROM topics WHERE id = $1
@@ -454,50 +524,67 @@ fn path(ancestors: &[(Uuid, String)]) -> String {
 
 /// Marks a topic as seen by requesters or not; one hidden from them hides the topics under it,
 /// whatever their own mark, which comes back into force when it is seen again.
-pub async fn set_seen_by_requesters(db: &PgPool, id: Uuid, seen: bool) -> Result<()> {
+pub async fn set_seen_by_requesters(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    seen: bool,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    if hold(&mut tx, id).await?.seen_by_requesters == seen {
+        return Ok(());
+    }
     let updated = sqlx::query("UPDATE topics SET seen_by_requesters = $2 WHERE id = $1")
         .bind(id)
         .bind(seen)
-        .execute(db)
+        .execute(&mut *tx)
         .await;
-    match refuse_if_crossed(updated)? {
-        Ok(done) if done.rows_affected() == 0 => Err(Error::NotFound("topic")),
-        Ok(_) => Ok(()),
-        Err(e) => Err(sqlx::Error::Database(e).into()),
+    if let Err(e) = refuse_if_crossed(updated)? {
+        return Err(sqlx::Error::Database(e).into());
     }
+    let what = What::TopicVisibilityChanged {
+        seen_by_requesters: seen,
+    };
+    let concerned = named(&mut tx, id).await?;
+    commit(tx, recording, what, concerned).await
 }
 
 /// Retires a topic and the topics under it, which the database retires with it: they stay on the
 /// tickets that have them and are given to no other. Nothing is deleted.
-pub async fn retire(db: &PgPool, id: Uuid) -> Result<()> {
-    let retired =
-        sqlx::query("UPDATE topics SET retired_at = now() WHERE id = $1 AND retired_at IS NULL")
-            .bind(id)
-            .execute(db)
-            .await;
-    match refuse_if_crossed(retired)? {
-        Ok(done) if done.rows_affected() == 0 => {
-            unchanged(db, id, "the topic is already retired").await
-        }
-        Ok(_) => Ok(()),
-        Err(e) => Err(sqlx::Error::Database(e).into()),
+pub async fn retire(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let mut tx = db.begin().await?;
+    if hold(&mut tx, id).await?.retired_at.is_some() {
+        return rule("the topic is already retired");
     }
+    let retired = sqlx::query("UPDATE topics SET retired_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await;
+    if let Err(e) = refuse_if_crossed(retired)? {
+        return Err(sqlx::Error::Database(e).into());
+    }
+    let concerned = named(&mut tx, id).await?;
+    commit(tx, recording, What::TopicRetired, concerned).await
 }
 
 /// Brings a retired topic back, where it was, under a topic that is not retired or at the top; the
 /// topics under it stay retired, each to be brought back on its own.
-pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
-    let brought_back =
-        sqlx::query("UPDATE topics SET retired_at = NULL WHERE id = $1 AND retired_at IS NOT NULL")
-            .bind(id)
-            .execute(db)
-            .await;
+pub async fn bring_back(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let mut tx = db.begin().await?;
+    if hold(&mut tx, id).await?.retired_at.is_none() {
+        return rule("the topic is not retired");
+    }
+    let brought_back = sqlx::query("UPDATE topics SET retired_at = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await;
     match refuse_if_crossed(brought_back)? {
-        Ok(done) if done.rows_affected() == 0 => {
-            unchanged(db, id, "the topic is not retired").await
+        Ok(_) => {
+            let concerned = named(&mut tx, id).await?;
+            commit(tx, recording, What::TopicBroughtBack, concerned).await
         }
-        Ok(_) => Ok(()),
         Err(e) if e.constraint() == Some("topics_not_under_retired") => {
+            drop(tx);
             let chain = ancestors(db, Some(id)).await?;
             rule(format!(
                 "the topic above it, {}, is retired: bring that one back first, or move the topic \
@@ -628,7 +715,7 @@ async fn refused<T>(
 }
 
 /// The English path of the topic `id`, such as Account › Unlock.
-pub(crate) async fn path_of(db: &PgPool, id: Option<Uuid>) -> Result<String> {
+pub(crate) async fn path_of(db: impl PgExecutor<'_>, id: Option<Uuid>) -> Result<String> {
     Ok(path(&ancestors(db, id).await?))
 }
 
@@ -903,9 +990,14 @@ mod tests {
         let mut ids = Vec::new();
         for name in ["Mail", "Printing"] {
             ids.push(
-                create(&db, None, &names(&[("en", name), ("it", name)]))
-                    .await
-                    .unwrap(),
+                create(
+                    &db,
+                    Recording::command_line(),
+                    None,
+                    &names(&[("en", name), ("it", name)]),
+                )
+                .await
+                .unwrap(),
             );
         }
         let (mut first, mut second) = (db.begin().await.unwrap(), db.begin().await.unwrap());

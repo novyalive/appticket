@@ -166,7 +166,7 @@ async fn the_retention_time_stays_within_its_limits(db: PgPool) {
     let api = Client::new(&db).await;
     assert_eq!(kept_for(&api).await, 12);
     for months in [i32::MIN, -12, 0, 5, 121, i32::MAX] {
-        let sentence = json!({"error": "The security record is kept for 6 to 120 months."});
+        let sentence = json!({"error": "The entries of security are kept for 6 to 120 months."});
         let asked = [
             keep(&api, json!({"months": months, "removes": 1_000_000})).await,
             api.call("GET", &format!("{RETENTION}/{months}"), None)
@@ -360,6 +360,8 @@ async fn a_change_of_the_retention_time_is_recorded(db: PgPool) {
             json!({
                 "id": entry["id"],
                 "kind": "security_record.retention_changed",
+                "category": "security",
+                "severity": "warning",
                 "at": entry["at"],
                 "by_whom": "agent",
                 "by_agent_id": api.agent,

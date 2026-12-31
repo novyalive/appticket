@@ -69,7 +69,7 @@ cannot check it: the help desk answers for its own obligations, to look into wit
 consultant first.
 
 Who turned them on or off, and when, is recorded each time. Nobody changes or deletes the record, and
-only those who can turn them on read it. The [security record](#security-record) has it too, for as long
+only those who can turn them on read it. The [activity record](#activity-record) has it too, for as long
 as it is kept. Every agent can read whether they are on, and since when.
 
 - Only the Administrator and **Supervisor** have the permission to see the figures of other agents,
@@ -131,14 +131,25 @@ limit](inbox.md#the-time-limit) is set here too.
 Every remote session and every refused attempt, by agent, customer, asset and period. Nobody changes or
 deletes this record.
 
-## Security record
+## Activity record
 
-Who signed in to the help desk and who tried to, who changed agents, roles, customer access, add-ons, how
-people sign in, whether there are figures per agent, how long the record itself is kept or where it is
-sent, and who exported data, the most recent first. Reading it takes the permission to read the security
-record, which only the Administrator role has until you give it to another one: a role with that
-permission alone lets someone check without managing agents or roles. The record starts empty: nothing
-from before the upgrade that brings it is in it.
+Who did what in the help desk, when and from where, the most recent first. Reading it takes the permission
+to read the activity record, which only the Administrator role has until you give it to another one: a role
+with that permission alone lets someone check without managing agents or roles. The record starts empty:
+nothing from before the upgrade that brings it is in it.
+
+Each entry is of one **category**, which decides [how long it is kept](#how-long-it-is-kept) and whether a
+syslog server gets it, and has a **severity**, by what happened alone:
+
+| Category | What it has |
+|---|---|
+| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data |
+| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details |
+| **Tickets** and **Operation** | Nothing yet: this version writes no entry of them |
+
+[The severities](syslog.md#the-severities) of every kind of entry are in the page on the syslog server.
+
+### Of security
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
@@ -148,12 +159,12 @@ Each entry says when it happened, who did it, what it concerns and the address i
   identity provider said who it was and the help desk did not let them in. A wrong current password, when
   an agent changes theirs, is one too. Nobody is known to have done it, unless an agent was already
   signed in; the entry says whose account was tried.
-- **Retention time changed**: an Administrator changed how long the record is kept, from how many months
-  to how many.
+- **Retention time changed**: an Administrator changed how long the entries of security, or the others, are
+  kept, from how many months to how many.
 - **Syslog server set up, changed or removed**: an Administrator changed
   [where the entries are sent](#a-copy-on-a-syslog-server), with what it was before and after. It says so
   when the server until then did not confirm that it received the entry.
-- **Statistics exported** and **Security record exported**: an agent exported them, the statistics as a
+- **Statistics exported** and **Activity record exported**: an agent exported them, the statistics as a
   CSV file or as a PDF, for themselves or for the customer. The entry says which days it covers and with
   which filters and, of the statistics, which customers the agent had access to unless they chose one of
   them. It is there also when the download was then broken off or the print dialog closed, and there is no
@@ -186,30 +197,51 @@ identity provider or as it starts. Under what happened, the entry says what it w
   already does the same, and the entry says that the command line did it.
 - **Figures per agent**: turned on or off.
 
-The order of the add-ons for live details and an add-on's display name leave no entry, and nor do changes
-to the rest of what the help desk is set up with, such as topics and SLAs.
+### Of configuration
+
+Each change to a setting has an entry, with who made it, from where, and the values before and after:
+
+- **SLAs**: added, renamed, edited, made the default, retired. An SLA added has all it says, and one edited
+  what changed of its coverage, its closed days and its times.
+- **The SLA settings**: the country, the time zone, the share of deadlines to respect and the threshold for
+  at risk; and the **inbox time limit**.
+- **Topics**: added, renamed in either language, moved, shown to requesters or hidden, retired, brought
+  back. A topic is written with the ones above it, by the English names of that moment.
+- **Asset kinds**: added and edited.
+- **Add-ons**: the display name an add-on gives itself, which the entry says that the add-on did, and the
+  order for live details.
+
+The names of SLAs, topics, asset kinds and add-ons are in the entries, which stay when a name is changed: do
+not name one after a person.
+
+Changes to customers, the SLA they have included, sites, requesters, assets, services and links leave no
+entry.
+
+### What is not in it
 
 One request may leave two entries, such as a role renamed and given other permissions at once, or an
 agent with a list of customers who becomes an Administrator. A change that changes nothing, or that is
-refused, leaves none.
+refused, leaves none: an SLA saved as it was, or an add-on that gives the display name it has already as it
+starts.
 
 **An account no agent has** is shown as such, without what was typed: it may have been a password typed in
 the wrong field. The names of agents and roles are those of that moment, also when they have changed
 since; of a very long one, as of a very long URL, the entry has the beginning. Customers are shown by
 their current name, as the record does not keep it; one that is no longer there is only said to be so.
-Requesters' sign-ins to the portal are not in the record. Three cases leave no entry: a password typed
+Requesters' sign-ins to the portal are not in the record. No entry holds a
+password, a token, what a ticket says or who its requester is. Three cases leave no entry: a password typed
 while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
 sets out, because too many from its address are under way; and a return from the identity provider that
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in, nothing is exported, and none of the changes above is made, from the command
-line either. Whoever controls the database itself is beyond what the product can hold back, so give that
-access to few people, and [send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry also goes to the
-core's own log, with the message `security record`: a platform that collects the logs of the installation
-has a copy, which the retention time does not touch. A customer is there by its internal identifier. An
-`hd` command writes its entries' lines where it is run, on standard error: the copy of those may not be in
-the log that the platform collects, while the record has them all.
+written, nobody signs in, nothing is exported, and none of the changes above is made, from the command line or
+by an add-on either. Whoever controls the database itself is beyond what the product can hold back, so give
+that access to few people, and [send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry also goes to
+the core's own log, with the message `security record`: a platform that collects the logs of the installation
+has a copy, which the retention time does not touch. A customer is there by its internal identifier. An `hd`
+command writes its entries' lines where it is run, on standard error: the copy of those may not be in the log
+that the platform collects, while the record has them all.
 
 ### Filter it
 
@@ -217,8 +249,10 @@ Above the entries, choose what to look for. The filters work together:
 
 - **From** and **To**: the first and the last day, both included, by the clock of the help desk's time
   zone. One alone is enough.
-- **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, or
-  nobody known, as for a failed sign-in.
+- **Category** and **Severity**: one of each. A severity gives the entries of that one alone, not of the more
+  severe ones too.
+- **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, the
+  add-on itself, or nobody known, as for a failed sign-in.
 - **What it concerns**: an agent, a role, also one removed since, or something else, such as any add-on or
   the accounts no agent has.
 - **What happened**: one kind of entry.
@@ -234,11 +268,14 @@ the most recent first. It takes the same permission as reading the record.
 
 - Its columns and fixed words are those of the API in every language: `kind` is `agent.signed_in` where
   the page says **Signed in**. Times are by the help desk's clock, with what it is ahead of UTC.
+- The columns `category` and `severity` have them in the words of the API, such as `configuration` and
+  `notice`.
 - The columns `before` and `after` have the values of a change as `name: value`, and `after` has what an
-  export was asked for. Customers have the name they have as you make the file; one that is no longer
-  there has its internal identifier. Semicolons stand between the values and commas between the items of a
-  list, such as permissions. A name with either in it, or that could be read as something else, is in
-  quotation marks.
+  export was asked for. A value that has names of its own, such as the times of an SLA, is in brackets, as in
+  `limit: (amount: 4, unit: hours)`. Customers have the name they have as you make the file; one that is no
+  longer there has its internal identifier. Semicolons stand between the values and commas between the items
+  of a list, such as permissions. A name with either in it, with a bracket, or that could be read as something
+  else, is in quotation marks.
 - `id` tells each entry from the others, and is `entry` in its line in the core's own log.
 - An apostrophe stands before each `=`, `+`, `-` or `@` that would start a cell in a name or a value, so
   that a spreadsheet reads a text and not a formula.
@@ -250,20 +287,28 @@ next file has and this one does not.
 
 ### How long it is kept
 
-Each entry is kept for the **retention time** and then removed by itself, for good: 12 months unless you
-change it, from 6 to 120. It cannot be switched off, and there is no other way to remove an entry. The
+Each entry is kept for its **retention time** and then removed by itself, for good. There are two, and each
+removes its own entries only:
+
+| Entries | Unless you change it | From | To |
+|---|---|---|---|
+| Of security | 12 months | 6 | 120 |
+| The others | 3 months | 1 | 24 |
+
+Neither can be switched off, and there is no other way to remove an entry. The
 months are the calendar's: an entry of 10 March kept for 12 months goes on 10 March of the next year, and
 where the month has no such day, on its last one.
 
-Whoever reads the record sees the time above it. Only an agent with the Administrator role changes it:
-write the months and **Save**. A longer time holds from then on, also for the entries there are, and
+Whoever reads the record sees both times above it. Only an agent with the Administrator role changes them:
+write the months of one and **Save**. A longer time holds from then on, also for the entries there are, and
 brings back none of those removed. A shorter one asks first, saying how many entries are older than that
 and will be removed shortly: this cannot be undone. The change is in the record, with who made it and the
 time before and after.
 
 ### A copy on a syslog server
 
-An agent with the Administrator role can have each entry sent to a syslog server, over an encrypted
-connection unless they choose otherwise: whoever reads the record sees which one, and is told there when
-entries do not arrive. [Sending the security record to a syslog server](syslog.md) says how to try it and set it
-up, what each notice means, what the server needs and what each message says.
+An agent with the Administrator role can have the entries sent to a syslog server, of the categories and the
+severities they choose, over an encrypted connection unless they choose otherwise: whoever reads the record
+sees which server, and is told there when entries do not arrive. [Sending the activity record to a syslog
+server](syslog.md) says how to try it and set it up, what each notice means, what the server needs and what
+each message says.

@@ -1769,8 +1769,8 @@ tr.addon-state p { margin: 0.2rem 0; }
    names with room for a long surname on one line. A failure or a refusal is in the danger colour, and
    its words say it. */
 .security-record td { vertical-align: top; }
-.security-record .what { min-width: 9.5rem; white-space: normal; overflow-wrap: anywhere; }
-.security-record .what > .muted { display: block; font-weight: 400; }
+.security-record .what { min-width: 12rem; white-space: normal; overflow-wrap: anywhere; }
+.security-record :is(.what, .category) > .muted { display: block; font-weight: 400; }
 .security-record .what.refused { color: var(--danger); font-weight: 600; }
 .security-record .name { min-width: 10.25rem; white-space: normal; overflow-wrap: anywhere; }
 .security-record .address { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
@@ -1780,8 +1780,9 @@ tr.addon-state p { margin: 0.2rem 0; }
 .syslog-server .pem { max-width: 44rem; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 0.8667rem; }
 .label-values.syslog-server dd { overflow-wrap: anywhere; }
 .stacked.syslog-server > .warning { max-width: 44rem; }
-.syslog-server .acknowledge { display: flex; align-items: baseline; gap: 0.5rem; margin-top: 0.5rem; color: var(--text); }
-.syslog-server .acknowledge input { flex: none; width: auto; margin: 0; }
+.syslog-server :is(.acknowledge, fieldset > label) { display: flex; align-items: baseline; gap: 0.5rem; color: var(--text); }
+.syslog-server .acknowledge { margin-top: 0.5rem; }
+.syslog-server :is(.acknowledge, fieldset > label) input { flex: none; width: auto; margin: 0; }
 
 /* Agents: long names, addresses and translated actions wrap instead of widening the card. */
 .data.agents td { white-space: normal; overflow-wrap: anywhere; }

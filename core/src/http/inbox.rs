@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::customer_access::CustomerAccess;
@@ -348,10 +349,15 @@ async fn inbox_time_limit(
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn set_inbox_time_limit(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(InboxTimeLimit { limit }): Json<InboxTimeLimit>,
 ) -> Result<StatusCode, ApiError> {
     super::slas::require_managing(&agent)?;
-    inbox_time_limit::set_limit(&state.db, limit, state.clock.now()).await?;
+    let core = state.clone();
+    let set = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        inbox_time_limit::set_limit(&core.db, recording, limit).await
+    });
+    set.await??;
     Ok(StatusCode::NO_CONTENT)
 }

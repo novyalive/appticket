@@ -7,6 +7,7 @@ use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::classes::{Category, SyslogSeverity};
 use super::{ByWhom, Concerns, Kind};
 use crate::error::{Result, rule};
 use crate::slas;
@@ -21,6 +22,8 @@ pub struct Filters {
     pub by: Option<By>,
     pub concerns: Option<About>,
     pub kind: Option<Kind>,
+    pub category: Option<Category>,
+    pub severity: Option<SyslogSeverity>,
 }
 
 /// Who acted.
@@ -34,7 +37,7 @@ pub enum By {
 /// Whom or what an entry concerns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum About {
-    /// This agent, or this role.
+    /// This agent or this role, or whatever else has an identifier.
     This(Uuid),
     /// Whatever is of this sort, such as any role.
     Any(Concerns),
@@ -50,6 +53,9 @@ pub(super) struct Bound {
     pub(super) concerns_id: Option<Uuid>,
     pub(super) concerns: Option<Concerns>,
     pub(super) kind: Option<Kind>,
+    pub(super) category: Option<Category>,
+    /// The kinds of the severity asked for.
+    pub(super) of_severity: Option<Vec<Kind>>,
 }
 
 impl Filters {
@@ -80,6 +86,8 @@ impl Filters {
             concerns_id,
             concerns,
             kind: self.kind,
+            category: self.category,
+            of_severity: self.severity.map(Kind::of_severity),
         })
     }
 }
@@ -91,12 +99,13 @@ macro_rules! entry_is_filtered {
         "($1::timestamptz IS NULL OR at >= $1) AND ($2::timestamptz IS NULL OR at < $2)
          AND ($3::uuid IS NULL OR by_agent_id = $3) AND ($4::text IS NULL OR by_whom = $4)
          AND ($5::uuid IS NULL OR concerns_id = $5) AND ($6::text IS NULL OR concerns = $6)
-         AND ($7::text IS NULL OR kind = $7)"
+         AND ($7::text IS NULL OR kind = $7) AND ($8::text IS NULL OR category = $8)
+         AND ($9::text[] IS NULL OR kind = ANY($9))"
     };
 }
 pub(super) use entry_is_filtered;
 
-/// A query with the parameters of `entry_is_filtered!` bound; its own start at `$8`.
+/// A query with the parameters of `entry_is_filtered!` bound; its own start at `$10`.
 ///
 /// It is planned each time it runs, not kept prepared on its connection, as those of the statistics:
 /// one plan for any filters would use no index of any.
@@ -110,6 +119,8 @@ macro_rules! filtering {
             .bind($bound.concerns_id)
             .bind($bound.concerns)
             .bind($bound.kind)
+            .bind($bound.category)
+            .bind($bound.of_severity)
             .persistent(false)
     };
 }

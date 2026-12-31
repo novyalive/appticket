@@ -4,13 +4,14 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   getSyslogServer, removeSyslogServer, setSyslogServer, trySyslogServer, Unauthorized,
-  type SyslogFailure, type SyslogServer, type SyslogServerRequest, type SyslogSeverity,
+  type RecordCategory, type SyslogFailure, type SyslogServer, type SyslogServerRequest, type SyslogSeverity,
 } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
 import { useSession } from './session'
-import { draftOf, isToldFirst, requestOf, severities, usualPort, type Draft } from './syslogServerDraft'
+import { categories, categoriesWords, severities } from './securityRecordWords'
+import { draftOf, isToldFirst, requestOf, usualPort, type Draft } from './syslogServerDraft'
 import { useToast } from './toastContext'
 import { useAction, useLoad } from './useAction'
 import { useKeyboardPlace } from './useKeyboardPlace'
@@ -96,6 +97,10 @@ export function SyslogServerCard({ onChanged, onSignedOut }: { onChanged: () => 
                 <div>
                   <dt>{t('syslogServer.lowest')}</dt>
                   <dd>{t(`syslogServer.severity.${server.lowest_severity}`)}</dd>
+                </div>
+                <div>
+                  <dt>{t('syslogServer.categories')}</dt>
+                  <dd>{categoriesWords(t, server.categories)}</dd>
                 </div>
               </dl>
             ) : <p>{t('syslogServer.none')}</p>}
@@ -198,6 +203,9 @@ function SyslogServerForm({ server, onAnswered, onClose, onSignedOut }: {
     trying.leave()
     setDraft((draft) => ({ ...draft, ...change }))
   }
+  const choose = (category: RecordCategory, sent: boolean) => edit({
+    categories: categories.filter((other) => (other === category ? sent : draft.categories.includes(other))),
+  })
   const close = (from: Element) => {
     // What was written stays until the answer: it may be a refusal.
     if (saving.busy) return
@@ -276,6 +284,19 @@ function SyslogServerForm({ server, onAnswered, onClose, onSignedOut }: {
         </select>
       </label>
       <p className="hint" id={`${id}-lowest`}>{t('syslogServer.lowestHint')}</p>
+      <fieldset aria-describedby={`${id}-categories`}>
+        <legend>{t('syslogServer.categories')}</legend>
+        {categories.map((category, n) => (
+          <label key={category}>
+            {/* The first says what is wrong when none is chosen: the form is then neither saved nor tried. */}
+            <input type="checkbox" checked={draft.categories.includes(category)}
+              ref={(box) => { if (n === 0) box?.setCustomValidity(draft.categories.length ? '' : t('syslogServer.noCategory')) }}
+              onChange={(e) => choose(category, e.target.checked)} />
+            {t(`securityRecord.category.${category}`)}
+          </label>
+        ))}
+      </fieldset>
+      <p className="hint" id={`${id}-categories`}>{t('syslogServer.categoriesHint')}</p>
       <div className="row">
         <WaitingButton type="submit" busy={busy}>{t('action.save')}</WaitingButton>
         <WaitingButton busy={busy} onClick={(event) => void tryIt(event.currentTarget.form)}>{t('syslogServer.try')}</WaitingButton>

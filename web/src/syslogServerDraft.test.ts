@@ -5,6 +5,7 @@ import { draftOf, isToldFirst, requestOf, type Draft } from './syslogServerDraft
 const server: SyslogServer = {
   host: 'logs.example.com', port: 6514, encrypted: true, certificate_authority: 'PEM\n',
   authority_fingerprints: ['sha-256:4F'], lowest_severity: 'warning',
+  categories: ['security', 'configuration'],
 }
 
 it.each([
@@ -17,6 +18,14 @@ it.each([
   ['the public authorities', { ownAuthority: false }, true],
   ['fewer entries', { lowest: 'error' }, true],
   ['more entries', { lowest: 'notice' }, false],
+  ['fewer categories', { categories: ['security'] }, true],
+  ['one category for another', { categories: ['security', 'operation'] }, true],
+  ['more categories', { categories: ['tickets', 'configuration', 'security'] }, false],
 ] satisfies [string, Partial<Draft>, boolean][])('changing %s', (_, change, told) => {
   expect(isToldFirst(server, requestOf({ ...draftOf(server), ...change }))).toBe(told)
+})
+
+it('sends all but the work on tickets, unless other categories are chosen', () => {
+  expect(requestOf(draftOf(null)).categories).toEqual(['security', 'configuration', 'operation'])
+  expect(requestOf(draftOf(server)).categories).toEqual(['security', 'configuration'])
 })

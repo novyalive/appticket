@@ -21,7 +21,7 @@ afterAll(() => {
 
 /** An entry that says nothing more than its kind, but for what `said` gives it. */
 const entry = (kind: SecurityRecordEntry['kind'], said: object = {}): SecurityRecordEntry => ({
-  id: 'e', kind, at: '2026-01-05T09:00:00Z', by_whom: 'agent', by_agent_id: 'a', by_name: 'Ada',
+  id: 'e', category: 'security', severity: 'notice', kind, at: '2026-01-05T09:00:00Z', by_whom: 'agent', by_agent_id: 'a', by_name: 'Ada',
   address: null, concerns: 'agent', concerns_id: 'b', concerns_name: 'Bo', sign_in_method: null,
   refused_for: null, before: null, after: null, customers: [], ...said,
 })
@@ -51,8 +51,10 @@ describe('an entry of the security record', () => {
     const kind = 'security_record.retention_changed'
     expect(kindWords(t, { kind })).toBe('Retention time changed')
     expect(detailWords(t, entry(kind, { before: { retention_months: 12 }, after: { retention_months: 6 } })))
-      .toEqual(['From 12 to 6 months'])
-    expect(concernsWords(t, { concerns: 'security_record', concerns_name: null })).toBe('The security record')
+      .toEqual(['Of the entries of security', 'From 12 months to 6 months'])
+    const others = { before: { other_entries_retention_months: 3 }, after: { other_entries_retention_months: 1 } }
+    expect(detailWords(t, entry(kind, others))).toEqual(['Of the other entries', 'From 3 months to 1 month'])
+    expect(concernsWords(t, { concerns: 'security_record', concerns_name: null })).toBe('The activity record')
     expect(concernsWords(t, { concerns: 'syslog_server', concerns_name: null })).toBe('The syslog server')
   })
 
@@ -60,6 +62,7 @@ describe('an entry of the security record', () => {
     expect(byWhomWords(t, { by_whom: 'agent', by_name: 'Ada' })).toBe('Ada')
     expect(byWhomWords(t, { by_whom: 'nobody', by_name: null })).toBe('Nobody known')
     expect(byWhomWords(t, { by_whom: 'command_line', by_name: null })).toBe('The command line')
+    expect(byWhomWords(t, { by_whom: 'addon', by_name: null })).toBe('The add-on itself')
   })
 
   it('names what it concerns, or says that no agent has the account', () => {
@@ -184,6 +187,9 @@ describe('an entry of a change', () => {
       after: { authority_fingerprints: [], lowest_severity: 'warning' },
     }), 'Syslog server changed', ['Certificate checked against: from sha-256:4F:0A to the public authorities',
       'Lowest severity sent: from Informational to Warning']],
+    ['a syslog server sent fewer categories', entry('syslog_server.changed', {
+      before: { categories: ['security', 'configuration', 'operation'] }, after: { categories: ['security'] },
+    }), 'Syslog server changed', ['Categories sent: from Security, Configuration, Operation to Security']],
     ['a syslog server reached without encryption from now on', entry('syslog_server.changed', {
       before: { port: 6514, encrypted: true, authority_fingerprints: ['sha-256:4F:0A'] },
       after: { port: 514, encrypted: false, authority_fingerprints: [] },
@@ -218,9 +224,10 @@ describe('an entry of an export', () => {
     ['the record filtered', entry(record, {
       after: {
         from: '2026-11-27', to: '2026-12-26', by_agent_id: 'a', by_name: 'Ada', concerns_id: 'r', concerns_name: 'Reception',
-        kind: 'agent.signed_in',
+        kind: 'agent.signed_in', category: 'security', severity: 'informational',
       },
-    }), ['27 Nov – 26 Dec 2026', 'Who did it: Ada', 'What it concerns: Reception', 'What happened: Signed in']],
+    }), ['27 Nov – 26 Dec 2026', 'Who did it: Ada', 'What it concerns: Reception', 'What happened: Signed in',
+      'Category: Security', 'Severity: Informational']],
     ['the record from a day, by words', entry(record, {
       after: { from: '2026-11-27', by_whom: 'command_line', concerns: 'unknown_account' },
     }), ['From 27 Nov 2026', 'Who did it: The command line', 'What it concerns: An account no agent has']],

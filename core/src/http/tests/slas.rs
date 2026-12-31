@@ -70,6 +70,26 @@ pub(super) async fn make(api: &Client, name: &str, content: Value) -> String {
     json["id"].as_str().unwrap().to_owned()
 }
 
+/// Makes the SLA "Standard", which says for a normal ticket what `office_hours` does, in a database that a test
+/// brought to a schema from before the record had settings: making one through the API leaves an entry, which
+/// that schema has no place for.
+pub(super) async fn standard_before_the_record_has_settings(db: &PgPool) {
+    for statement in [
+        "INSERT INTO slas (id, name, is_default, created_at)
+         VALUES (gen_random_uuid(), 'Standard', true, '2026-03-02')",
+        "INSERT INTO sla_versions (id, sla_id, number, created_at, national_holidays_closed)
+         SELECT gen_random_uuid(), id, 1, created_at, true FROM slas",
+        "INSERT INTO sla_version_hours (version_id, weekday, opens, closes)
+         SELECT id, weekday, '08:30', '18:00' FROM sla_versions, generate_series(1, 5) weekday",
+        "INSERT INTO sla_version_times
+             (version_id, priority, first_response_amount, first_response_unit,
+              solution_amount, solution_unit, at_all_hours)
+         SELECT id, 'normal', 4, 'hours', 3, 'working_days', false FROM sla_versions",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap();
+    }
+}
+
 /// Every SLA as `name`, followed by `(default)` or `(retired)` for one that is, in the list's
 /// order.
 async fn names(api: &Client) -> Vec<String> {

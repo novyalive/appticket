@@ -10,6 +10,7 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem, optional_id};
 use crate::asset_kinds::{self, AssetKind, AssetKindIcon};
 use crate::asset_link_proposals::{self, AssetLinkProposal};
@@ -98,13 +99,19 @@ impl AssetKindFields {
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn create_asset_kind(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(fields): Json<AssetKindFields>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
     agent.customer_access.require_all("manage asset kinds")?;
     agent.grant.require(Permission::ManageCatalog)?;
     let icon = fields.icon()?.unwrap_or(AssetKindIcon::Generic);
-    let id = asset_kinds::create(&state.db, &fields.name, fields.moves_with_holder, icon).await?;
+    let core = state.clone();
+    let created = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        let moves = fields.moves_with_holder;
+        asset_kinds::create(&core.db, recording, &fields.name, moves, icon).await
+    });
+    let id = created.await??;
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
@@ -117,14 +124,20 @@ async fn create_asset_kind(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn update_asset_kind(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(fields): Json<AssetKindFields>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage asset kinds")?;
     agent.grant.require(Permission::ManageCatalog)?;
     let icon = fields.icon()?;
-    asset_kinds::update(&state.db, id, &fields.name, fields.moves_with_holder, icon).await?;
+    let core = state.clone();
+    let updated = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        let moves = fields.moves_with_holder;
+        asset_kinds::update(&core.db, recording, id, &fields.name, moves, icon).await
+    });
+    updated.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 

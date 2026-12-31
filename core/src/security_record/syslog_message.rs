@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::SecurityRecordEntry;
-use super::severity::SyslogSeverity;
+use super::classes::SyslogSeverity;
 
 /// "security/authorization messages", the second of the two: the one that is by custom for what not
 /// everybody may read.
@@ -95,13 +95,14 @@ fn timestamp(at: OffsetDateTime) -> String {
 fn messages(entry: &SecurityRecordEntry, hostname: &str) -> Vec<String> {
     let kind = word(entry.kind);
     let at = timestamp(entry.at);
-    let priority = u16::from(FACILITY) * 8 + entry.kind.severity() as u16;
+    let priority = u16::from(FACILITY) * 8 + entry.severity as u16;
     let header = format!("<{priority}>1 {at} {hostname} {APP_NAME} - {MSGID}");
 
     let limits = |limits: &Vec<_>| limits.iter().map(word).collect::<Vec<_>>().join(",");
     let mut fixed = String::new();
     for (name, value) in [
         ("id", Some(entry.id.to_string())),
+        ("category", Some(word(entry.category))),
         ("kind", Some(kind.clone())),
         ("by_whom", Some(word(entry.by_whom))),
         ("by_agent_id", entry.by_agent_id.map(|id| id.to_string())),

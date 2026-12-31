@@ -15,7 +15,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::PgQueryResult;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::{Date, Duration, Month, OffsetDateTime, Time, Weekday};
 use utoipa::ToSchema;
@@ -25,6 +24,7 @@ use crate::advisory_locks::SLAS;
 use crate::customer_access::CustomerAccess;
 use crate::customers::is_sla_of_customer;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{self, Concerned, NamedSla, Recording, What};
 use crate::sentences::breaks_the_line;
 use crate::ticket_deadlines::Kind;
 use crate::tickets::Priority;
@@ -274,9 +274,22 @@ pub(crate) fn check_threshold(percent: i16) -> Result<()> {
 /// Changes the installation's country, time zone and standard values. What was worked out before
 /// stays as it was: nothing is counted again. The time zone there is passes also when the core no
 /// longer knows it, as after its database of time zones changed, so that the other values can change.
-pub async fn change_settings(db: &PgPool, settings: &Settings) -> Result<()> {
+/// The same values as before change nothing.
+pub async fn change_settings(
+    db: &PgPool,
+    recording: Recording<'_>,
+    settings: &Settings,
+) -> Result<()> {
     check_share(settings.deadlines_to_respect_percent)?;
     check_threshold(settings.at_risk_below_percent)?;
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT FROM installation_settings FOR UPDATE")
+        .execute(&mut *tx)
+        .await?;
+    let before = stored_settings(&mut *tx).await??;
+    if before == *settings {
+        return Ok(());
+    }
     let changed = sqlx::query(
         "UPDATE installation_settings
          SET country = $1, time_zone = $2, deadlines_to_respect_percent = $3,
@@ -288,11 +301,18 @@ pub async fn change_settings(db: &PgPool, settings: &Settings) -> Result<()> {
     .bind(settings.deadlines_to_respect_percent)
     .bind(settings.at_risk_below_percent)
     .bind(TimeZone::named(&settings.time_zone).is_some())
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
     if changed.rows_affected() == 0 {
         return Err(SlaRefused::UnknownTimeZone.into());
     }
+    let what = What::SlaSettingsChanged {
+        before: &before,
+        after: settings,
+    };
+    let entry = security_record::write(&mut *tx, recording, what, &Concerned::SlaSettings).await?;
+    tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -543,6 +563,22 @@ pub struct Content {
 struct Counted {
     hours: Vec<(Day, Time, Time)>,
     closed_days: BTreeSet<Date>,
+}
+
+impl Counted {
+    /// `content`, which this is of, as it is read back once it is kept.
+    fn read_back(&self, content: &Content) -> Content {
+        let day_of_coverage = |&(day, opens, closes): &(Day, Time, Time)| DayOfCoverage {
+            day,
+            opens: written(opens),
+            closes: written(closes),
+        };
+        Content {
+            coverage: self.hours.iter().map(day_of_coverage).collect(),
+            closed_days: self.closed_days.iter().copied().map(written_day).collect(),
+            ..content.clone()
+        }
+    }
 }
 
 impl Content {
@@ -947,6 +983,7 @@ async fn take_the_turn(tx: &mut PgConnection) -> Result<()> {
 
 /// How an SLA stands, for a change of it.
 struct Standing {
+    sla: NamedSla,
     is_default: bool,
     retired: bool,
 }
@@ -976,13 +1013,14 @@ async fn take(tx: &mut PgConnection, id: Uuid) -> Result<Standing> {
 
 /// How the SLA `id` stands; not found if there is none.
 async fn standing(connection: &mut PgConnection, id: Uuid) -> Result<Standing> {
-    let standing: Option<(bool, bool)> =
-        sqlx::query_as("SELECT is_default, retired_at IS NOT NULL FROM slas WHERE id = $1")
+    let standing: Option<(String, bool, bool)> =
+        sqlx::query_as("SELECT name, is_default, retired_at IS NOT NULL FROM slas WHERE id = $1")
             .bind(id)
             .fetch_optional(connection)
             .await?;
-    let (is_default, retired) = standing.ok_or(Error::NotFound("SLA"))?;
+    let (name, is_default, retired) = standing.ok_or(Error::NotFound("SLA"))?;
     Ok(Standing {
+        sla: NamedSla { id, name },
         is_default,
         retired,
     })
@@ -1007,14 +1045,14 @@ pub(crate) async fn share_for_customer(tx: &mut PgConnection, id: Uuid) -> Resul
 /// The answer to a write of an SLA's name. The core cleans the name before it is written; should
 /// the database still find one that is not a name, the agent reads what a name is rather than an
 /// internal error.
-fn name_written(written: sqlx::Result<PgQueryResult>) -> Result<()> {
+fn name_written<T>(written: sqlx::Result<T>) -> Result<T> {
     match written {
         Err(sqlx::Error::Database(e)) if e.constraint() == Some("slas_name_check") => {
             rule(format!(
                 "the name of an SLA is on one line, trimmed and at most {MAX_NAME} characters long"
             ))
         }
-        other => Ok(other.map(drop)?),
+        other => Ok(other?),
     }
 }
 
@@ -1073,43 +1111,58 @@ async fn write_version(
     Ok(id)
 }
 
-/// Makes an SLA with its first version, at `now`; its id. The first SLA made becomes the default.
+/// Makes an SLA with its first version; its id. The first SLA made becomes the default.
 pub async fn create(
     db: &PgPool,
+    recording: Recording<'_>,
     name: &str,
     content: &Content,
-    now: OffsetDateTime,
 ) -> Result<Uuid> {
+    let now = recording.clock.now();
     let name = clean_name(name)?;
     let counted = content.counted(&settings(db).await?, now)?;
     let mut tx = db.begin().await?;
     take_the_turn(&mut tx).await?;
     name_is_free(&mut tx, &name, None).await?;
     let id = Uuid::new_v4();
-    let made = sqlx::query(
+    let made = sqlx::query_scalar(
         "INSERT INTO slas (id, name, is_default, created_at)
-         VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM slas WHERE is_default), $3)",
+         VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM slas WHERE is_default), $3)
+         RETURNING is_default",
     )
     .bind(id)
     .bind(&name)
     .bind(now)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await;
-    name_written(made)?;
+    let is_default = name_written(made)?;
+    let content = &counted.read_back(content);
     write_version(&mut tx, id, content, counted, now).await?;
+    let what = What::SlaCreated {
+        is_default,
+        content,
+    };
+    let concerned = Concerned::Sla(NamedSla { id, name });
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
     tx.commit().await?;
+    entry.log();
     Ok(id)
 }
 
-/// Renames an SLA. Its versions stay as they are: the name is no part of what an SLA says.
-pub async fn rename(db: &PgPool, id: Uuid, name: &str) -> Result<()> {
+/// Renames an SLA. Its versions stay as they are: the name is no part of what an SLA says. The name it
+/// has already changes nothing.
+pub async fn rename(db: &PgPool, recording: Recording<'_>, id: Uuid, name: &str) -> Result<()> {
     let mut tx = db.begin().await?;
     // The SLA before the name, as for an edit: one that does not exist is not found whatever
     // the name, and a retired one is not renamed.
-    if take(&mut tx, id).await?.retired {
+    let standing = take(&mut tx, id).await?;
+    if standing.retired {
         return Err(SlaRefused::RetiredRenamed.into());
     }
     let name = clean_name(name)?;
+    if name == standing.sla.name {
+        return Ok(());
+    }
     name_is_free(&mut tx, &name, Some(id)).await?;
     let renamed = sqlx::query("UPDATE slas SET name = $2 WHERE id = $1")
         .bind(id)
@@ -1117,26 +1170,60 @@ pub async fn rename(db: &PgPool, id: Uuid, name: &str) -> Result<()> {
         .execute(&mut *tx)
         .await;
     name_written(renamed)?;
+    let what = What::SlaRenamed {
+        before: &standing.sla.name,
+        after: &name,
+    };
+    let concerned = Concerned::Sla(standing.sla.clone());
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
-/// Edits an SLA: makes a new version of it, at `now`, and leaves every version before as it was;
-/// the new version's id.
-pub async fn edit(db: &PgPool, id: Uuid, content: &Content, now: OffsetDateTime) -> Result<Uuid> {
+/// Edits an SLA: makes a new version of it and leaves every version before as it was; the new version's
+/// id. One that says what the SLA says already is a version too, and leaves no entry.
+pub async fn edit(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    content: &Content,
+) -> Result<Uuid> {
+    let now = recording.clock.now();
     let settings = settings(db).await?;
     let mut tx = db.begin().await?;
     // The SLA before what is asked of it: one that does not exist is not found whatever the
     // content, and a retired one is not edited.
-    take(&mut tx, id).await?.require_editable()?;
+    let standing = take(&mut tx, id).await?;
+    standing.require_editable()?;
     let counted = content.counted(&settings, now)?;
+    let content = &counted.read_back(content);
+    let current: Uuid = sqlx::query_scalar(
+        "SELECT id FROM sla_versions WHERE sla_id = $1 ORDER BY number DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let before = contents(&mut tx, &[current]).await?.remove(&current);
+    let before = before.ok_or_else(|| anyhow::anyhow!("a version of an SLA says nothing"))?;
     let version = write_version(&mut tx, id, content, counted, now).await?;
+    if before == *content {
+        tx.commit().await?;
+        return Ok(version);
+    }
+    let what = What::SlaEdited {
+        before: &before,
+        after: content,
+    };
+    let concerned = Concerned::Sla(standing.sla);
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
     tx.commit().await?;
+    entry.log();
     Ok(version)
 }
 
 /// Makes an SLA the default, taking it from the one before.
-pub async fn make_default(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn make_default(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let standing = take(&mut tx, id).await?;
     if standing.retired {
@@ -1146,20 +1233,28 @@ pub async fn make_default(db: &PgPool, id: Uuid) -> Result<()> {
         return Ok(());
     }
     // In two statements: one that changed both rows could find two defaults on its way.
-    sqlx::query("UPDATE slas SET is_default = false WHERE is_default")
-        .execute(&mut *tx)
-        .await?;
+    let before: Option<NamedSla> =
+        sqlx::query_as("UPDATE slas SET is_default = false WHERE is_default RETURNING id, name")
+            .fetch_optional(&mut *tx)
+            .await?;
     sqlx::query("UPDATE slas SET is_default = true WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    let what = What::SlaMadeDefault {
+        before: before.as_ref(),
+        after: &standing.sla,
+    };
+    let concerned = Concerned::Sla(standing.sla.clone());
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
-/// Retires an SLA, at `now`: it stays on the tickets that have it and is chosen for no customer.
-/// The default is not retired until another SLA is made the default.
-pub async fn retire(db: &PgPool, id: Uuid, now: OffsetDateTime) -> Result<()> {
+/// Retires an SLA: it stays on the tickets that have it and is chosen for no customer. The default is
+/// not retired until another SLA is made the default.
+pub async fn retire(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let standing = take(&mut tx, id).await?;
     if standing.retired {
@@ -1170,10 +1265,13 @@ pub async fn retire(db: &PgPool, id: Uuid, now: OffsetDateTime) -> Result<()> {
     }
     sqlx::query("UPDATE slas SET retired_at = $2 WHERE id = $1")
         .bind(id)
-        .bind(now)
+        .bind(recording.clock.now())
         .execute(&mut *tx)
         .await?;
+    let concerned = Concerned::Sla(standing.sla);
+    let entry = security_record::write(&mut *tx, recording, What::SlaRetired, &concerned).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -1207,8 +1305,10 @@ mod tests {
     /// and of the rows of its hours and times, the deletion of an SLA and emptying their tables.
     #[sqlx::test]
     async fn the_database_keeps_versions_as_they_are_and_slas_from_being_deleted(db: PgPool) {
-        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
-        let id = create(&db, "Standard", &content(), now).await.unwrap();
+        let recording = Recording::command_line();
+        let id = create(&db, recording, "Standard", &content())
+            .await
+            .unwrap();
         let before = list(&db, &CustomerAccess::All).await.unwrap();
 
         for change in [
@@ -1238,9 +1338,11 @@ mod tests {
     /// with two defaults, or with a default that is retired.
     #[sqlx::test]
     async fn the_database_keeps_one_default(db: PgPool) {
-        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
-        create(&db, "Standard", &content(), now).await.unwrap();
-        create(&db, "Premium", &content(), now).await.unwrap();
+        for name in ["Standard", "Premium"] {
+            create(&db, Recording::command_line(), name, &content())
+                .await
+                .unwrap();
+        }
 
         for (change, constraint) in [
             ("UPDATE slas SET is_default = false", "slas_have_a_default"),

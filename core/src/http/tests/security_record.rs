@@ -42,9 +42,15 @@ async fn entries(api: &Client) -> Vec<Value> {
 
 /// Every entry as `api`'s agent reads them, the oldest first.
 pub(super) async fn all_entries(api: &Client) -> Vec<Value> {
+    let mut entries = Vec::new();
     let mut page = api.get(RECORD).await;
-    assert_eq!(page["next"], Value::Null, "one page is enough here");
-    let mut entries = page["entries"].take().as_array().unwrap().clone();
+    loop {
+        entries.extend(page["entries"].take().as_array().unwrap().iter().cloned());
+        let Some(next) = page["next"].as_str() else {
+            break;
+        };
+        page = api.get(&format!("{RECORD}?before={next}")).await;
+    }
     entries.reverse();
     entries
 }
@@ -104,6 +110,8 @@ async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
         json!({
             "id": entries[0]["id"],
             "kind": "agent.signed_in",
+            "category": "security",
+            "severity": "informational",
             "at": entries[0]["at"],
             "by_whom": "agent",
             "by_agent_id": ada,
@@ -148,6 +156,8 @@ async fn a_failed_sign_in_as_an_agent_is_recorded(db: PgPool) {
             json!({
                 "id": entry["id"],
                 "kind": "agent.sign_in_failed",
+                "category": "security",
+                "severity": "warning",
                 "at": entry["at"],
                 "by_whom": "nobody",
                 "by_agent_id": null,
