@@ -2,6 +2,8 @@
 //! access to all customers, page by page or as a file, how long it is kept and the syslog server it is
 //! sent to, which an Administrator changes. Nothing in the API changes or removes an entry.
 
+use std::sync::Arc;
+
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -10,6 +12,7 @@ use axum::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
@@ -280,7 +283,7 @@ async fn forwarding(
     agent: SignedIn,
 ) -> Result<Json<SecurityRecordForwarding>, ApiError> {
     require_reader(&agent)?;
-    Ok(Json(syslog_server::current(&state.db).await?))
+    Ok(Json(syslog_server::current(&state.db, &state.clock).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -292,7 +295,7 @@ pub struct SetSyslogServer {
     port: Option<u16>,
     /// Whether the entries are sent over TLS, as they are unless it says false. Without encryption
     /// `unencrypted_acknowledged` is needed.
-    #[serde(default = "yes")]
+    #[serde(default = "encrypted_by_default")]
     encrypted: bool,
     /// For a server without encryption: that whoever asks knows that the entries can be read on the way,
     /// and that nothing says that the server is the right one. Not needed otherwise.
@@ -308,7 +311,7 @@ pub struct SetSyslogServer {
     lowest_severity: SyslogSeverity,
 }
 
-fn yes() -> bool {
+fn encrypted_by_default() -> bool {
     true
 }
 
@@ -334,6 +337,26 @@ impl SetSyslogServer {
     }
 }
 
+/// The turns that trying a syslog server takes: few, as each holds a connection for up to 15 seconds.
+#[derive(Clone)]
+pub struct SyslogTries(Arc<Semaphore>);
+
+impl Default for SyslogTries {
+    fn default() -> SyslogTries {
+        SyslogTries(Arc::new(Semaphore::new(2)))
+    }
+}
+
+impl SyslogTries {
+    /// A turn, over when it is dropped: with the request, also when who asked goes away. Refused when there is
+    /// none, without waiting for one.
+    fn turn(&self) -> Result<SemaphorePermit<'_>, ApiError> {
+        self.0
+            .try_acquire()
+            .map_err(|_| ApiError::TooManySyslogTries)
+    }
+}
+
 /// Fails unless `agent` may set up the syslog server, and so try one.
 fn require_who_sets_it_up(agent: &SignedIn) -> Result<(), ApiError> {
     agent.customer_access.require_all(syslog_server::CHANGE)?;
@@ -344,11 +367,11 @@ fn require_who_sets_it_up(agent: &SignedIn) -> Result<(), ApiError> {
 /// Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
 /// the security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
 /// encryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the
-/// server before. That one is sent the entry of the change first, unless only the lowest severity changes:
-/// when it does not take it within 5 seconds the change is made all the same, and the entry says so. The
-/// new one is not tried now. The same server as there is changes nothing, and is not recorded. Without
-/// encryption it is refused, with the code `unencrypted_not_acknowledged`, unless
-/// `unencrypted_acknowledged` is true.
+/// server before. That one is sent the entry of the change first, unless it is only to be sent more: when it
+/// does not confirm within 5 seconds that it received it the change is made all the same, and the entry says
+/// so. Another change is refused meanwhile. The new one is not tried now. The same server as there is
+/// changes nothing, and is not recorded. Without encryption it is refused, with the code
+/// `unencrypted_not_acknowledged`, unless `unencrypted_acknowledged` is true.
 #[utoipa::path(put, path = "/api/admin/security-record/syslog-server", tag = "admin",
     request_body = SetSyslogServer,
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
@@ -373,11 +396,13 @@ async fn set_syslog_server(
 /// it, or else why not: one of the reasons there are, and nothing of what the server sent. Only an
 /// Administrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message
 /// is no entry of the record, and the lowest severity has no part in it. Refused as setting that server up
-/// would be.
+/// would be, and with the `code` `too_many_syslog_tries` while two servers are being tried.
 #[utoipa::path(post, path = "/api/admin/security-record/syslog-server/try", tag = "admin",
     request_body = SetSyslogServer,
     responses((status = OK, body = SyslogServerTried), (status = CONFLICT, body = Problem),
-        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
+        (status = SERVICE_UNAVAILABLE, body = Problem,
+            description = "Other servers are being tried: try again after the time in Retry-After")))]
 async fn try_syslog_server(
     State(state): State<AppState>,
     agent: SignedIn,
@@ -385,13 +410,15 @@ async fn try_syslog_server(
 ) -> Result<Json<SyslogServerTried>, ApiError> {
     require_who_sets_it_up(&agent)?;
     let server = asked.checked()?;
+    let _turn = state.syslog_tries.turn()?;
     let tried = syslog_server::try_out(&state.clock, &state.syslog_hostname, &server);
     Ok(Json(tried.await))
 }
 
 /// Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of
-/// its removal first: when it does not take it within 5 seconds it is removed all the same, and the entry
-/// says so. No other entry is sent any more, not those that still wait either: they stay in the record.
+/// its removal first: when it does not confirm within 5 seconds that it received it, it is removed all the
+/// same, and the entry says so. Another change is refused meanwhile. No other entry is sent from then on, not
+/// those that still wait either: they stay in the record.
 /// Without a server it changes nothing, and is not recorded.
 #[utoipa::path(delete, path = "/api/admin/security-record/syslog-server", tag = "admin",
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),

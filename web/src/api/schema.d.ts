@@ -987,18 +987,19 @@ export interface paths {
          * Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
          *     the security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
          *     encryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the
-         *     server before. That one is sent the entry of the change first, unless only the lowest severity changes:
-         *     when it does not take it within 5 seconds the change is made all the same, and the entry says so. The
-         *     new one is not tried now. The same server as there is changes nothing, and is not recorded. Without
-         *     encryption it is refused, with the code `unencrypted_not_acknowledged`, unless
-         *     `unencrypted_acknowledged` is true.
+         *     server before. That one is sent the entry of the change first, unless it is only to be sent more: when it
+         *     does not confirm within 5 seconds that it received it the change is made all the same, and the entry says
+         *     so. Another change is refused meanwhile. The new one is not tried now. The same server as there is
+         *     changes nothing, and is not recorded. Without encryption it is refused, with the code
+         *     `unencrypted_not_acknowledged`, unless `unencrypted_acknowledged` is true.
          */
         put: operations["set_syslog_server"];
         post?: never;
         /**
          * Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of
-         *     its removal first: when it does not take it within 5 seconds it is removed all the same, and the entry
-         *     says so. No other entry is sent any more, not those that still wait either: they stay in the record.
+         *     its removal first: when it does not confirm within 5 seconds that it received it, it is removed all the
+         *     same, and the entry says so. Another change is refused meanwhile. No other entry is sent from then on, not
+         *     those that still wait either: they stay in the record.
          *     Without a server it changes nothing, and is not recorded.
          */
         delete: operations["remove_syslog_server"];
@@ -1021,7 +1022,7 @@ export interface paths {
          *     it, or else why not: one of the reasons there are, and nothing of what the server sent. Only an
          *     Administrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message
          *     is no entry of the record, and the lowest severity has no part in it. Refused as setting that server up
-         *     would be.
+         *     would be, and with the `code` `too_many_syslog_tries` while two servers are being tried.
          */
         post: operations["try_syslog_server"];
         delete?: never;
@@ -5814,7 +5815,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -10705,6 +10706,15 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Other servers are being tried: try again after the time in Retry-After */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

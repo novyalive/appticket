@@ -69,6 +69,7 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   retention_not_confirmed: 'error.retentionNotConfirmed',
   // The form asks for the acknowledgement before it sends anything.
   unencrypted_not_acknowledged: 'error.unencryptedNotAcknowledged',
+  too_many_syslog_tries: 'error.tooManySyslogTries',
 }
 
 // A tag with what it wraps, or a placeholder.

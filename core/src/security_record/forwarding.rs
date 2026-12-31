@@ -40,7 +40,7 @@ use uuid::Uuid;
 use super::SecurityRecordEntry;
 use super::connection::{Failed, send};
 use super::syslog_message::{frames, hostname};
-use super::syslog_server::{SyslogServer, set_up_now};
+use super::syslog_server::{SyslogServer, being_changed, set_up_now};
 use crate::clock::Clock;
 
 /// How many entries go over one connection. After a failure it is one, until one arrives: what a server
@@ -157,7 +157,7 @@ impl Forwarder {
             return Ok(false);
         }
         let outcome = match self.clear().await {
-            Ok(false) => self.send_first(&set_up).await,
+            Ok(false) => self.send_first().await,
             cleared => cleared,
         };
         self.give_the_turn_back().await?;
@@ -208,8 +208,18 @@ impl Forwarder {
         Ok(true)
     }
 
-    /// Sends the first entries that wait: whether to go on with others.
-    async fn send_first(&mut self, set_up: &SetUp) -> sqlx::Result<bool> {
+    /// Sends the first entries that wait to the server there is: whether to go on with others. Which it is and
+    /// what waits for it are read under its lock, as it may have been changed since the last look; and it is
+    /// sent nothing while it is told of a change, which may be its last entry.
+    async fn send_first(&mut self) -> sqlx::Result<bool> {
+        let mut tx = self.holding_the_server().await?;
+        if being_changed(&mut *tx, &self.clock).await?.is_some() {
+            return Ok(false);
+        }
+        let Some((id, server)) = set_up_now(&mut *tx).await? else {
+            return Ok(false);
+        };
+        let set_up = &SetUp { id, server };
         let entries: Vec<SecurityRecordEntry> = sqlx::query_as(concat!(
             "SELECT ",
             entry_columns!(),
@@ -220,8 +230,9 @@ impl Forwarder {
         ))
         .bind(set_up.id)
         .bind(if self.failure.is_none() { BATCH } else { 1 })
-        .fetch_all(&self.db)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         if entries.is_empty() {
             return Ok(false);
         }
@@ -251,9 +262,13 @@ impl Forwarder {
         .bind(&ids)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE syslog_server SET failing_for = NULL WHERE failing_for IS NOT NULL")
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE syslog_server SET failing_for = NULL
+             WHERE setup_id = $1 AND failing_for IS NOT NULL",
+        )
+        .bind(set_up.id)
+        .execute(&mut *tx)
+        .await?;
         all_well_if_nothing_waits(&mut tx).await?;
         tx.commit().await?;
         Ok(true)
@@ -331,6 +346,7 @@ impl Forwarder {
             at: now,
             wait: last.map_or(FIRST_WAIT, |last| (last.wait * 2).min(LONGEST_WAIT)),
         });
+        // The server is the same by the values that `SyslogServer::is_reached_as` compares.
         sqlx::query(
             "UPDATE syslog_server SET failed_attempts = failed_attempts + 1,
                  failing_since = coalesce(failing_since, $1), failing_for = $2

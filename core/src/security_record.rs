@@ -234,14 +234,15 @@ pub enum Kind {
     #[sqlx(rename = "syslog_server.set_up")]
     SyslogServerSetUp,
     /// The syslog server's address, whether the entries are sent encrypted, the authority its certificate is
-    /// checked against or the lowest severity sent changed. Unless only the last did, the server until then
-    /// was told first: `received_this_entry` in `before` is false when it did not receive this entry, and
-    /// is left out otherwise.
+    /// checked against or the lowest severity sent changed. Unless it was only to be sent more, the server
+    /// until then was told first: `confirmed_this_entry` in `before` is false when it did not confirm that it
+    /// received this entry, which it may have all the same, and is left out otherwise.
     #[serde(rename = "syslog_server.changed")]
     #[sqlx(rename = "syslog_server.changed")]
     SyslogServerChanged,
-    /// The syslog server was removed: this is the last entry that goes to it, and `received_this_entry` in
-    /// `before` is false when it did not receive it, and is left out otherwise.
+    /// The syslog server was removed: it was sent this entry first, and no connection is begun to it from then
+    /// on; entries on their way at that moment may reach it after this one. `confirmed_this_entry` in `before`
+    /// is false when it did not confirm that it received it, and is left out otherwise.
     #[serde(rename = "syslog_server.removed")]
     #[sqlx(rename = "syslog_server.removed")]
     SyslogServerRemoved,
@@ -369,13 +370,13 @@ pub enum What<'a> {
     SyslogServerChanged {
         before: &'a SyslogServer,
         after: &'a SyslogServer,
-        /// Whether the server before did not receive this entry.
-        missed: bool,
+        /// Whether the server before was told first and did not confirm that it received this entry.
+        unconfirmed: bool,
     },
     SyslogServerRemoved {
         before: &'a SyslogServer,
-        /// Whether it did not receive this entry.
-        missed: bool,
+        /// Whether it did not confirm that it received this entry.
+        unconfirmed: bool,
     },
 }
 
@@ -535,9 +536,9 @@ impl What<'_> {
         let permissions = |held: &[Permission]| json!({"permissions": held});
         let url = |url: &str| json!({"url": without_secrets(url)});
         // The copy that the server received cannot say that it did, and is the same as the record's.
-        let told = |mut server: Value, missed| {
-            if missed {
-                server["received_this_entry"] = json!(false);
+        let told = |mut server: Value, unconfirmed| {
+            if unconfirmed {
+                server["confirmed_this_entry"] = json!(false);
             }
             server
         };
@@ -636,7 +637,7 @@ impl What<'_> {
             What::SyslogServerChanged {
                 before,
                 after,
-                missed,
+                unconfirmed,
             } => {
                 let (mut old, mut new) = (before.recorded(), after.recorded());
                 if let (Some(old), Some(new)) = (old.as_object_mut(), new.as_object_mut()) {
@@ -648,11 +649,12 @@ impl What<'_> {
                         new.remove(&value);
                     }
                 }
-                both(told(old, missed), new)
+                both(told(old, unconfirmed), new)
             }
-            What::SyslogServerRemoved { before, missed } => {
-                (Some(told(before.recorded(), missed)), None)
-            }
+            What::SyslogServerRemoved {
+                before,
+                unconfirmed,
+            } => (Some(told(before.recorded(), unconfirmed)), None),
         }
     }
 

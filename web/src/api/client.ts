@@ -1339,12 +1339,12 @@ export function getSyslogServer(ownRefresh: OwnRefresh = false): Promise<Schemas
 }
 
 /** Sends a test message to a syslog server and saves nothing: why the server did not take it, or null when it did. */
-export async function trySyslogServer(server: SyslogServerRequest): Promise<SyslogFailure | null> {
-  const tried = await json<Schemas['SyslogServerTried']>('POST', '/api/admin/security-record/syslog-server/try', server)
+export async function trySyslogServer(server: SyslogServerRequest, signal: AbortSignal): Promise<SyslogFailure | null> {
+  const tried = await json<Schemas['SyslogServerTried']>('POST', '/api/admin/security-record/syslog-server/try', server, { signal })
   return tried.reason ?? null
 }
 
-/** Sets up the syslog server, or changes it: the one until now is told first, for 5 seconds at most. */
+/** Sets up the syslog server, or changes it: one that is replaced or sent less is told first, for 5 seconds at most. */
 export async function setSyslogServer(server: SyslogServerRequest): Promise<void> {
   await call('PUT', '/api/admin/security-record/syslog-server', server)
 }

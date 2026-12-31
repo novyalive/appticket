@@ -312,6 +312,21 @@ pub async fn administrator_id(tx: &mut Transaction<'_, Postgres>) -> Result<Uuid
     )
 }
 
+/// Fails unless the agent, whom the caller locked, has the Administrator role now.
+pub(crate) async fn require_administrator_now(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: Uuid,
+    what: &str,
+) -> Result<()> {
+    let administrator = sqlx::query_scalar(
+        "SELECT r.is_administrator FROM agents a JOIN roles r ON r.id = a.role_id WHERE a.id = $1",
+    )
+    .bind(agent)
+    .fetch_one(&mut **tx)
+    .await?;
+    Grant::from_stored(administrator, &[]).require_administrator(what)
+}
+
 /// Locks the Administrator role, before any agent and any other role, for a change that takes
 /// several of them, which take their turn by it: an agent's role and the one they get, or the
 /// default role and the one that becomes it.

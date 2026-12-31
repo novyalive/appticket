@@ -84,9 +84,12 @@ the one before may not run on the database they leave: going back then means res
   role: `{"host": "logs.example.com", "port": 6514, "encrypted": true, "certificate_authority": null,
   "lowest_severity": "informational"}`, of which only `host` is needed. With `"encrypted": false` it also takes
   `"unencrypted_acknowledged": true`, or is refused (409, `unencrypted_not_acknowledged`). `DELETE` removes it.
-  Both first send the server there is the entry of the change, and can take 5 seconds more for it.
+  A server that is replaced, sent less or removed is first sent the entry of the change, for which both can take
+  5 seconds more. Meanwhile another `PUT` or `DELETE` is refused (409): read what the server is by then, and
+  try again.
 - `POST /api/admin/security-record/syslog-server/try`, with the same body and for the same agents, sends a server
-  one test message and saves nothing: `reason` is null when the server took it, or says why it did not.
+  one test message and saves nothing: `reason` is null when the server took it, or says why it did not. While two
+  servers are being tried it is refused (503, `too_many_syslog_tries`), to be tried again.
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.

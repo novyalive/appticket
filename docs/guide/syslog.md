@@ -31,16 +31,22 @@ chose. Look for it there within a few seconds. The test message is no entry: its
 
 ### Changing and removing it
 
-**Change the syslog server** changes any of this, and **Remove** stops the sending. Either way **the server
-used until then receives the entry of the change first**, whatever the lowest severity it is sent: so the
-sending never stops without a word on the server itself. It has 5 seconds for it. When it does not take it
-in that time the change goes ahead, and its entry says *That server did not receive this entry*. If you did
-not expect that, ask whoever runs that server to look for the last entry it has.
+**Change the syslog server** changes any of this, and **Remove** stops the sending. When another server takes
+over, the same one is reached or checked in another way, it is sent less or it is removed, **the server used
+until then is sent the entry of the change first**, whatever the lowest severity it is sent: so the sending
+never stops, or shrinks, without a word on the server itself. It has 5 seconds to confirm that it received
+it. When it does not in that time the change goes ahead, and its entry says *That server did not confirm that
+it received this entry*: it may have it all the same. If you did not expect that, ask whoever runs that server
+to look for the last entry it has.
 
 - Entries that still wait for the server before go to the new one. After a removal they are sent nowhere, and
   stay in the record. A server set up again gets the entries made from then on.
-- When only the lowest severity changes the server stays, and the entry of the change is sent to it as any
-  other, by the lowest severity until then or the new one, whichever lets more.
+- Entries that were already on their way at that moment, 100 at most, can reach the server before after the
+  entry of its change or removal. No others do.
+- A server that is only sent more from now on, by a lowest severity that is less severe, is not told first:
+  the entry of the change is sent with the others, if the new lowest severity lets it.
+- A server that stays, sent less from now on, and did not confirm the entry is sent it again with the others
+  until it does, whatever the new lowest severity.
 - Two agents do not change the server at the same moment: the second one is refused, and sees what it is now.
 - When the help desk cannot save the change after the server was told of it, it says so and the server stays
   as it was. The server then has an entry that the record does not have, of a change that was not made.
@@ -52,7 +58,8 @@ not expect that, ask whoever runs that server to look for the last entry it has.
 A server that has no TLS can be sent the entries over plain TCP. Then **whoever can read the network between
 the help desk and the server reads every entry**: names, network addresses, and what changed. Nothing says
 that the server is yours either, as no certificate is checked. The page says so, and wants you to confirm
-that you know it, each time you save or try such a server; the entry of the change has the kind of connection.
+that you know it each time you open the form to try or save such a server; the entry of the change has the
+kind of connection.
 Choose it only on a network that you trust whole, and prefer TLS, or a syslog server of your own beside the
 help desk that passes the messages on over TLS.
 
@@ -65,12 +72,16 @@ seconds.
 
 | The notice | What it means | What to do |
 |---|---|---|
-| *Entries have not been arriving since …: 12 wait, and are sent once the server takes them.* | Three attempts to send failed since the time it says, some 15 seconds or more. It has how many entries wait, and why the last attempt failed. None is lost: the core goes on trying, up to every 5 minutes. | [What the reason says](#when-the-server-does-not-take-what-it-is-sent). After that wait up to 5 minutes, or change the server if it is another one now. |
+| *Entries have not been arriving since …: 12 wait, and are sent once the server takes them.* | Three attempts to send have failed, and 15 seconds or more have passed since the first, which is the time it says. It has how many entries wait, and why the last attempt failed. None is lost: the core goes on trying, up to every 5 minutes. | [What the reason says](#when-the-server-does-not-take-what-it-is-sent). After that wait up to 5 minutes, or change the server if it is another one now. |
 | *Entries stopped arriving on …: 12 still wait, and are being sent.* | The server takes entries again, or was changed, and those that waited are on their way. | Nothing: the notice goes once all have arrived. If it goes back to the one above, the server fails again. |
-| *3 entries reached the end of their retention time before they could be sent …* | The server was away for as long as the record keeps its entries. These were removed from the record, and the server never had them: they are in the core's log only, if you keep it. The count is since the server was set up, and does not go back. | Have the entries arrive again before others end, and [keep them for longer](administration.md#how-long-it-is-kept) if it takes time. |
+| *3 entries reached the end of their retention time before they could be sent …* | The server was away for as long as the record keeps its entries. These were removed from the record, and the server never had them: they are in the core's log only, if you keep it. The count is since the server was set up, and changing the server does not start it again. An entry that ends while it is being sent may be counted until it has arrived. | Have the entries arrive again before others end, and [keep them for longer](administration.md#how-long-it-is-kept) if it takes time. |
 
-The first two failures go unsaid, as when the server is restarted. The core's log has each new reason in
+Failures of a few seconds go unsaid, as when the server is restarted. The core's log has each new reason in
 more detail, on a line that begins with `the syslog server did not take the entries`.
+
+The help desk finds out that the server is away only when it has an entry to send: with a high lowest severity
+that can be days later. **With `critical` the notice no longer appears** once no entry waits from before, as no
+new one does. Try the server now and then if you choose it.
 
 ### When the server does not take what it is sent
 
@@ -105,9 +116,9 @@ the server itself sent.
   same `id`.
 - **One entry can hold back those after it.** The order is kept and no entry is left out: when the server
   never takes one, that one is sent again and again and all the others wait behind it, which
-  [the page says](#when-entries-do-not-arrive). As a rule the server takes no message of that length, or does not close the connection when the
-  help desk has: [what the server needs](#what-the-server-needs) says what to set. Once it takes the
-  entry the others follow.
+  [the page says](#when-entries-do-not-arrive). As a rule the server takes no message of that length, or
+  does not close the connection when the help desk has: [what the server needs](#what-the-server-needs)
+  says what to set. Once it takes the entry the others follow.
 - **What cannot be told**: entries count as sent when the connection is closed after the help desk has asked
   for it. One that closes before is a failure, and they are sent again. Entries can count as sent and not
   be on the server, though the record has them all,
@@ -130,8 +141,8 @@ the server itself sent.
 - To receive **syslog over TLS**, with TLS 1.2 or later and the length before each message ("octet
   counting") as [RFC 5425](https://www.rfc-editor.org/rfc/rfc5425) frames them, and to read messages as
   [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) has them. Without encryption the messages are the same,
-  after their length too, as [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587) says in section 3.4.1. Of RFC 5425 the help desk does not have
-  the choice of a server by the fingerprint of its certificate.
+  after their length too, as [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587) says in section 3.4.1. Of
+  RFC 5425 the help desk does not have the choice of a server by the fingerprint of its certificate.
 - A **certificate for the name or the IP address** you write in the help desk, among its subject
   alternative names; a common name alone is not looked at. The server must send the intermediate
   certificates too, if there are any. The help desk has no certificate of its own: do not have the server
@@ -200,7 +211,8 @@ The entry of an agent given another role, on one line:
 
 An entry has the severity of its kind. The lowest severity you choose is sent with all the more severe
 ones: with `warning`, those that are critical, errors and warnings. With `critical` the server is sent the
-entry of its own replacement or removal and nothing else.
+entry of its own replacement or removal and nothing else, but for the entries that waited from before, and
+[the page cannot say that it is away](#when-entries-do-not-arrive) once none does.
 
 | Entry | `kind` | Severity |
 |---|---|---|

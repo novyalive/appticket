@@ -144,8 +144,8 @@ Each entry says when it happened, who did it, what it concerns and the address i
 - **Retention time changed**: an Administrator changed how long the record is kept, from how many months
   to how many.
 - **Syslog server set up, changed or removed**: an Administrator changed
-  [where the entries are sent](#a-copy-on-a-syslog-server), with what it was before and after, and whether the
-  server until then did not receive the entry.
+  [where the entries are sent](#a-copy-on-a-syslog-server), with what it was before and after. It says so
+  when the server until then did not confirm that it received the entry.
 - **Statistics exported** and **Security record exported**: an agent exported them, the statistics as a
   CSV file or as a PDF, for themselves or for the customer. The entry says which days it covers and with
   which filters and, of the statistics, which customers the agent had access to unless they chose one of

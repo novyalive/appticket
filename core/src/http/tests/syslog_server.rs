@@ -68,9 +68,9 @@ async fn not_arriving(api: &Client) -> Value {
     api.get(SERVER).await["not_arriving"].clone()
 }
 
-/// `entry` as the record has it when the server before did not receive it.
-fn missed(entry: &Value) -> bool {
-    match &entry["before"]["received_this_entry"] {
+/// Whether `entry` says that the server before did not confirm that it received it.
+fn unconfirmed(entry: &Value) -> bool {
+    match &entry["before"]["confirmed_this_entry"] {
         Value::Null => false,
         Value::Bool(false) => true,
         other => panic!("{other}"),
@@ -471,6 +471,7 @@ async fn entries_under_the_lowest_severity_are_neither_sent_nor_kept_waiting(db:
     sign_in(&api).await;
     set(&api, from("critical", server.clone())).await;
     fail_to_sign_in(&api).await;
+    let first = entries_in(&receiver.take());
     core.send_waiting().await;
     let received = entries_in(&receiver.take());
     let record = record(&api).await;
@@ -486,7 +487,8 @@ async fn entries_under_the_lowest_severity_are_neither_sent_nor_kept_waiting(db:
             "agent.sign_in_failed",
         ]
     );
-    assert_eq!(received, record[2..6]);
+    assert_eq!(first, record[5..6], "that of being sent less");
+    assert_eq!(received, record[2..5]);
     assert_eq!(record[3]["before"], json!({"lowest_severity": "warning"}));
     assert_eq!(
         record[3]["after"],
@@ -494,30 +496,38 @@ async fn entries_under_the_lowest_severity_are_neither_sent_nor_kept_waiting(db:
     );
 }
 
-/// The entry of a change of the server is sent when the lowest severity until then or the new one lets it:
-/// whoever watches the server is told before it goes quiet.
+/// A change of the lowest severity that has the server sent less is told to it before it holds, whatever
+/// severities it was sent and is, so that it does not go quiet without a word; and once. One that has it
+/// sent more goes with the other entries, when the new one lets it.
 #[sqlx::test]
-async fn a_change_of_the_lowest_severity_is_told_to_the_server_before_it_holds(db: PgPool) {
+async fn a_server_is_told_first_that_it_will_be_sent_less(db: PgPool) {
     let api = Client::new(&db).await;
     let authority = Authority::new();
     let receiver = Receiver::start(&authority, HERE, Behaviour::Takes).await;
     let server = server(&receiver, &authority);
     set(&api, from("error", server.clone())).await;
     let mut core = a_core(&api);
-    for (lowest, told) in [
-        ("critical", false),
-        ("warning", true),
-        ("error", true),
-        ("informational", true),
-        ("critical", true),
-        ("error", false),
+    for (lowest, first, later) in [
+        ("critical", 1, 0),
+        ("warning", 0, 1),
+        ("error", 1, 0),
+        ("informational", 0, 1),
+        ("warning", 1, 0),
+        ("critical", 1, 0),
+        ("error", 0, 0),
     ] {
         set(&api, from(lowest, server.clone())).await;
+        let told_first = receiver.messages();
         core.send_waiting().await;
         let received = entries_in(&receiver.take());
-        assert_eq!(received.len(), usize::from(told), "to {lowest}");
-        if told {
-            assert_eq!(received[0]["after"], json!({"lowest_severity": lowest}));
+        assert_eq!(
+            (told_first, received.len() - told_first),
+            (first, later),
+            "to {lowest}"
+        );
+        for entry in &received {
+            assert_eq!(entry["after"], json!({"lowest_severity": lowest}));
+            assert!(!unconfirmed(entry));
         }
         fail_to_sign_in(&api).await;
         core.send_waiting().await;
@@ -922,7 +932,7 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
     });
     // Neither server was there to be told.
     let missing = |mut server: Value| {
-        server["received_this_entry"] = json!(false);
+        server["confirmed_this_entry"] = json!(false);
         server
     };
     let mut other = whole.clone();
@@ -1255,7 +1265,10 @@ async fn the_entries_of_the_server_are_filtered_and_exported(db: PgPool) {
     let last = "authority_fingerprints: ; encrypted: false; host: 127.0.0.1; \
                 lowest_severity: warning; port: ";
     let last = &format!("{last}{}", receiver.port);
-    let not_there = first.replace("port: 6514", "port: 6514; received_this_entry: false");
+    let not_there = first.replace(
+        "encrypted: true",
+        "confirmed_this_entry: false; encrypted: true",
+    );
     assert_eq!(file.column("before"), [last, &not_there, ""]);
     assert_eq!(file.column("after"), ["", last, &first]);
 }
@@ -1308,6 +1321,7 @@ async fn trying_a_server_says_why_it_does_not_take_the_message(db: PgPool) {
     let elsewhere = Receiver::start(&ours, &[private], Behaviour::Takes).await;
     let ended = instant(&json!("2026-03-01T12:30:00Z"));
     let out_of_date = Receiver::start_until(ended, &ours, HERE, Behaviour::Takes).await;
+    let of_a_client = Receiver::start_as_a_client(&ours, HERE, Behaviour::Takes).await;
     let asking = Receiver::start(&ours, HERE, Behaviour::WantsACertificate).await;
     let closing = Receiver::start(&ours, HERE, Behaviour::ClosesAtOnce).await;
     let breaking = Receiver::start(&ours, HERE, Behaviour::BreaksAfter(1)).await;
@@ -1329,6 +1343,7 @@ async fn trying_a_server_says_why_it_does_not_take_the_message(db: PgPool) {
         (public, "certificate_of_another_authority"),
         (server(&elsewhere, &ours), "certificate_for_another_name"),
         (server(&out_of_date, &ours), "certificate_out_of_date"),
+        (server(&of_a_client, &ours), "certificate_not_accepted"),
         (server(&asking, &ours), "certificate_asked_for"),
         (server(&greeting, &ours), "no_tls"),
         (server(&closing_in_clear, &ours), "no_tls"),
@@ -1362,6 +1377,7 @@ async fn trying_a_server_that_does_not_answer_comes_to_an_end(db: PgPool) {
             "never_closed",
         ),
     ] {
+        let started = api.state.clock.now();
         let (answer, ()) = tokio::join!(tried(&api, body), async {
             receiver.connected(1).await;
             while reason == "never_closed" && receiver.messages() == 0 {
@@ -1370,7 +1386,35 @@ async fn trying_a_server_that_does_not_answer_comes_to_an_end(db: PgPool) {
             api.state.clock.advance(Duration::from_secs(15));
         });
         assert_eq!(answer, reason);
+        // Each step has 10 seconds of its own, if there are any left.
+        let took = api.state.clock.now() - started;
+        assert!(took < time::Duration::seconds(22), "{reason}: {took}");
     }
+}
+
+/// Two servers are tried at once: whoever asks for another is told to try again, and can once one ends.
+#[sqlx::test]
+async fn few_servers_are_tried_at_once(db: PgPool) {
+    let api = Client::new(&db).await;
+    let silent = Receiver::start_unencrypted(Behaviour::NeverCloses).await;
+    let body = || Some(unencrypted(&silent));
+    tokio::join!(
+        async { assert_eq!(tried(&api, body().unwrap()).await, "never_closed") },
+        async { assert_eq!(tried(&api, body().unwrap()).await, "never_closed") },
+        async {
+            silent.connected(2).await;
+            let (status, answer) = api.call("POST", TRY, body()).await;
+            while silent.messages() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(answer["code"], "too_many_syslog_tries");
+            api.state.clock.advance(Duration::from_secs(15));
+        }
+    );
+    assert_eq!(silent.connections(), 2);
+    let nobody = json!({"host": "127.0.0.1", "port": a_closed_port().await});
+    assert_eq!(tried(&api, nobody).await, "refused");
 }
 
 /// Without encryption the API wants to be told that whoever asks knows what that means, to try a server as
@@ -1467,7 +1511,8 @@ async fn an_unencrypted_server_has_what_it_closed_the_connection_after(db: PgPoo
 async fn entries_that_do_not_arrive_are_said_until_all_have_arrived(db: PgPool) {
     let (api, authority, mut receiver) = set_up(&db).await;
     let read = [Permission::ViewSecurityRecord];
-    let reader = agent_with(&db, "rhea@northgate.test", &read, &CustomerAccess::All).await;
+    let mut reader = agent_with(&db, "rhea@northgate.test", &read, &CustomerAccess::All).await;
+    reader.state.clock = api.state.clock.clone();
     a_core(&api).send_waiting().await;
     receiver.take();
     receiver.stop().await;
@@ -1509,6 +1554,20 @@ async fn entries_that_do_not_arrive_are_said_until_all_have_arrived(db: PgPool) 
     assert_eq!(not_arriving(&api).await, Value::Null);
 }
 
+/// Three attempts that fail within a moment, as when several cores each make theirs, are not said yet: the
+/// server may only be starting again.
+#[sqlx::test]
+async fn entries_that_do_not_arrive_are_said_after_a_while(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    receiver.stop().await;
+    for _ in 0..3 {
+        a_core(&api).send_waiting().await;
+    }
+    assert_eq!(not_arriving(&api).await, Value::Null);
+    api.state.clock.advance(Duration::from_secs(15));
+    assert_eq!(not_arriving(&api).await["reason"], "refused");
+}
+
 /// Once the server takes entries again, those that still wait are said until they have arrived too.
 #[sqlx::test]
 async fn entries_that_still_wait_are_said_while_others_arrive(db: PgPool) {
@@ -1547,17 +1606,18 @@ async fn the_server_until_now_receives_the_entry_of_its_replacement_and_of_its_r
     let (api, authority, old) = set_up(&db).await;
     a_core(&api).send_waiting().await;
     old.take();
+    fail_to_sign_in(&api).await;
     set(&api, from("critical", server(&old, &authority))).await;
     let new = Receiver::start_unencrypted(Behaviour::Silent).await;
     set(&api, unencrypted(&new)).await;
     let entries = record(&api).await;
-    let [_, quieter, replaced] = &entries[..] else {
+    let [_, _, quieter, replaced] = &entries[..] else {
         panic!("{entries:?}");
     };
     assert_eq!(replaced["kind"], "syslog_server.changed");
     assert_eq!(replaced["after"]["encrypted"], false);
-    assert!(!missed(replaced) && !missed(quieter));
-    assert_eq!(&entries_in(&old.take())[..], std::slice::from_ref(replaced));
+    assert!(!unconfirmed(replaced) && !unconfirmed(quieter));
+    assert_eq!(entries_in(&old.take()), entries[2..]);
     assert_eq!(new.connections(), 0);
 
     let mut new = new;
@@ -1565,26 +1625,147 @@ async fn the_server_until_now_receives_the_entry_of_its_replacement_and_of_its_r
     remove(&api).await;
     let removed = record(&api).await.pop().unwrap();
     assert_eq!(removed["kind"], "syslog_server.removed");
-    assert!(!missed(&removed));
+    assert!(!unconfirmed(&removed));
     let messages = new.take();
     assert_eq!(messages[0].severity, 2);
     // What waited for it is no longer sent.
     assert_eq!(entries_in(&messages), [removed]);
 }
 
-/// A change of the lowest severity alone leaves the server where it is: its entry is sent as any other.
+/// Whatever is changed of how the server is reached or checked, by itself, the one until then is told.
 #[sqlx::test]
-async fn a_server_that_stays_is_told_of_its_change_in_its_turn(db: PgPool) {
-    let (api, authority, receiver) = set_up(&db).await;
-    set(&api, from("warning", server(&receiver, &authority))).await;
-    assert_eq!(receiver.connections(), 0);
-    a_core(&api).send_waiting().await;
-    assert_eq!(entries_in(&receiver.take()), record(&api).await);
+async fn a_server_is_another_one_when_anything_but_the_severity_changes(db: PgPool) {
+    let api = Client::new(&db).await;
+    let (ours, another) = (Authority::new(), Authority::new());
+    let over_tls = Receiver::start(&ours, HERE, Behaviour::Takes).await;
+    let in_clear = Receiver::start_unencrypted(Behaviour::Takes).await;
+    let changed = |body: &Value, name: &str, value: Value| {
+        let mut body = body.clone();
+        body[name] = value;
+        body
+    };
+    let encrypted = server(&over_tls, &ours);
+    let both = format!("{}{}", ours.pem(), another.pem());
+    let elsewhere = json!(a_closed_port().await);
+    let clear = unencrypted(&in_clear);
+    for (name, value, before, old) in [
+        ("host", json!("localhost"), &encrypted, &over_tls),
+        ("port", elsewhere, &encrypted, &over_tls),
+        ("certificate_authority", json!(both), &encrypted, &over_tls),
+        ("encrypted", json!(true), &clear, &in_clear),
+    ] {
+        set(&api, before.clone()).await;
+        old.take();
+        set(&api, changed(before, name, value)).await;
+        let entry = record(&api).await.pop().unwrap();
+        assert_eq!(entry["kind"], "syslog_server.changed", "{name}");
+        assert!(!unconfirmed(&entry), "{name}");
+        assert_eq!(entries_in(&old.take()), [entry], "{name}");
+        remove(&api).await;
+    }
+}
+
+/// A server that stays and does not confirm that it will be sent less has the entry that says so once it
+/// takes entries again, whatever severities it is still sent, and once.
+#[sqlx::test]
+async fn a_server_that_stays_has_the_entry_it_did_not_confirm_later(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.take();
+    for lowest in ["warning", "error", "critical"] {
+        receiver.stop().await;
+        set(&api, from(lowest, server(&receiver, &authority))).await;
+        let less = record(&api).await.pop().unwrap();
+        assert!(unconfirmed(&less), "{lowest}");
+        receiver.come_back(Behaviour::Takes).await;
+        core.send_waiting().await;
+        core.send_waiting().await;
+        assert_eq!(entries_in(&receiver.take()), [less], "{lowest}");
+    }
+}
+
+/// No connection is begun to the server before from the moment it is being told of the change: what waits
+/// goes to the new one.
+#[sqlx::test]
+async fn nothing_else_is_sent_to_a_server_that_is_being_told_of_its_change(db: PgPool) {
+    let (api, authority, mut old) = set_up(&db).await;
+    old.come_back(Behaviour::Silent).await;
+    let new = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    let mut core = a_core(&api);
+    tokio::join!(set(&api, server(&new, &authority)), async {
+        old.connected(1).await;
+        tokio::select! {
+            () = core.send_waiting() => {}
+            () = old.connected(2) => panic!("it is sent what waits"),
+        }
+        api.state.clock.advance(Duration::from_secs(5));
+    });
+    core.send_waiting().await;
+    assert_eq!(entries_in(&new.take()), record(&api).await);
+}
+
+/// A core that was about to send what waits when the server was replaced sends it to the new one.
+#[sqlx::test]
+async fn what_waits_goes_to_the_server_there_is_when_it_is_sent(db: PgPool) {
+    let (api, _, old) = set_up(&db).await;
+    let new = Receiver::start_unencrypted(Behaviour::Takes).await;
+    let mut core = a_core(&api);
+    // The end of a change of the server, whose row it holds.
+    let mut changing = db.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE syslog_server SET port = $1, encrypted = false, certificate_authority = NULL",
+    )
+    .bind(i32::from(new.port))
+    .execute(&mut *changing)
+    .await
+    .unwrap();
+    tokio::join!(core.send_waiting(), async {
+        assert!(testing::some_statement_waits_for_a_lock(&db).await);
+        changing.commit().await.unwrap();
+    });
+    core.send_waiting().await;
+    assert_eq!(old.connections(), 0);
+    assert_eq!(entries_in(&new.take()), record(&api).await);
+}
+
+/// An agent who is no longer an Administrator once the server was told does not change it.
+#[sqlx::test]
+async fn an_administrator_no_more_does_not_end_the_change(db: PgPool) {
+    let (api, authority, mut old) = set_up(&db).await;
+    let administrator = sqlx::query_scalar("SELECT role_id FROM agents WHERE id = $1");
+    let administrator: Uuid = administrator.bind(api.agent).fetch_one(&db).await.unwrap();
+    let ada = Client::with_role(&db, "ada@northgate.test", administrator).await;
+    let agent = role_with(&db, "Replies", &[Permission::Reply]).await;
+    let shown = api.get(SERVER).await;
+    for replaced in [true, false] {
+        old.come_back(Behaviour::NeverCloses).await;
+        let connections = old.connections();
+        let (method, body) = match replaced {
+            true => ("PUT", Some(json!({"host": "logs.invalid"}))),
+            false => ("DELETE", None),
+        };
+        let change = api.call(method, SERVER, body);
+        let role = format!("/api/admin/agents/{}/role", api.agent);
+        let ((status, answer), ()) = tokio::join!(change, async {
+            old.connected(connections + 1).await;
+            let demoted = ada.call("PUT", &role, Some(json!({"role_id": agent})));
+            assert!(demoted.await.0.is_success());
+            api.state.clock.advance(Duration::from_secs(5));
+        });
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert_eq!(ada.get(SERVER).await, shown);
+        let given = ada.call("PUT", &role, Some(json!({"role_id": administrator})));
+        assert!(given.await.0.is_success());
+    }
+    // The server is there to be changed at once.
+    old.come_back(Behaviour::Takes).await;
+    set(&ada, from("error", server(&old, &authority))).await;
 }
 
 /// A server that does not answer holds its replacement or removal up for 5 seconds. Meanwhile agents sign in
-/// and entries are sent, while another change of the server is refused. The entry then says that the
-/// server did not receive it, also to the new one.
+/// and make changes, while another change of the server is refused. The entry then says that the server did
+/// not confirm that it received it, also to the new one.
 #[sqlx::test]
 async fn a_server_that_does_not_answer_is_left_all_the_same_and_the_entry_says_so(db: PgPool) {
     let (api, authority, mut old) = set_up(&db).await;
@@ -1620,14 +1801,14 @@ async fn a_server_that_does_not_answer_is_left_all_the_same_and_the_entry_says_s
         .filter(|entry| entry["kind"] == "syslog_server.changed")
         .collect();
     assert_eq!(changed.len(), 1);
-    assert!(missed(changed[0]));
+    assert!(unconfirmed(changed[0]));
     assert!(entries_in(&new.take()).contains(changed[0]));
 
     drop(new);
     remove(&api).await;
     let removed = record(&api).await.pop().unwrap();
     assert_eq!(removed["kind"], "syslog_server.removed");
-    assert!(missed(&removed));
+    assert!(unconfirmed(&removed));
 }
 
 /// A change that cannot be recorded is refused before the server is told of it; one that can no longer be

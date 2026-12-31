@@ -37,6 +37,7 @@
   "error.atRiskOutOfRange": "La soglia di rischio va da 0 a 100 per cento.",
   "error.notFromOwnPages": "Non è stato modificato nulla: il browser dice che la richiesta non viene dalle pagine dell'help desk. Apri l'help desk al suo indirizzo abituale e riprova; se succede anche lì, avvisa chi lo amministra.",
   "error.tooManyExports": "Sono in corso altre esportazioni: riprova tra un minuto.",
+  "error.tooManySyslogTries": "Sono in corso altre prove di server syslog: riprova tra qualche secondo.",
   "error.tooManyWhatIfs": "Si sta calcolando come sarebbero andati altri SLA: riprova tra poco.",
   "error.whatIfTooLong": "Calcolare come sarebbe andato lo SLA richiede troppo tempo: riprova più tardi, o salva senza.",
   "error.brokenOff": "Il download si è interrotto prima della fine: riprova.",
@@ -2078,7 +2079,7 @@
     "other": "{count} clienti che non ci sono più"
   },
   "securityRecord.withoutPassword": "Senza password locale",
-  "securityRecord.serverMissedIt": "Quel server non ha ricevuto questa voce",
+  "securityRecord.serverDidNotConfirm": "Quel server non ha confermato di aver ricevuto questa voce",
   "securityRecord.firstPassword": "Prima non aveva una password locale",
   "securityRecord.atSignIn": "Durante un accesso tramite il provider di identità",
   "securityRecord.by.agent": "Un operatore",
