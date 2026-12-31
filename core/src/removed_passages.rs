@@ -26,6 +26,41 @@ pub enum WrittenOn {
     Note(Uuid),
 }
 
+/// What someone writes on a ticket.
+#[derive(Debug, Clone, Copy)]
+pub struct Text<'a> {
+    pub body: &'a str,
+    /// The ticket's `removals` when it was begun; none for what does not say it, which is taken as written
+    /// after whatever was removed.
+    pub removals: Option<i32>,
+}
+
+impl<'a> From<&'a str> for Text<'a> {
+    fn from(body: &'a str) -> Self {
+        Text {
+            body,
+            removals: None,
+        }
+    }
+}
+
+impl Text<'_> {
+    /// Holds the ticket, so that a removal under way ends before, and refuses the text when it was begun
+    /// before a passage was removed there: it may have the passage still, and would bring it back.
+    pub async fn hold_for(&self, tx: &mut Transaction<'_, Postgres>, ticket: Uuid) -> Result<()> {
+        let now: i32 =
+            sqlx::query_scalar("SELECT removals FROM tickets WHERE id = $1 FOR KEY SHARE")
+                .bind(ticket)
+                .fetch_optional(&mut **tx)
+                .await?
+                .ok_or(Error::NotFound("ticket"))?;
+        match self.removals {
+            Some(begun) if begun < now => Err(Error::PassageRemoved),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Completes "only an agent with access to all customers can …": the passage goes from the copies of the
 /// text on other customers' tickets too.
 pub const REMOVE: &str = "remove passages from messages and notes";
@@ -44,9 +79,10 @@ pub struct ToRemove {
 /// from.
 #[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct StillIn {
-    pub ticket_number: i64,
+    /// None for the inbox, whose messages are on no ticket yet.
+    pub ticket_number: Option<i64>,
     pub place: Place,
-    /// How many such places the ticket has.
+    /// How many such places the ticket, or the inbox, has.
     pub count: i64,
 }
 
@@ -59,6 +95,8 @@ pub enum Place {
     Subject,
     Message,
     Note,
+    /// A message waiting in the inbox, from which it is removed once it is on a ticket.
+    Inbox,
     /// An announcement sent from the ticket, which stays as it was sent.
     Announcement,
 }
@@ -209,9 +247,10 @@ impl Scope {
 /// Removes the passage for good: from the text, from the copies of that text and where another one of the
 /// same conversation quotes it ([`Passage::repeated_in`]), from the drafts and the proposals on those
 /// tickets that say it, and from the events that add-ons have not had yet. The original of an e-mail
-/// goes whole where its text has the passage, since nothing in it can be changed. Refused, with nothing
-/// changed, when the text does not have the passage there any more. The tickets stay as they are.
-/// Returns where the words still are.
+/// goes whole, since nothing in it can be changed, with the passage of its text or when only it says the
+/// passage. Refused, with nothing
+/// changed, when the text does not have the passage there any more. The tickets stay as they are, but for
+/// how many times passages were removed there ([`Text::hold_for`]). Returns where the words still are.
 pub async fn remove(
     db: &sqlx::PgPool,
     recording: Recording<'_>,
@@ -238,17 +277,19 @@ pub async fn remove(
     let source = Source::read(&mut tx, asked.ticket, asked.from).await?;
     let text = Stored::new(&source.body, source.removed_passages.clone());
     let Some(place) = text.find(asked.start, &asked.passage) else {
-        return rule(
-            "the text does not have this passage there any more, as another one was just removed: \
-             nothing was changed; reload and select it again",
-        );
+        return Err(Error::PassageChanged);
     };
-    let (true, Some(passage)) = (text.has_words(&place), Passage::of(&text, &place)) else {
+    if !text.has_words(&place) {
         return rule("select the words to remove");
-    };
-    if Scope::of(&mut tx, asked.from, &source).await? != scope {
-        return rule("the conversation has just changed; reload and try again");
     }
+    let passage = Passage::of(&text, &place);
+    if Scope::of(&mut tx, asked.from, &source).await? != scope {
+        return Err(Error::PassageChanged);
+    }
+    sqlx::query("UPDATE tickets SET removals = removals + 1 WHERE id = ANY($1)")
+        .bind(scope.ticket_ids())
+        .execute(&mut *tx)
+        .await?;
 
     let mut work = Removing {
         left: text.without(std::slice::from_ref(&place)),
@@ -257,11 +298,12 @@ pub async fn remove(
         changed: Vec::new(),
         still_in: BTreeMap::new(),
     };
-    work.take_from_messages(&mut tx, &scope).await?;
+    let received = work.take_from_messages(&mut tx, &scope).await?;
     work.take_from_notes(&mut tx, &scope).await?;
     work.look_in_what_stays(&mut tx).await?;
     work.take_from_drafts(&mut tx).await?;
     work.take_from_proposals(&mut tx, &scope).await?;
+    take_from_events(&mut tx, received).await?;
 
     let source_ticket = source.ticket_id;
     let mut also_on: Vec<i64> = work.changed.iter().map(|id| work.tickets[id]).collect();
@@ -296,17 +338,19 @@ struct Removing {
     tickets: BTreeMap<Uuid, i64>,
     /// The tickets whose messages or notes lost the passage.
     changed: Vec<Uuid>,
-    still_in: BTreeMap<(i64, Place), i64>,
+    still_in: BTreeMap<(Option<i64>, Place), i64>,
 }
 
 #[derive(sqlx::FromRow)]
 struct MessageText {
     ticket_id: Option<Uuid>,
+    discarded: bool,
     direction: crate::tickets::Direction,
     subject: String,
     body_text: String,
     removed_passages: Vec<i32>,
     has_original: bool,
+    written_in_portal: bool,
 }
 
 impl Removing {
@@ -316,21 +360,30 @@ impl Removing {
         (!places.is_empty()).then(|| text.without(&places))
     }
 
-    /// Keeps that `place` of the ticket has the words in `text`, if it does.
-    fn look(&mut self, ticket: Uuid, place: Place, text: &Stored) {
+    /// The text without the passage wherever it says it, if it does.
+    fn without_any(&self, text: &Stored) -> Option<Stored> {
+        let places = self.passage.said_in(text);
+        (!places.is_empty()).then(|| text.without(&places))
+    }
+
+    /// Keeps that `place` of the ticket, or of the inbox, has the words in `text`, if it does.
+    fn look(&mut self, ticket: Option<Uuid>, place: Place, text: &Stored) {
         if !self.passage.said_in(text).is_empty() {
-            *self
-                .still_in
-                .entry((self.tickets[&ticket], place))
-                .or_default() += 1;
+            self.tell(ticket, place);
         }
     }
 
+    fn tell(&mut self, ticket: Option<Uuid>, place: Place) {
+        let on = ticket.map(|id| self.tickets[&id]);
+        *self.still_in.entry((on, place)).or_default() += 1;
+    }
+
+    /// Returns the messages received that lost it, with the texts they have now.
     async fn take_from_messages(
         &mut self,
         tx: &mut Transaction<'_, Postgres>,
         scope: &Scope,
-    ) -> Result<()> {
+    ) -> Result<Vec<(Uuid, Stored)>> {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM messages
              WHERE (ticket_id = ANY($1) AND announcement_id IS NULL) OR id = ANY($2)
@@ -344,8 +397,8 @@ impl Removing {
         // One at a time: a text may be long. A message being sent is waited for, and stays as it was sent.
         for id in ids {
             let message: MessageText = sqlx::query_as(
-                "SELECT ticket_id, direction, subject, body_text, removed_passages,
-                        raw IS NOT NULL AS has_original
+                "SELECT ticket_id, discarded_at IS NOT NULL AS discarded, direction, subject, body_text, removed_passages,
+                        raw IS NOT NULL AS has_original, written_in_portal
                  FROM messages WHERE id = $1 FOR UPDATE",
             )
             .bind(id)
@@ -354,16 +407,36 @@ impl Removing {
             let text = Stored::new(&message.body_text, message.removed_passages);
             let without = if scope.same_messages.contains(&id) {
                 Some(self.left.clone())
+            } else if message.discarded {
+                // Nobody reads it any more, to judge it.
+                self.without_any(&text)
             } else {
                 self.without(&text)
             };
-            if let Some(ticket) = message.ticket_id {
-                self.look(ticket, Place::Message, without.as_ref().unwrap_or(&text));
+            let now = without.as_ref().unwrap_or(&text);
+            let received = message.direction == crate::tickets::Direction::Inbound
+                && !message.written_in_portal;
+            let said = !self.passage.said_in(now).is_empty();
+            // The text made of the HTML of an e-mail joins the words of two cells or blocks.
+            let joined = received && !said && self.passage.is_inside(now);
+            let in_original = message.has_original
+                && !said
+                && (joined || without.is_none())
+                && self.is_in_original(tx, id).await?;
+            // Without its original nobody can tell a joined word from a longer one.
+            let told = said || joined && (in_original || !message.has_original);
+            if told {
+                let place = message.ticket_id.map_or(Place::Inbox, |_| Place::Message);
+                self.tell(message.ticket_id, place);
+            }
+            if message.ticket_id.is_some() {
                 let subject = Stored::new(&message.subject, Vec::new());
-                self.look(ticket, Place::Subject, &subject);
+                self.look(message.ticket_id, Place::Subject, &subject);
             }
             let Some(without) = without else {
-                if message.has_original && self.is_in_original(tx, id).await? {
+                // An original goes with the words of its text: while those stay, and are told, so does it.
+                // From a discarded message nobody can remove them any more.
+                if in_original && (!told || message.discarded) {
                     sqlx::query("UPDATE messages SET raw = NULL WHERE id = $1")
                         .bind(id)
                         .execute(&mut **tx)
@@ -385,11 +458,11 @@ impl Removing {
                 left.push((id, without));
             }
         }
-        take_from_events(tx, left).await
+        Ok(left)
     }
 
-    /// Whether the original of the message has the passage, though the text the core reads from it does
-    /// not, such as the HTML that a sender's program wrote apart.
+    /// Whether the original of the message says the passage, though the text the core reads from it does
+    /// not have it, such as the HTML that a sender's program wrote apart.
     async fn is_in_original(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -401,7 +474,7 @@ impl Removing {
             .await?;
         let passage = self.passage.clone();
         // It may be tens of megabytes: not on a thread that answers requests.
-        Ok(tokio::task::spawn_blocking(move || passage.repeated_in_original(&original)).await?)
+        Ok(tokio::task::spawn_blocking(move || passage.said_in_original(&original)).await?)
     }
 
     async fn take_from_notes(
@@ -423,7 +496,7 @@ impl Removing {
             } else {
                 self.without(&text)
             };
-            self.look(ticket, Place::Note, without.as_ref().unwrap_or(&text));
+            self.look(Some(ticket), Place::Note, without.as_ref().unwrap_or(&text));
             let Some(without) = without else { continue };
             sqlx::query("UPDATE notes SET body = $2, removed_passages = $3 WHERE id = $1")
                 .bind(id)
@@ -455,7 +528,7 @@ impl Removing {
                 .fetch_all(&mut **tx)
                 .await?;
             for (ticket, text) in texts {
-                self.look(ticket, place, &Stored::new(&text, Vec::new()));
+                self.look(Some(ticket), place, &Stored::new(&text, Vec::new()));
             }
         }
         Ok(())
@@ -473,14 +546,11 @@ impl Removing {
         .fetch_all(&mut **tx)
         .await?;
         for (ticket, agent, body, marks) in drafts {
-            let text = Stored::new(&body, marks);
-            let places = self.passage.said_in(&text);
-            if places.is_empty() {
+            let Some(without) = self.without_any(&Stored::new(&body, marks)) else {
                 continue;
-            }
-            let without = text.without(&places);
+            };
             sqlx::query(
-                "UPDATE drafts SET body = $3, removed_passages = $4, removals = removals + 1
+                "UPDATE drafts SET body = $3, removed_passages = $4
                  WHERE ticket_id = $1 AND agent_id = $2",
             )
             .bind(ticket)
@@ -519,14 +589,10 @@ impl Removing {
         .fetch_all(&mut **tx)
         .await?;
         for (id, reply, marks, sqlx::types::Json(mut rationale)) in proposals {
-            let said = |text: &Stored| {
-                let places = self.passage.said_in(text);
-                (!places.is_empty()).then(|| text.without(&places))
-            };
-            let reply = reply.and_then(|reply| said(&Stored::new(&reply, marks)));
+            let reply = reply.and_then(|reply| self.without_any(&Stored::new(&reply, marks)));
             let mut reason_changed = false;
             for (language, reason) in &mut rationale {
-                if let Some(without) = said(&Stored::new(reason, Vec::new())) {
+                if let Some(without) = self.without_any(&Stored::new(reason, Vec::new())) {
                     // One is written for each language, so the mark is said in it.
                     *reason = read_in(language, &without.text(), without.marks());
                     reason_changed = true;

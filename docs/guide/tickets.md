@@ -149,9 +149,8 @@ older than the version that began to record them stay unknown ([Upgrading](../up
 
 ## Removing a passage
 
-Someone wrote a password, or something about a person that must not stay? Who has the permission **Remove
-passages from messages and notes** and access to all customers takes it out, also of a closed ticket. The
-roles **Administrator** and [Privacy and security](administration.md#roles) have the permission.
+Someone wrote a password, or something about a person that must not stay? Who has the permission **Manage
+personal data** and access to all customers takes it out, also of a closed ticket. The roles **Administrator** and [Privacy and security](administration.md#roles) have the permission.
 
 1. Under the message or the note press **Remove a passage**.
 2. Select the words in the text, with the pointer or with the keyboard: the arrows move, and with
@@ -161,10 +160,19 @@ roles **Administrator** and [Privacy and security](administration.md#roles) have
 In its place everyone reads "[removed]", in their language: agents, the requester in the portal and the
 add-ons. The state of the ticket, its deadlines and its history do not change.
 
-The passage also goes from the copies of that text, from the messages and notes of the conversation that quote
-it, from drafts and from the Assistant's proposals. If you were writing a reply that had it, the composer
-shows it again without. The original of a received e-mail goes whole, with its attachments, which the help
-desk keeps and does not show: the mailbox the help desk reads still has it, so delete it there too.
+The passage also goes from the copies of that text and from the messages and notes that quote it, on this
+ticket, on those that follow it and on those it follows. Agents' drafts and add-ons' proposals there lose the
+same words wherever they have them.
+
+The help desk also keeps the original of each received e-mail, with its attachments, and does not show it. It
+goes whole when the passage goes from the text of its message, or when only the original has the passage. A
+message that still has the same words keeps its original too, and you are told which: remove the words from
+there and both go. There they may be joined to the words next to them, as those of a table are. The mailbox the help desk reads still has the e-mail, so delete it there too.
+
+Were you writing on the ticket meanwhile? Your text is not sent, and a message above it says what became of
+it: it is as you wrote it, or without the passage, or it is your draft as it was last saved, without what you
+typed after. Check that it does not have the passage, then send it. A text that says **Not saved until you
+change it or send it** is only on your page.
 
 What the help desk cannot reach stays:
 
@@ -173,9 +181,11 @@ What the help desk cannot reach stays:
 - An add-on that already received the message keeps what it has of it.
 - The backups made until then have it, and restoring one brings it back.
 - An announcement stays as it was sent, and titles and subjects cannot be changed.
+- The same words written another way, as with other capitals, are not looked for. Nor is what is inside a
+  picture or a document attached to another e-mail.
 
-If the same words are elsewhere in the conversation, written apart, the panel says on which tickets. Look
-at each, as they may be about something else. If the text changed while the panel was open, nothing
+If the same words are elsewhere, written apart, the panel says on which tickets, or that they are in the
+inbox. Look at each, as they may be about something else; a message in the inbox is first put on a ticket. If the text changed while the panel was open, nothing
 is removed: close it and select again.
 
 The [activity record](administration.md#activity-record) says who removed a passage, when and on which ticket,

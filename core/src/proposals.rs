@@ -671,7 +671,7 @@ pub struct Accepted {
     /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
     /// else, somebody wrote it.
     pub removed_passages: Vec<i32>,
-    /// For a draft reply: the `removals` of the agent's draft, which it now is.
+    /// For a draft reply: the `removals` of the agent's draft, which it now is; 0 for any other.
     pub removals: i32,
 }
 

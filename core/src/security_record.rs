@@ -1382,10 +1382,10 @@ pub struct SecurityRecordEntry {
     /// for all else, which there is one of, and for an account that no agent has.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A topic has
-    /// its place in the list, in English, such as `Account › Unlock`, and a ticket its number. A name, an address or the URL of an
-    /// identity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of
-    /// the rest. An account that no agent has is only said to be unknown, without what was typed for it. Null
-    /// for what `concerns_id` is null for.
+    /// its place in the list, in English, such as `Account › Unlock`, and a ticket its number.
+    /// A name, an address or the URL of an identity provider or an add-on of more than 255 characters is
+    /// cut in the entry, `…` in the place of the rest. An account that no agent has is only said to be
+    /// unknown, without what was typed for it. Null for what `concerns_id` is null for.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,

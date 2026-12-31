@@ -14,7 +14,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
-use crate::removed_passages;
+use crate::removed_passages::{self, Text};
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
 use crate::slas::TicketSla;
@@ -358,7 +358,7 @@ pub async fn add_note(
     clock: &Clock,
     number: i64,
     author: Uuid,
-    body: &str,
+    body: impl Into<Text<'_>>,
 ) -> Result<Uuid> {
     write_note(db, clock, number, NoteAuthor::Agent(author), body, None).await
 }
@@ -372,7 +372,7 @@ pub async fn resolve_with_note(
     clock: &Clock,
     number: i64,
     author: Uuid,
-    body: &str,
+    body: impl Into<Text<'_>>,
     mail: OutgoingMail,
 ) -> Result<Uuid> {
     write_note(
@@ -394,10 +394,11 @@ pub(crate) async fn write_note(
     clock: &Clock,
     number: i64,
     author: NoteAuthor,
-    body: &str,
+    text: impl Into<Text<'_>>,
     resolving_where: Option<OutgoingMail>,
 ) -> Result<Uuid> {
-    let body = body.trim();
+    let text = text.into();
+    let body = text.body.trim();
     if body.is_empty() && resolving_where.is_none() {
         return rule("a note cannot be empty");
     }
@@ -413,6 +414,7 @@ pub(crate) async fn write_note(
         }
         NoteAuthor::Addon(_) => lock(&mut tx, number).await?,
     };
+    text.hold_for(&mut tx, ticket_id).await?;
     let at = ticket_history::instant_on(&mut tx, ticket_id, clock).await?;
     // Written before the note, which then finds nothing left to record on the ticket.
     match (author, resolving_where) {
@@ -811,6 +813,8 @@ pub async fn assign(db: &PgPool, clock: &Clock, number: i64, assigning: Assignin
 pub struct Reply<'a> {
     pub author: Uuid,
     pub body: &'a str,
+    /// The ticket's `removals` when `body` was begun, as in [`Text`].
+    pub removals: Option<i32>,
     /// The state the ticket goes to; when that is Waiting, for the customer.
     pub then: TicketState,
     /// Whether the author's role lets them work tickets, which resolving or closing one needs.
@@ -837,6 +841,7 @@ pub async fn reply(
     let &Reply {
         author,
         body,
+        removals,
         then,
         works,
     } = reply;
@@ -867,6 +872,7 @@ pub async fn reply(
     let access = crate::agents::lock_signed_in(&mut tx, author).await?;
     let (ticket_id, state) = lock_within(&mut tx, number, &access).await?;
     not_closed(state)?;
+    Text { body, removals }.hold_for(&mut tx, ticket_id).await?;
     // A reply on a resolved ticket can leave it so whoever writes it.
     if state != then && matches!(then, TicketState::Resolved | TicketState::Closed) && !works {
         return Err(crate::roles::not_allowed(Permission::WorkTickets));
@@ -907,6 +913,7 @@ pub async fn reply(
     let reply = Reply {
         author,
         body,
+        removals,
         then,
         works,
     };
@@ -1640,6 +1647,10 @@ pub struct AgentTicket {
     /// from. False, no reply can be sent, and every ticket is resolved with an internal note. True also
     /// while the mail server does not answer, or is not set, and replies wait to be sent.
     can_send_mail: bool,
+    /// How many times passages were removed from what is written on the ticket, or on one of its
+    /// conversation. A text sent or saved on the ticket says it as it was when the text was begun: one
+    /// begun before a removal is refused, as it may have the passage still.
+    removals: i32,
 }
 
 /// A ticket with everything written on it.
@@ -1668,6 +1679,8 @@ pub struct TicketDetail {
     waiting_reason: Option<WaitingReason>,
     #[serde(skip)]
     agreed_date: Option<Date>,
+    #[serde(skip)]
+    removals: i32,
     /// The add-on that opened the ticket, by name, when an add-on did; empty for a ticket an agent
     /// or a message opened.
     pub opened_by_addon: Option<String>,
@@ -1890,6 +1903,7 @@ pub async fn detail_within(
         sla,
         deadlines: deadlines.into_values().flatten().collect(),
         can_send_mail: mail == OutgoingMail::Configured,
+        removals: detail.removals,
         detail,
     })
 }
@@ -1922,6 +1936,7 @@ async fn detail_of(
         origin: TicketOrigin,
         waiting_reason: Option<WaitingReason>,
         agreed_date: Option<Date>,
+        removals: i32,
         opened_by_addon: Option<String>,
         opened_by_addon_display_name: Option<String>,
         worked_on_by_agent: bool,
@@ -1941,7 +1956,7 @@ async fn detail_of(
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
                 r.departed_at IS NOT NULL AS requester_departed,
                 a.id AS assignee_id, a.name AS assignee_name, t.origin,
-                t.waiting_reason, t.agreed_date,
+                t.waiting_reason, t.agreed_date, t.removals,
                 ad.name AS opened_by_addon, ad.display_name AS opened_by_addon_display_name,
                 t.worked_on_by_agent,
                 f.number AS follows_number, ",
@@ -2089,6 +2104,7 @@ async fn detail_of(
         origin: row.origin,
         waiting_reason: row.waiting_reason,
         agreed_date: row.agreed_date,
+        removals: row.removals,
         opened_by_addon: row.opened_by_addon,
         opened_by_addon_display_name: row.opened_by_addon_display_name,
         worked_on_by_agent: row.worked_on_by_agent,
@@ -2132,6 +2148,7 @@ mod tests {
             &Reply {
                 author: a,
                 body: "Please restart it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -2204,6 +2221,7 @@ mod tests {
             &Reply {
                 author: lena,
                 body: "Fixed.",
+                removals: None,
                 then: TicketState::Resolved,
                 works: true,
             },
@@ -2219,6 +2237,7 @@ mod tests {
             &Reply {
                 author: lena,
                 body: "Anything else?",
+                removals: None,
                 then: TicketState::Resolved,
                 works: true,
             },
@@ -2334,6 +2353,7 @@ mod tests {
             &Reply {
                 author: a,
                 body: "Hello",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -2377,6 +2397,7 @@ mod tests {
             &Reply {
                 author: a,
                 body: "Hello",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -2394,6 +2415,7 @@ mod tests {
             &Reply {
                 author: a,
                 body: "We are on it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -2436,6 +2458,7 @@ mod tests {
                 &Reply {
                     author: a,
                     body: "Hi",
+                    removals: None,
                     then: TicketState::Waiting,
                     works: true,
                 },
@@ -2464,6 +2487,7 @@ mod tests {
             &Reply {
                 author: a,
                 body: "We will look at it.",
+                removals: None,
                 then: TicketState::Open,
                 works: true,
             },

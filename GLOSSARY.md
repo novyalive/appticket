@@ -389,6 +389,16 @@ that nobody can tell any more who the person was; what the statistics count stay
 undone.
 _Avoid_: Deleted, erased, redacted, pseudonymised, departed
 
+**Removed passage**:
+Words taken out for good of a message or an internal note, such as a password, by who manages personal
+data. The rest of the text stays, and nobody can rewrite it.
+_Avoid_: Redaction, censored text, deleted text
+
+**Mark** (of a Removed passage):
+What a text has in the place of a Removed passage, which each reads as "[removed]" in their language. It
+is no word: the same one typed by somebody is not a mark.
+_Avoid_: Placeholder, tag
+
 **Retention time**:
 How long the help desk keeps something before it is anonymised or removed by itself, such as a
 ticket from the day it was closed, or an entry of the Activity record from when it was written.

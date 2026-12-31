@@ -23,7 +23,7 @@ import { useDraftKeeper } from './drafts'
 import { PageHead } from './PageHead'
 import { ReplyDrafts, TicketProposals } from './Proposals'
 import { RequesterCard } from './RequesterCard'
-import { inWords } from './removedPassages'
+import { afterRemoval, inWords, type AfterRemoval } from './removedPassages'
 import { useSession } from './session'
 import { TicketDetails } from './TicketDetails'
 import { DeadlineLine, TicketAbout, TicketControls, TurnBand } from './TicketHead'
@@ -113,11 +113,11 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
   const [caretAsked, setCaretAsked] = useState<CaretRequest | null>(null)
   const askCaret = useCallback((focus: boolean) => setCaretAsked((last) => ({ seq: (last?.seq ?? 0) + 1, focus })), [])
   // The composer's text is kept on the core as the agent's draft.
-  // Without the passages removed from it meanwhile, said until the agent types or sends.
-  const [draftLostPassage, setDraftLostPassage] = useState(false)
+  // A passage was removed since the text was begun: said until the agent types or sends.
+  const [textBecame, setTextBecame] = useState<AfterRemoval['became'] | null>(null)
   const outdatedDraft = useRef<() => void>(() => {})
   const keeper = useDraftKeeper(number, onSignedOut, useCallback(() => outdatedDraft.current(), []))
-  const { known, changed: keep } = keeper
+  const { known, saved: heldByCore, latest: shown, ticketRead, changed: keep } = keeper
   // Set once the agent types: a draft loaded after that does not overwrite the text.
   const touched = useRef(false)
   // Set once the agent's draft is read, and the mode the agent picked: one picked before the draft
@@ -139,30 +139,31 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
   useEffect(() => { markNow.current = mark }, [mark])
 
   /**
-   * Reads the agent's draft again once a passage was removed from it, and puts it in the place of the
-   * text in the composer, which has the passage still. Without a draft the text stays as it is.
+   * Reads the agent's draft again once a passage was removed from the ticket. One that lost it takes the
+   * place of the text in the composer, with what was typed after it was saved; one that is as this page
+   * saved it, or none, leaves the text as it is. What the core has not is not saved by itself: the agent
+   * is asked to read it first. Null when the draft could not be read.
    */
-  const rereadDraft = useCallback(async (): Promise<boolean> => {
+  const rereadDraft = useCallback(async (): Promise<AfterRemoval | null> => {
     try {
-      const saved = await getDraft(number)
-      const body = saved ? inWords({ text: saved.body, marks: saved.removed_passages }, markNow.current) : ''
-      const mode = saved?.mode ?? 'reply'
-      if (saved) {
-        setDraft(body)
-        setChosen(mode)
-        setWritten(writtenAs(null, mode, body))
+      // Read before the draft, so that it is not newer than the text.
+      const { removals } = await getTicket(number, true)
+      const read = await getDraft(number)
+      const after = afterRemoval(
+        read && { mode: read.mode, text: read.body, marks: read.removed_passages }, heldByCore(), shown(), markNow.current)
+      if (read && after.became !== 'kept') {
+        setDraft(after.shown.body)
+        setChosen(after.shown.mode)
+        setWritten(writtenAs(null, after.shown.mode, after.shown.body))
       }
       setDraftError(null)
-      known({ mode, body }, saved?.removals)
-      return true
+      known(after.draft, read?.removals ?? removals, after.shown)
+      return after
     } catch (error) {
       fail(error, setDraftError)
-      return false
+      return null
     }
-  }, [number, fail, known])
-  useEffect(() => {
-    outdatedDraft.current = () => void rereadDraft().then((read) => { if (read) setDraftLostPassage(true) })
-  }, [rereadDraft])
+  }, [number, fail, known, heldByCore, shown])
 
   // The latest load while it is under way.
   const loading = useRef<Promise<void> | null>(null)
@@ -197,6 +198,7 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
         const detail = await getTicket(number, ownRefresh)
         if (mine === latest.current) {
           lastRead.current = detail
+          ticketRead(detail.removals)
           setTicket(detail)
           setLoadError(null)
           onRead(detail)
@@ -208,7 +210,15 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
       else if (loading.current) await loading.current
     }
     return (loading.current = read())
-  }, [number, fail, onRead, loadHistory])
+  }, [number, fail, onRead, loadHistory, ticketRead])
+
+  useEffect(() => {
+    // The page has the text the passage was removed from too.
+    outdatedDraft.current = () => {
+      void rereadDraft().then((after) => { if (after) setTextBecame(after.became) })
+      void load(true)
+    }
+  }, [rereadDraft, load])
 
   useEffect(() => {
     // Opening the ticket is the agent's doing.
@@ -350,7 +360,7 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
     setChosen('reply')
     setWritten('reply')
     setDraftFrom(addon)
-    setDraftLostPassage(false)
+    setTextBecame(null)
     // Accepting saved it as this agent's draft; saving it again, after any save still on its way,
     // makes sure an older text typed before cannot land last.
     known({ mode: 'reply', body: '' }, removals)
@@ -427,10 +437,15 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
         )}
         <Conversation ticket={ticket} writable={writable} history={history}
           removing={can('personal_data.manage') && allCustomers ? {
-            // The agent's own draft too can say the passage: it is saved first, and read again after.
+            // The agent's own draft too can say the passage: what waits to be saved is saved first, and the
+            // draft is read again after.
             onBefore: keeper.hold,
             onRemoved: () => {
-              void rereadDraft().then((read) => { if (!read) keeper.release() })
+              // Who removes knows, and is told only when something typed was not saved.
+              void rereadDraft().then((after) => {
+                if (!after) keeper.release()
+                else if (after.unsaved) setTextBecame(after.became)
+              })
               void load()
             },
             onFailed: (changed) => {
@@ -444,7 +459,7 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
           <p className="notice">{t('ticket.closedNotice')}</p>
         )}
         {draftError !== null && <p className="error" role="alert">{errorText(draftError)}</p>}
-        {draftLostPassage && <p className="notice" role="alert">{t('error.passageRemovedFromDraft')}</p>}
+        {textBecame && <p className="notice" role="alert">{t(textBecame === 'kept' ? 'error.passageRemoved' : `composer.afterRemoval.${textBecame}`)}</p>}
         {!writable && <p className="notice" ref={notice} tabIndex={-1}>{t(canWork && notesClosed ? 'composer.parentNotesNeedAllCustomers' : mayWrite.reply && !closed && !ticket.can_send_mail ? 'composer.noMailToReplyBy' : 'composer.notAllowed')}</p>}
         {/* An add-on's draft is there to read, or to discard, also where nothing can be written. */}
         {!writable && (
@@ -452,12 +467,12 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
             onDiscarded={() => notice.current?.focus()} onChanged={changed} onSignedOut={onSignedOut} />
         )}
         {writable && (
-          <Composer ticket={ticket} mayWrite={mayWrite} mayResolve={cannotResolve === null} body={draft} mode={mode} draftFrom={draftFrom}
+          <Composer ticket={ticket} mayWrite={mayWrite} mayResolve={cannotResolve === null} body={draft} removals={keeper.removals} mode={mode} draftFrom={draftFrom}
             then={then} wasNote={noteInReply(mode, written)} wasReply={replyInNote(ticket, mode, written)} onThen={setThen}
             caretAsked={caretAsked} saveState={keeper.saveState}
             onBody={(body) => {
               touched.current = true
-              setDraftLostPassage(false)
+              setTextBecame(null)
               setDraft(body)
               if (!body.trim()) setDraftFrom(null)
               const now = writtenAs(written, mode, body)
@@ -468,9 +483,11 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
             onLeave={keeper.flush}
             onBeforeSend={keeper.hold}
             onSendFailed={keeper.release}
+            onOutdated={() => outdatedDraft.current()}
             onDone={(mode) => {
               // Sending cleared the draft on the core.
               known({ mode, body: '' })
+              setTextBecame(null)
               setThen(null)
               setDraftFrom(null)
               setDraftError(null)

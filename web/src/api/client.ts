@@ -526,10 +526,12 @@ export function getTicketHistory(number: number, ownRefresh: OwnRefresh = false)
 
 /**
  * A note is internal: it is never sent to anyone. With `resolve` it is the solution the ticket is
- * resolved with, where there is nobody to reply to or the help desk sends no mail.
+ * resolved with, where there is nobody to reply to or the help desk sends no mail. `removals` is that of
+ * the ticket when the text was begun, here and wherever a text is sent: it is refused once a passage
+ * was removed since.
  */
-export async function addNote(number: number, body: string, resolve: boolean): Promise<void> {
-  const request: Schemas['NewNote'] = { body, resolve }
+export async function addNote(number: number, body: string, removals: number, resolve: boolean): Promise<void> {
+  const request: Schemas['NewNote'] = { body, removals, resolve }
   await call('POST', `${ticketPath(number)}/notes`, request)
 }
 
@@ -538,8 +540,10 @@ export async function addNote(number: number, body: string, resolve: boolean): P
  * waiting). It goes where the requester last wrote from on the ticket; on a ticket they have not
  * written on, `to` is the address the agent picked among theirs.
  */
-export async function reply(number: number, body: string, then?: TicketState, to?: string | null): Promise<void> {
-  const request: Schemas['NewReply'] = { body, then, to }
+export async function reply(
+  number: number, body: string, removals: number, then?: TicketState, to?: string | null,
+): Promise<void> {
+  const request: Schemas['NewReply'] = { body, removals, then, to }
   await call('POST', `${ticketPath(number)}/replies`, request)
 }
 
@@ -549,9 +553,9 @@ export function getDraft(number: number): Promise<Draft | null> {
 }
 
 /**
- * Saves the signed-in agent's draft; an empty body removes it. `removals` is that of the draft it was
- * written on: it is refused once a passage was removed from the draft since. With `keepalive` the request
- * outlives the page, for saving while it is being left.
+ * Saves the signed-in agent's draft; an empty body removes it. `removals` as for {@link addNote}, or that
+ * of the draft it goes on from. With `keepalive` the request outlives the page, for saving while it is
+ * being left.
  */
 export async function saveDraft(
   number: number, mode: DraftMode, body: string, removals: number, keepalive = false,
@@ -653,8 +657,8 @@ export async function clearParent(number: number): Promise<void> {
  * Replies `body` to the requester of every open or waiting child, and resolves those children; with
  * `asNote`, for while the help desk sends no mail, `body` is an internal note on each instead.
  */
-export function resolveChildren(number: number, body: string, asNote: boolean): Promise<ResolvedChildren> {
-  const request: Schemas['ResolveChildren'] = { body, as_note: asNote }
+export function resolveChildren(number: number, body: string, removals: number, asNote: boolean): Promise<ResolvedChildren> {
+  const request: Schemas['ResolveChildren'] = { body, removals, as_note: asNote }
   return json('POST', `${ticketPath(number)}/resolve-children`, request)
 }
 
@@ -662,8 +666,8 @@ export function resolveChildren(number: number, body: string, asNote: boolean): 
  * Sends `body` from the parent ticket to the key requesters of its children's customers and of the
  * customers that use its services, each person once. No ticket changes state.
  */
-export function announce(number: number, body: string): Promise<Announcement> {
-  const request: Schemas['NewAnnouncement'] = { body }
+export function announce(number: number, body: string, removals: number): Promise<Announcement> {
+  const request: Schemas['NewAnnouncement'] = { body, removals }
   return json('POST', `${ticketPath(number)}/announcements`, request)
 }
 

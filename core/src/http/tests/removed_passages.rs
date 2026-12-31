@@ -156,6 +156,32 @@ impl Desk {
         found
     }
 
+    /// The tables with a column for texts, JSON or bytes that have no row.
+    async fn empty_tables_with_texts(&self) -> Vec<String> {
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT t.table_name::text FROM information_schema.tables t
+             JOIN information_schema.columns c USING (table_schema, table_name)
+             WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+               AND c.udt_name IN ('text', '_text', 'varchar', '_varchar', 'json', 'jsonb', 'bytea', '_bytea')
+             ORDER BY 1",
+        )
+        .fetch_all(&self.db)
+        .await
+        .unwrap();
+        let mut empty = Vec::new();
+        for table in tables {
+            let sql = format!("SELECT NOT EXISTS (SELECT 1 FROM \"{table}\")");
+            let is_empty: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+            if is_empty {
+                empty.push(table);
+            }
+        }
+        empty
+    }
+
     /// The entries of the activity record of passages removed, newest first.
     async fn recorded(&self) -> Vec<Value> {
         let page = "/api/admin/security-record?kind=ticket.passage_removed";
@@ -253,6 +279,8 @@ async fn a_passage_goes_from_whatever_is_written_on_a_ticket(db: PgPool) {
                 }
             }
         }
+        assert_eq!(is["removals"], 4);
+        is["removals"] = was["removals"].clone();
         assert_eq!(is, was);
 
         // Ada reads the marks too, and no note.
@@ -288,8 +316,21 @@ async fn the_ticket_and_its_history_stay_as_they_were(db: PgPool) {
             let mut ticket = desk.ticket(number).await;
             assert_eq!(ticket["deadlines"].as_array().unwrap().len(), 2, "{ticket}");
             ticket.as_object_mut().unwrap().remove("timeline");
+            // How many passages were removed, which is no more of the ticket's than its texts.
+            ticket.as_object_mut().unwrap().remove("removals").unwrap();
             let history = desk.marco.get(&uri(number, "history")).await;
-            (ticket, history, desk.marco.get("/api/tickets").await)
+            let mut list = desk.marco.get("/api/tickets").await;
+            // What is left of the time goes by as the test runs; when each is due does not.
+            for ticket in list.as_array_mut().unwrap().iter_mut().chain([&mut ticket]) {
+                for deadline in ticket["deadlines"].as_array_mut().unwrap() {
+                    deadline
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("seconds_left")
+                        .unwrap();
+                }
+            }
+            (ticket, history, list)
         };
         let was = state().await;
         let entry = desk.entry(number, "It is").await;
@@ -299,7 +340,66 @@ async fn the_ticket_and_its_history_stay_as_they_were(db: PgPool) {
     }
 }
 
-/// The passage goes from all the copies of the text the core keeps: every table is looked in.
+/// The tables that [`no_table_holds_the_passage_any_more`] leaves empty, though they have columns for texts,
+/// under why no text of a message or a note is ever copied to them. A new table goes under a reason that
+/// is true of it, or that test has to fill it.
+const WITHOUT_TICKET_TEXTS: &[(&str, &[&str])] = &[
+    (
+        "an announcement stays as it was sent, and who removes is told when it has the words",
+        &["announcements", "announcement_recipients"],
+    ),
+    (
+        "how people sign in: identifiers, addresses, hashes and the product's own mail",
+        &[
+            "agent_identities",
+            "identity_provider_sign_ins",
+            "portal_links_by_domain",
+            "portal_sign_in_links",
+            "portal_sign_in_mail",
+            "requester_identities",
+            "sign_in_failures",
+        ],
+    ),
+    (
+        "the help desk's catalog, customers and settings, which agents write apart from any ticket",
+        &[
+            "asset_kinds",
+            "assets",
+            "customer_domains",
+            "key_requesters",
+            "services",
+            "sites",
+            "sla_version_times",
+            "slas",
+            "syslog_server",
+            "topics",
+        ],
+    ),
+    (
+        "what add-ons say of the assets and customers they know, which is not of a ticket",
+        &[
+            "asset_link_proposals",
+            "asset_linked_addons",
+            "conflict_lists",
+            "external_references",
+            "listed_names",
+            "name_lists",
+            "remote_sessions",
+            "reported_conflicts",
+        ],
+    ),
+    (
+        "names of the product's own, such as a kind of deadline or a mailbox",
+        &["mailbox_cursors", "ticket_deadlines"],
+    ),
+    (
+        "how the product runs: versions, counts, and words of a fixed list for what fails and why",
+        &["core_runs", "entries_removed", "faults"],
+    ),
+];
+
+/// The passage goes from all the copies of the text the core keeps: every table is looked in, and one
+/// that nothing here fills has to be accounted for.
 #[sqlx::test]
 async fn no_table_holds_the_passage_any_more(db: PgPool) {
     let desk = Desk::new(&db).await;
@@ -376,8 +476,26 @@ async fn no_table_holds_the_passage_any_more(db: PgPool) {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let everywhere = ["drafts", "events", "messages", "proposals"];
+    // What agents wrote of it in a note, quoting it.
+    desk.notes(
+        number,
+        &format!("Ada wrote \"Good morning, my password is {SECRET}\": told her."),
+    )
+    .await;
+
+    let everywhere = ["drafts", "events", "messages", "notes", "proposals"];
     assert_eq!(desk.tables_with(SECRET).await, everywhere);
+    let mut unlooked = desk.empty_tables_with_texts().await;
+    unlooked.retain(|table| {
+        let named = |(_, tables): &(&str, &[&str])| tables.contains(&table.as_str());
+        !WITHOUT_TICKET_TEXTS.iter().any(named)
+    });
+    assert_eq!(
+        unlooked,
+        Vec::<String>::new(),
+        "tables that can hold a text and that this test leaves empty: write in them here what a ticket \
+         says, or name them in WITHOUT_TICKET_TEXTS with the reason they never have it"
+    );
     let entry = desk.entry(number, "Good morning, my password is").await;
     let answer = desk.removes(number, &entry, SECRET).await;
     assert_eq!(answer, json!({"still_in": []}));
@@ -617,16 +735,28 @@ async fn what_someone_writes_is_never_a_mark(db: PgPool) {
     assert_eq!(entry["removed_passages"], json!([0, 22]));
 }
 
-/// Looking for the passage finds nothing, and looking for how a mark reads finds nothing either.
+/// The search looks in no text of a ticket, so neither what is removed from one nor its mark is ever found:
+/// a search that looked there would have to leave both out. The ticket is found by all the rest, as before.
 #[sqlx::test]
-async fn the_search_finds_neither_the_passage_nor_the_mark(db: PgPool) {
+async fn the_search_looks_in_no_text_before_a_removal_or_after_it(db: PgPool) {
     let desk = Desk::new(&db).await;
     let number = desk.e_mail("one", "", &format!("It is {SECRET}\r\n")).await;
-    let entry = desk.entry(number, SECRET).await;
-    desk.removes(number, &entry, SECRET).await;
-    for words in [SECRET, "removed", "rimosso"] {
+    desk.notes(number, &format!("Note: {SECRET}")).await;
+    let found = async |words: &str| {
         let found = desk.marco.get(&format!("/api/tickets?q={words}")).await;
-        assert_eq!(found, json!([]), "{words}");
+        found.as_array().unwrap().len()
+    };
+    for removed in [false, true] {
+        for words in [SECRET, "removed", "rimosso", "%EF%BF%BC"] {
+            assert_eq!(found(words).await, 0, "{words}, removed: {removed}");
+        }
+        assert_eq!(found("Black%20screen").await, 1);
+        if !removed {
+            for words in ["It is", "Note"] {
+                let entry = desk.entry(number, words).await;
+                desk.removes(number, &entry, SECRET).await;
+            }
+        }
     }
 }
 
@@ -703,6 +833,10 @@ async fn a_passage_the_text_does_not_have_is_refused(db: PgPool) {
     ] {
         let (status, answer) = desk.marco.call("POST", &path, Some(asked.clone())).await;
         assert_eq!(status, expected, "{asked}: {answer}");
+        // What is no passage is told from what the text does not have any more.
+        let nothing_selected = matches!(asked["passage"].as_str(), Some(" " | "" | MARK));
+        let code = (expected == conflict && !nothing_selected).then_some("passage_changed");
+        assert_eq!(answer["code"].as_str(), code, "{asked}: {answer}");
         assert!(!answer.to_string().contains(SECRET), "{answer}");
     }
     // Nor on a ticket the message is not on.
@@ -837,9 +971,10 @@ async fn a_draft_does_not_bring_the_passage_back(db: PgPool) {
         .await;
     let entry = desk.entry(number, SECRET).await;
     let path = uri(number, "draft");
-    let draft = |body: &str| json!({"mode": "reply", "body": body});
+    let draft =
+        |removals: i32, body: &str| json!({"mode": "reply", "body": body, "removals": removals});
     let saved = StatusCode::NO_CONTENT;
-    let with_it = draft(&format!("I tried {SECRET}"));
+    let with_it = format!("I tried {SECRET}");
 
     // A first draft being saved holds the ticket it is on.
     let mut saving = db.begin().await.unwrap();
@@ -860,36 +995,113 @@ async fn a_draft_does_not_bring_the_passage_back(db: PgPool) {
     tokio::join!(desk.removes(number, &entry, SECRET), saved_first);
     assert_eq!(desk.marco.get(&path).await["body"], "I tried [removed]");
 
-    let code = "passage_removed_from_draft";
-    let refused = desk
-        .marco
-        .does("PUT", &path, with_it.clone(), StatusCode::CONFLICT)
-        .await;
-    assert_eq!(refused["code"], code);
+    refused(&desk.marco, "PUT", &path, draft(0, &with_it)).await;
     let read = desk.marco.get(&path).await;
     assert_eq!(read["removed_passages"], json!([8]));
     assert_eq!(read["removals"], 1);
     // Another one goes before what was read is written on: that text is from before too.
     let entry = desk.entry(number, "Hello").await;
-    let mut again = draft("I tried [removed]. Hello");
-    again["removals"] = json!(1);
-    desk.marco.does("PUT", &path, again.clone(), saved).await;
+    let again = "I tried [removed]. Hello";
+    desk.marco.does("PUT", &path, draft(1, again), saved).await;
     // From then on it is a text as any other.
     let read = desk.marco.get(&path).await;
     assert_eq!(read["removed_passages"], json!([]));
     desk.removes(number, &entry, "Hello").await;
-    let refused = desk
-        .marco
-        .does("PUT", &path, again.clone(), StatusCode::CONFLICT)
+    refused(&desk.marco, "PUT", &path, draft(1, again)).await;
+    desk.marco
+        .does("PUT", &path, draft(2, "I tried it"), saved)
         .await;
-    assert_eq!(refused["code"], code);
-    again["removals"] = json!(2);
-    again["body"] = json!("I tried it");
-    desk.marco.does("PUT", &path, again, saved).await;
-    // Once it is gone the next one starts anew.
-    desk.marco.does("PUT", &path, draft(""), saved).await;
-    desk.marco.does("PUT", &path, draft("Thanks"), saved).await;
+    // Another page of the same agent has the text from before still: it is refused also once the draft was
+    // sent, and once another one is begun.
+    desk.replies(number, "I tried it", "waiting").await;
+    refused(&desk.marco, "PUT", &path, draft(0, &with_it)).await;
+    desk.marco
+        .does("PUT", &path, draft(2, "Thanks"), saved)
+        .await;
+    refused(&desk.marco, "PUT", &path, draft(0, &with_it)).await;
+    assert_eq!(desk.marco.get(&path).await["body"], "Thanks");
     assert_eq!(desk.tables_with(SECRET).await, Vec::<String>::new());
+}
+
+/// Asks for what is written on a text from before a removal: refused, and with what says why.
+async fn refused(by: &Client, method: &str, path: &str, asked: Value) {
+    let answer = by.does(method, path, asked, StatusCode::CONFLICT).await;
+    assert_eq!(answer["code"], "passage_removed", "{answer}");
+}
+
+/// Whatever is written on a ticket says how many passages had been removed when it was begun: one written
+/// before a removal waits for it, and is then refused instead of bringing the passage back.
+#[sqlx::test]
+async fn what_was_written_before_a_removal_is_not_sent_after_it(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let own = testing::help_desk(&db).await;
+    let lena = Client::with_role(&db, "lena@northgate.test", administrator(&db).await).await;
+    let parent = testing::ticket(&db, own, None, "outage@northgate.test").await;
+    let child = desk.e_mail("child", "", "No mail.\r\n").await;
+    testing::attach(&db, child, parent).await.unwrap();
+    let kim = testing::requester(&db, desk.brightfield, "kim@brightfield.test").await;
+    crate::key_requesters::mark(&db, kim, None).await.unwrap();
+    let hers = desk.e_mail("one", "", "It does not start.\r\n").await;
+
+    let with_it = format!("Use {SECRET}, please");
+    for (number, what) in [
+        (hers, "replies"),
+        (hers, "notes"),
+        (parent, "notes"),
+        (parent, "announcements"),
+        (parent, "resolve-children"),
+    ] {
+        desk.notes(number, &format!("{what}: {SECRET}")).await;
+        let entry = desk.entry(number, &format!("{what}: ")).await;
+        let begun = desk.ticket(number).await["removals"].clone();
+        let text = json!({"body": with_it, "removals": begun});
+        let path = uri(number, what);
+
+        // The removal is under way, and the text comes meanwhile.
+        let mut holder = db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM tickets WHERE number = $1 FOR UPDATE")
+            .bind(number)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let sent = async {
+            assert!(testing::statements_wait_for_locks(&db, 1).await);
+            let sent = refused(&lena, "POST", &path, text.clone());
+            let let_go = async {
+                assert!(testing::statements_wait_for_locks(&db, 2).await);
+                holder.commit().await.unwrap();
+            };
+            tokio::join!(sent, let_go);
+        };
+        tokio::join!(desk.removes(number, &entry, SECRET), sent);
+        // And so is one that comes later.
+        refused(&lena, "POST", &path, text).await;
+        assert_eq!(
+            desk.tables_with(SECRET).await,
+            Vec::<String>::new(),
+            "{what}"
+        );
+
+        // Read again it is sent, and a script that says nothing of it is not asked.
+        let now = desk.ticket(number).await["removals"].clone();
+        assert_eq!(now.as_i64().unwrap(), begun.as_i64().unwrap() + 1);
+        for text in [
+            json!({"body": "Try again", "removals": now}),
+            json!({"body": "Try again"}),
+        ] {
+            let (status, answer) = lena.call("POST", &path, Some(text)).await;
+            // Of children resolved once there are none left.
+            let none_left = "the ticket has no open or waiting children";
+            assert!(
+                status.is_success()
+                    || answer["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("no open or waiting"),
+                "{none_left}: {answer}"
+            );
+        }
+    }
 }
 
 /// A draft reply says where its marks are, and still does once it is an agent's draft.
@@ -923,6 +1135,7 @@ async fn a_draft_reply_keeps_its_marks_when_accepted(db: PgPool) {
     let (status, accepted) = desk.marco.call("POST", &accept, None).await;
     assert_eq!(status, StatusCode::OK, "{accepted}");
     assert_eq!(accepted["reply_body"], "Is it [removed]?");
+    assert_eq!(accepted["removals"], 1);
     assert_eq!(accepted["removed_passages"], json!([6]));
     let draft = desk.marco.get(&uri(number, "draft")).await;
     assert_eq!(draft["body"], "Is it [removed]?");
@@ -973,4 +1186,233 @@ async fn only_those_who_manage_personal_data_of_every_customer_remove_passages(d
     let marta = agent_with(&db, "marta@northgate.test", &it, &CustomerAccess::All).await;
     let (status, answer) = removes(&marta, number, &entry, SECRET).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+/// A passage selected over an earlier mark is found where that mark is one too, and where a text says it
+/// as a word, as an e-mail does that quotes the ticket; what is around the mark goes on its own where the
+/// earlier passage is still written.
+#[sqlx::test]
+async fn a_passage_over_an_earlier_mark_goes_from_the_copies_too(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let number = desk
+        .e_mail("one", "", "Hello, key 4471 and then Zephyr opens it\r\n")
+        .await;
+    // Quoted without what is around it, so that the first removal leaves it.
+    desk.notes(number, "Tried 4471 and then Zephyr.").await;
+    let entry = desk.entry(number, "Hello").await;
+    desk.removes(number, &entry, "4471").await;
+    let quoting = "Yes.\r\n\r\n> Hello, key [rimosso] and then Zephyr opens it\r\n";
+    desk.e_mail("two", "In-Reply-To: <one@brightfield.test>\r\n", quoting)
+        .await;
+    let draft = json!({"mode": "note", "body": "So [removed] and then Zephyr, and Zephyr"});
+    desk.marco
+        .does("PUT", &uri(number, "draft"), draft, StatusCode::NO_CONTENT)
+        .await;
+
+    let entry = desk.entry(number, "Hello").await;
+    let answer = desk
+        .removes(number, &entry, "[removed] and then Zephyr")
+        .await;
+    assert_eq!(
+        text(&desk.entry(number, "Hello").await),
+        "Hello, key [removed] opens it\r\n"
+    );
+    assert_eq!(
+        text(&desk.entry(number, "Yes").await),
+        "Yes.\r\n\r\n> Hello, key [removed] opens it\r\n"
+    );
+    assert_eq!(
+        desk.marco.get(&uri(number, "draft")).await["body"],
+        "So [removed], and Zephyr"
+    );
+    // The note has the words around the mark, written apart, and it is said.
+    assert_eq!(
+        text(&desk.entry(number, "Tried").await),
+        "Tried 4471 and then Zephyr."
+    );
+    assert_eq!(
+        answer["still_in"],
+        json!([{"ticket_number": number, "place": "note", "count": 1}])
+    );
+}
+
+/// A short passage that a message in the inbox says apart, and one that only the HTML of another e-mail
+/// has: the first is told, on no ticket, and the original of the second goes. From a discarded message, which
+/// nobody can remove it from any more, it goes at once. A message whose text keeps the words, as is told,
+/// keeps its original too, until they are removed from it.
+#[sqlx::test]
+async fn a_short_passage_is_told_where_it_stays_and_goes_from_the_originals_that_hide_it(
+    db: PgPool,
+) {
+    let desk = Desk::new(&db).await;
+    let number = desk.e_mail("one", "", "pw-31 opens it\r\n").await;
+    let html = "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n\
+                In-Reply-To: <one@brightfield.test>\r\n";
+    let body = "--b\r\nContent-Type: text/plain\r\n\r\nThanks!\r\n--b\r\n\
+                Content-Type: text/html\r\n\r\n<p>Thanks! <b title=\"pw-31\">So pw-31</b> it is</p>\r\n--b--\r\n";
+    desk.e_mail("two", html, body).await;
+    // The same in what nobody reads of the HTML: its original stays.
+    let body = "--b\r\nContent-Type: text/plain\r\n\r\nFine!\r\n--b\r\n\
+                Content-Type: text/html\r\n\r\n<style>.pw-31 {}</style>\
+                <p class=\"pw-31\" style=\"x: pw-31\">Fine!</p>\r\n--b--\r\n";
+    desk.e_mail("styled", html, body).await;
+    let headers = "In-Reply-To: <one@brightfield.test>\r\n";
+    desk.e_mail("told", headers, "About pw-31 then\r\n").await;
+    // Without the passage.
+    desk.e_mail(
+        "three",
+        "In-Reply-To: <one@brightfield.test>\r\n",
+        "pw-312 no\r\n",
+    )
+    .await;
+    // Closed, so that what somebody unknown answers waits in the inbox.
+    desk.marco.moves(number, "closed").await;
+    for (nth, words) in ["Use pw-31.", "Use pw-31 now.", "Use pw-312.", "Not pw-31!"]
+        .iter()
+        .enumerate()
+    {
+        let unknown = format!(
+            "From: Otto <otto@example.com>\r\nMessage-ID: <{nth}@example.com>\r\nSubject: Fw\r\n\
+             In-Reply-To: <one@brightfield.test>\r\n\r\n{words}\r\n"
+        );
+        let mut tx = db.begin().await.unwrap();
+        crate::mail::store(
+            &mut tx,
+            &Clock::system(),
+            2 + nth as i64,
+            unknown.as_bytes(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let inbox = desk.marco.get("/api/inbox").await;
+    let discarded = inbox.as_array().unwrap().iter();
+    let mut discarded = discarded.filter(|m| text_of_preview(m).starts_with("Not"));
+    let discarded = discarded.next().unwrap()["id"].as_str().unwrap();
+    desk.marco
+        .does(
+            "POST",
+            &format!("/api/inbox/{discarded}/discard"),
+            Value::Null,
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    let entry = desk.entry(number, "opens it").await;
+    let answer = desk.removes(number, &entry, "pw-31").await;
+    assert_eq!(
+        answer["still_in"],
+        json!([
+            {"ticket_number": null, "place": "inbox", "count": 2},
+            {"ticket_number": number, "place": "message", "count": 1},
+        ])
+    );
+    let inbox = desk.marco.get("/api/inbox").await;
+    let mut previews: Vec<&str> = inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(text_of_preview)
+        .collect();
+    previews.sort_unstable();
+    assert_eq!(
+        previews,
+        ["Use pw-31 now.\r\n", "Use pw-31.\r\n", "Use pw-312.\r\n"]
+    );
+    // No page shows a discarded one.
+    let left: Vec<i32> = sqlx::query_scalar(
+        "SELECT unnest(removed_passages) FROM messages WHERE discarded_at IS NOT NULL",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(left, [4]);
+    let originals = async || {
+        let kept: Vec<String> = sqlx::query_scalar(
+            "SELECT split_part(rfc_message_id, '@', 1) FROM messages
+             WHERE raw IS NOT NULL ORDER BY rfc_message_id",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        kept
+    };
+    assert_eq!(
+        originals().await,
+        ["0", "1", "2", "styled", "three", "told"]
+    );
+    let entry = desk.entry(number, "About").await;
+    desk.removes(number, &entry, "pw-31").await;
+    assert_eq!(originals().await, ["0", "1", "2", "styled", "three"]);
+}
+
+/// The text of an e-mail that is only HTML may join words that are apart on its page, as those of two cells.
+/// They are told there, as nothing takes a part of a longer word by itself, and the original stays until
+/// they are removed. The same is told when the original is gone, and nobody can tell any more.
+#[sqlx::test]
+async fn words_that_the_text_of_an_e_mail_joins_are_told(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let number = desk.e_mail("one", "", "pw-31 opens it\r\n").await;
+    let html = "Content-Type: text/html\r\nIn-Reply-To: <one@brightfield.test>\r\n";
+    let cells = "<table><tr><td>Code</td><td>pw-31</td><td>Bye</td></tr></table>\r\n";
+    desk.e_mail("cells", html, cells).await;
+    let blocks = "<div>From Oakmont</div><div>pw-31</div><div>Ciao</div>\r\n";
+    desk.e_mail("blocks", html, blocks).await;
+    desk.e_mail("longer", html, "<div>Not</div><div>pw-312</div>\r\n")
+        .await;
+    // This one has lost its original, with another passage.
+    let entry = desk.entry(number, "From Oakmont").await;
+    desk.removes(number, &entry, "From Oakmont").await;
+    // Discarded, so that nobody can remove it from there.
+    let closed = desk.marco.moves(number, "closed");
+    closed.await;
+    let unknown = format!(
+        "From: Otto <otto@example.com>\r\nMessage-ID: <otto@example.com>\r\nSubject: Fw\r\n{html}\r\n{cells}"
+    );
+    let mut tx = db.begin().await.unwrap();
+    crate::mail::store(&mut tx, &Clock::system(), 2, unknown.as_bytes())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let inbox = desk.marco.get("/api/inbox").await;
+    let id = inbox[0]["id"].as_str().unwrap();
+    let discard = format!("/api/inbox/{id}/discard");
+    desk.marco
+        .does("POST", &discard, Value::Null, StatusCode::NO_CONTENT)
+        .await;
+
+    let entry = desk.entry(number, "opens it").await;
+    let answer = desk.removes(number, &entry, "pw-31").await;
+    assert_eq!(
+        answer["still_in"],
+        json!([
+            {"ticket_number": null, "place": "inbox", "count": 1},
+            {"ticket_number": number, "place": "message", "count": 2},
+        ])
+    );
+    let originals = async || {
+        let kept: Vec<String> = sqlx::query_scalar(
+            "SELECT split_part(rfc_message_id, '@', 1) FROM messages
+             WHERE raw IS NOT NULL ORDER BY rfc_message_id",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        kept
+    };
+    assert_eq!(originals().await, ["cells", "longer"]);
+    let entry = desk.entry(number, "Codepw-31Bye").await;
+    let answer = desk.removes(number, &entry, "pw-31").await;
+    assert_eq!(
+        answer["still_in"],
+        json!([
+            {"ticket_number": null, "place": "inbox", "count": 1},
+            {"ticket_number": number, "place": "message", "count": 1},
+        ])
+    );
+    assert_eq!(originals().await, ["longer"]);
+}
+
+fn text_of_preview(message: &Value) -> &str {
+    message["preview"].as_str().unwrap()
 }

@@ -267,8 +267,8 @@ function Children({ ticket, onChanged, onSignedOut }: Props) {
   // what the agent was told it is, also when that changes meanwhile: the core then refuses it.
   const mail = begunWithMail ?? ticket.can_send_mail
 
-  async function resolve(body: string) {
-    const done = await resolveChildren(ticket.number, body, !mail).catch((error) => {
+  async function resolve(body: string, removals: number) {
+    const done = await resolveChildren(ticket.number, body, removals, !mail).catch((error) => {
       // The refusal says so, and the form asks for the text again as what it can be now.
       if (error instanceof Refused && error.code === 'mail_not_configured') setBegunWithMail(false)
       if (error instanceof Refused && error.code === 'mail_configured') setBegunWithMail(true)
@@ -292,7 +292,7 @@ function Children({ ticket, onChanged, onSignedOut }: Props) {
         field={t(mail ? 'parent.message' : 'parent.solution')}
         hint={t(mail ? 'parent.resolveHint' : 'parent.resolveHintWithoutMail', { count: pending })}
         confirm={t(mail ? 'parent.confirmResolve' : 'parent.confirmResolveWithoutMail', { count: pending, number: ticket.number })}
-        onText={(some) => setBegunWithMail(some ? mail : null)} send={resolve} card={card} onChanged={onChanged} />
+        removals={ticket.removals} onText={(some) => setBegunWithMail(some ? mail : null)} send={resolve} card={card} onChanged={onChanged} />
     </Card>
   )
 }
@@ -308,8 +308,8 @@ function Announcements({ ticket, onChanged, onSignedOut }: Props) {
   const sending = useSending(ticket, announcing, announcing, onSignedOut)
   if (!sending.drawn) return null
 
-  async function sendAnnouncement(body: string) {
-    const announcement = await announce(ticket.number, body)
+  async function sendAnnouncement(body: string, removals: number) {
+    const announcement = await announce(ticket.number, body, removals)
     return t('parent.announced', { count: announcement.recipients.length })
   }
 
@@ -317,7 +317,7 @@ function Announcements({ ticket, onChanged, onSignedOut }: Props) {
     <Card title={t('parent.announcements')} ref={card}>
       <SendForm sending={sending} available={announcing} button={t('parent.announce')} field={t('parent.announcement')}
         hint={t('parent.announceHint')} confirm={t('parent.confirmAnnounce', { number: ticket.number })}
-        send={sendAnnouncement} card={card} onChanged={onChanged} />
+        removals={ticket.removals} send={sendAnnouncement} card={card} onChanged={onChanged} />
     </Card>
   )
 }
@@ -339,10 +339,12 @@ interface SendFormProps {
   hint: string
   /** The question asked before sending. */
   confirm: string
+  /** The ticket's, as it was read last: sent as it was when the text was begun. */
+  removals: number
   /** Told whether there is a text, as it changes. */
   onText?: (some: boolean) => void
   /** Sends the message; returns what to say once it is sent. */
-  send: (body: string) => Promise<string>
+  send: (body: string, removals: number) => Promise<string>
   /** The card the form is in, which takes the keyboard when the form and its button are gone. */
   card: RefObject<HTMLElement | null>
   onChanged: OnChanged
@@ -352,11 +354,13 @@ interface SendFormProps {
  * A message written from a parent ticket to the people its failure affects: a button opens the
  * form, and sending asks first. What was done stays shown until the form is opened again.
  */
-function SendForm({ sending, available, button, field, hint, confirm, onText, send, card, onChanged }: SendFormProps) {
+function SendForm({ sending, available, button, field, hint, confirm, removals, onText, send, card, onChanged }: SendFormProps) {
   const { t } = useI18n()
   const { done, setDone } = sending
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
+  // The ticket's `removals` when the text was begun; null without one.
+  const [begunAt, setBegunAt] = useState<number | null>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const id = useId()
@@ -382,12 +386,17 @@ function SendForm({ sending, available, button, field, hint, confirm, onText, se
     const pressed = pressedIn(event)
     let said: string | null = null
     void sending.run(async () => {
-      said = await send(body)
+      said = await send(body, begunAt ?? removals).catch((error) => {
+        // It is said, and asked to read the text again: sent again, it was.
+        if (error instanceof Refused && error.code === 'passage_removed') setBegunAt(null)
+        throw error
+      })
     }).then(async (ok) => {
       if (ok) {
         flushSync(() => {
           setDone(said)
           setBody('')
+          setBegunAt(null)
           onText?.(false)
           setOpen(false)
         })
@@ -410,6 +419,8 @@ function SendForm({ sending, available, button, field, hint, confirm, onText, se
           <textarea ref={area} id={`${id}-body`} rows={4} value={body} aria-describedby={`${id}-hint`}
             onChange={(e) => {
               setBody(e.target.value)
+              if (!e.target.value.trim()) setBegunAt(null)
+              else if (!body.trim()) setBegunAt(removals)
               onText?.(e.target.value.trim() !== '')
             }} />
           <p className="hint" id={`${id}-hint`}>{hint}</p>

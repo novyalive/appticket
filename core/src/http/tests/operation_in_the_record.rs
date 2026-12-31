@@ -394,6 +394,7 @@ impl Outbox {
             body: "Restart it.",
             then: TicketState::Waiting,
             works: true,
+            removals: None,
         };
         let (clock, sender) = (Clock::system(), testing::sender());
         tickets::reply(&self.db, &clock, &sender, self.ticket, &reply, None)

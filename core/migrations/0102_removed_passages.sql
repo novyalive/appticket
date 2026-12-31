@@ -10,9 +10,10 @@ ALTER TABLE notes ADD COLUMN removed_passages integer[] NOT NULL DEFAULT '{}';
 ALTER TABLE drafts ADD COLUMN removed_passages integer[] NOT NULL DEFAULT '{}';
 ALTER TABLE proposals ADD COLUMN removed_passages integer[] NOT NULL DEFAULT '{}';
 
--- How many times passages were removed from the draft: a page that has it open from before says a lower
--- number, and what it saves is refused, as it would bring them back.
-ALTER TABLE drafts ADD COLUMN removals integer NOT NULL DEFAULT 0;
+-- How many times passages were removed from what is written on the ticket, or on one of its conversation.
+-- It only grows: a text begun before a removal says a lower number, and is refused, as it may have the
+-- passage still.
+ALTER TABLE tickets ADD COLUMN removals integer NOT NULL DEFAULT 0;
 
 -- No role there before the upgrade gets the permission, while the Administrator, which stores none,
 -- allows it as it allows every other.

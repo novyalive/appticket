@@ -650,6 +650,7 @@ mod tests {
                     &tickets::Reply {
                         author: a,
                         body: text,
+                        removals: None,
                         then: TicketState::Waiting,
                         works: true,
                     },
@@ -700,6 +701,7 @@ mod tests {
         let reply = tickets::Reply {
             author,
             body: "Restart it.",
+            removals: None,
             then: TicketState::Waiting,
             works: true,
         };
@@ -760,6 +762,7 @@ mod tests {
             &tickets::Reply {
                 author: a,
                 body: "Restart it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -785,6 +788,7 @@ mod tests {
             &tickets::Reply {
                 author: a,
                 body: "Again.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },

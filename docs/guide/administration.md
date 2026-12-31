@@ -51,8 +51,8 @@ catalog needs none. A help desk starts with four, and makes others as it needs:
 - **Agent**, the default for new agents, works tickets and sorts the inbox.
 - **Supervisor** has what **Agent** starts with, and the permission to see the figures of other agents.
   It is changed, renamed or removed as any other.
-- **Privacy and security** has the permissions to
-  [remove passages from messages and notes](tickets.md#removing-a-passage) and to read the
+- **Privacy and security** has the permissions **Manage personal data**, to
+  [remove passages from messages and notes](tickets.md#removing-a-passage), and to read the
   [activity record](#activity-record), for who looks after personal data without working tickets. It is
   changed, renamed or removed as any other. To remove passages, the agent also needs access to all customers.
 

@@ -4,8 +4,8 @@
 //! the settings that go with them and the inbox time limit, turning figures per agent on and off
 //! and the record of it, creating, changing and retiring services, creating, offboarding and
 //! bringing back customers, registering their mail domains, sending announcements from a parent
-//! ticket and resolving its children, and removing passages from messages and notes. Managing agents and roles, which need it too, are walked in
-//! `customer_access`.
+//! ticket and resolving its children, and removing passages from messages and notes. Managing agents
+//! and roles, which need it too, are walked in `customer_access`.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};

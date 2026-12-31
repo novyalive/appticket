@@ -43,22 +43,33 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
   /** What each step starts with: it takes the keyboard, and is read. */
   const start = useRef<HTMLHeadingElement>(null)
   const range = useRef<[number, number]>([0, 0])
-  // An e-mail received, whose original the help desk may keep.
-  const received = entry.kind === 'message' && entry.direction === 'inbound' && !entry.written_in_portal
 
   // The field takes keys as any other, so that it has a caret and Shift with the arrows selects, which a
-  // read-only one does not show; whatever would change its text is held back.
+  // read-only one does not show; whatever would change its text is held back. What is selected is read
+  // from the browser's own events, as a selection also changes by touch, or by a pointer let go elsewhere.
   useEffect(() => {
     const area = field.current
     if (!area) return
     const held = (e: Event) => e.preventDefault()
+    const select = () => {
+      range.current = [area.selectionStart, area.selectionEnd]
+      setSelected(passageBetween(text, word, area.selectionStart, area.selectionEnd))
+    }
+    const selecting = ['select', 'selectionchange', 'keyup']
     area.addEventListener('beforeinput', held)
     area.addEventListener('drop', held)
+    selecting.forEach((event) => area.addEventListener(event, select))
+    // A drag that ends outside the field, and browsers that say it of the page alone.
+    document.addEventListener('pointerup', select)
+    document.addEventListener('selectionchange', select)
     return () => {
       area.removeEventListener('beforeinput', held)
       area.removeEventListener('drop', held)
+      selecting.forEach((event) => area.removeEventListener(event, select))
+      document.removeEventListener('pointerup', select)
+      document.removeEventListener('selectionchange', select)
     }
-  }, [step])
+  }, [step, text, word])
 
   // Each step has other controls: the keyboard goes to where it starts. Back at the text, what was
   // selected still is.
@@ -68,11 +79,6 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
       field.current?.setSelectionRange(...range.current)
     } else start.current?.focus()
   }, [step])
-
-  function select(area: HTMLTextAreaElement) {
-    range.current = [area.selectionStart, area.selectionEnd]
-    setSelected(passageBetween(text, word, area.selectionStart, area.selectionEnd))
-  }
 
   function close() {
     if (busy) return false
@@ -91,7 +97,7 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
       setStep('done')
       onRemoved()
     } catch (e) {
-      const changed = e instanceof Refused && e.status === 409
+      const changed = e instanceof Refused && e.code === 'passage_changed'
       onFailed(changed)
       if (e instanceof Unauthorized) onSignedOut()
       else setError(e)
@@ -114,8 +120,7 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
           <div className="fields">
             <label htmlFor={`${id}-text`}>{from}</label>
             <textarea ref={field} id={`${id}-text`} rows={10} value={inField(text, word)} inputMode="none" spellCheck={false}
-              aria-readonly="true" aria-describedby={`${id}-how`} onChange={() => {}}
-              onSelect={(e) => select(e.currentTarget)} />
+              aria-readonly="true" aria-describedby={`${id}-how`} onChange={() => {}} />
             <p className="hint" id={`${id}-how`}>{t('removedPassage.how')}</p>
             <div className="selected-passage" id={`${id}-selected`}>
               {selected ? <><span className="muted">{t('removedPassage.selected')}</span> <q>{selected.words}</q></>
@@ -133,23 +138,20 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
         <>
           <div className="fields">
             <p>{t('removedPassage.goes')}</p>
-            <blockquote>{selected.words}</blockquote>
-            <div className="warning">
+            <blockquote id={`${id}-goes`}>{selected.words}</blockquote>
+            <div className="warning" id={`${id}-warning`}>
               <p><strong>{t('removedPassage.forGood')}</strong> {t('removedPassage.everyone', { mark: word })}</p>
-              {received && <p>{t('removedPassage.originalToo')}</p>}
+              <p>{t('removedPassage.quotedToo')}</p>
+              <p>{t('removedPassage.originalToo')}</p>
               <p>{t('removedPassage.sentStays')}</p>
             </div>
-            {error !== null && (
-              <p className="error" role="alert">
-                {error instanceof Refused && error.status === 409 ? t('removedPassage.changed') : errorText(error)}
-              </p>
-            )}
+            {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
           </div>
           <footer>
             <button type="button" className="quiet" disabled={busy} onClick={() => { setError(null); setStep('select') }}>
               {t('removedPassage.back')}
             </button>
-            <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>{t('removedPassage.remove')}</button>
+            <button type="button" className="danger" disabled={busy} aria-describedby={`${id}-goes ${id}-warning`} onClick={() => void remove()}>{t('removedPassage.remove')}</button>
           </footer>
         </>
       )}
@@ -158,14 +160,14 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
           <div className="fields">
             <p>{t('removedPassage.gone', { mark: word })}</p>
             {stillIn.length > 0 && (
-              <div className="warning">
+              <div className="warning" id={`${id}-still-in`}>
                 <p>{t('removedPassage.stillIn')}</p>
                 <ul>
                   {stillIn.map(({ ticket_number, place, count }) => (
                     <li key={`${ticket_number}-${place}`}>
                       {rich(`removedPassage.place.${place}`, {
-                        count, number: String(ticket_number),
-                        link: (inner) => (ticket_number === number ? inner : <a href={ticketHref(ticket_number)}>{inner}</a>),
+                        count, number: String(ticket_number ?? ''),
+                        link: (inner) => (ticket_number == null || ticket_number === number ? inner : <a href={ticketHref(ticket_number)}>{inner}</a>),
                       })}
                     </li>
                   ))}
@@ -174,7 +176,8 @@ export function RemovePassage({ number, entry, from, fallback, onBefore, onRemov
             )}
           </div>
           <footer>
-            <button type="button" className="primary" onClick={close}>{t('action.close')}</button>
+            <button type="button" className="primary" aria-describedby={stillIn.length > 0 ? `${id}-still-in` : undefined}
+              onClick={close}>{t('action.close')}</button>
           </footer>
         </>
       )}

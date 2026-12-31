@@ -13,6 +13,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::outbound::Sender;
+use crate::removed_passages::Text;
 use crate::tickets::{Outgoing, TicketState};
 
 /// An announcement sent from a parent ticket, with when it was sent and to whom.
@@ -93,9 +94,10 @@ pub async fn send(
     sender: &Sender,
     parent: i64,
     author: Uuid,
-    body: &str,
+    text: impl Into<Text<'_>>,
 ) -> Result<Announcement> {
-    let body = body.trim();
+    let text = text.into();
+    let body = text.body.trim();
     if body.is_empty() {
         return rule("an announcement cannot be empty");
     }
@@ -124,6 +126,7 @@ pub async fn send(
     .bind(ticket)
     .fetch_one(&mut *tx)
     .await?;
+    text.hold_for(&mut tx, ticket).await?;
     if !help_desk {
         return rule(
             "announcements are sent from a parent ticket, which belongs to the help desk's own organization",
@@ -644,6 +647,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "Which address?",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -661,6 +665,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "We are on it.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -756,6 +761,7 @@ mod tests {
             &tickets::Reply {
                 author: agent,
                 body: "Brightfield is affected too.",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },

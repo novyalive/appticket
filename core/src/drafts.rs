@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::removed_passages;
+use crate::removed_passages::{self, Text};
 
 /// Whether the draft is a reply to the requester or an internal note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
@@ -28,7 +28,7 @@ pub struct Draft {
     /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
     /// else, somebody wrote it.
     pub removed_passages: Vec<i32>,
-    /// How many times passages were removed from it: what is saved over it says it.
+    /// The ticket's `removals` as the draft was read: what goes on from it says it, saved or sent.
     pub removals: i32,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
@@ -46,8 +46,9 @@ async fn ticket_id(db: &PgPool, number: i64) -> Result<Uuid> {
 pub async fn get(db: &PgPool, number: i64, agent: Uuid) -> Result<Option<Draft>> {
     let ticket = ticket_id(db, number).await?;
     let mut draft: Option<Draft> = sqlx::query_as(
-        "SELECT mode, body, removed_passages, removals, updated_at FROM drafts
-         WHERE ticket_id = $1 AND agent_id = $2",
+        "SELECT d.mode, d.body, d.removed_passages, t.removals, d.updated_at
+         FROM drafts d JOIN tickets t ON t.id = d.ticket_id
+         WHERE d.ticket_id = $1 AND d.agent_id = $2",
     )
     .bind(ticket)
     .bind(agent)
@@ -59,29 +60,19 @@ pub async fn get(db: &PgPool, number: i64, agent: Uuid) -> Result<Option<Draft>>
     Ok(draft)
 }
 
-/// What an agent saves as their draft.
-pub struct Saved<'a> {
-    pub mode: DraftMode,
-    pub body: &'a str,
-    /// How many times passages had been removed from their draft when they last read it.
-    pub removals: i32,
-}
-
 /// Saves the agent's draft; an empty body removes it. One saved while the agent is deactivated, or
-/// loses the ticket's customer, is refused once that is done; so is one written on the text the draft
-/// had before a passage was removed from it, which would bring the passage back.
+/// loses the ticket's customer, is refused once that is done; so is one begun before a passage was
+/// removed from the ticket ([`Text::hold_for`]).
 pub async fn save(
     db: &PgPool,
     number: i64,
     agent: Uuid,
-    Saved {
-        mode,
-        body,
-        removals,
-    }: Saved<'_>,
+    mode: DraftMode,
+    text: impl Into<Text<'_>>,
 ) -> Result<()> {
+    let text = text.into();
     let ticket = ticket_id(db, number).await?;
-    if body.trim().is_empty() {
+    if text.body.trim().is_empty() {
         sqlx::query("DELETE FROM drafts WHERE ticket_id = $1 AND agent_id = $2")
             .bind(ticket)
             .bind(agent)
@@ -93,22 +84,18 @@ pub async fn save(
     // A first draft refers to the ticket and to the agent, who is taken first.
     let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
     crate::tickets::require_within(&mut *tx, number, &access).await?;
-    let saved = sqlx::query(
+    text.hold_for(&mut tx, ticket).await?;
+    sqlx::query(
         "INSERT INTO drafts (ticket_id, agent_id, mode, body) VALUES ($1, $2, $3, $4)
          ON CONFLICT (ticket_id, agent_id)
-         DO UPDATE SET mode = $3, body = $4, removed_passages = '{}', updated_at = now()
-         WHERE $5 >= drafts.removals",
+         DO UPDATE SET mode = $3, body = $4, removed_passages = '{}', updated_at = now()",
     )
     .bind(ticket)
     .bind(agent)
     .bind(mode)
-    .bind(body)
-    .bind(removals)
+    .bind(text.body)
     .execute(&mut *tx)
     .await?;
-    if saved.rows_affected() == 0 {
-        return Err(Error::PassageRemovedFromDraft);
-    }
     tx.commit().await?;
     Ok(())
 }
@@ -125,10 +112,11 @@ pub(crate) async fn save_proposed(
     let mut tx = db.begin().await?;
     let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
     crate::tickets::require_within(&mut *tx, number, &access).await?;
-    sqlx::query("SELECT 1 FROM tickets WHERE number = $1 FOR KEY SHARE")
-        .bind(number)
-        .execute(&mut *tx)
-        .await?;
+    let removals: i32 =
+        sqlx::query_scalar("SELECT removals FROM tickets WHERE number = $1 FOR KEY SHARE")
+            .bind(number)
+            .fetch_one(&mut *tx)
+            .await?;
     let mut draft: Draft = sqlx::query_as(
         "INSERT INTO drafts (ticket_id, agent_id, mode, body, removed_passages)
          SELECT p.ticket_id, $2, 'reply', p.content ->> 'body', p.removed_passages
@@ -136,10 +124,11 @@ pub(crate) async fn save_proposed(
          ON CONFLICT (ticket_id, agent_id)
          DO UPDATE SET mode = excluded.mode, body = excluded.body,
                        removed_passages = excluded.removed_passages, updated_at = now()
-         RETURNING mode, body, removed_passages, removals, updated_at",
+         RETURNING mode, body, removed_passages, $3::integer AS removals, updated_at",
     )
     .bind(proposal)
     .bind(agent)
+    .bind(removals)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -163,14 +152,6 @@ mod tests {
     use crate::testing;
     use crate::tickets::{self, TicketState};
 
-    fn saved(mode: DraftMode, body: &str) -> Saved<'_> {
-        Saved {
-            mode,
-            body,
-            removals: 0,
-        }
-    }
-
     #[sqlx::test]
     async fn a_draft_is_per_agent_and_cleared_by_sending(db: PgPool) {
         let c = testing::customer(&db, "Brightfield").await;
@@ -179,24 +160,19 @@ mod tests {
         let sara = testing::agent(&db, "sara@northgate.test").await;
         let n = testing::ticket(&db, c, Some(r), "a@brightfield.test").await;
 
-        save(&db, n, marco, saved(DraftMode::Reply, "Buongiorno Ada,"))
+        save(&db, n, marco, DraftMode::Reply, "Buongiorno Ada,")
             .await
             .unwrap();
-        save(&db, n, sara, saved(DraftMode::Note, "Check the PSU"))
+        save(&db, n, sara, DraftMode::Note, "Check the PSU")
             .await
             .unwrap();
         assert_eq!(
             get(&db, n, marco).await.unwrap().unwrap().body,
             "Buongiorno Ada,"
         );
-        save(
-            &db,
-            n,
-            marco,
-            saved(DraftMode::Reply, "Buongiorno Ada, grazie"),
-        )
-        .await
-        .unwrap();
+        save(&db, n, marco, DraftMode::Reply, "Buongiorno Ada, grazie")
+            .await
+            .unwrap();
         assert_eq!(
             get(&db, n, marco).await.unwrap().unwrap().body,
             "Buongiorno Ada, grazie"
@@ -210,6 +186,7 @@ mod tests {
             &tickets::Reply {
                 author: marco,
                 body: "Buongiorno Ada, grazie",
+                removals: None,
                 then: TicketState::Waiting,
                 works: true,
             },
@@ -230,12 +207,8 @@ mod tests {
             .unwrap();
         assert!(get(&db, n, sara).await.unwrap().is_none());
 
-        save(&db, n, marco, saved(DraftMode::Note, "x"))
-            .await
-            .unwrap();
-        save(&db, n, marco, saved(DraftMode::Note, "  "))
-            .await
-            .unwrap();
+        save(&db, n, marco, DraftMode::Note, "x").await.unwrap();
+        save(&db, n, marco, DraftMode::Note, "  ").await.unwrap();
         assert!(
             get(&db, n, marco).await.unwrap().is_none(),
             "an empty draft is removed"
