@@ -500,15 +500,20 @@ fn app(state: AppState, web_dir: Option<&Path>, frame_ancestors: &FrameAncestors
 
 /// Serves the API on `listen`, and the built UI from `web_dir` when given, which the sites of
 /// `frame_ancestors` may show in a frame.
+pub async fn listener(listen: SocketAddr) -> anyhow::Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind(listen)
+        .await
+        .with_context(|| format!("binding {listen}"))
+}
+
+/// Serves the HTTP API, and the UI if `web_dir` has it, until the core is told to stop.
 pub async fn serve(
     state: AppState,
-    listen: SocketAddr,
+    listener: tokio::net::TcpListener,
     web_dir: Option<PathBuf>,
     frame_ancestors: FrameAncestors,
 ) -> anyhow::Result<()> {
-    let listener = tokio::net::TcpListener::bind(listen)
-        .await
-        .with_context(|| format!("binding {listen}"))?;
+    let listen = listener.local_addr()?;
     let after_answer = state.after_answer.clone();
     if let Some(dir) = &web_dir {
         tracing::info!(dir = %dir.display(), "serving the UI");

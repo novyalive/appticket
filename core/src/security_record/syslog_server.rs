@@ -33,12 +33,13 @@ use uuid::Uuid;
 
 use super::categories::{Category, SyslogSeverity};
 use super::connection::{SyslogFailure, send};
-use super::forwarding::{CLOCKS_APART, all_well_if_nothing_waits, is_left_out};
+use super::forwarding::{CLOCKS_APART, all_well_if_nothing_waits, end_of_fault, is_left_out};
 use super::syslog_message::{frames, test_frame};
 use super::{Concerned, Recording, Stamp, What, Written};
 use crate::advisory_locks::{SYSLOG_SERVER, take_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
+use crate::faults::{EndedBy, is_a_fault};
 
 /// What only an Administrator does, as its refusals say it.
 pub const CHANGE: &str = "set up, change or remove the syslog server";
@@ -59,12 +60,6 @@ const TELLING: Duration = Duration::from_secs(5);
 /// whose core ended meanwhile holds up the others, and the sending of what waits, for so long and for as long
 /// as clocks are apart.
 const CHANGE_TAKES: Duration = Duration::from_secs(30);
-
-/// From how many failed attempts on who reads the record is told that entries are not arriving, and how long
-/// after the first of them: a server that restarts goes unsaid, also when several cores make those attempts
-/// one right after the other.
-const FAILURES_SAID: i32 = 3;
-const FAILING_FOR: Duration = Duration::from_secs(15);
 
 /// How long the text of the authorities' certificates may be, in bytes: far more than a few take.
 const LONGEST_AUTHORITY: usize = 64 * 1024;
@@ -341,11 +336,12 @@ pub async fn current(db: &PgPool, clock: &Clock) -> Result<SecurityRecordForward
             ended_unsent: 0,
         });
     };
-    // A clock put back since does not keep it unsaid.
-    let a_moment = |since| (Duration::ZERO..FAILING_FOR).contains(&(clock.now() - since));
-    let said = now.failed_attempts >= FAILURES_SAID
-        && now.waiting > 0
-        && !now.failing_since.is_some_and(a_moment);
+    // Said when it is a fault: a server that restarts goes unsaid, also when several cores make the attempts
+    // one right after the other.
+    let said = now.waiting > 0
+        && now
+            .failing_since
+            .is_some_and(|since| is_a_fault(now.failed_attempts, since, clock.now()));
     Ok(SecurityRecordForwarding {
         syslog_server: Some(now.server.into()),
         not_arriving: now
@@ -472,9 +468,10 @@ async fn change(
     let stamp = Stamp::now(recording.clock);
     let Some(before) = change.told_first() else {
         let entry = change.write(&mut tx, recording, stamp, false).await?;
-        all_well_if_nothing_waits(&mut tx).await?;
+        let ended =
+            all_well_if_nothing_waits(&mut tx, recording.clock, EndedBy::NothingWaits).await?;
         tx.commit().await?;
-        entry.log();
+        super::log([Some(entry), ended].into_iter().flatten());
         return Ok(());
     };
 
@@ -497,6 +494,7 @@ async fn change(
     let changed = async {
         let mut tx = db.begin().await?;
         locked(&mut tx, recording, Some(mine)).await?;
+        let failing = fault_there_is(&mut *tx).await?;
         let entry = change.write(&mut tx, recording, stamp, told.is_err());
         let entry = entry.await?;
         if change.stays() {
@@ -504,13 +502,18 @@ async fn change(
             wait_unless(has_it, &mut tx, &entry).await?;
         }
         // Only now that this entry waits, or does not: while it does the server still fails.
-        all_well_if_nothing_waits(&mut tx).await?;
+        let ended = match (change.after, failing) {
+            (None, Some(since)) => {
+                Some(end_of_fault(&mut tx, recording.clock, since, EndedBy::Removed).await?)
+            }
+            _ => all_well_if_nothing_waits(&mut tx, recording.clock, EndedBy::NothingWaits).await?,
+        };
         tx.commit().await?;
-        Ok(entry)
+        Ok((entry, ended))
     };
     match changed.await {
-        Ok(entry) => {
-            entry.log();
+        Ok((entry, ended)) => {
+            super::log([Some(entry), ended].into_iter().flatten());
             Ok(())
         }
         Err(error) => {
@@ -652,6 +655,16 @@ impl<'a> Change<'a> {
         .await?;
         Ok(())
     }
+}
+
+/// Since when the server there is has a fault that the record tells of, if it has one.
+async fn fault_there_is(db: impl PgExecutor<'_>) -> sqlx::Result<Option<OffsetDateTime>> {
+    sqlx::query_scalar(
+        "SELECT failing_since FROM syslog_server
+         WHERE fault_recorded AND failing_since IS NOT NULL",
+    )
+    .fetch_optional(db)
+    .await
 }
 
 /// Has `entry`, of a change of a server that stays and will be sent less, sent to it as any other entry,

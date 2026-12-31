@@ -42,31 +42,32 @@ const STARTING_TOPICS: [(&str, &str, &[Named]); 6] = [
 
 /// Applies the migrations the database does not have yet. A database that had none, a new help
 /// desk's, then gets the asset kinds and the topics a help desk starts with; one that was already
-/// there keeps its lists as they are, even empty.
-pub async fn apply(db: &PgPool) -> anyhow::Result<()> {
-    let new = !any_applied(db).await?;
+/// there keeps its lists as they are, even empty. Gives the last migration that the database had before:
+/// none for a new one.
+pub async fn apply(db: &PgPool) -> anyhow::Result<Option<i64>> {
+    let before = last_applied(db).await?;
     sqlx::migrate!()
         .run(db)
         .await
         .context("applying database migrations")?;
-    if new {
+    if before.is_none() {
         add_starting_asset_kinds(db).await?;
         add_starting_topics(db).await?;
     }
-    Ok(())
+    Ok(before)
 }
 
-/// Whether the database has had a migration applied, in sqlx's table of them.
-async fn any_applied(db: &PgPool) -> anyhow::Result<bool> {
+/// The last migration that the database has had applied, in sqlx's table of them.
+async fn last_applied(db: &PgPool) -> anyhow::Result<Option<i64>> {
     let context = "reading which migrations the database has";
     let table: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
         .fetch_one(db)
         .await
         .context(context)?;
     if !table {
-        return Ok(false);
+        return Ok(None);
     }
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE success)")
+    sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
         .fetch_one(db)
         .await
         .context(context)

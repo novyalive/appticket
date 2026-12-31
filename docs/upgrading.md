@@ -43,7 +43,11 @@ the one before may not run on the database they leave: going back then means res
   link and figures per agent, also from the command line, and every export agents make.
   **Configuration** has every change to the other settings, with the values before and after: SLAs, the
   inbox time limit, topics, asset kinds, the display names of add-ons and their order for live details.
-  **Tickets** and **operation** have no entry in this version. The record starts empty: nothing from before
+  **Operation** has how the product runs: the core's starts, stops and upgrades, the settings it lacks, what
+  was removed at the end of its time, and one entry when reading or sending mail, an add-on, the syslog
+  server or the database stops working and one when it works again
+  ([the guide](guide/administration.md#of-operation)).
+  **Tickets** has no entry in this version. The record starts empty: nothing from before
   the upgrade is in it. The permission to read it (`security_record.view`) goes to no role
   there before; the Administrator role allows it, as it allows every other. Each entry also goes to
   the core's log, at the level `info` that `HD_LOG` has unless you set it. Its line `security record`
@@ -85,10 +89,15 @@ the one before may not run on the database they leave: going back then means res
   says for each add-on how many events ended undelivered, those from before the upgrade included, and since
   when ([the guide](guide/administration.md#add-ons)).
 
+- While sending mail does not work the core connects to the mail server once a minute, to tell when it is
+  back, and so it asks an add-on that receives no events, while it does not answer, for its assets' states.
+
 ### Scripts that use the API
 
 - `GET /api/admin/addons` also gives, for each add-on, `ended_undelivered`, how many events ended undelivered,
-  and `ended_undelivered_since`, null while there is none.
+  and `ended_undelivered_since`, null while there is none; and `not_answering_since`, null while the add-on
+  answers.
+- `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.
 - `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
   name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission
   `security_record.view` and access to all customers. It is filtered with `from`, `to`, `by`, `concerns`,

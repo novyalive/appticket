@@ -23,7 +23,9 @@ use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 
 use crate::clock::Clock;
+use crate::faults::{self, Answered, Attempted, Reason};
 use crate::mail::{self, HeadersOnly};
+use crate::security_record::connection::SyslogFailure;
 use crate::tls;
 
 /// The largest message read whole unless HD_MAIL_MAX_MESSAGE_BYTES says otherwise: 25 MiB, what
@@ -168,6 +170,8 @@ pub async fn poll(
                 error = format!("{error:#}"),
                 "cannot read mail: TLS setup failed"
             );
+            let why = Answered::AuthoritiesNotRead;
+            faults::failed_for_good(&db, &clock, Attempted::MailReading, why).await;
             status.failed(&error.context("cannot read mail: TLS setup failed"));
             return;
         }
@@ -175,6 +179,7 @@ pub async fn poll(
     loop {
         match read_new(&db, &clock, &config, tls.as_ref()).await {
             Ok(n) => {
+                faults::works(&db, &clock, Attempted::MailReading).await;
                 status.succeeded();
                 if n > 0 {
                     tracing::info!(messages = n, "read new mail");
@@ -182,11 +187,63 @@ pub async fn poll(
             }
             Err(error) => {
                 tracing::warn!(error = format!("{error:#}"), "reading mail failed");
+                if let Some(why) = why_not_read(&error) {
+                    faults::failed(&db, &clock, Attempted::MailReading, why).await;
+                }
                 status.failed(&error);
             }
         }
         tokio::time::sleep(interval).await;
     }
+}
+
+/// Why the mailbox could not be read, as the record tells it; none when it is the database that did not
+/// answer, which is another fault.
+fn why_not_read(error: &anyhow::Error) -> Option<Reason> {
+    let mut causes = error.chain();
+    if let Some(of_database) = causes.find_map(|cause| cause.downcast_ref::<sqlx::Error>()) {
+        // What the database says of the message, and not of itself (classes 53, 57 and 58).
+        let refused = of_database.as_database_error().is_some_and(|refused| {
+            let code = refused.code().unwrap_or_default();
+            !["53", "57", "58"]
+                .iter()
+                .any(|class| code.starts_with(class))
+        });
+        return refused.then(|| Answered::MessageNotStored.into());
+    }
+    if error.chain().any(|cause| cause.is::<TimedOut>()) {
+        return Some(SyslogFailure::NoAnswer.into());
+    }
+    if let Some(why) = faults::of_connection(error.as_ref()) {
+        return Some(why.into());
+    }
+    let refused =
+        error.chain().find_map(
+            |cause| match cause.downcast_ref::<async_imap::error::Error>()? {
+                async_imap::error::Error::No(why) | async_imap::error::Error::Bad(why) => Some(why),
+                _ => None,
+            },
+        );
+    let later = refused.is_some_and(|why| Refused(why.clone()).is_temporary());
+    Some(match error.downcast_ref::<&'static str>() {
+        _ if error.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref(),
+                Some(async_imap::error::Error::ConnectionLost)
+            )
+        }) =>
+        {
+            SyslogFailure::Closed.into()
+        }
+        Some(&LOGGING_IN) if refused.is_some() && !later => Answered::CredentialsRefused.into(),
+        Some(&SELECTING) if refused.is_some() && !later => Answered::MailboxNotOpened.into(),
+        Some(&HANDSHAKE) => SyslogFailure::NoTls.into(),
+        Some(&STORING) => Answered::MessageNotStored.into(),
+        _ if refused.is_some() || error.chain().any(|cause| cause.is::<Refused>()) => {
+            Answered::ServerRefused.into()
+        }
+        _ => Answered::UnexpectedAnswer.into(),
+    })
 }
 
 /// Trusts the public web PKI plus, when given, the authorities in `ca_file`.
@@ -228,12 +285,30 @@ async fn read_new(
             let name = ServerName::try_from(config.host.clone())
                 .context("the IMAP host is not a valid TLS server name")?;
             let handshake = tls.connect(name, tcp);
-            let stream = step("TLS handshake with the IMAP server", connect, handshake).await?;
+            let stream = step(HANDSHAKE, connect, handshake).await?;
             read_mailbox(db, clock, config, stream).await
         }
         None => read_mailbox(db, clock, config, tcp).await,
     }
 }
+
+/// The steps whose failure has a reason of its own ([`why_not_read`]).
+const HANDSHAKE: &str = "TLS handshake with the IMAP server";
+const LOGGING_IN: &str = "logging in to the IMAP server";
+const SELECTING: &str = "selecting the mailbox";
+const STORING: &str = "storing a message";
+
+/// A step that was not done in time.
+#[derive(Debug)]
+struct TimedOut(Duration);
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "timed out: not done after {:?}", self.0)
+    }
+}
+
+impl std::error::Error for TimedOut {}
 
 /// A connection to the mail server, with TLS or without.
 trait Connection: AsyncRead + AsyncWrite + Unpin + Send + Debug {}
@@ -251,7 +326,7 @@ where
 {
     match tokio::time::timeout(limit, work).await {
         Ok(done) => done.map_err(Into::into),
-        Err(_) => Err(anyhow::anyhow!("timed out: not done after {limit:?}")),
+        Err(_) => Err(anyhow::Error::new(TimedOut(limit))),
     }
     .context(name)
 }
@@ -272,13 +347,8 @@ async fn read_mailbox<S: Connection>(
             .await
             .map_err(|(error, _)| error)
     };
-    let mut session = step("logging in to the IMAP server", limit, login).await?;
-    let mailbox = step(
-        "selecting the mailbox",
-        limit,
-        session.select(&config.mailbox),
-    )
-    .await?;
+    let mut session = step(LOGGING_IN, limit, login).await?;
+    let mailbox = step(SELECTING, limit, session.select(&config.mailbox)).await?;
     let uidvalidity = i64::from(mailbox.uid_validity.context("server sent no UIDVALIDITY")?);
 
     let cursor: Option<(i64, i64)> =
@@ -310,10 +380,14 @@ async fn read_mailbox<S: Connection>(
         };
         let mut tx = db.begin().await?;
         match message {
-            Fetched::Whole(raw) => mail::store(&mut tx, clock, uid, &raw).await?,
+            Fetched::Whole(raw) => mail::store(&mut tx, clock, uid, &raw)
+                .await
+                .context(STORING)?,
             Fetched::Headers(headers, why) => {
                 tracing::warn!(uid, ?why, "a message kept without its body");
-                mail::store_headers(&mut tx, clock, uid, &headers, why).await?;
+                mail::store_headers(&mut tx, clock, uid, &headers, why)
+                    .await
+                    .context(STORING)?;
             }
         }
         sqlx::query(
@@ -519,6 +593,7 @@ async fn uid_fetch<S: Connection>(
         let answer = session
             .read_response()
             .await?
+            .ok_or(async_imap::error::Error::ConnectionLost)
             .context("the IMAP server closed the connection")?;
         match answer.parsed() {
             Response::Fetch(_, attributes) => each(attributes),

@@ -339,15 +339,23 @@ async fn serve(
 /// Reads the mailbox once, as the core does at every interval: what an agent who views the state
 /// of the mail is shown of it.
 pub(super) async fn read_once(db: &PgPool, config: MailboxConfig) -> Activity {
+    read_once_at(&crate::clock::Clock::system(), db, config).await
+}
+
+/// The same while the core's clock is `clock`.
+pub(super) async fn read_once_at(
+    clock: &crate::clock::Clock,
+    db: &PgPool,
+    config: MailboxConfig,
+) -> Activity {
     let tracker = Tracker::new("mail".into(), vec![config.password.clone()]);
     let interval = Duration::from_secs(3600);
-    let clock = crate::clock::Clock::system();
     let reader = tokio::spawn(imap::poll(
         db.clone(),
         config,
         interval,
         tracker.clone(),
-        clock,
+        clock.clone(),
     ));
     let read = async {
         loop {

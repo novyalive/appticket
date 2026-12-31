@@ -1,5 +1,5 @@
 // How an entry of the activity record reads in Administration; what a setting was before and after is in
-// recordedSettingWords.ts. The API and this code go on calling the whole record by its first category, security.
+// recordedSettingWords.ts, and how the product runs in operationWords.ts. The API and this code go on calling the whole record by its first category, security.
 import type { RecordCategory, SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
@@ -76,11 +76,29 @@ const subjects = {
   'syslog_server.removed': 'record',
   'security_record.exported': 'exports',
   'statistics.exported': 'exports',
+  'core.started': 'operation',
+  'core.stopped': 'operation',
+  'core.stopped_unexpectedly': 'operation',
+  'core.upgraded': 'operation',
+  'database.fault_began': 'operation',
+  'database.fault_ended': 'operation',
+  'mail_reading.fault_began': 'operation',
+  'mail_reading.fault_ended': 'operation',
+  'mail_sending.fault_began': 'operation',
+  'mail_sending.fault_ended': 'operation',
+  'addon.fault_began': 'operation',
+  'addon.fault_ended': 'operation',
+  'addon.events_undelivered': 'operation',
+  'syslog_server.fault_began': 'operation',
+  'syslog_server.fault_ended': 'operation',
+  'security_record.entries_removed': 'operation',
+  'setting.missing': 'operation',
+  'setting.given': 'operation',
 } as const satisfies Record<Kind, string>
 
 /** The kinds of entry to filter on, by what they are about. */
 export const securityRecordKinds = ([
-  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings', 'exports', 'record',
+  'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings', 'exports', 'record', 'operation',
 ] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
@@ -119,8 +137,8 @@ type Detailed = Pick<SecurityRecordEntry,
 /**
  * What stands under it, a line each: for which limits attempts began to be refused, or how the
  * sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
- * says whole, for an export, which {@link exportWords} tells of, and for the other settings, which
- * `settingWords` does.
+ * says whole, for an export, which {@link exportWords} tells of, and for the other categories, which
+ * `settingWords` and `operationWords` do.
  */
 export function detailWords(t: T, entry: Detailed): string[] {
   const { refused_for, sign_in_method } = entry
@@ -138,7 +156,7 @@ export function detailWords(t: T, entry: Detailed): string[] {
       t('securityRecord.retention.changed', { before: months(entry.before), after: months(entry.after) }),
     ]
   }
-  return isExport(entry) || entry.category === 'configuration' ? [] : changeWords(t, entry)
+  return isExport(entry) || entry.category !== 'security' ? [] : changeWords(t, entry)
 }
 
 /** The value called `what`, from what it was to what it is, or as it is when it was not there; nothing without either. */
@@ -326,6 +344,7 @@ export const concerned = Object.keys({
   agent: true, unknown_account: true, role: true, new_agents: true, addon: true, local_sign_in: true,
   portal_email_link: true, figures_per_agent: true, security_record: true, statistics: true, syslog_server: true,
   sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
+  core: true, database: true, mail_reading: true, mail_sending: true, setting: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Every category, that of security first; a new one does not compile until it is here. */

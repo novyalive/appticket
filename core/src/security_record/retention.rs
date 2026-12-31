@@ -6,6 +6,7 @@
 //! whose time has not passed by its own clock. What is counted and removed here is what has passed by
 //! the core's clock and by the database's, so that two clocks some seconds apart are no error.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::categories::Category;
-use super::{Concerned, Recording, What};
+use super::{Concerned, Kind, Recording, What};
 use crate::advisory_locks::{SECURITY_RECORD_REMOVAL, try_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
@@ -72,6 +73,9 @@ impl fmt::Display for EntriesKept {
 
 /// How many entries are removed at once, in a transaction of their own.
 const BATCH: i64 = 500;
+
+/// How long after an entry told of the entries removed another one may: some may go at every round.
+const TOLD_EVERY: time::Duration = time::Duration::hours(24);
 
 /// How long the entries of the activity record are kept.
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
@@ -275,12 +279,52 @@ pub async fn remove_past(db: &PgPool, clock: &Clock) {
     if let Some(error) = failure {
         tracing::warn!(%error, "removing entries of the activity record past their retention time failed: trying again later");
     }
+    if let Err(error) = tell_of_the_removed(db, clock).await {
+        tracing::warn!(%error, "recording how many entries of the activity record were removed failed: trying again later");
+    }
+}
+
+/// Writes the entry of how many entries were removed since the last one of its kind, at most once every
+/// [`TOLD_EVERY`]. What each batch removed was counted in its own transaction, so that none is lost or told
+/// twice.
+async fn tell_of_the_removed(db: &PgPool, clock: &Clock) -> sqlx::Result<()> {
+    let some = "SELECT EXISTS (SELECT FROM entries_removed WHERE entries > 0)";
+    if !sqlx::query_scalar(some).fetch_one(db).await? {
+        return Ok(());
+    }
+    let now = clock.now();
+    let mut tx = db.begin().await?;
+    let removed: Vec<(Category, i64, Option<OffsetDateTime>)> = sqlx::query_as(
+        "SELECT category, entries, told_at FROM entries_removed ORDER BY category FOR UPDATE",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let told_at = removed.iter().filter_map(|(_, _, told_at)| *told_at).max();
+    let of_each: BTreeMap<Category, i64> = removed
+        .into_iter()
+        .filter(|(_, entries, _)| *entries > 0)
+        .map(|(category, entries, _)| (category, entries))
+        .collect();
+    let a_while_ago = told_at.is_none_or(|told_at| !(now - TOLD_EVERY..=now).contains(&told_at));
+    if of_each.is_empty() || !a_while_ago {
+        return Ok(());
+    }
+    sqlx::query("UPDATE entries_removed SET entries = 0, told_at = $1")
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    let what = What::EntriesRemoved(&of_each);
+    let recording = Recording::core(clock);
+    let entry = super::write(&mut *tx, recording, what, &Concerned::SecurityRecord).await?;
+    tx.commit().await?;
+    entry.log();
+    Ok(())
 }
 
 /// What came of a batch.
 enum Batch {
     /// So many entries were removed: none when none is left.
-    Removed(u64),
+    Removed(i64),
     /// Another core is removing some.
     AnothersTurn,
 }
@@ -297,21 +341,36 @@ async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> s
     let times: SecurityRecordRetention = sqlx::query_as(concat!(both_times!(), " FOR SHARE"))
         .fetch_one(&mut *tx)
         .await?;
-    let removed = sqlx::query(
-        "DELETE FROM security_record WHERE id = ANY(ARRAY(
-             SELECT id FROM security_record
-             WHERE security_record_retention_passed(at, $1, least($2, now())) AND category = $4
-             ORDER BY at LIMIT $3))",
+    // Those that only told of a removal are not counted: or the record would tell for ever of its own
+    // entries about itself.
+    let (removed, counted): (i64, i64) = sqlx::query_as(
+        "WITH removed AS (
+             DELETE FROM security_record WHERE id = ANY(ARRAY(
+                 SELECT id FROM security_record
+                 WHERE security_record_retention_passed(at, $1, least($2, now())) AND category = $4
+                 ORDER BY at LIMIT $3))
+             RETURNING kind)
+         SELECT count(*), count(*) FILTER (WHERE kind <> $5) FROM removed",
     )
     .bind(times.of(EntriesKept::of(category)))
     .bind(now)
     .bind(BATCH)
     .bind(category)
+    .bind(Kind::EntriesRemoved)
     // Planned for this category: the index of those that are not of security serves them alone.
     .persistent(false)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .fetch_one(&mut *tx)
+    .await?;
+    if counted > 0 {
+        sqlx::query(
+            "INSERT INTO entries_removed AS told (category, entries) VALUES ($1, $2)
+             ON CONFLICT (category) DO UPDATE SET entries = told.entries + $2",
+        )
+        .bind(category)
+        .bind(counted)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(Batch::Removed(removed))
 }

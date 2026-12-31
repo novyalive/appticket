@@ -1680,8 +1680,8 @@ tr.row-error .error {
   overflow-wrap: anywhere;
 }
 .data tr:has(+ tr.row-error) td { border-bottom: 0; }
-/* An add-on's state: the events that ended undelivered, the names no external reference covers and
-   the conflicts it reports. */
+/* An add-on's state: since when it does not answer, the events that ended undelivered, the names no
+   external reference covers and the conflicts it reports. */
 tr.addon-state td { padding-top: 0; white-space: normal; }
 tr.addon-state p { margin: 0.2rem 0; }
 .data tr:has(+ tr.addon-state) td { border-bottom: 0; }

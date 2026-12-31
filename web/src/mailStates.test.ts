@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Activity, IdentityProviderState, MailState, OutboxState } from './api/client'
-import { activityState, emailLinkState, localSignInState, outboxState } from './mailStates'
+import { activityState, emailLinkState, localSignInState, mailActivityState, outboxState } from './mailStates'
 
 const activity = (success: string | null, error: string | null): Activity =>
   ({ server: 'mail.example.com:993', last_success_at: success, last_error_at: error, last_error: error && 'timed out' })
@@ -17,6 +17,22 @@ describe('how reading, sending or signing in through the identity provider goes'
     ['only failures', activity(null, '2026-12-10T09:00:00Z'), 'failing'],
   ])('%s', (_, given, state) => {
     expect(activityState(given)).toBe(state)
+  })
+})
+
+describe('how reading or sending mail goes, as the activity record tells it', () => {
+  const since = '2026-12-10T08:55:00Z'
+  const failed = activity('2026-12-10T09:00:00Z', '2026-12-10T09:05:00Z')
+  it.each([
+    ['not configured', null, null, 'notConfigured'],
+    ['no longer configured, though it had failed', null, since, 'notConfigured'],
+    ['nothing tried since the core started', activity(null, null), null, 'idle'],
+    ['nothing tried since the core started, and failing from before', activity(null, null), since, 'failing'],
+    ['only successes', activity('2026-12-10T09:00:00Z', null), null, 'working'],
+    ['one failure, which may pass', failed, null, 'lastFailed'],
+    ['failing for longer', failed, since, 'failing'],
+  ])('%s', (_, given, failingSince, state) => {
+    expect(mailActivityState(given, failingSince)).toBe(state)
   })
 })
 

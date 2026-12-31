@@ -403,7 +403,7 @@ async fn identify_sender(
     let requester_id =
         crate::requesters::create(tx, customer_id, address, name, &CustomerAccess::All)
             .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .map_err(crate::error::Error::into_anyhow)?;
     Ok(Some((requester_id, customer_id)))
 }
 
@@ -463,7 +463,7 @@ async fn insert_message(
         },
     )
     .await
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    .map_err(crate::error::Error::into_anyhow)?;
     Ok(id)
 }
 

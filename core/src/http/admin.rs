@@ -22,6 +22,7 @@ use super::{ApiError, AppState, Problem};
 use crate::agents::{self, AgentAccount};
 use crate::auth::SignedIn;
 use crate::customer_access::{CustomerAccessChange, DefaultCustomerAccess};
+use crate::faults::{self, Attempted};
 use crate::mail_status::Activity;
 use crate::roles::{self, Permission, Role};
 
@@ -631,8 +632,16 @@ pub struct OutboxState {
 pub struct MailState {
     /// Reading the mailbox; null when no mailbox is configured.
     reading: Option<Activity>,
+    /// Since when reading does not work, as the activity record tells it: the first failed attempt, once
+    /// there were three in a row over 15 seconds or more, also from before the core started. Null while it
+    /// works.
+    #[serde(with = "time::serde::rfc3339::option")]
+    reading_failing_since: Option<OffsetDateTime>,
     /// Sending replies; null when no server is configured, and replies wait in the outbox.
     sending: Option<Activity>,
+    /// Since when sending does not work, likewise.
+    #[serde(with = "time::serde::rfc3339::option")]
+    sending_failing_since: Option<OffsetDateTime>,
     /// The address replies come from; null when agents cannot reply.
     from_address: Option<String>,
     outbox: OutboxState,
@@ -668,7 +677,9 @@ async fn mail_state(
     .await?;
     Ok(Json(MailState {
         reading: state.mail.reading.as_ref().map(|t| t.snapshot()),
+        reading_failing_since: faults::since(&state.db, Attempted::MailReading).await?,
         sending: state.mail.sending.as_ref().map(|t| t.snapshot()),
+        sending_failing_since: faults::since(&state.db, Attempted::MailSending).await?,
         from_address: state.sender.as_ref().map(|s| s.address.clone()),
         outbox: OutboxState {
             waiting,

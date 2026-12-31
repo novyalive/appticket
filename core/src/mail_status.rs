@@ -12,8 +12,8 @@ use utoipa::ToSchema;
 pub struct Activity {
     /// The server's host and port, or the identity provider's issuer; never the credentials.
     pub server: String,
-    /// Reading: the last read that worked. Sending: the last message sent. Identity provider:
-    /// the last sign-in it confirmed.
+    /// Reading: the last read that worked. Sending: the last message sent, or when the server answered
+    /// again after it had failed. Identity provider: the last sign-in it confirmed.
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_success_at: Option<OffsetDateTime>,
     /// The last failure since the core started, with any credentials taken out.

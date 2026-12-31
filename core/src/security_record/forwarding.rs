@@ -29,6 +29,12 @@
 //! attempts that failed, since when, and why the last one did, from the first failure until nothing waits
 //! ([`super::syslog_server::current`] reads them), and how many entries were removed at the end of their
 //! retention time before they could be sent.
+//!
+//! A server that fails for longer than a moment has a fault, which the record tells of as of any other
+//! ([`crate::faults`]): the entry of its beginning is written once, waits with the others and reaches the server
+//! when it is back; that of its end is written when nothing waits any more, and is sent right after. So the
+//! two say the same as Administration does, and a server that takes nothing is given no more entries than
+//! one for its failing.
 
 use std::time::Duration;
 
@@ -37,11 +43,12 @@ use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::SecurityRecordEntry;
 use super::connection::{Failed, send};
 use super::syslog_message::{frames, hostname};
 use super::syslog_server::{SyslogServer, being_changed, set_up_now};
+use super::{Concerned, Recording, SecurityRecordEntry, What, Written};
 use crate::clock::Clock;
+use crate::faults::{EndedBy, FaultOf, is_a_fault};
 
 /// The SQL condition that an `entry` of the record that waits is of a category that the `server` is not sent.
 /// One of a change of the server is never left out: until the server confirms it, it goes whatever the
@@ -113,9 +120,11 @@ impl Forwarder {
     }
 
     /// Sends what waits, `every` so often, until `stop`: then it ends what it is sending if that takes
-    /// no longer than [`STOPPING`], and leaves the turn to the next core.
+    /// no longer than [`STOPPING`], and leaves the turn to the next core. What waits when it is told to stop,
+    /// such as the entry of the stop, is sent within that time too.
     pub async fn forward_every(mut self, every: Duration, stop: CancellationToken) {
-        while !stop.is_cancelled() {
+        loop {
+            let last = stop.is_cancelled();
             let stopping = async {
                 stop.cancelled().await;
                 tokio::time::sleep(STOPPING).await;
@@ -127,7 +136,11 @@ impl Forwarder {
                     if let Err(error) = self.give_the_turn_back().await {
                         tracing::warn!(%error, "leaving the turn to send the activity record failed");
                     }
+                    return;
                 }
+            }
+            if last {
+                return;
             }
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
@@ -218,8 +231,9 @@ impl Forwarder {
         .bind(&cleared)
         .execute(&mut *tx)
         .await?;
-        all_well_if_nothing_waits(&mut tx).await?;
+        let ended = all_well_if_nothing_waits(&mut tx, &self.clock, EndedBy::NothingWaits).await?;
         tx.commit().await?;
+        super::log(ended);
         Ok(true)
     }
 
@@ -287,8 +301,9 @@ impl Forwarder {
         .bind(set_up.id)
         .execute(&mut *tx)
         .await?;
-        all_well_if_nothing_waits(&mut tx).await?;
+        let ended = all_well_if_nothing_waits(&mut tx, &self.clock, EndedBy::WorksAgain).await?;
         tx.commit().await?;
+        super::log(ended);
         Ok(true)
     }
 
@@ -364,12 +379,15 @@ impl Forwarder {
             at: now,
             wait: last.map_or(FIRST_WAIT, |last| (last.wait * 2).min(LONGEST_WAIT)),
         });
+        let mut tx = self.db.begin().await?;
         // The server is the same by the values that `SyslogServer::is_reached_as` compares.
-        sqlx::query(
+        let failing: Option<(i32, OffsetDateTime, bool)> = sqlx::query_as(
             "UPDATE syslog_server SET failed_attempts = failed_attempts + 1,
-                 failing_since = coalesce(failing_since, $1), failing_for = $2
+                 failing_since = coalesce(failing_since, $1), failing_for = $2,
+                 fault_recorded = fault_recorded AND failing_since IS NOT NULL
              WHERE setup_id = $3 AND (host, port, encrypted) = ($4, $5, $6)
-               AND certificate_authority IS NOT DISTINCT FROM $7",
+               AND certificate_authority IS NOT DISTINCT FROM $7
+             RETURNING failed_attempts, failing_since, fault_recorded",
         )
         .bind(now)
         .bind(failed.why)
@@ -378,24 +396,73 @@ impl Forwarder {
         .bind(i32::from(set_up.server.port))
         .bind(set_up.server.encrypted)
         .bind(&set_up.server.certificate_authority)
-        .execute(&self.db)
+        .fetch_optional(&mut *tx)
         .await?;
+        let began = match failing {
+            Some((attempts, since, false)) if is_a_fault(attempts, since, now) => {
+                sqlx::query("UPDATE syslog_server SET fault_recorded = true")
+                    .execute(&mut *tx)
+                    .await?;
+                let what = What::FaultBegan {
+                    of: FaultOf::SyslogServer,
+                    since,
+                    reason: failed.why.into(),
+                };
+                let recording = Recording::core(&self.clock);
+                let entry = super::write(&mut *tx, recording, what, &Concerned::SyslogServer);
+                Some(entry.await?)
+            }
+            _ => None,
+        };
+        tx.commit().await?;
+        super::log(began);
         Ok(())
     }
 }
 
-/// Forgets the attempts that failed once nothing waits for the server any more, whose row `tx` holds.
+/// Forgets the attempts that failed once nothing waits for the server any more, whose row `tx` holds: with the
+/// entry of the end of its fault, ended `by` what the caller knows, if it had one. That entry then waits in
+/// its turn, for a server that does not fail.
 pub(super) async fn all_well_if_nothing_waits(
     tx: &mut Transaction<'_, Postgres>,
-) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE syslog_server
-         SET failed_attempts = 0, failing_since = NULL, failing_for = NULL
-         WHERE failing_since IS NOT NULL AND NOT EXISTS (
+    clock: &Clock,
+    by: EndedBy,
+) -> sqlx::Result<Option<Written>> {
+    let failing: Option<(OffsetDateTime, bool)> = sqlx::query_as(
+        "UPDATE syslog_server server
+         SET failed_attempts = 0, failing_since = NULL, failing_for = NULL, fault_recorded = false
+         FROM (SELECT failing_since, fault_recorded FROM syslog_server) until_now
+         WHERE server.failing_since IS NOT NULL AND NOT EXISTS (
              SELECT FROM security_record_to_send waiting
-             WHERE waiting.setup_id = syslog_server.setup_id)",
+             WHERE waiting.setup_id = server.setup_id)
+         RETURNING until_now.failing_since, until_now.fault_recorded",
     )
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(())
+    match failing {
+        Some((since, true)) => end_of_fault(tx, clock, since, by).await.map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Writes the entry of the end of the server's fault, which it had `since`.
+pub(super) async fn end_of_fault(
+    tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
+    since: OffsetDateTime,
+    by: EndedBy,
+) -> sqlx::Result<Written> {
+    let what = What::FaultEnded {
+        of: FaultOf::SyslogServer,
+        since,
+        until: clock.now(),
+        by,
+    };
+    super::write(
+        &mut **tx,
+        Recording::core(clock),
+        what,
+        &Concerned::SyslogServer,
+    )
+    .await
 }

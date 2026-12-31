@@ -47,6 +47,7 @@ mod live_details;
 mod moves_within_access;
 mod my_open_count;
 mod name_lists;
+mod operation_in_the_record;
 mod own_pages;
 mod own_password;
 mod parents_within_access;

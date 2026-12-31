@@ -13,7 +13,9 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
+use crate::faults::{self, Attempted, EndedBy};
 use crate::roles::Permission;
+use crate::security_record::connection::SyslogFailure;
 use crate::security_record::{self, Concerned, Recording, What};
 
 pub mod removal;
@@ -255,7 +257,8 @@ async fn hold(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<Held> {
         .ok_or(Error::NotFound("add-on"))
 }
 
-/// Switches an add-on on or off. While it is off its token is refused and its events wait.
+/// Switches an add-on on or off. While it is off its token is refused and its events wait. One that did not
+/// answer has no fault once it is off.
 pub async fn set_enabled(
     db: &PgPool,
     recording: Recording<'_>,
@@ -278,10 +281,17 @@ pub async fn set_enabled(
     .execute(&mut *tx)
     .await?;
     let what = What::AddonSwitched { on: enabled };
-    let entry =
-        security_record::write(&mut *tx, recording, what, &concerned(addon.id, name)).await?;
+    let concerned = concerned(addon.id, name);
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
+    let ended = if enabled {
+        None
+    } else {
+        let addon = Attempted::Addon(addon.id);
+        let by = EndedBy::SwitchedOff;
+        faults::end(&mut tx, recording.clock, addon, &concerned, by).await?
+    };
     tx.commit().await?;
-    entry.log();
+    security_record::log([Some(entry), ended].into_iter().flatten());
     Ok(())
 }
 
@@ -496,6 +506,11 @@ pub struct AddonRow {
     /// Since when they are counted: when the first of them ended; none while there is none.
     #[serde(with = "time::serde::rfc3339::option")]
     pub ended_undelivered_since: Option<OffsetDateTime>,
+    /// Since when the add-on does not answer, as the activity record tells it: the first attempt that it
+    /// did not answer, once there were three in a row over 15 seconds or more. None while it answers or is
+    /// switched off.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub not_answering_since: Option<OffsetDateTime>,
 }
 
 /// An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its
@@ -522,7 +537,10 @@ pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
                 (SELECT d.last_error FROM event_deliveries d
                  WHERE d.addon_id = a.id AND d.delivered_at IS NULL AND d.last_error IS NOT NULL
                  ORDER BY d.next_attempt_at DESC NULLS LAST LIMIT 1) AS last_error,
-                a.ended_undelivered, a.ended_undelivered_since
+                a.ended_undelivered, a.ended_undelivered_since,
+                (SELECT f.failing_since FROM faults f
+                 WHERE (f.of, f.which) = ('addon', a.id::text) AND f.began_at IS NOT NULL)
+                    AS not_answering_since
          FROM addons a ORDER BY a.name",
     )
     .fetch_all(db)
@@ -867,7 +885,8 @@ async fn data_for(
 /// - When the add-on does not answer, all its events wait, for up to [`LONGEST_WAIT_UNANSWERED`], also
 ///   when it is always for the same one that it does not. Then one is tried, of those tried least, so
 ///   that an event the add-on never answers does not stay in front of the others. Once it answers, all go,
-///   the oldest first.
+///   the oldest first. The record tells of an add-on that does not answer ([`crate::faults`]); one that
+///   refuses answers.
 pub async fn deliver_due(
     db: &PgPool,
     client: &reqwest::Client,
@@ -931,7 +950,11 @@ pub async fn deliver_due(
             .body(body)
             .send()
             .await;
-        let answered = answer.is_ok();
+        let no_answer = answer
+            .as_ref()
+            .err()
+            .map(|error| faults::of_connection(error).unwrap_or(SyslogFailure::NoAnswer));
+        let answered = no_answer.is_none();
         let outcome = answer.map_err(anyhow::Error::from).and_then(|r| {
             if r.status().is_success() {
                 Ok(())
@@ -995,6 +1018,11 @@ pub async fn deliver_due(
         }
         tx.commit().await?;
         note_answered(db, &due, answered, now).await?;
+        let addon = Attempted::Addon(due.addon_id);
+        match no_answer {
+            Some(why) => faults::failed(db, clock, addon, why).await,
+            None => faults::works(db, clock, addon).await,
+        }
     }
 }
 

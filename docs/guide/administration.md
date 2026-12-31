@@ -115,6 +115,9 @@ and since when: the add-on did not hear of those messages and tickets. The count
 If it grows, check that the add-on runs, that its URL is right and that it was not left switched off.
 While events still wait, the page also says why the latest delivery failed.
 
+An add-on that has not answered for longer than a moment is shown as **not answering**, with since when, and
+the [activity record](#of-operation) has an entry of it.
+
 Under each add-on is the URL the core reaches it at. Only an Administrator changes it, or the command
 line: the permission to manage add-ons is not enough.
 
@@ -123,8 +126,9 @@ When two add-ons give the same measure of an asset, such as its memory, agents s
 
 ## Mail and sign-in
 
-Whether reading and sending mail work, the replies that wait or were given up, and how agents and
-requesters sign in. The settings themselves are on the server. The [inbox time
+Whether reading and sending mail work, or since when they do not, the replies that wait or were given up, and
+how agents and requesters sign in. The [activity record](#of-operation) tells of each time that one of the two
+stopped working; **The last attempt failed** is a failure that may still pass. The settings themselves are on the server. The [inbox time
 limit](inbox.md#the-time-limit) is set here too.
 
 ## Remote sessions
@@ -146,7 +150,8 @@ syslog server gets it, and has a **severity**, by what happened alone:
 |---|---|
 | **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data |
 | **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details |
-| **Tickets** and **Operation** | Nothing yet: this version writes no entry of them |
+| **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
+| **Tickets** | Nothing yet: this version writes no entry of them |
 
 [The severities](syslog.md#the-severities) of every kind of entry are in the page on the syslog server.
 
@@ -218,6 +223,55 @@ not name one after a person.
 
 Changes to customers, the SLA they have included, sites, requesters, assets, services and links leave no
 entry.
+
+### Of operation
+
+The core writes these by itself. They help to see when something broke and for how long; what is wrong now
+is also under **Mail and sign-in**, **Add-ons** and **Syslog server**, since the same moment.
+
+A **fault** is something that has not worked for longer than a moment: three attempts in a row have failed,
+over 15 seconds or more. There is one entry when it begins and one when it ends, whatever the attempts in
+between, and none for a failure that passes at once, such as a server that restarts. Both say since when it
+did not work, which is the first failed attempt, some time before the entry; the last one also says how long
+it lasted. A restart of the help desk in the middle changes nothing of this. A fault without the entry of its end
+is still there.
+
+| What happened | What it means | What to do |
+|---|---|---|
+| **Core started** | The help desk was started, in that version. | Nothing, if you expected it. |
+| **Core stopped** | It was stopped as it should be, by an upgrade, a restart or whoever runs it. | Nothing, if you expected it. Until it starts nobody can use the help desk. |
+| **Core ended without stopping** | It was not told to stop, or was given no time: it was killed, it ran out of memory, the machine went off. It says when it was last at work. The next core writes it, up to two minutes after its start. | Look at the container's log and at the machine around that moment. If it happens again, check the memory the container may use. After a backup made while the help desk ran is restored there is one too, and nothing to do. |
+| **Core upgraded** | Another version runs than before, or changes were applied to the database, which it says by their numbers. | Nothing, if you expected it. |
+| **The database could not be reached** | The core could not reach its database: nobody could use the help desk, and no mail was read. The entry has the time when it began, but it is written only once the database is back: meanwhile the container's log says it. | Check the database, its disk and the network to it, and why it was away. |
+| **End of the database's fault** | The core reaches it again. It says for how long it did not. | Nothing. |
+| **Reading mail stopped working** | New e-mail does not become messages in the inbox. None is lost: it stays in the mailbox, and is read once it works again. | [What the reason says](#why-something-does-not-work). |
+| **End of the fault in reading mail** | It works again, or no mailbox is set any more: the entry says which, and for how long it had not worked. | Nothing: what arrived meanwhile is read now. |
+| **Sending mail stopped working** | Replies to requesters and links to the portal wait. A reply is tried again less and less often, and given up in the end. | [What the reason says](#why-something-does-not-work), then look under **Mail and sign-in** at the replies given up. |
+| **End of the fault in sending mail** | It works again, or no server is set any more. While it does not, the help desk tries once a minute, also with nothing to send. | Nothing: what waits goes by itself. |
+| **The add-on stopped answering** | What that add-on does has stopped: its events wait, and its assets show no state. One that answers with a refusal has no such entry. | Check that it runs and that its URL is right, [under Add-ons](#add-ons), and what the reason says. If you no longer use it, switch it off. |
+| **End of the add-on's fault** | It answers again, or it was switched off. | Nothing: the events that waited are delivered now. |
+| **Events for the add-on ended undelivered** | They were removed 30 days after they were made, and the add-on never heard of those messages and tickets. The entry says how many since the last such entry, one a day at most, and how many in all. | See why it does not get them: it does not run, it refuses them or it was left switched off. |
+| **The syslog server stopped taking entries** | Entries wait, and none is lost until its retention time ends. The server gets this one too, once it is back, if its category and severity are sent. | [When entries do not arrive](syslog.md#when-entries-do-not-arrive). |
+| **End of the syslog server's fault** | All those that waited have arrived; or the server was removed, or nothing waits for it any more. | Nothing. |
+| **Entries of the record removed** | Their [retention time](#how-long-it-is-kept) ended. It says how many of each category since the last such entry, one a day at most. | Nothing. Keep them for longer if you need to. |
+| **Setting missing** | The core started without a setting that something needs. It says which one, by the name it has on the server, once and not at every start. | If the help desk is to do that, [give it on the server](../deploy.md); otherwise nothing. `HD_IMAP_URL` is for reading mail; `HD_SMTP_URL` and `HD_MAIL_FROM` are for sending it, both of them; `HD_PUBLIC_URL` is the address in the links it sends; without `HD_TRUSTED_PROXIES`, behind a proxy, every sign-in seems to come from the proxy's address. |
+| **Setting given** | The core started with a setting that was missing until then. | Nothing. |
+
+#### Why something does not work
+
+The entry gives one reason, in the same words for everything. The core's own log has what the server
+answered, or the error in full.
+
+| The reason | What to do |
+|---|---|
+| Its name was not found; the connection was refused; there was no answer; anything on its certificate or on encryption; it closed the connection | The same as [for a syslog server](syslog.md#when-the-server-does-not-take-what-it-is-sent): check the address, the port, the firewall, the certificate. |
+| It did not take the user name or the password | Has the password of the mailbox, or of the database, been changed or has it expired? Give the new one on the server. |
+| The mailbox could not be opened | Check the name of the mailbox in `HD_IMAP_URL`, and that the account may read it. |
+| It answered that it cannot do it now | The server has a problem of its own, or too many connections: look at its log. |
+| It refused several messages, one after the other | The mail server did not take the replies: check that it lets this account send from the address the replies come from. |
+| It answered something that was not expected | Check that the address and the port are those of a mail server of that kind. |
+| A message that was read could not be kept | Look at the core's log for what message it was, and why. |
+| The file of the certificate authorities could not be read | Check the path in `HD_MAIL_CA_FILE`, and restart the core. |
 
 ### What is not in it
 

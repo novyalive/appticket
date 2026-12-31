@@ -2728,7 +2728,25 @@
                 "asset_kind.created",
                 "asset_kind.edited",
                 "addon.display_name_changed",
-                "live_details_order.changed"
+                "live_details_order.changed",
+                "core.started",
+                "core.stopped",
+                "core.stopped_unexpectedly",
+                "core.upgraded",
+                "database.fault_began",
+                "database.fault_ended",
+                "mail_reading.fault_began",
+                "mail_reading.fault_ended",
+                "mail_sending.fault_began",
+                "mail_sending.fault_ended",
+                "addon.fault_began",
+                "addon.fault_ended",
+                "addon.events_undelivered",
+                "syslog_server.fault_began",
+                "syslog_server.fault_ended",
+                "security_record.entries_removed",
+                "setting.missing",
+                "setting.given"
               ]
             }
           },
@@ -2974,7 +2992,25 @@
                 "asset_kind.created",
                 "asset_kind.edited",
                 "addon.display_name_changed",
-                "live_details_order.changed"
+                "live_details_order.changed",
+                "core.started",
+                "core.stopped",
+                "core.stopped_unexpectedly",
+                "core.upgraded",
+                "database.fault_began",
+                "database.fault_ended",
+                "mail_reading.fault_began",
+                "mail_reading.fault_ended",
+                "mail_sending.fault_began",
+                "mail_sending.fault_ended",
+                "addon.fault_began",
+                "addon.fault_ended",
+                "addon.events_undelivered",
+                "syslog_server.fault_began",
+                "syslog_server.fault_ended",
+                "security_record.entries_removed",
+                "setting.missing",
+                "setting.given"
               ]
             }
           },
@@ -12522,7 +12558,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Reading: the last read that worked. Sending: the last message sent. Identity provider:\nthe last sign-in it confirmed."
+            "description": "Reading: the last read that worked. Sending: the last message sent, or when the server answered\nagain after it had failed. Identity provider: the last sign-in it confirmed."
           },
           "server": {
             "type": "string",
@@ -12883,6 +12919,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "not_answering_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the add-on does not answer, as the activity record tells it: the first attempt that it\ndid not answer, once there were three in a row over 15 seconds or more. None while it answers or is\nswitched off."
           },
           "pending": {
             "type": "integer",
@@ -14174,7 +14218,12 @@
           "inbox_time_limit",
           "topic",
           "asset_kind",
-          "live_details_order"
+          "live_details_order",
+          "core",
+          "database",
+          "mail_reading",
+          "mail_sending",
+          "setting"
         ]
       },
       "Conflict": {
@@ -15933,7 +15982,25 @@
           "asset_kind.created",
           "asset_kind.edited",
           "addon.display_name_changed",
-          "live_details_order.changed"
+          "live_details_order.changed",
+          "core.started",
+          "core.stopped",
+          "core.stopped_unexpectedly",
+          "core.upgraded",
+          "database.fault_began",
+          "database.fault_ended",
+          "mail_reading.fault_began",
+          "mail_reading.fault_ended",
+          "mail_sending.fault_began",
+          "mail_sending.fault_ended",
+          "addon.fault_began",
+          "addon.fault_ended",
+          "addon.events_undelivered",
+          "syslog_server.fault_began",
+          "syslog_server.fault_ended",
+          "security_record.entries_removed",
+          "setting.missing",
+          "setting.given"
         ]
       },
       "KnownUnit": {
@@ -16208,6 +16275,14 @@
               }
             ]
           },
+          "reading_failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when reading does not work, as the activity record tells it: the first failed attempt, once\nthere were three in a row over 15 seconds or more, also from before the core started. Null while it\nworks."
+          },
           "sending": {
             "oneOf": [
               {
@@ -16218,6 +16293,14 @@
                 "type": "null"
               }
             ]
+          },
+          "sending_failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when sending does not work, likewise."
           }
         }
       },

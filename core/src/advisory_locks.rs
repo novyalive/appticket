@@ -72,6 +72,12 @@
 //! and once made takes its event, alone: whoever holds an event waits for nothing more.
 //! Whether the add-on answered is kept in its row after that, in a statement of its own.
 //!
+//! What the activity record tells of how the product runs is kept in rows that nothing else locks, each
+//! taken after what it is about and before the entry: what fails (`faults`), after the add-on, held shared,
+//! when it is of one; the core's own run (`core_runs`) and the version there was (`installed_version`), with
+//! nothing before them; how many entries were removed (`entries_removed`), by the core that has the turn to
+//! remove them. The fault of the syslog server is in the server's row.
+//!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before
 //! them. An update does so only for the references it changes, but the second update of a row in one

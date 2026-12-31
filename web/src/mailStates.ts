@@ -14,6 +14,19 @@ export function activityState(activity: Activity | null): 'working' | 'failing' 
 }
 
 /**
+ * How reading or sending mail goes. It fails while the activity record has a fault of it, `failingSince`, also
+ * from before the core started; an attempt that failed since the last success is only that, until it is one.
+ */
+export function mailActivityState(
+  activity: Activity | null, failingSince: string | null | undefined,
+): ReturnType<typeof activityState> | 'lastFailed' {
+  const state = activityState(activity)
+  if (state === 'notConfigured') return state
+  if (failingSince) return 'failing'
+  return state === 'failing' ? 'lastFailed' : state
+}
+
+/**
  * Local sign-in is switched off only while there is an identity provider, whose configuration can go
  * afterwards: then no agent can sign in.
  */

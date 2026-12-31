@@ -288,8 +288,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 - There is one record, the activity record, and each of its entries is of one category: security,
   configuration, tickets or operation. The security record is the category security; the rules here hold
-  for every entry unless they name a category. No entry of tickets or of operation is written yet. The
-  entries from before there were categories are security.
+  for every entry unless they name a category. No entry of tickets is written yet. The entries from
+  before there were categories are security.
 - Every kind of entry has one category and one severity (critical, error, warning, notice, informational),
   the same for all its entries.
 - Every change to a setting of the installation has an entry of configuration, unless it is one of security
@@ -335,6 +335,36 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   and how many ended, not counting those that had ended on their own. Asking the command line to switch
   off what is off already does the same, and the entry says that the command line did it. When none
   ends there is no entry.
+- The entries of operation tell how the product runs, and the core writes them. Its start, its stop and
+  another version of it have one, with the migrations applied. A core that ended without stopping is told by
+  the next one, with when it was last at work: at its start, or at most two minutes later, as until then it
+  may be another core at work beside it. A new help desk is no upgrade.
+- A fault is something that does not work for longer than a moment: reading mail, sending it, an add-on, the
+  syslog server, the database. It begins with the third failed attempt in a row, once 15 seconds have passed
+  since the first, and ends with the first that works; it has one entry when it begins and one when it ends,
+  whatever the attempts in between, the restarts and the cores at work. Both say since when it failed, which
+  is the first failed attempt; the last also says how long it lasted, so it stands alone when the first has
+  ended with its retention time. What fails for less leaves no entry. A fault also ends, and its entry says
+  so, when what it is of is no longer there: an add-on switched off, a syslog server removed, mail no longer
+  set up.
+- An add-on has a fault when it does not answer: one that answers with a refusal has none, nor has one that is
+  switched off. Of an add-on that receives events the deliveries say it, and of any other the reading of its
+  assets' states. Sending mail has one when the server does not answer, refuses the password, or refuses
+  several messages to requesters in a row; a single address it does not take is none. While something has a
+  fault and nothing to do, the core tries it once a minute.
+- An entry of a fault has its reason from a fixed list, never the words of a server or a library: no entry
+  of operation holds a password, a token, a URL, the name or the address of a person. A setting is there by
+  its name, without its value.
+- While the database cannot be reached nothing is recorded, and the core's log says so; the two entries of
+  that fault are written once it is back, the first with the time it began.
+- Administration says that reading mail, sending it, an add-on or the syslog server does not work exactly
+  while the record has that fault open.
+- Entries that end with their retention time and events that end undelivered have an entry of operation that
+  says how many: at most one a day, and one a day for each add-on. The removal of such entries themselves is
+  not counted.
+- A setting that a function of the product needs has an entry when the core first starts without it, and one
+  when it is given: `HD_IMAP_URL`, `HD_SMTP_URL`, `HD_MAIL_FROM`, `HD_PUBLIC_URL`, and `HD_TRUSTED_PROXIES`
+  when the public URL is `https://`.
 - No other way of changing what an agent or an add-on may do, or a setting, is there without its entry: a
   route of the API or a command that has none is listed in the tests, with why it needs none.
 - What changes nothing has no entry, such as a role given to an agent who has it, the same closed days in
