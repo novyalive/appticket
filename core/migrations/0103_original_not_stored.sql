@@ -33,4 +33,6 @@ ALTER TABLE mailbox_cursors
     -- server is asked for that instant, as for a mailbox read before the upgrade.
     ADD COLUMN account text,
     -- The last message the mailbox had when it was found numbered anew: up to it, some were read before.
-    ADD COLUMN numbered_anew_to bigint NOT NULL DEFAULT 0;
+    ADD COLUMN numbered_anew_to bigint NOT NULL DEFAULT 0,
+    -- Since when the server does not say when those arrived: the mail waits for it for a limited time.
+    ADD COLUMN arrivals_awaited_since timestamptz;

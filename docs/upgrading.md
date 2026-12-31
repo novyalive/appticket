@@ -121,8 +121,9 @@ the one before may not run on the database they leave: going back then means res
   answers.
 - The messages of a ticket and of the inbox also give `text_not_kept`, null but for a received e-mail whose text
   was not kept: `{"why": "too_large", "size": 32925286}`, with its size in bytes, `{"why": "not_given"}` or
-  `{"why": "unreadable"}`. The text in its place, in English, no longer says `Only its headers were kept.`, and one
-  that could not be read has `[This message could not be read.]` where its text was empty.
+  `{"why": "unreadable"}`. Of the e-mails received from now on, the text in its place, in English, no longer says
+  `Only its headers were kept.`, and one that could not be read has `[This message could not be read.]` where the
+  text was empty.
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.
 - `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
   name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission

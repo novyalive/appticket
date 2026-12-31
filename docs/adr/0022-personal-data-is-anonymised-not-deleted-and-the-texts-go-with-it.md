@@ -31,9 +31,8 @@ same words, as they may be about something else, its original stays with them.
 What the product does not use is not kept: the original of an e-mail, with its attachments, is only in the
 mailbox, and no longer stored. As anonymised messages have no identifier, what the core has read of a mailbox
 is known, once the mail server numbers it anew, by when the latest message read arrived: one instant, and
-nothing of who wrote. Keeping the instant of every message would also tell one moved there meanwhile with an old
-date, but is a list to keep for good, as long as the mailbox: such a message is only in the mailbox, and the log
-says that some were skipped.
+nothing of who wrote. A message not read yet with an old date, as one moved there meanwhile, is skipped with
+those read before: it is only in the mailbox, and the log says that some were skipped.
 
 ## Considered options
 
@@ -50,6 +49,8 @@ says that some were skipped.
   or in a form that can be tried against. A count of the removals tells no more than that there was one.
 - **Removing the passage's words wherever they are.** They may be a name or a common word: whoever removes
   is told where else they are, and decides on each.
+- **Keeping when every message read arrived**, to tell also one moved into the mailbox with an old date
+  while it was being numbered anew. It is a list to keep for good, as long as the mailbox, for a rare case.
 - **Remembering the addresses of who was anonymised**, to recognise them when they write again. It
   would keep the very data that was to go; they are a new requester.
 

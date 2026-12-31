@@ -17,6 +17,7 @@ describe('an e-mail kept without its text', () => {
   it.each<[TextNotKept, string, string]>([
     [{ why: 'too_large', size: 32_925_286 }, 'was too large to read (31.4 MiB)', 'era troppo grande per essere letto (31,4 MiB)'],
     [{ why: 'too_large', size: 3072 }, 'was too large to read (3 KiB)', 'era troppo grande per essere letto (3 KiB)'],
+    [{ why: 'too_large', size: 1_048_575 }, 'was too large to read (1 MiB)', 'era troppo grande per essere letto (1 MiB)'],
     [{ why: 'too_large', size: 900 }, 'was too large to read (900 B)', 'era troppo grande per essere letto (900 B)'],
     [{ why: 'not_given' }, 'could not be read: the mail server did not give it', 'non si è potuto leggere: il server di posta non l\'ha fornito'],
     [{ why: 'unreadable' }, 'could not be read', 'non si è potuto leggere'],

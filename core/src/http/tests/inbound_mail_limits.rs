@@ -26,7 +26,7 @@ const HEADER_CAP: usize = 256 * 1024;
 
 /// A limit of time that runs out in a test, long enough for a busy machine not to trip it where
 /// the server answers.
-const SHORT: Duration = Duration::from_secs(2);
+pub(super) const SHORT: Duration = Duration::from_secs(2);
 
 /// One that does not.
 const PATIENT: Duration = Duration::from_secs(20);
@@ -205,6 +205,8 @@ pub(super) enum Fault {
     Unsized { uid: usize },
     /// Closes the connection when asked when messages arrived.
     BreaksOffAtArrivals,
+    /// Answers when messages arrived with what is no answer, and whose they are.
+    GarblesArrivals,
     /// Refuses to say when messages arrived.
     RefusesArrivals,
     /// Gives NIL for when each message arrived.
@@ -330,8 +332,10 @@ async fn serve(
                     } else {
                         String::new()
                     };
-                    let listed =
-                        format!("* {uid} FETCH (UID {uid} INTERNALDATE {arrived}{id})\r\n");
+                    let listed = match fault {
+                        Some(Fault::GarblesArrivals) => format!("* {uid} FETCH {id}"),
+                        _ => format!("* {uid} FETCH (UID {uid} INTERNALDATE {arrived}{id})\r\n"),
+                    };
                     client.write_all(listed.as_bytes()).await?;
                 }
             } else if let Some(first) = uids.strip_suffix(":*") {

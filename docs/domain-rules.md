@@ -12,8 +12,8 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   attaches it to an existing ticket or discards it.
 - Of an e-mail the help desk keeps what it shows and uses: the sender, the subject, the text and the
   identifiers that tell which messages it answers. The original, with its attachments, its HTML and its
-  other headers, is only in the mailbox, which the core changes nothing of. Those stored before an upgrade
-  to the version that stores them no longer stay.
+  other headers, is only in the mailbox, which the core changes nothing of. Originals stored before the
+  upgrade stay in the database for now.
 - An e-mail over the size limit of the install is not read whole: it is kept with its sender and
   subject, joins its ticket, opens one or waits in the inbox by its headers as any
   other, and in place of its text says that it was too large and how large it was. So is one the mail server
@@ -29,6 +29,13 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   identifier (Message-ID): skipped when the help desk has it, stored when it has not or when there is none, also
   if this stores again one whose identifier is no longer here. One that arrived later, or that comes after that
   moment, is read as any other.
+- So the mail that a first read left alone stays out of the help desk, but for what arrived in the very second of
+  the last of it, which is stored when the mailbox is numbered anew.
+- While the mail server does not answer when the messages of a mailbox numbered anew arrived, or refuses to say,
+  the core asks it again at every read until an hour after the first failure, and reads no mail meanwhile;
+  Administration says that reading fails. Then it reads the mail and tells by the identifiers alone: the mail
+  that a first read left alone comes into the help desk too, and a message whose identifier is no longer here
+  is stored again.
 - The cost of that rule is accepted: a message that was not read yet and has an old date, such as one moved into
   the mailbox while it was being numbered anew, is skipped too, and is only in the mailbox. The core's log says
   how many were skipped whose identifiers the help desk does not have.
@@ -732,11 +739,11 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   and by the words on each side of the mark, those of at least 4 characters also where they are written
   apart. Accents are the same however they are encoded; capitals are not the same as small letters.
 - Nothing can be changed in the original of an e-mail received when originals were still stored, which goes
-  whole, with its attachments, when the passage goes from the message's text. When that text keeps the same words, and whoever removes is told,
-  the original stays too, until they are removed from there. When the text does not have them, the original
-  goes if they can be read in it: in its texts, in what its HTML shows, or in a link or the words that
-  describe a picture; how the HTML is written, as its styles and sizes, does not count. The message stays as
-  the ticket shows it. Nothing in the product reads an original.
+  whole, with its attachments, when the passage goes from the message's text. When that text keeps the same
+  words, and whoever removes is told, the original stays too, until they are removed from there. When the text
+  does not have them, the original goes if they can be read in it: in its texts, in what its HTML shows, or in a
+  link or the words that describe a picture; how the HTML is written, as its styles and sizes, does not count.
+  The message stays as the ticket shows it. Nothing in the product reads an original.
 - What has left stays as it was: an e-mail already sent, a message an add-on already received, a backup. An
   e-mail that comes later and quotes the passage brings it again.
 - The ticket stays as it was: its state, deadlines, instants and history do not change. The activity record

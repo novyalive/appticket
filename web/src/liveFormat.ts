@@ -67,7 +67,7 @@ const bitRateNames = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps']
  * The value scaled to the largest of `names` that keeps it, once rounded, below `base`: 1023.999 GB
  * reads 1 TB, not 1,024 GB.
  */
-function scaled(value: number, base: number, names: readonly string[], numbers: Intl.NumberFormat): string {
+export function scaled(value: number, base: number, names: readonly string[], numbers: Intl.NumberFormat): string {
   // Rounded as `numbers` rounds, to two decimals.
   const rounded = (step: number) => Math.round((Math.abs(value) / base ** step) * 100) / 100
   let step = 0
