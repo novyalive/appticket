@@ -42,7 +42,7 @@ jobs:
       HD_DATABASE_URL: postgres://hd:hd@127.0.0.1:25432/hd
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # The test identity provider, as in compose.yaml. Not a service: it needs a start command
       # and the realm file from the checkout. It starts while the code builds.
       - name: Start Keycloak
@@ -60,11 +60,12 @@ jobs:
           CONTAINER_ENGINE=docker IMAGE=docker.io/library/postgres:${{ matrix.postgres }}
           bash scripts/tls-test-database.sh "$RUNNER_TEMP/tls-database"
           >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: clippy, rustfmt
       # A cache per leg, so that the leg without clippy does not save the one the other restores.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: postgres-${{ matrix.postgres }}
       - if: matrix.checks
@@ -115,12 +116,14 @@ jobs:
       HD_TEST_ZABBIX_URL: http://127.0.0.1:25180
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # It sets up its database while the code builds.
       - name: Start Zabbix
         run: docker compose --profile zabbix up -d zabbix-db zabbix-server zabbix-web
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: zabbix
       - run: cargo build --locked -p hd-core
@@ -159,12 +162,14 @@ jobs:
       HD_TEST_MESHCENTRAL_URL: https://127.0.0.1:25443
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # Its account is made first, then it makes its certificates while the code builds.
       - name: Start MeshCentral
         run: docker compose --profile meshcentral up -d meshcentral
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: meshcentral
       - run: cargo build --locked -p hd-core
@@ -191,8 +196,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
@@ -213,8 +218,8 @@ jobs:
     env:
       ASTRO_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
@@ -226,11 +231,19 @@ jobs:
   clean:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # The denylist is private and never committed; CI runs the other checks.
       - run: bash scripts/scan-clean.sh
         env:
           SCAN_DENYLIST: none
+      # Every action is fixed to a commit and every base image to a digest.
+      - name: What builds the product is fixed to exact versions
+        run: bash scripts/fixed-versions.sh
+      # An update proposed for one of the files that name Node.js leaves the others behind.
+      - name: One version of Node.js
+        run: bash scripts/node-version.sh
+      - name: The checks on versions, tested
+        run: bash scripts/test-fixed-versions.sh
       # The README and the install guides say which version to install and where its guide is.
       - name: The guides' versions
         run: bash scripts/guide-versions.sh
@@ -257,8 +270,8 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: azure/setup-helm@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       # What the chart renders, lints and refuses in each database mode (postgresql.mode), the
       # default values and the staging example included.
       - name: The chart's database modes
@@ -281,8 +294,8 @@ jobs:
       # to the warning saying how its URL and secrets change, and its check command in both forms.
       - name: The add-ons' registrations in the guides
         run: bash scripts/guide-addons.sh
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -293,21 +306,21 @@ jobs:
           tags: hd-core:ci
           cache-from: type=gha,scope=hd
           cache-to: type=gha,scope=hd,mode=max
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
           target: assistant
           push: false
           cache-from: type=gha,scope=hd
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
           target: zabbix
           push: false
           cache-from: type=gha,scope=hd
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -337,8 +350,8 @@ jobs:
   chart-helm3:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: azure/setup-helm@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.19.0
       # Helm 3 asks a cluster for its version even for `helm install --dry-run=client`, which the
@@ -355,12 +368,12 @@ jobs:
   arm64-images:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -371,7 +384,7 @@ jobs:
           tags: hd-core:arm64
           cache-from: type=gha,scope=hd-arm64
           cache-to: type=gha,scope=hd-arm64,mode=max
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -381,7 +394,7 @@ jobs:
           load: true
           tags: hd-assistant:arm64
           cache-from: type=gha,scope=hd-arm64
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -391,7 +404,7 @@ jobs:
           load: true
           tags: hd-zabbix:arm64
           cache-from: type=gha,scope=hd-arm64
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -428,11 +441,11 @@ jobs:
       # Not a version a release can have: a release's tag agrees with the chart's version.
       TEST_VERSION: 0.0.0-ci
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: The release archive's script, tested
         run: bash scripts/test-package-compose.sh
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -442,7 +455,7 @@ jobs:
           load: true
           tags: ghcr.io/novyalive/hd-core:${{ env.TEST_VERSION }}
           cache-from: type=gha,scope=hd
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -451,7 +464,7 @@ jobs:
           load: true
           tags: ghcr.io/novyalive/hd-assistant:${{ env.TEST_VERSION }}
           cache-from: type=gha,scope=hd
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -460,7 +473,7 @@ jobs:
           load: true
           tags: ghcr.io/novyalive/hd-zabbix:${{ env.TEST_VERSION }}
           cache-from: type=gha,scope=hd
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -490,8 +503,8 @@ jobs:
   publish-chart:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: azure/setup-helm@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Start a throwaway registry
         run: docker run -d -p 127.0.0.1:25466:5000 docker.io/library/registry:3.0.0
       - run: bash scripts/test-publish-chart.sh 127.0.0.1:25466

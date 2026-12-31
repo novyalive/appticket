@@ -12,9 +12,13 @@
 # cross-compiled when the image's platform is the other one, so only the last stages run on the
 # image's platform: building for the other one needs the builder to emulate it (QEMU) just for
 # them.
+#
+# The images below are fixed to their digests, those for every platform: Dependabot proposes newer
+# ones (docs/development.md, Updates), and scripts/fixed-versions.sh, run by CI, refuses one
+# without.
 
 # The agents' UI, built into /src/web/dist. It is the same for every platform.
-FROM --platform=$BUILDPLATFORM docker.io/library/node:24.22.3-trixie-slim AS web
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -28,7 +32,7 @@ RUN HD_DOCS_URL="$HD_DOCS_URL" npm run build
 # assembly need, are installed, and /src/cross.env names them to cargo. The caches keep
 # downloaded crates and build output between builds on the same machine; they are not part of
 # any image.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS build
 ARG TARGETARCH
 # Limits parallel compile jobs on small build machines (empty: one per CPU).
 ARG CARGO_BUILD_JOBS=
@@ -68,7 +72,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # The core: the API, the UI, mail reading and sending. `hd serve` by default; any other `hd`
 # command runs the same way (`hd customer add …`, `hd addon add …`).
-FROM docker.io/library/debian:13.7-slim AS core
+FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS core
 LABEL org.opencontainers.image.title="hd-core" \
       org.opencontainers.image.description="Help desk core: API, agents' UI, mail" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
@@ -87,7 +91,7 @@ ENTRYPOINT ["hd"]
 CMD ["serve"]
 
 # The Assistant add-on.
-FROM docker.io/library/debian:13.7-slim AS assistant
+FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS assistant
 LABEL org.opencontainers.image.title="hd-assistant" \
       org.opencontainers.image.description="Help desk Assistant add-on: proposals from a language model" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
@@ -104,7 +108,7 @@ ENTRYPOINT ["hd-assistant"]
 
 # The Zabbix add-on. Its configuration file is named by HD_ZABBIX_CONFIG, which the chart and the
 # Compose install mount; addon.listen there is 0.0.0.0:8091 in a container.
-FROM docker.io/library/debian:13.7-slim AS zabbix
+FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS zabbix
 LABEL org.opencontainers.image.title="hd-zabbix" \
       org.opencontainers.image.description="Help desk Zabbix add-on: hosts as assets, tickets from alerts by rules" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
@@ -121,7 +125,7 @@ ENTRYPOINT ["hd-zabbix"]
 
 # The MeshCentral add-on. Its configuration file is named by HD_MESHCENTRAL_CONFIG, which the chart
 # and the Compose install mount; addon.listen there is 0.0.0.0:8092 in a container.
-FROM docker.io/library/debian:13.7-slim AS meshcentral
+FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS meshcentral
 LABEL org.opencontainers.image.title="hd-meshcentral" \
       org.opencontainers.image.description="Help desk MeshCentral add-on: devices as assets, links to reach them remotely" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
