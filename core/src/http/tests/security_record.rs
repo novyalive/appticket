@@ -887,7 +887,13 @@ async fn reading_the_record_takes_its_permission_and_access_to_all_customers(db:
 
     let others: Vec<Permission> = Permission::ALL
         .into_iter()
-        .filter(|p| *p != Permission::ViewSecurityRecord)
+        .filter(|p| {
+            ![
+                Permission::ViewSecurityRecord,
+                Permission::ManagePersonalData,
+            ]
+            .contains(p)
+        })
         .collect();
     let other = agent_with(&db, "otto@northgate.test", &others, all).await;
     let (status, body) = other.call("GET", RECORD, None).await;
@@ -918,8 +924,8 @@ async fn reading_the_record_takes_its_permission_and_access_to_all_customers(db:
     }
 }
 
-/// After the upgrade the record is empty and only the Administrator role, which allows every
-/// permission, reads it: the roles there before keep what they held and no more.
+/// After the upgrade the record is empty and of the roles there before only the Administrator, which
+/// allows every permission, reads it: the others keep what they held and no more.
 #[sqlx::test(migrations = false)]
 async fn after_the_upgrade_the_record_is_empty_and_only_the_administrator_role_reads_it(
     db: PgPool,
@@ -927,7 +933,13 @@ async fn after_the_upgrade_the_record_is_empty_and_only_the_administrator_role_r
     let migrator = before_the_upgrade(&db, "security record").await;
     let before: Vec<&str> = Permission::ALL
         .into_iter()
-        .filter(|p| *p != Permission::ViewSecurityRecord)
+        .filter(|p| {
+            ![
+                Permission::ViewSecurityRecord,
+                Permission::ManagePersonalData,
+            ]
+            .contains(p)
+        })
         .map(Permission::as_str)
         .collect();
     // Written directly: the code of today knows a permission this schema does not have yet.
@@ -944,8 +956,8 @@ async fn after_the_upgrade_the_record_is_empty_and_only_the_administrator_role_r
     assert_eq!(all_entries(&admin).await, [] as [Value; 0]);
     let roles = admin.get("/api/admin/roles").await;
     let roles = roles.as_array().unwrap();
-    assert_eq!(roles.len(), 4);
-    for role in roles {
+    assert_eq!(roles.len(), 5);
+    for role in roles.iter().filter(|r| r["name"] != "Privacy and security") {
         let held = role["permissions"].as_array().unwrap();
         assert!(!held.contains(&json!("security_record.view")), "{role}");
         if role["name"] == "Everything" {

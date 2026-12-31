@@ -734,6 +734,9 @@ span.state.closed::before { border-color: var(--muted); border-radius: 1px; back
 .conversation-what .subject { color: var(--muted); font-size: 0.8667rem; font-weight: 600; overflow-wrap: anywhere; }
 .conversation-what .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-what .error { font-size: 0.8667rem; overflow-wrap: anywhere; }
+/* Where a passage was removed (WithMarks.tsx), in the agents' UI and in the portal: boxed and in italics,
+   so that it is told from the same word written by someone. */
+.removed-passage { padding: 0 0.3em; border: 1px dashed currentColor; border-radius: 3px; font-style: italic; }
 .conversation-entry:is(.reply, .announcement, .remote-session) .conversation-what { padding-inline-start: 0.9rem; border-inline-start: 3px solid var(--accent); }
 .conversation-entry.remote-session .conversation-what { border-inline-start-color: var(--field-line); }
 .conversation-entry:is(.reply, .announcement) .conversation-kind { color: var(--accent); }
@@ -1353,6 +1356,15 @@ button.link.danger { color: var(--danger); }
 /* A message written from a parent ticket: an announcement, or what resolves its children. */
 .send-form { display: grid; gap: 0.5rem; }
 .send-form > label { color: var(--muted); font-size: 0.8667rem; }
+
+/* The panel that removes a passage (RemovePassage.tsx): the text to select in, then the passage as it
+   goes. */
+.remove-passage .fields > :is(p, blockquote) { margin: 0; }
+.remove-passage textarea { min-height: 8rem; }
+.remove-passage :is(blockquote, .selected-passage) { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 12rem; overflow-y: auto; }
+.remove-passage blockquote { padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-inline-start: 3px solid var(--danger); border-radius: var(--radius); background: var(--surface); }
+.remove-passage .warning { display: grid; gap: 0.4rem; }
+.remove-passage h2:focus { outline: none; }
 
 /* What a move will unlink, and other consequences said before the agent acts, not after: in the
    warning colours, with a bar on the left in the warning's ink, so that the shape marks it too. */

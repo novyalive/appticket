@@ -1,7 +1,7 @@
 // The open ticket's conversation, on one card (.conversation-card in index.css): each thing written
 // on it, with who wrote it, what they are and when beside it, and its changes as quiet lines between
 // them.
-import type { ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { addonName } from './addon'
 import type { TicketChange, TicketDetail, TimelineEntry } from './api/client'
 import { Avatar } from './Avatar'
@@ -11,30 +11,61 @@ import { useI18n } from './i18n/context'
 import { ShortInstant } from './Instant'
 import { breakAfterAt } from './people'
 import { remoteSessionEnd } from './remoteSession'
+import { RemovePassage, type Removable } from './RemovePassage'
 import { assetHref, ticketHref } from './route'
 import { useSession } from './session'
 import { Tag } from './Tag'
+import { WithMarks } from './WithMarks'
 
-export function Conversation({ ticket, writable, history }: {
+/** What removing a passage does to what the ticket's page has: see {@link RemovePassage}. */
+type Removing = Pick<Parameters<typeof RemovePassage>[0], 'onBefore' | 'onRemoved' | 'onFailed' | 'onSignedOut'>
+
+export function Conversation({ ticket, writable, history, removing }: {
   ticket: TicketDetail
   /** The agent can write on the ticket, in the composer under the conversation. */
   writable: boolean
   /** The ticket's history, newest first, as far as it could be read. */
   history: readonly TicketChange[]
+  /** For who can remove passages from what is written; null for who cannot, who is offered nothing. */
+  removing: Removing | null
 }) {
-  const { t } = useI18n()
+  const { t, formatTime } = useI18n()
+  const [removingFrom, setRemovingFrom] = useState<Removable | null>(null)
+  const list = useRef<HTMLOListElement>(null)
+  /** What a message or a note is, for who picks one to remove a passage from. */
+  const named = (entry: Removable) => {
+    const at = formatTime(entry.created_at)
+    if (entry.kind === 'note') return t('removedPassage.from.note', { name: entry.author_name, time: at })
+    return entry.direction === 'outbound'
+      ? t('removedPassage.from.reply', { name: entry.author_name ?? (entry.from_name || entry.from_address), time: at })
+      : t('removedPassage.from.message', { name: entry.from_name || entry.from_address, time: at })
+  }
+  const offer = (entry: TimelineEntry) => {
+    if (!removing || !(entry.kind === 'note' || entry.kind === 'message')) return null
+    if (!(entry.kind === 'note' ? entry.body : entry.body_text).trim()) return null
+    return (
+      <p>
+        <button type="button" className="link" aria-label={t('removedPassage.offerNamed', { from: named(entry) })}
+          onClick={() => setRemovingFrom(entry)}>{t('removedPassage.offer')}</button>
+      </p>
+    )
+  }
   return (
     <Card className="conversation-card">
       {ticket.timeline.length === 0 && <p className="empty">
         {t(writable ? 'ticket.emptyTimelineWrite' : 'ticket.emptyTimeline')}
       </p>}
       {/* Its marks are taken away by the style, and the role with them in some browsers. */}
-      <ol role="list">
+      <ol role="list" ref={list} tabIndex={-1}>
         {conversationOf(ticket.timeline, history).map((item, i) => item.kind === 'change'
           // Two changes can have one instant, as those an upgrade found recorded: their place tells them apart.
           ? <Change key={`change-${item.at}-${i}`} change={item.change} ticket={ticket} />
-          : <Entry key={`${item.entry.kind}-${item.entry.id}`} entry={item.entry} requester={ticket.requester} />)}
+          : <Entry key={`${item.entry.kind}-${item.entry.id}`} entry={item.entry} requester={ticket.requester} offer={offer(item.entry)} />)}
       </ol>
+      {removing && removingFrom && (
+        <RemovePassage number={ticket.number} entry={removingFrom} from={named(removingFrom)} fallback={list} {...removing}
+          onClosed={() => setRemovingFrom(null)} />
+      )}
     </Card>
   )
 }
@@ -76,9 +107,11 @@ function Written({ look, who, address, what, at, children }: {
   )
 }
 
-function Entry({ entry, requester }: {
+function Entry({ entry, requester, offer }: {
   entry: TimelineEntry
   requester: TicketDetail['requester']
+  /** What removes a passage from it, for who can. */
+  offer: ReactNode
 }) {
   const { t, rich, formatTime } = useI18n()
   const { allCustomers } = useSession()
@@ -88,7 +121,8 @@ function Entry({ entry, requester }: {
         who={entry.by_addon ? addonName(entry.author_name, entry.addon_display_name) : entry.author_name}
         what={t(entry.by_addon ? 'entry.writer.addon' : 'entry.writer.agent')}>
         <p className="conversation-kind">{t('entry.noteForAgents')}</p>
-        <p className="body">{entry.body}</p>
+        <p className="body"><WithMarks text={entry.body} marks={entry.removed_passages} /></p>
+        {offer}
       </Written>
     )
   }
@@ -149,7 +183,7 @@ function Entry({ entry, requester }: {
           <SendStatus sentAt={entry.sent_at} gaveUp={entry.gave_up} />
         </p>
         {entry.subject && <p className="subject">{entry.subject}</p>}
-        <p className="body">{entry.body_text}</p>
+        <p className="body"><WithMarks text={entry.body_text} marks={entry.removed_passages} /></p>
         {!entry.sent_at && entry.gave_up && (
           <p className="error" role="alert">
             {t('entry.gaveUp', { error: entry.last_error ?? t('entry.unknownError') })}
@@ -158,6 +192,7 @@ function Entry({ entry, requester }: {
         {!entry.sent_at && !entry.gave_up && entry.last_error && (
           <p className="error">{t('entry.retrying', { error: entry.last_error })}</p>
         )}
+        {offer}
       </Written>
     )
   }
@@ -169,7 +204,8 @@ function Entry({ entry, requester }: {
         <p className="conversation-kind"><Tag>{t(entry.written_in_portal ? 'entry.writtenInPortal' : 'entry.automatic')}</Tag></p>
       )}
       {entry.subject && <p className="subject">{entry.subject}</p>}
-      <p className="body">{entry.body_text}</p>
+      <p className="body"><WithMarks text={entry.body_text} marks={entry.removed_passages} /></p>
+      {offer}
     </Written>
   )
 }

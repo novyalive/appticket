@@ -381,6 +381,11 @@ pub struct TimelineMessage {
     pub subject: String,
     #[serde(default)]
     pub body_text: String,
+    /// Where a passage was removed from `body_text`: where each mark, which reads `[removed]`, starts, in
+    /// characters (Unicode code points) from 0. The same word anywhere else is what someone wrote.
+    /// Empty from a core older than this field.
+    #[serde(default)]
+    pub removed_passages: Vec<u32>,
     /// A mail system wrote it by itself, as an out-of-office reply: it is no answer of the
     /// requester's. False from a core older than this field.
     #[serde(default)]
@@ -428,6 +433,25 @@ mod tests {
         assert_eq!(sent_on(&json), None);
         json["sent_on_ticket"] = serde_json::json!({"number": 6, "title": "No mail"});
         assert_eq!(sent_on(&json).unwrap().number, 6);
+    }
+
+    #[test]
+    fn a_message_says_where_passages_were_removed_when_the_core_does() {
+        let mut json = serde_json::json!({
+            "kind": "message",
+            "id": "6f1c2a52-6d0e-4bd6-9a5e-0c1f3f7b9a01",
+            "direction": "inbound",
+            "from_address": "ada@brightfield.test",
+            "body_text": "It is [removed].",
+            "created_at": "2026-12-28T09:00:00Z",
+        });
+        let removed = |json: &serde_json::Value| match serde_json::from_value(json.clone()) {
+            Ok(TimelineEntry::Message(message)) => message.removed_passages,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(removed(&json), [], "an older core");
+        json["removed_passages"] = serde_json::json!([6]);
+        assert_eq!(removed(&json), [6]);
     }
 
     fn asset(details: serde_json::Value) -> Result<Asset, serde_json::Error> {

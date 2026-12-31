@@ -44,13 +44,17 @@ What else is different for them is in the pages on [the inbox](inbox.md#with-acc
 ## Roles
 
 A role is a set of permissions, and every agent has one. Reading tickets, the inbox, customers and the
-catalog needs none. A help desk starts with three, and makes others as it needs:
+catalog needs none. A help desk starts with four, and makes others as it needs:
 
 - **Administrator** allows everything, and can be neither changed nor removed. There is always one
   active agent with it.
 - **Agent**, the default for new agents, works tickets and sorts the inbox.
 - **Supervisor** has what **Agent** starts with, and the permission to see the figures of other agents.
   It is changed, renamed or removed as any other.
+- **Privacy and security** has the permissions to
+  [remove passages from messages and notes](tickets.md#removing-a-passage) and to read the
+  [activity record](#activity-record), for who looks after personal data without working tickets. It is
+  changed, renamed or removed as any other. To remove passages, the agent also needs access to all customers.
 
 The default role, and one that some agent has, cannot be removed.
 
@@ -139,8 +143,9 @@ deletes this record.
 ## Activity record
 
 Who did what in the help desk, when and from where, the most recent first. Reading it takes the permission
-to read the activity record, which only the Administrator role has until you give it to another one: a role
-with that permission alone lets someone check without managing agents or roles. The record starts empty:
+to read the activity record, which the roles **Administrator** and **Privacy and security** have until you
+give it to another one: a role with that permission alone lets someone check without managing agents or
+roles. The record starts empty:
 nothing from before the upgrade that brings it is in it.
 
 Each entry is of one **category**, which decides [how long it is kept](#how-long-it-is-kept) and whether a
@@ -148,7 +153,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 
 | Category | What it has |
 |---|---|
-| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data |
+| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note |
 | **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | Nothing yet: this version writes no entry of them |
@@ -175,6 +180,8 @@ Each entry says when it happened, who did it, what it concerns and the address i
   which filters and, of the statistics, which customers the agent had access to unless they chose one of
   them. It is there also when the download was then broken off or the print dialog closed, and there is no
   export without it. A page printed with the browser's own command has no entry.
+- **Passage removed**: an agent [removed a passage](tickets.md#removing-a-passage) from a message or a note.
+  The entry says on which ticket, and on which others its copies were. It never says what was removed.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.

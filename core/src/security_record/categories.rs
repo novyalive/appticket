@@ -100,6 +100,7 @@ impl Kind {
             | Kind::AddonSwitchedOff
             | Kind::LocalSignInSessionsEnded
             | Kind::PortalEmailLinkSessionsEnded
+            | Kind::PassageRemoved
             | Kind::RecordExported
             | Kind::StatisticsExported
             | Kind::SyslogServerSetUp => (Security, Notice),
@@ -237,6 +238,7 @@ impl Kind {
         Kind::EntriesRemoved,
         Kind::SettingMissing,
         Kind::SettingGiven,
+        Kind::PassageRemoved,
     ];
 }
 

@@ -535,6 +535,7 @@ async fn the_portal_says_what_a_ticket_waits_for(db: PgPool) {
                 "conversation": [{
                     "id": ticket["conversation"][0]["id"], "direction": "inbound",
                     "author": "Ada Fenwright", "yours": whose["kind"] == "you",
+                    "removed_passages": [],
                     "automatic": false, "body": "Written by e-mail.\r\n",
                     "created_at": ticket["conversation"][0]["created_at"],
                 }],

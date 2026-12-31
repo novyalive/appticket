@@ -9,6 +9,7 @@ import {
   Unauthorized,
   type CustomerEntry,
   type InboxMessage,
+  type WholeInboxMessage,
 } from './api/client'
 import { Card } from './Card'
 import { DepartedMarker } from './DepartedMarker'
@@ -23,6 +24,7 @@ import { useSession } from './session'
 import { Tag } from './Tag'
 import { useLoad } from './useAction'
 import { usePoll } from './usePoll'
+import { WithMarks } from './WithMarks'
 
 interface Props {
   /** Called after an action, so that what the bar counts follows it. */
@@ -301,8 +303,8 @@ function InboxItem({ message: m, customers, canSort, onDone, onChanged, onSigned
 
 /**
  * The message's text: the preview the list has and, when there is more, a button that opens the
- * whole of it below. It is read once, when the agent first opens it: a message's text never
- * changes, so the list's refreshes neither close it nor read it again.
+ * whole of it below. It is read each time the agent opens it, as a passage can have been removed from it
+ * since; the list's refreshes neither close it nor read it again.
  */
 function MessageText({ message: m, named, sender, onSignedOut }: {
   message: InboxMessage
@@ -312,7 +314,7 @@ function MessageText({ message: m, named, sender, onSignedOut }: {
   onSignedOut: () => void
 }) {
   const { t, errorText } = useI18n()
-  const [whole, setWhole] = useState<string | null>(null)
+  const [whole, setWhole] = useState<WholeInboxMessage | null>(null)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -320,18 +322,19 @@ function MessageText({ message: m, named, sender, onSignedOut }: {
 
   // Some messages have no text, as one without a usable sender.
   if (!m.preview) return null
-  if (!m.preview_is_cut) return <p className="body">{m.preview}</p>
+  const preview = <WithMarks text={m.preview} marks={m.preview_removed_passages} />
+  if (!m.preview_is_cut) return <p className="body">{preview}</p>
 
   async function toggle() {
     if (loading) return
     setError(null)
-    if (open || whole !== null) {
-      setOpen(!open)
+    if (open) {
+      setOpen(false)
       return
     }
     setLoading(true)
     try {
-      setWhole((await getInboxMessage(m.id)).body_text)
+      setWhole(await getInboxMessage(m.id))
       setOpen(true)
     } catch (e) {
       if (e instanceof Unauthorized) onSignedOut()
@@ -343,12 +346,12 @@ function MessageText({ message: m, named, sender, onSignedOut }: {
 
   return (
     <>
-      {open ? (
+      {open && whole ? (
         // It scrolls when long, so it takes the focus for the keyboard to scroll it.
         <div id={id} className="body whole" role="region" tabIndex={0}
-          aria-label={t('inbox.wholeText', { sender })}>{whole}</div>
+          aria-label={t('inbox.wholeText', { sender })}><WithMarks text={whole.body_text} marks={whole.removed_passages} /></div>
       ) : (
-        <p className="body">{m.preview}…</p>
+        <p className="body">{preview}…</p>
       )}
       <p className="read-whole">
         <button type="button" className="link" aria-expanded={open} aria-controls={open ? id : undefined}

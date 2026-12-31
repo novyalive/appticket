@@ -39,6 +39,9 @@ pub enum Error {
     /// A syslog server without encryption, sent without saying that whoever asks knows what that means: a
     /// rule as `Rule`, with a code in the API.
     UnencryptedNotAcknowledged,
+    /// A draft written on the text it had before a passage was removed from it: a rule as `Rule`, with a
+    /// code in the API.
+    PassageRemovedFromDraft,
     /// The session the agent asked from has ended since: they are no longer signed in.
     SessionEnded,
     Internal(anyhow::Error),
@@ -94,6 +97,10 @@ impl fmt::Display for Error {
                 "without encryption, whoever can read the network on the way reads the entries, and \
                  nothing says that the server is the right one: to have them sent all the same, say so \
                  with unencrypted_acknowledged",
+            ),
+            Error::PassageRemovedFromDraft => f.write_str(
+                "a passage was removed from this draft meanwhile, and saving it as it was would bring \
+                 the passage back: read the draft again first",
             ),
             Error::SessionEnded => f.write_str("the session has ended"),
             Error::Internal(error) => write!(f, "{error:#}"),

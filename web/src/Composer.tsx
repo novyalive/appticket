@@ -53,15 +53,16 @@ export function Composer({
   onLeave: () => void
   /**
    * Holds the draft while the text is sent, until it is done or failed; resolves once no save of it
-   * is on its way, which would land after the text is sent.
+   * is on its way, which would land after the text is sent. With false the text is not to be sent: a
+   * passage was removed from it, which would come back.
    */
-  onBeforeSend: () => Promise<void>
+  onBeforeSend: () => Promise<boolean>
   /** The text was not sent, and is a draft still. */
   onSendFailed: () => void
   /** Sent; `mode` is what was sent. */
   onDone: (mode: DraftMode) => void
   /** An add-on's draft reply the agent uses, with the add-on's name as agents read it. */
-  onTakeDraft: (addon: string, body: string) => void
+  onTakeDraft: (addon: string, body: string, removals: number) => void
   /** Called after an add-on's draft is used or discarded: reads the ticket again. */
   onChanged: () => Promise<void>
   onSignedOut: () => void
@@ -142,7 +143,10 @@ export function Composer({
     setError(null)
     setNothingToSend(false)
     try {
-      await onBeforeSend()
+      if (!await onBeforeSend()) {
+        onSendFailed()
+        return
+      }
       if (mode === 'reply') await reply(ticket.number, body, then ?? 'waiting', requester && !requester.reply_to ? to : null)
       else await addNote(ticket.number, body, then === 'resolved')
       onBody('')
@@ -201,9 +205,9 @@ export function Composer({
           </select>
         </label>
       )}
-      <ReplyDrafts ticket={ticket} usable={canReply} held={busy} draftInUse={body.trim() !== ''} onTaking={setTaking} onUse={(addon, text) => {
+      <ReplyDrafts ticket={ticket} usable={canReply} held={busy} draftInUse={body.trim() !== ''} onTaking={setTaking} onUse={(addon, text, removals) => {
           setNothingToSend(false)
-          onTakeDraft(addon, text)
+          onTakeDraft(addon, text, removals)
         }}
         onDiscarded={() => textarea.current?.focus()} onChanged={onChanged} onSignedOut={onSignedOut} />
       {draftFrom && mode === 'reply' && (

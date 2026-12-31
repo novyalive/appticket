@@ -31,6 +31,7 @@ import { useToast } from '../toastContext'
 import { useLoad, type Loaded } from '../useAction'
 import { usePoll } from '../usePoll'
 import { portalWaitingWords, type WaitsFor } from '../waitingWords'
+import { WithMarks } from '../WithMarks'
 import { portalHomeHref, portalNewTicketHref, portalTicketHref, ticketInAddress, ticketNumber } from './route'
 import type { Writings } from './writings'
 
@@ -543,7 +544,7 @@ function Message({ message }: { message: PortalMessage }) {
         <span className="author">{who}</span>
         <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
       </div>
-      <p>{message.body}</p>
+      <p><WithMarks text={message.body} marks={message.removed_passages} /></p>
     </li>
   )
 }

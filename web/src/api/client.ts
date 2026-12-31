@@ -46,6 +46,8 @@ export type ImportRow = Schemas['ImportRow']
 export type InboxMessage = Schemas['InboxMessage']
 export type AtRiskCount = Schemas['AtRiskCount']
 export type InboxCount = Schemas['InboxCount']
+export type Accepted = Schemas['Accepted']
+export type RemovedPassage = Schemas['RemovedPassage']
 export type WholeInboxMessage = Schemas['WholeInboxMessage']
 export type MailState = Schemas['MailState']
 export type Moved = Schemas['Moved']
@@ -547,12 +549,27 @@ export function getDraft(number: number): Promise<Draft | null> {
 }
 
 /**
- * Saves the signed-in agent's draft; an empty body removes it. With `keepalive` the request
+ * Saves the signed-in agent's draft; an empty body removes it. `removals` is that of the draft it was
+ * written on: it is refused once a passage was removed from the draft since. With `keepalive` the request
  * outlives the page, for saving while it is being left.
  */
-export async function saveDraft(number: number, mode: DraftMode, body: string, keepalive = false): Promise<void> {
-  const request: Schemas['DraftChange'] = { mode, body }
+export async function saveDraft(
+  number: number, mode: DraftMode, body: string, removals: number, keepalive = false,
+): Promise<void> {
+  const request: Schemas['DraftChange'] = { mode, body, removals }
   await call('PUT', `${ticketPath(number)}/draft`, request, { keepalive })
+}
+
+/**
+ * Removes for good the passage that the message or the note `entry` has from the character `start` on, as
+ * the core gave the text. Its answer says where the same words are still.
+ */
+export function removePassage(
+  number: number, entry: { kind: 'message' | 'note'; id: string }, start: number, passage: string,
+): Promise<RemovedPassage> {
+  const from = entry.kind === 'note' ? { note_id: entry.id } : { message_id: entry.id }
+  const request: Schemas['PassageToRemove'] = { ...from, start, passage }
+  return json('POST', `${ticketPath(number)}/removed-passages`, request)
 }
 
 export async function setPriority(number: number, priority: Priority): Promise<void> {

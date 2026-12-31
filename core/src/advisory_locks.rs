@@ -49,6 +49,11 @@
 //!    customer taken before; [`FIGURES_PER_AGENT`], with nothing else after the agent who turns
 //!    them on or off; last the mailbox's cursor, after the message read.
 //!
+//! A passage being removed takes the messages of the inbox that answer the conversation, the agent, the
+//! tickets of the conversation `FOR UPDATE`, so that nothing is written on them meanwhile, then their
+//! messages (one being sent is waited for: the outbox holds nothing else), notes, drafts and proposals, and
+//! last the events that say what the messages said.
+//!
 //! A ticket being opened takes no lock on the SLAs, and nor does one that moves to another customer or
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.

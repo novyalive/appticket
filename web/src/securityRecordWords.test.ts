@@ -205,6 +205,12 @@ describe('an entry of a change', () => {
       before: { host: '192.0.2.14', port: 514, encrypted: false, authority_fingerprints: [], lowest_severity: 'error', confirmed_this_entry: false },
     }), 'Syslog server removed', ['Server: 192.0.2.14', 'Port: 514', 'Connection: without encryption, over TCP',
       'Lowest severity sent: Error', 'That server did not confirm that it received this entry']],
+    ['a passage removed from a message with copies', entry('ticket.passage_removed', {
+      concerns: 'ticket', concerns_name: '12', after: { message_id: '5b0c', also_on_tickets: [4, 15] },
+    }), 'Passage removed', ['From a message', 'Copies were removed on other tickets too: #4, #15']],
+    ['a passage removed from a note', entry('ticket.passage_removed', {
+      concerns: 'ticket', concerns_name: '12', after: { note_id: '5b0c' },
+    }), 'Passage removed', ['From a note']],
   ])('%s', (_, changed, what, details) => {
     expect(kindWords(t, changed)).toBe(what)
     expect(detailWords(t, changed)).toEqual(details)

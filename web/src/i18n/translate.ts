@@ -76,6 +76,8 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   retention_not_confirmed: 'error.retentionNotConfirmed',
   // The form asks for the acknowledgement before it sends anything.
   unencrypted_not_acknowledged: 'error.unencryptedNotAcknowledged',
+  // A draft kept open while a passage was removed from it: the page reads it again by itself.
+  passage_removed_from_draft: 'error.passageRemovedFromDraft',
   too_many_syslog_tries: 'error.tooManySyslogTries',
 }
 

@@ -63,6 +63,7 @@ mod portal_tickets;
 mod postgres_version;
 mod proposals;
 mod remote_access;
+mod removed_passages;
 mod requesters;
 mod roles;
 mod secret;

@@ -147,6 +147,40 @@ Nobody can change or delete this history. Every agent who can read the ticket re
 it and when, whether or not [figures per agent](administration.md#figures-per-agent) are on. Changes
 older than the version that began to record them stay unknown ([Upgrading](../upgrading.md)).
 
+## Removing a passage
+
+Someone wrote a password, or something about a person that must not stay? Who has the permission **Remove
+passages from messages and notes** and access to all customers takes it out, also of a closed ticket. The
+roles **Administrator** and [Privacy and security](administration.md#roles) have the permission.
+
+1. Under the message or the note press **Remove a passage**.
+2. Select the words in the text, with the pointer or with the keyboard: the arrows move, and with
+   **Shift** held down they select. Press **Continue**.
+3. Read what goes, and press **Remove for good**. It cannot be undone.
+
+In its place everyone reads "[removed]", in their language: agents, the requester in the portal and the
+add-ons. The state of the ticket, its deadlines and its history do not change.
+
+The passage also goes from the copies of that text, from the messages and notes of the conversation that quote
+it, from drafts and from the Assistant's proposals. If you were writing a reply that had it, the composer
+shows it again without. The original of a received e-mail goes whole, with its attachments, which the help
+desk keeps and does not show: the mailbox the help desk reads still has it, so delete it there too.
+
+What the help desk cannot reach stays:
+
+- **An e-mail already sent is not changed.** Who received it still has the passage, and when they answer
+  quoting it, their message brings it again: remove it from there too.
+- An add-on that already received the message keeps what it has of it.
+- The backups made until then have it, and restoring one brings it back.
+- An announcement stays as it was sent, and titles and subjects cannot be changed.
+
+If the same words are elsewhere in the conversation, written apart, the panel says on which tickets. Look
+at each, as they may be about something else. If the text changed while the panel was open, nothing
+is removed: close it and select again.
+
+The [activity record](administration.md#activity-record) says who removed a passage, when and on which ticket,
+never what it was.
+
 ## What the requester sees
 
 In the portal, requesters read their tickets, with the state, the topic, the messages received and

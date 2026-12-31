@@ -71,10 +71,13 @@ pub enum Permission {
     /// Reading and exporting the activity record, with access to all customers: also who exported data.
     #[serde(rename = "security_record.view")]
     ViewSecurityRecord,
+    /// Removing a passage from a message or a note, with access to all customers (ADR 0022).
+    #[serde(rename = "personal_data.manage")]
+    ManagePersonalData,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 17] = [
+    pub const ALL: [Permission; 18] = [
         Permission::WorkTickets,
         Permission::Reply,
         Permission::OpenTickets,
@@ -92,6 +95,7 @@ impl Permission {
         Permission::ControlAssetsRemotely,
         Permission::ViewFiguresOfOtherAgents,
         Permission::ViewSecurityRecord,
+        Permission::ManagePersonalData,
     ];
 
     /// The name stored in the database and used in the API.
@@ -114,6 +118,7 @@ impl Permission {
             Permission::ControlAssetsRemotely => "assets.remote_control",
             Permission::ViewFiguresOfOtherAgents => "agents.view_figures",
             Permission::ViewSecurityRecord => "security_record.view",
+            Permission::ManagePersonalData => "personal_data.manage",
         }
     }
 
@@ -141,6 +146,7 @@ impl Permission {
             Permission::ControlAssetsRemotely => "controlling assets remotely",
             Permission::ViewFiguresOfOtherAgents => "seeing the figures of other agents",
             Permission::ViewSecurityRecord => "reading the activity record",
+            Permission::ManagePersonalData => "managing personal data",
         }
     }
 }
@@ -598,12 +604,14 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn the_database_accepts_every_permission_and_seeds_three_roles(db: PgPool) {
+    async fn the_database_accepts_every_permission_and_seeds_four_roles(db: PgPool) {
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 3);
+        assert_eq!(roles.len(), 4);
         assert!(roles[0].administrator && !roles[0].default);
         assert!(roles[1].default && !roles[1].administrator);
-        assert!(!roles[2].default && !roles[2].administrator);
+        for role in &roles[2..] {
+            assert!(!role.default && !role.administrator);
+        }
         let id = create(
             &db,
             Recording::command_line(),
@@ -706,6 +714,7 @@ mod tests {
                     Permission::ManageSlas,
                     Permission::ViewFiguresOfOtherAgents,
                     Permission::ViewSecurityRecord,
+                    Permission::ManagePersonalData,
                 ]
                 .contains(p)
             })
@@ -722,7 +731,7 @@ mod tests {
 
         migrator.run(&db).await.unwrap();
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 4);
+        assert_eq!(roles.len(), 5);
         for role in roles {
             let grant = Grant {
                 administrator: role.administrator,
@@ -758,6 +767,7 @@ mod tests {
                     Permission::ManageSlas,
                     Permission::ViewFiguresOfOtherAgents,
                     Permission::ViewSecurityRecord,
+                    Permission::ManagePersonalData,
                 ]
                 .contains(p)
             })
@@ -774,7 +784,7 @@ mod tests {
 
         migrator.run(&db).await.unwrap();
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 4);
+        assert_eq!(roles.len(), 5);
         for role in roles {
             let grant = Grant {
                 administrator: role.administrator,
@@ -817,6 +827,7 @@ mod tests {
                     Permission::ManageSlas,
                     Permission::ViewFiguresOfOtherAgents,
                     Permission::ViewSecurityRecord,
+                    Permission::ManagePersonalData,
                 ]
                 .contains(p)
             })
@@ -833,7 +844,7 @@ mod tests {
 
         migrator.run(&db).await.unwrap();
         let roles = list(&db).await.unwrap();
-        assert_eq!(roles.len(), 4);
+        assert_eq!(roles.len(), 5);
         for role in roles {
             let grant = Grant {
                 administrator: role.administrator,

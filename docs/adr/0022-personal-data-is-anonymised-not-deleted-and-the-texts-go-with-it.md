@@ -21,6 +21,11 @@ chosen.
 This is the one exception to the rules that keep a closed ticket and an announcement as they are.
 The ticket's history holds no text of a person, and stays unchanged.
 
+The same permission removes one passage, such as a password someone wrote, from a message or a note of a
+ticket in any state, and the rest stays. A mark takes its place, kept apart from the text's words, so that
+nobody can write one and each reads it in their language. The passage goes from every copy the core keeps.
+The original of an e-mail, in which nothing can be changed, goes whole where it has the passage.
+
 ## Considered options
 
 - **Deleting tickets with their requester.** Simple to explain, but past statistics would change
@@ -30,6 +35,10 @@ The ticket's history holds no text of a person, and stays unchanged.
   the ticket would pass for anonymous without being so.
 - **A mark that hides the data.** It could be undone, which is what it must not be: hidden data is
   still kept.
+- **Changing the passage inside the original of an e-mail.** The same words are there in several parts and
+  encodings, some of which split them, and the result would be no original any more.
+- **Removing the passage's words wherever they are.** They may be a name or a common word: whoever removes
+  is told where else they are, and decides on each.
 - **Remembering the addresses of who was anonymised**, to recognise them when they write again. It
   would keep the very data that was to go; they are a new requester.
 

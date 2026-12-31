@@ -348,6 +348,10 @@ struct Queued {
     to_address: Option<String>,
     subject: String,
     body_text: String,
+    /// The places of the marks in `body_text` where passages were removed before it was sent.
+    removed_passages: Vec<i32>,
+    /// The portal language of the requester it goes to, in which they read the marks.
+    portal_language: Option<String>,
     send_attempts: i32,
 }
 
@@ -366,7 +370,9 @@ impl Queue {
                     r#"SELECT NULL::uuid AS message_id, m.link_token_hash,
                               NULL::text AS rfc_message_id, NULL::text AS in_reply_to,
                               '{}'::text[] AS "references", m.from_address, m.from_name,
-                              m.to_address, m.subject, m.body_text, m.send_attempts
+                              m.to_address, m.subject, m.body_text,
+                              '{}'::integer[] AS removed_passages, NULL::text AS portal_language,
+                              m.send_attempts
                        FROM portal_sign_in_mail m
                        JOIN portal_sign_in_links l ON l.token_hash = m.link_token_hash
                        WHERE l.ends_at > $2 AND m.send_attempts < $1
@@ -384,7 +390,11 @@ impl Queue {
                 sqlx::query_as(
                     r#"SELECT id AS message_id, NULL::bytea AS link_token_hash, rfc_message_id,
                               in_reply_to, "references", from_address, from_name, to_address,
-                              subject, body_text, send_attempts
+                              subject, body_text, removed_passages,
+                              (SELECT r.portal_language FROM requesters r
+                               JOIN requester_addresses a ON a.requester_id = r.id
+                               WHERE a.address = messages.to_address) AS portal_language,
+                              send_attempts
                        FROM messages
                        WHERE direction = 'outbound' AND sent_at IS NULL AND sent_with IS NULL
                          AND send_attempts < $1
@@ -589,8 +599,14 @@ fn build(queued: &Queued) -> anyhow::Result<Message> {
             "auto-generated".to_owned(),
         ));
     }
+    let language = queued.portal_language.as_deref().unwrap_or_default();
+    let marks = &queued.removed_passages;
     builder
-        .body(queued.body_text.clone())
+        .body(crate::removed_passages::read_in(
+            language,
+            &queued.body_text,
+            marks,
+        ))
         .context("building the message")
 }
 
@@ -710,6 +726,8 @@ mod tests {
             to_address: Some("ada@brightfield.test".into()),
             subject: "Re: Printer jams [#7]".into(),
             body_text: "Please restart it.".into(),
+            removed_passages: Vec::new(),
+            portal_language: None,
             send_attempts: 0,
         };
         let raw = String::from_utf8(build(&queued).unwrap().formatted()).unwrap();

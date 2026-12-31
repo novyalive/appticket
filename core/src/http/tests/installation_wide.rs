@@ -3,8 +3,8 @@
 //! remote sessions, the security record and its retention time, imports, asset kinds, topics, SLAs,
 //! the settings that go with them and the inbox time limit, turning figures per agent on and off
 //! and the record of it, creating, changing and retiring services, creating, offboarding and
-//! bringing back customers, registering their mail domains, and sending announcements from a parent
-//! ticket and resolving its children. Managing agents and roles, which need it too, are walked in
+//! bringing back customers, registering their mail domains, sending announcements from a parent
+//! ticket and resolving its children, and removing passages from messages and notes. Managing agents and roles, which need it too, are walked in
 //! `customer_access`.
 
 use axum::http::StatusCode;
@@ -58,6 +58,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         }
         ("POST", "/api/tickets/{number}/resolve-children") => {
             Some("resolve the children of a parent ticket")
+        }
+        ("POST", "/api/tickets/{number}/removed-passages") => {
+            Some("remove passages from messages and notes")
         }
         // Adding an external reference needs access to all customers only in a system an add-on
         // lists the names of, which the body says, not the path: tested in
@@ -260,6 +263,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "POST /api/slas/{id}/versions",
             "POST /api/slas/{id}/what-if",
             "POST /api/tickets/{number}/announcements",
+            "POST /api/tickets/{number}/removed-passages",
             "POST /api/tickets/{number}/resolve-children",
             "POST /api/topics",
             "POST /api/topics/{id}/bring-back",

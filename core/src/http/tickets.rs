@@ -9,12 +9,14 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::acting_agent::ActingAgent;
 use super::directory::AgentEntry;
 use super::{ApiError, AppState, Problem, optional_id};
 use crate::asset_states;
 use crate::auth::SignedIn;
 use crate::catalog;
 use crate::error::Error;
+use crate::removed_passages::{self, StillIn, ToRemove, WrittenOn};
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
 use crate::slas::{self, TicketSla, written_day, year_month_day};
@@ -40,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_priority))
         .routes(routes!(set_topic))
         .routes(routes!(get_draft, save_draft))
+        .routes(routes!(remove_passage))
         .routes(routes!(accept_proposal))
         .routes(routes!(discard_proposal))
         .routes(routes!(set_assignee))
@@ -1594,14 +1597,19 @@ pub struct DraftChange {
     mode: crate::drafts::DraftMode,
     /// The text so far; empty removes the draft.
     body: String,
+    /// The `removals` of the draft the text was written on, as it was read; 0 without one.
+    #[serde(default)]
+    removals: i32,
 }
 
-/// Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it.
+/// Saves the signed-in agent's draft on the ticket. Sending a reply or a note clears it. When a
+/// passage was removed from the draft since it was read, as `removals` says, it is refused with the
+/// `code` `passage_removed_from_draft`: read it again first.
 #[utoipa::path(put, path = "/api/tickets/{number}/draft", tag = "tickets",
     params(("number" = i64, Path, description = "The ticket's number")),
     request_body = DraftChange,
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
-        (status = UNAUTHORIZED, body = Problem)))]
+        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn save_draft(
     State(state): State<AppState>,
     agent: SignedIn,
@@ -1613,6 +1621,83 @@ async fn save_draft(
         crate::drafts::DraftMode::Reply => Permission::Reply,
         crate::drafts::DraftMode::Note => Permission::WorkTickets,
     })?;
-    crate::drafts::save(&state.db, number, agent.id, change.mode, &change.body).await?;
+    let saved = crate::drafts::Saved {
+        mode: change.mode,
+        body: &change.body,
+        removals: change.removals,
+    };
+    crate::drafts::save(&state.db, number, agent.id, saved).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The passage to remove, from a message or from a note.
+#[derive(Deserialize, ToSchema)]
+pub struct PassageToRemove {
+    /// The message it is in, or `note_id`: one of the two. The messages of an announcement are none: it
+    /// stays as it was sent.
+    #[serde(default)]
+    message_id: Option<Uuid>,
+    /// The note it is in.
+    #[serde(default)]
+    note_id: Option<Uuid>,
+    /// Where it starts in the text as the ticket gives it, in characters (Unicode code points) from 0.
+    start: usize,
+    /// The passage itself, as the text has it from there on, with `[removed]` for each mark in it. It takes
+    /// a mark whole or not at all.
+    passage: String,
+}
+
+/// What removing a passage did not reach.
+#[derive(Serialize, ToSchema)]
+pub struct RemovedPassage {
+    /// Where the same words still are in the conversation, apart from the text they were removed from: who
+    /// asked decides on each. On this ticket and on those with a copy of the text, that follow them or that
+    /// they follow.
+    still_in: Vec<StillIn>,
+}
+
+/// Removes a passage from a message or a note for good, on a ticket in any state, which stays as it is. A
+/// mark takes its place, which `removed_passages` tells from the same word written by someone. It goes from
+/// the copies of that text too, and where another message or note of the conversation repeats the text
+/// around it; from drafts, proposals and events for add-ons not delivered yet; and the original of an e-mail
+/// that has it goes whole. An e-mail already sent is not changed. Refused, with nothing changed, when the
+/// text does not have the passage there any more. It needs the permission to manage personal data and
+/// access to all customers.
+#[utoipa::path(post, path = "/api/tickets/{number}/removed-passages", tag = "tickets",
+    params(("number" = i64, Path, description = "The ticket's number")),
+    request_body = PassageToRemove,
+    responses((status = OK, body = RemovedPassage), (status = NOT_FOUND, body = Problem),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn remove_passage(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Path(number): Path<i64>,
+    Json(asked): Json<PassageToRemove>,
+) -> Result<Json<RemovedPassage>, ApiError> {
+    agent
+        .customer_access
+        .require_all(removed_passages::REMOVE)?;
+    agent.grant.require(Permission::ManagePersonalData)?;
+    let from = match (asked.message_id, asked.note_id) {
+        (Some(message), None) => WrittenOn::Message(message),
+        (None, Some(note)) => WrittenOn::Note(note),
+        _ => {
+            return Err(ApiError::BadRequest(
+                "give the message or the note the passage is in, one of the two".to_owned(),
+            ));
+        }
+    };
+    let asked = ToRemove {
+        ticket: number,
+        from,
+        start: asked.start,
+        passage: asked.passage,
+    };
+    let core = state.clone();
+    let removed = state.to_its_end(async move {
+        removed_passages::remove(&core.db, core.recording(&actor), agent.id, &asked).await
+    });
+    let still_in = removed.await??;
+    Ok(Json(RemovedPassage { still_in }))
 }
