@@ -46,6 +46,22 @@ hours after you signed in: one hour and ten hours, unless whoever runs the help 
 otherwise. The UI warns you before, and lets you stay signed in when it is for inactivity. What you
 were writing on a ticket is kept as your draft.
 
+## Your password
+
+If you sign in with a password of the help desk's, you change it in **Your account**, giving the
+current one. The new one has from 12 to 128 characters and is hard to guess. It is refused, and the
+page says why, when it is:
+
+- a common password or close to one, such as a word with a year and a sign after it, or made of few
+  words, repetitions, sequences or dates;
+- one that contains your name, a part of it of four letters or more, or what comes before the `@` of
+  your e-mail address, whatever the capitals and the accents;
+- one that contains the help desk's name.
+
+Capitals, numbers and signs are not asked for. A phrase of four or more words that do not usually go
+together is easy to remember and hard to guess. Nothing of a password leaves the help desk's core to be
+checked. A password you had from before this rule goes on working until you change it.
+
 ## Your single-key shortcuts
 
 **J**, **K**, **R** and **N** on the [tickets](tickets.md) and **?** on every page act with a single

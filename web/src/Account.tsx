@@ -12,7 +12,7 @@ import { SingleKeysSwitch } from './SingleKeysSwitch'
 import { useToast } from './toastContext'
 import { useAction } from './useAction'
 
-/** The shortest password the core accepts. */
+/** The shortest password the core accepts; the rest of the rule is the core's to judge. */
 const minPasswordLength = 12
 
 export function Account({ toShortcuts, onSignedOut }: {

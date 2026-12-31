@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::passwords::PasswordRefused;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::slas::SlaRefused;
 use crate::solution::SolutionRefused;
@@ -30,6 +31,8 @@ pub enum Error {
     /// The SLA, the installation's settings that go with the SLAs or a customer's own values do not
     /// change as asked: a rule as `Rule`, with a code in the API.
     Sla(SlaRefused),
+    /// The password set for an agent is not one the rule takes: a rule as `Rule`, with a code in the API.
+    Password(PasswordRefused),
     /// A shorter retention time of the activity record, sent without saying that it removes as many
     /// entries as it does: a rule as `Rule`, with a code in the API.
     RetentionNotConfirmed(RetentionNotConfirmed),
@@ -85,6 +88,7 @@ impl fmt::Display for Error {
             Error::Waiting(why) => write!(f, "{why}"),
             Error::Solution(why) => write!(f, "{why}"),
             Error::Sla(why) => write!(f, "{why}"),
+            Error::Password(why) => write!(f, "{why}"),
             Error::RetentionNotConfirmed(why) => write!(f, "{why}"),
             Error::UnencryptedNotAcknowledged => f.write_str(
                 "without encryption, whoever can read the network on the way reads the entries, and \

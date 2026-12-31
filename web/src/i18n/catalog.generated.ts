@@ -19,6 +19,12 @@ export interface Messages {
   "error.mailNotConfigured": { plural: false; placeholders: never; tags: never }
   "error.mailConfigured": { plural: false; placeholders: never; tags: never }
   "error.ticketNotResolved": { plural: false; placeholders: never; tags: never }
+  "error.passwordTooShort": { plural: false; placeholders: never; tags: never }
+  "error.passwordTooLong": { plural: false; placeholders: never; tags: never }
+  "error.passwordHasName": { plural: false; placeholders: never; tags: never }
+  "error.passwordHasEmail": { plural: false; placeholders: never; tags: never }
+  "error.passwordHasHelpDeskName": { plural: false; placeholders: never; tags: never }
+  "error.passwordEasilyGuessed": { plural: false; placeholders: never; tags: never }
   "error.slaNameMissing": { plural: false; placeholders: never; tags: never }
   "error.slaNameTooLong": { plural: false; placeholders: never; tags: never }
   "error.slaNameNotOnOneLine": { plural: false; placeholders: never; tags: never }

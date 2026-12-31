@@ -15,6 +15,12 @@
   "error.mailConfigured": "Non è stato modificato nulla: ora l'help desk invia posta, quindi la soluzione va ai richiedenti in un messaggio. Rileggi il testo prima di inviarlo.",
   "error.ticketNotResolved": "Puoi chiudere solo un ticket risolto: prima risolvilo, scrivendo la soluzione.",
   "error.agreedDatePast": "La data dell'intervento è passata: scegli oggi o un giorno successivo.",
+  "error.passwordTooShort": "Una password deve avere almeno 12 caratteri.",
+  "error.passwordTooLong": "Una password può avere al massimo 128 caratteri.",
+  "error.passwordHasName": "La nuova password contiene il tuo nome, o una sua parte: scegline una senza.",
+  "error.passwordHasEmail": "La nuova password contiene ciò che precede la @ del tuo indirizzo e-mail, o una sua parte: scegline una senza.",
+  "error.passwordHasHelpDeskName": "La nuova password contiene il nome dell'help desk: scegline una senza.",
+  "error.passwordEasilyGuessed": "La nuova password è facile da indovinare: è una password comune o le somiglia, oppure è fatta di poche parole, ripetizioni, sequenze o date. Scegline un'altra, per esempio una frase di quattro o più parole che di solito non stanno insieme.",
   "error.slaNameMissing": "Dai un nome allo SLA.",
   "error.slaNameTooLong": "Il nome di uno SLA è lungo al massimo 100 caratteri.",
   "error.slaNameNotOnOneLine": "Il nome di uno SLA sta su una riga.",
@@ -1932,8 +1938,8 @@
   "account.newPassword": "Nuova password",
   "account.repeatPassword": "Ripetere la nuova password",
   "account.passwordHint": {
-    "one": "Almeno {count} carattere. Le altre sessioni vengono chiuse; questa resta aperta.",
-    "other": "Almeno {count} caratteri. Le altre sessioni vengono chiuse; questa resta aperta."
+    "one": "Almeno {count} carattere, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare. Le altre sessioni vengono chiuse; questa resta aperta.",
+    "other": "Almeno {count} caratteri, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare. Le altre sessioni vengono chiuse; questa resta aperta."
   },
   "account.tooShort": {
     "one": "La nuova password deve avere almeno {count} carattere.",

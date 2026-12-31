@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::agents;
 use crate::auth::SessionLimitSettings;
+use crate::passwords::Passwords;
 use crate::roles::{self, Grant, Permission};
 use crate::security_record::Recording;
 
@@ -80,6 +81,23 @@ pub async fn customer(db: &PgPool, command: CustomerCommand) -> anyhow::Result<(
     }
 }
 
+/// The name the help desk writes with, as for serve: no agent's password may contain it.
+#[derive(clap::Args)]
+pub struct HelpDeskName {
+    /// The help desk's display name, as for serve: a password that contains it is refused.
+    #[arg(long, env = "HD_MAIL_FROM_NAME", default_value = "Help desk")]
+    pub mail_from_name: String,
+}
+
+#[cfg(test)]
+impl HelpDeskName {
+    pub fn for_tests() -> HelpDeskName {
+        HelpDeskName {
+            mail_from_name: "Help desk".to_owned(),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum AgentCommand {
     /// Add an agent. The password is read from HD_AGENT_PASSWORD or HD_AGENT_PASSWORD_FILE, or
@@ -96,6 +114,8 @@ pub enum AgentCommand {
         role: Option<String>,
         #[command(flatten)]
         password: crate::secret::AgentPassword,
+        #[command(flatten)]
+        help_desk: HelpDeskName,
     },
     /// List agents with their roles.
     List,
@@ -113,6 +133,8 @@ pub enum AgentCommand {
         email: String,
         #[command(flatten)]
         password: crate::secret::AgentPassword,
+        #[command(flatten)]
+        help_desk: HelpDeskName,
     },
     /// Deactivate an agent who left the help desk: they can no longer sign in, and their tickets
     /// that are not closed lose their assignee.
@@ -138,15 +160,25 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             name,
             role,
             password,
+            help_desk,
         } => {
+            let passwords = Passwords::new(&help_desk.mail_from_name);
             let password = password.read()?;
             let role = match role {
                 Some(role) => Some(roles::id_by_name(db, &role).await.map_err(fail)?),
                 None => None,
             };
-            let added = agents::add(db, recording, &email, &name, role, password.as_deref())
-                .await
-                .map_err(fail)?;
+            let added = agents::add(
+                db,
+                &passwords,
+                recording,
+                &email,
+                &name,
+                role,
+                password.as_deref(),
+            )
+            .await
+            .map_err(fail)?;
             println!("{}", added.id);
             if let Some(password) = added.generated_password {
                 println!("password: {password}");
@@ -169,13 +201,19 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
                 .await
                 .map_err(fail)?;
         }
-        AgentCommand::SetPassword { email, password } => {
+        AgentCommand::SetPassword {
+            email,
+            password,
+            help_desk,
+        } => {
+            let passwords = Passwords::new(&help_desk.mail_from_name);
             let password = password.read()?;
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
             // No acting agent: whoever runs the server sets anyone's password.
-            let generated = agents::reset_password(db, recording, agent, password.as_deref())
-                .await
-                .map_err(fail)?;
+            let generated =
+                agents::reset_password(db, &passwords, recording, agent, password.as_deref())
+                    .await
+                    .map_err(fail)?;
             if let Some(generated) = generated {
                 println!("password: {generated}");
             }

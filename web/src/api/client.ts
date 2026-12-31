@@ -289,9 +289,9 @@ export function getTimeLeft(ownRefresh: OwnRefresh): Promise<TimeLeft> {
 
 /**
  * Changes the signed-in agent's own password; their other sessions end. Refused (403) when the
- * current password is wrong, (409) when the new one is too short or the agent has no local
- * password, and (429, with `retryAfter`) when too many sign-ins or changes with a wrong password
- * failed.
+ * current password is wrong, (409) when the new one does not follow the rule, with a code that says
+ * why, or the agent has no local password, and (429, with `retryAfter`) when too many sign-ins or
+ * changes with a wrong password failed.
  */
 export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
   const request: Schemas['PasswordChange'] = { current_password: currentPassword, new_password: newPassword }

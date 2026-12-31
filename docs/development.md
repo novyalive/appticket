@@ -185,12 +185,14 @@ server accepts every recipient, so replies sent locally never leave it.
 cargo run -p hd-core -- migrate
 cargo run -p hd-core -- customer add "Northgate Studio" --help-desk --domain northgate.test
 cargo run -p hd-core -- customer add "Brightfield" --domain brightfield.test
-HD_AGENT_PASSWORD=dev-password cargo run -p hd-core -- agent add marco@northgate.test --name "Marco Lenti"
+HD_AGENT_PASSWORD="three lamps by the river" cargo run -p hd-core -- agent add marco@northgate.test --name "Marco Lenti"
 cargo run -p hd-core -- serve
 ```
 
 As the first agent, Marco gets the Administrator role (`hd role list` and `hd agent --help` show
-the rest; passwords need at least 12 characters).
+the rest). The password follows the rule for
+agents' passwords ([Your password](guide/README.md#your-password)), as every one that a guide, a script
+or an example gives an agent must: a test of the core reads them.
 
 In another terminal, the UI:
 

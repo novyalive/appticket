@@ -642,10 +642,18 @@ mod tests {
             .await
             .unwrap();
         let rosa = cli;
-        let rosa = crate::agents::add(&db, rosa, "rosa@helpdesk.test", "Rosa", None, None)
-            .await
-            .unwrap()
-            .id;
+        let rosa = crate::agents::add(
+            &db,
+            &crate::passwords::Passwords::for_tests(),
+            rosa,
+            "rosa@helpdesk.test",
+            "Rosa",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
         let roles_manager = Actor::for_tests(
             rosa,
             role(&[Permission::ManageRoles, Permission::SortInbox]),

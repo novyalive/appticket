@@ -170,7 +170,7 @@ const WALKED: &[Change] = &[
         &[("role.created", "Front desk")],
     )),
     once(change(
-        "agent add EMAIL --name --role --password --password-file",
+        "agent add EMAIL --name --role --password --password-file --mail-from-name",
         &[BO, "--name", "Bo"],
         &[("agent.added", "Bo")],
     )),
@@ -180,7 +180,7 @@ const WALKED: &[Change] = &[
         &[("agent.role_changed", "Bo")],
     ),
     once(change(
-        "agent set-password EMAIL --password --password-file",
+        "agent set-password EMAIL --password --password-file --mail-from-name",
         &[BO],
         &[("agent.password_reset", "Bo")],
     )),

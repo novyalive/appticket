@@ -14,10 +14,14 @@ use crate::testing;
 pub(super) const MARCO: &str = "marco@northgate.test";
 const NEW: &str = "a long new password";
 pub(super) const ADA: &str = "ada@northgate.test";
-pub(super) const ADAS_PASSWORD: &str = "ada's own password";
+pub(super) const ADAS_PASSWORD: &str = "nine quiet boats at dawn";
 
 /// Asks to change the agent's own password from `current`, which is "pw", to `new`.
-async fn change(api: &Client, current: &str, new: &str) -> (StatusCode, HeaderMap, Value) {
+pub(super) async fn change(
+    api: &Client,
+    current: &str,
+    new: &str,
+) -> (StatusCode, HeaderMap, Value) {
     let body = json!({"current_password": current, "new_password": new});
     api.call_with_headers("PUT", "/api/session/password", Some(body))
         .await
@@ -38,6 +42,7 @@ pub(super) async fn another_session(api: &Client, email: &str, password: &str) -
 pub(super) async fn add_ada(db: &PgPool) -> Uuid {
     crate::agents::add(
         db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         ADA,
         "Ada",
@@ -254,6 +259,7 @@ async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
 
     crate::agents::reset_password(
         &db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         api.agent,
         Some(NEW),

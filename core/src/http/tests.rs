@@ -50,6 +50,7 @@ mod name_lists;
 mod own_pages;
 mod own_password;
 mod parents_within_access;
+mod password_rule;
 mod portal_identity_provider;
 mod portal_messages;
 mod portal_open_ticket;
@@ -220,7 +221,7 @@ impl Client {
         .bind(agent)
         .bind(email)
         .bind(email.split('@').next().unwrap())
-        .bind(crate::auth::hash_password("pw").unwrap())
+        .bind(crate::passwords::hash_of("pw"))
         .bind(role)
         .bind(access.is_all())
         .execute(db)
@@ -806,10 +807,11 @@ async fn local_sign_in_off_and_an_unreachable_provider_are_recovered_with_the_co
     crate::cli::sign_in(&db, switch(LocalSignIn::On), &mut Vec::new())
         .await
         .unwrap();
-    let password = "a fresh password for Marco";
+    let password = "a fresh password at the station";
     let set_password = crate::cli::AgentCommand::SetPassword {
         email: "marco@northgate.test".to_owned(),
         password: crate::secret::AgentPassword::given(password),
+        help_desk: crate::cli::HelpDeskName::for_tests(),
     };
     crate::cli::agent(&db, set_password).await.unwrap();
     let signed_in = sign_in_from(&state, "192.0.2.1", &[], "marco@northgate.test", password).await;
@@ -1885,6 +1887,7 @@ async fn a_linked_agents_name_and_email_are_not_edited_through_the_api(db: PgPoo
     let admin = Client::new(&db).await;
     let bo = crate::agents::add(
         &db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         "bo@example.com",
         "Bo",
@@ -3514,11 +3517,12 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
         .in_state(with_identity_provider(&db, ISSUER));
     let lena = crate::agents::add(
         &db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         "lena.marsh@example.com",
         "Lena",
         None,
-        Some("lena's password"),
+        Some("three wet umbrellas inside"),
     )
     .await
     .unwrap()
@@ -3526,7 +3530,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
     let with_password = crate::auth::tests::sign_in(
         &db,
         "lena.marsh@example.com",
-        "lena's password",
+        "three wet umbrellas inside",
         crate::auth::tests::now(),
     )
     .await

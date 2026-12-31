@@ -66,6 +66,15 @@ the one before may not run on the database they leave: going back then means res
   security only, an agent with the Administrator role presses **Change the syslog server** in Administration,
   Activity record, takes the ticks off **Configuration** and **Operation** and saves
   ([choosing the categories](guide/syslog.md#choosing-the-categories)).
+- **Passwords that are easily guessed are refused.** A password set for an agent from now on, in **Your
+  account**, through the API or with `hd agent add` and `hd agent set-password`, is refused when it is a
+  common one or close to it, contains the agent's name, their e-mail or the help desk's name, or has more
+  than 128 characters ([the rule](guide/README.md#your-password)). Those there already go on working,
+  and the generated ones are always taken. The help desk's name is that of its own organization and
+  `HD_MAIL_FROM_NAME`.
+- The core works out few passwords at a time, up to four and at most half of the processors, each in about
+  20 MiB of memory. When many agents sign in at the same moment, the sign-ins over that wait a little and
+  hold back no other request.
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
@@ -121,6 +130,11 @@ the one before may not run on the database they leave: going back then means res
 - **An agent does not reset their own password.** `POST /api/admin/agents/{id}/password` is refused (409)
   for the agent who asks: they change it with `PUT /api/session/password`, which takes the current one.
   `hd agent set-password` still sets anyone's.
+- **A script that sets an agent's password** gets a refusal when the password does not follow the new rule:
+  `PUT /api/session/password` answers 409 with a `code`, one of `password_too_short`, `password_too_long`,
+  `password_has_name`, `password_has_email`, `password_has_help_desk_name` and `password_easily_guessed`;
+  `hd agent add` and `hd agent set-password` fail and say why, and nothing changes. The requests that
+  carry a password, those to `/api/session` and `/api/session/password`, are at most 64 KiB.
 - **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
   (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
   the URL, switches add-ons on and off and sets their order for live details as before. In Administration
