@@ -7,12 +7,15 @@
 //! joins the ticket it answers without changing it, and waits in the inbox rather than open one.
 
 use mail_parser::{Message, MessageParser};
+use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
 use time::OffsetDateTime;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
+use crate::error::{crossed_another_change, of_the_database_itself};
 use crate::requesters::Recognised;
 use crate::tickets::{Opener, Opening, Priority, TicketState};
 
@@ -103,33 +106,32 @@ fn is_automatic(message: &Message) -> bool {
     submitted.iter().any(|word| word != "no")
 }
 
-/// Why at most the headers of a message are kept.
-#[derive(Debug, Clone, Copy)]
-pub enum HeadersOnly {
-    /// It has `size` bytes, more than the limit.
+/// Why the text of a received e-mail is not kept. Its original is only in the mailbox the help desk reads.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum TextNotKept {
+    /// It is larger than the install reads: `size` bytes.
     TooLarge { size: u64 },
     /// The mail server did not give the whole message, or not its size.
     NotGiven,
+    /// It has no usable sender, or the database did not take it.
+    Unreadable,
 }
 
-impl HeadersOnly {
-    /// The text kept in place of the message's body, whose `headers` are empty when the server did
-    /// not give them either.
-    fn notice(self, headers: &[u8]) -> String {
-        let why = match self {
-            HeadersOnly::TooLarge { size } => {
-                format!("was too large to read ({})", readable_size(size))
+impl TextNotKept {
+    /// The text kept in place of the message's own, for scripts, for add-ons and for the requester who wrote
+    /// it. Agents are told in their language, and to look in the mailbox, which only they can do.
+    fn notice(self) -> String {
+        match self {
+            TextNotKept::TooLarge { size } => {
+                let size = readable_size(size);
+                format!("[This message was too large to read ({size}).]")
             }
-            HeadersOnly::NotGiven => {
-                "could not be read: the mail server did not give it".to_owned()
+            TextNotKept::NotGiven => {
+                "[This message could not be read: the mail server did not give it.]".to_owned()
             }
-        };
-        let kept = if headers.is_empty() {
-            ""
-        } else {
-            " Only its headers were kept."
-        };
-        format!("[This message {why}.{kept}]")
+            TextNotKept::Unreadable => "[This message could not be read.]".to_owned(),
+        }
     }
 }
 
@@ -160,7 +162,8 @@ pub struct Incoming {
     pub body_text: String,
     /// A mail system wrote it by itself ([`is_automatic`]).
     pub automatic: bool,
-    pub raw: Vec<u8>,
+    /// Why `body_text` is not the message's own, if it is not.
+    pub text_not_kept: Option<TextNotKept>,
 }
 
 impl Incoming {
@@ -193,9 +196,15 @@ impl Incoming {
             ),
             body_text: kept_text(message.body_text(0).map(|b| clean(&b)).unwrap_or_default()),
             automatic: is_automatic(&message),
-            raw: raw.to_vec(),
+            text_not_kept: None,
         })
     }
+}
+
+/// The identifier, the Message-ID, that `headers` give a message, as [`Incoming::parse`] has it.
+pub fn identifier_in(headers: &[u8]) -> Option<String> {
+    let message = MessageParser::default().parse(headers)?;
+    Some(message.message_id()?.replace('\0', ""))
 }
 
 /// Where a message ended up.
@@ -423,8 +432,8 @@ async fn insert_message(
         .collect();
     sqlx::query(
         "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to, \"references\",
-                               from_address, from_name, subject, body_text, automatic, raw,
-                               created_at)
+                               from_address, from_name, subject, body_text, automatic,
+                               text_not_kept, created_at)
          VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
@@ -437,7 +446,7 @@ async fn insert_message(
     .bind(&incoming.subject)
     .bind(&incoming.body_text)
     .bind(incoming.automatic)
-    .bind(&incoming.raw)
+    .bind(incoming.text_not_kept.map(sqlx::types::Json))
     .bind(at)
     .execute(&mut **tx)
     .await?;
@@ -500,15 +509,23 @@ pub(crate) async fn emit_received(
     .await
 }
 
-/// Routes one fetched message. A message that cannot be parsed or routed is parked in the inbox
-/// as it is, so that one bad message never stops the ones after it.
+/// Routes one fetched message. One that cannot be parsed or routed is parked in the inbox, so that one bad
+/// message never stops the ones after it.
 pub async fn store(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     uid: i64,
     raw: &[u8],
 ) -> anyhow::Result<()> {
-    route_or_park(tx, clock, uid, Incoming::parse(raw), raw, "").await
+    route_or_park(
+        tx,
+        clock,
+        uid,
+        Incoming::parse(raw),
+        raw,
+        TextNotKept::Unreadable,
+    )
+    .await
 }
 
 /// Routes, or parks, a message of which at most the `headers` were fetched, as [`store`] does the
@@ -518,72 +535,104 @@ pub async fn store_headers(
     clock: &Clock,
     uid: i64,
     headers: &[u8],
-    why: HeadersOnly,
+    why: TextNotKept,
 ) -> anyhow::Result<()> {
-    let notice = why.notice(headers);
     let incoming = Incoming::parse(headers).map(|incoming| Incoming {
-        body_text: notice.clone(),
+        body_text: why.notice(),
+        text_not_kept: Some(why),
         ..incoming
     });
-    route_or_park(tx, clock, uid, incoming, headers, &notice).await
+    route_or_park(tx, clock, uid, incoming, headers, why).await
 }
 
-/// Routes `incoming`, or parks what was fetched of it, `raw`, with the text `parked_text`: when
-/// it has no usable sender, `None`, or cannot be routed.
+/// Routes `incoming`, or parks it in the inbox, as it is when it cannot be routed: with its text and all that
+/// was read of it, as nothing else of it is kept. One without a usable sender, `None`, only says `why` its
+/// text is not kept. `raw` is what was fetched of it. When it is the database that cannot take it now, it is
+/// an error, for the message to be read again.
 async fn route_or_park(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     uid: i64,
     incoming: Option<Incoming>,
     raw: &[u8],
-    parked_text: &str,
+    why: TextNotKept,
 ) -> anyhow::Result<()> {
-    if let Some(incoming) = incoming {
-        let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
-        match route(&mut attempt, clock, &incoming).await {
-            Ok(routed) => {
-                attempt.commit().await?;
-                tracing::debug!(uid, ?routed, "routed message");
-                return Ok(());
-            }
-            Err(error) => {
-                attempt.rollback().await?;
-                tracing::warn!(
-                    uid,
-                    error = format!("{error:#}"),
-                    "could not route a message; parked in the inbox"
-                );
-            }
-        }
-    } else {
+    let Some(incoming) = incoming else {
         tracing::warn!(
             uid,
             "a message without a usable sender; parked in the inbox"
         );
+        return park(tx, raw, why, clock.now()).await;
+    };
+    let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
+    match route(&mut attempt, clock, &incoming).await {
+        Ok(routed) => {
+            attempt.commit().await?;
+            tracing::debug!(uid, ?routed, "routed message");
+            return Ok(());
+        }
+        Err(error) => {
+            attempt.rollback().await?;
+            could_not_be_routed(uid, error)?;
+        }
     }
-    park(tx, raw, parked_text, clock.now()).await
+    // Its identifiers may be what the database does not take, such as one too long for an index.
+    let without_identifiers = Incoming {
+        rfc_message_id: None,
+        in_reply_to: Vec::new(),
+        references: Vec::new(),
+        ..incoming.clone()
+    };
+    for incoming in [&incoming, &without_identifiers] {
+        let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
+        match insert_message(&mut attempt, incoming, None, clock.now()).await {
+            Ok(_) => return Ok(attempt.commit().await?),
+            Err(error) => {
+                attempt.rollback().await?;
+                could_not_be_routed(uid, error)?;
+            }
+        }
+    }
+    park(tx, raw, why, clock.now()).await
 }
 
-/// Puts an unreadable message in the inbox with its raw bytes and `body_text`, empty unless there
-/// is something to say of it. It is marked as automatic when its headers say so, as any other.
+/// Says that a message could not be routed, or gives `error` back when it would pass.
+fn could_not_be_routed(uid: i64, error: anyhow::Error) -> anyhow::Result<()> {
+    let of_database = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<sqlx::Error>()?.as_database_error());
+    if of_database.is_some_and(|said| crossed_another_change(said) || of_the_database_itself(said))
+    {
+        return Err(error);
+    }
+    tracing::warn!(
+        uid,
+        error = format!("{error:#}"),
+        "could not route a message; parked in the inbox"
+    );
+    Ok(())
+}
+
+/// Puts an unreadable message in the inbox, which says `why` in place of its text. It is marked as automatic
+/// when the headers in `raw` say so, as any other.
 async fn park(
     tx: &mut Transaction<'_, Postgres>,
     raw: &[u8],
-    body_text: &str,
+    why: TextNotKept,
     at: OffsetDateTime,
 ) -> anyhow::Result<()> {
     let automatic = MessageParser::default()
         .parse(raw)
         .is_some_and(|message| is_automatic(&message));
     sqlx::query(
-        "INSERT INTO messages (id, direction, from_address, subject, body_text, automatic, raw,
-                               created_at)
+        "INSERT INTO messages (id, direction, from_address, subject, body_text, automatic,
+                               text_not_kept, created_at)
          VALUES ($1, 'inbound', '(unreadable)', '(unreadable message)', $2, $3, $4, $5)",
     )
     .bind(Uuid::new_v4())
-    .bind(body_text)
+    .bind(why.notice())
     .bind(automatic)
-    .bind(raw)
+    .bind(sqlx::types::Json(why))
     .bind(at)
     .execute(&mut **tx)
     .await?;
@@ -946,6 +995,79 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((parked, tickets), (1, 1));
+    }
+
+    /// Whatever stops a message from being routed, it waits in the inbox with all that was read of it, as its
+    /// original is not kept; one whose identifier the database cannot take, without that.
+    #[sqlx::test]
+    async fn a_message_that_cannot_be_routed_waits_in_the_inbox_as_it_is(db: PgPool) {
+        customer(&db, "Brightfield", Some("brightfield.test")).await;
+        fails_to_open_tickets(&db, "22000").await;
+        let message = |id: &str| {
+            format!(
+                "From: Ada Ferrini <ada@brightfield.test>\r\nMessage-ID: <{id}>\r\n\
+                 Subject: Printer\r\n\r\nIt jams."
+            )
+        };
+        // Of characters that do not compress, over what an index of PostgreSQL takes.
+        let long: String = (0..600)
+            .map(|_| Uuid::new_v4().simple().to_string())
+            .collect();
+        let long = format!("{long}@brightfield.test");
+        let mut tx = db.begin().await.unwrap();
+        for id in ["1@brightfield.test", &long] {
+            store(&mut tx, &Clock::system(), 1, message(id).as_bytes())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        type Kept = (Option<String>, String, String, String, bool);
+        let kept: Vec<Kept> = sqlx::query_as(
+            "SELECT rfc_message_id, from_address, subject, body_text, text_not_kept IS NULL
+             FROM messages WHERE ticket_id IS NULL ORDER BY rfc_message_id",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let expected = |id: Option<&str>| {
+            let ada = "ada@brightfield.test".to_owned();
+            (
+                id.map(str::to_owned),
+                ada,
+                "Printer".into(),
+                "It jams.".into(),
+                true,
+            )
+        };
+        assert_eq!(kept, [expected(Some("1@brightfield.test")), expected(None)]);
+    }
+
+    /// What the database says of a moment, as a change crossed by another, is no reason to park a message: it
+    /// is left to be read again.
+    #[sqlx::test]
+    async fn a_message_the_database_cannot_take_now_is_left_to_be_read_again(db: PgPool) {
+        customer(&db, "Brightfield", Some("brightfield.test")).await;
+        let raw = b"From: ada@brightfield.test\r\nMessage-ID: <1@brightfield.test>\r\n\r\nIt jams.";
+        for code in ["40P01", "53100"] {
+            fails_to_open_tickets(&db, code).await;
+            let mut tx = db.begin().await.unwrap();
+            assert!(store(&mut tx, &Clock::system(), 1, raw).await.is_err());
+            tx.rollback().await.unwrap();
+        }
+    }
+
+    /// From now on the database refuses every new ticket, with the error `code`.
+    async fn fails_to_open_tickets(db: &PgPool, code: &str) {
+        let refuses = format!(
+            "CREATE OR REPLACE FUNCTION refuses() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'no' USING ERRCODE = '{code}'; END $$;
+             CREATE OR REPLACE TRIGGER refuses BEFORE INSERT ON tickets
+             FOR EACH ROW EXECUTE FUNCTION refuses();"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(refuses))
+            .execute(db)
+            .await
+            .unwrap();
     }
 
     #[sqlx::test]

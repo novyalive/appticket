@@ -24,9 +24,16 @@ The ticket's history holds no text of a person, and stays unchanged.
 The same permission removes one passage, such as a password someone wrote, from a message or a note of a
 ticket in any state, and the rest stays. A mark takes its place, kept apart from the text's words, so that
 nobody can write one and each reads it in their language. The passage goes from every copy the core keeps.
-In the original of an e-mail nothing can be changed, so it goes whole: when the passage goes from the
-message's text, or when only the original has it, where somebody would read it. While the message keeps the
+In the original of an e-mail nothing can be changed, so one still stored goes whole: when the passage goes from
+the message's text, or when only the original has it, where somebody would read it. While the message keeps the
 same words, as they may be about something else, its original stays with them.
+
+What the product does not use is not kept: the original of an e-mail, with its attachments, is only in the
+mailbox, and no longer stored. As anonymised messages have no identifier, what the core has read of a mailbox
+is known, once the mail server numbers it anew, by when the latest message read arrived: one instant, and
+nothing of who wrote. Keeping the instant of every message would also tell one moved there meanwhile with an old
+date, but is a list to keep for good, as long as the mailbox: such a message is only in the mailbox, and the log
+says that some were skipped.
 
 ## Considered options
 

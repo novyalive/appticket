@@ -5264,6 +5264,7 @@ export interface components {
             /** Format: date-time */
             received_at: string;
             subject: string;
+            text_not_kept?: components["schemas"]["TextNotKept"] | null;
             time_limit?: components["schemas"]["InboxMessageTimeLimit"] | null;
         };
         /** @description By when a message waiting in the inbox should be sorted, and where it stands as it is read. */
@@ -5471,6 +5472,7 @@ export interface components {
             sent_at?: string | null;
             sent_on_ticket?: components["schemas"]["FollowedTicket"] | null;
             subject: string;
+            text_not_kept?: components["schemas"]["TextNotKept"] | null;
             to_address?: string | null;
             /** @description The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail. */
             written_in_portal: boolean;
@@ -7808,6 +7810,19 @@ export interface components {
              *     list are in it. A system's names come from one add-on, compared ignoring case.
              */
             system: string;
+        };
+        /** @description Why the text of a received e-mail is not kept. Its original is only in the mailbox the help desk reads. */
+        TextNotKept: {
+            /** Format: int64 */
+            size: number;
+            /** @enum {string} */
+            why: "too_large";
+        } | {
+            /** @enum {string} */
+            why: "not_given";
+        } | {
+            /** @enum {string} */
+            why: "unreadable";
         };
         /** @description A change in a ticket's history. */
         TicketChange: {

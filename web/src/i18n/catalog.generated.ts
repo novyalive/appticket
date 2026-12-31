@@ -520,6 +520,9 @@ export interface Messages {
   "entry.changesNotRead": { plural: false; placeholders: "error"; tags: never }
   "entry.writtenInPortal": { plural: false; placeholders: never; tags: never }
   "entry.automatic": { plural: false; placeholders: never; tags: never }
+  "entry.textNotKept.tooLarge": { plural: false; placeholders: "size"; tags: never }
+  "entry.textNotKept.notGiven": { plural: false; placeholders: never; tags: never }
+  "entry.textNotKept.unreadable": { plural: false; placeholders: never; tags: never }
   "entry.sent": { plural: false; placeholders: "time"; tags: never }
   "entry.notSent": { plural: false; placeholders: never; tags: never }
   "entry.queued": { plural: false; placeholders: never; tags: never }

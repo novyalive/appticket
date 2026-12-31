@@ -1832,6 +1832,10 @@ pub struct MessageEntry {
     /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
     /// else, somebody wrote it.
     pub removed_passages: Vec<i32>,
+    /// Why the text of a received e-mail was not kept, to be told in the reader's language: `body_text` only
+    /// says it in English. Its original is in the mailbox the help desk reads.
+    #[sqlx(json(nullable))]
+    pub text_not_kept: Option<crate::mail::TextNotKept>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// When an outbound message left; empty while it waits in the outbox.
@@ -1993,7 +1997,8 @@ async fn detail_of(
     let is_parent = crate::parents::is_parent(db, number).await?;
     let mut messages: Vec<MessageEntry> = sqlx::query_as(concat!(
         "SELECT m.id, m.direction, m.from_address, m.from_name, m.to_address,
-                a.name AS author_name, m.subject, m.body_text, m.removed_passages, m.created_at,
+                a.name AS author_name, m.subject, m.body_text, m.removed_passages,
+                m.text_not_kept, m.created_at,
                 coalesce(m.sent_at, s.sent_at) AS sent_at,
                 coalesce(m.last_error, s.last_error) AS last_error,
                 message_gave_up(m, $3) OR coalesce(message_gave_up(s, $3), false) AS gave_up,

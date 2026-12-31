@@ -63,6 +63,15 @@ pub fn crossed_another_change(e: &dyn sqlx::error::DatabaseError) -> bool {
     matches!(e.code().as_deref(), Some("40P01" | "40001"))
 }
 
+/// Whether the database says so of itself, as that it has no room or is stopping (classes 53, 57 and 58),
+/// and not of what it was given.
+pub fn of_the_database_itself(e: &dyn sqlx::error::DatabaseError) -> bool {
+    let code = e.code().unwrap_or_default();
+    ["53", "57", "58"]
+        .iter()
+        .any(|class| code.starts_with(class))
+}
+
 impl Error {
     /// The error for a caller that works with `anyhow`: an internal error as it came, so that the
     /// database error inside it can still be told apart.

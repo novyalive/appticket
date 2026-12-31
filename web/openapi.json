@@ -16001,6 +16001,17 @@
           "subject": {
             "type": "string"
           },
+          "text_not_kept": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextNotKept",
+                "description": "Why the text of the e-mail was not kept, to be told in the reader's language: `preview` only says it in\nEnglish. Its original is in the mailbox the help desk reads."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "time_limit": {
             "oneOf": [
               {
@@ -16616,6 +16627,17 @@
           },
           "subject": {
             "type": "string"
+          },
+          "text_not_kept": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextNotKept",
+                "description": "Why the text of a received e-mail was not kept, to be told in the reader's language: `body_text` only\nsays it in English. Its original is in the mailbox the help desk reads."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "to_address": {
             "type": [
@@ -22030,6 +22052,62 @@
             "description": "The add-on's system, such as a monitoring tool: the external references picked from the\nlist are in it. A system's names come from one add-on, compared ignoring case."
           }
         }
+      },
+      "TextNotKept": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "It is larger than the install reads: `size` bytes.",
+            "required": [
+              "size",
+              "why"
+            ],
+            "properties": {
+              "size": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "why": {
+                "type": "string",
+                "enum": [
+                  "too_large"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The mail server did not give the whole message, or not its size.",
+            "required": [
+              "why"
+            ],
+            "properties": {
+              "why": {
+                "type": "string",
+                "enum": [
+                  "not_given"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "It has no usable sender, or the database did not take it.",
+            "required": [
+              "why"
+            ],
+            "properties": {
+              "why": {
+                "type": "string",
+                "enum": [
+                  "unreadable"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why the text of a received e-mail is not kept. Its original is only in the mailbox the help desk reads."
       },
       "TicketChange": {
         "type": "object",

@@ -34,6 +34,22 @@ fn uri(number: i64, what: &str) -> String {
     format!("/api/tickets/{number}/{what}")
 }
 
+/// Stores the e-mail as an installation did before the upgrade since which its original is not: with it.
+async fn stored_with_its_original(db: &PgPool, raw: &str) {
+    let mut tx = db.begin().await.unwrap();
+    crate::mail::store(&mut tx, &Clock::system(), 1, raw.as_bytes())
+        .await
+        .unwrap();
+    let id = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
+    sqlx::query("UPDATE messages SET raw = $1 WHERE rfc_message_id = $2")
+        .bind(raw.as_bytes())
+        .bind(id.rfc_message_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 impl Desk {
     async fn new(db: &PgPool) -> Desk {
         let brightfield = testing::customer(db, "Brightfield").await;
@@ -52,11 +68,7 @@ impl Desk {
             "From: Ada Ferrini <{ADA}>\r\nTo: helpdesk@helpdesk.test\r\n\
              Message-ID: <{id}@brightfield.test>\r\nSubject: Black screen\r\n{headers}\r\n{body}"
         );
-        let mut tx = self.db.begin().await.unwrap();
-        crate::mail::store(&mut tx, &Clock::system(), 1, raw.as_bytes())
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
+        stored_with_its_original(&self.db, &raw).await;
         let ticket: Option<i64> = sqlx::query_scalar(
             "SELECT t.number FROM messages m JOIN tickets t ON t.id = m.ticket_id
              WHERE m.rfc_message_id = $1",
@@ -470,11 +482,7 @@ async fn no_table_holds_the_passage_any_more(db: PgPool) {
         "From: Otto <otto@example.com>\r\nMessage-ID: <five@example.com>\r\nSubject: Fw\r\n\
          In-Reply-To: <one@brightfield.test>\r\n\r\n{quoting}"
     );
-    let mut tx = db.begin().await.unwrap();
-    crate::mail::store(&mut tx, &Clock::system(), 2, unknown.as_bytes())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    stored_with_its_original(&db, &unknown).await;
 
     // What agents wrote of it in a note, quoting it.
     desk.notes(
@@ -1275,16 +1283,7 @@ async fn a_short_passage_is_told_where_it_stays_and_goes_from_the_originals_that
             "From: Otto <otto@example.com>\r\nMessage-ID: <{nth}@example.com>\r\nSubject: Fw\r\n\
              In-Reply-To: <one@brightfield.test>\r\n\r\n{words}\r\n"
         );
-        let mut tx = db.begin().await.unwrap();
-        crate::mail::store(
-            &mut tx,
-            &Clock::system(),
-            2 + nth as i64,
-            unknown.as_bytes(),
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        stored_with_its_original(&db, &unknown).await;
     }
     let inbox = desk.marco.get("/api/inbox").await;
     let discarded = inbox.as_array().unwrap().iter();
@@ -1369,11 +1368,7 @@ async fn words_that_the_text_of_an_e_mail_joins_are_told(db: PgPool) {
     let unknown = format!(
         "From: Otto <otto@example.com>\r\nMessage-ID: <otto@example.com>\r\nSubject: Fw\r\n{html}\r\n{cells}"
     );
-    let mut tx = db.begin().await.unwrap();
-    crate::mail::store(&mut tx, &Clock::system(), 2, unknown.as_bytes())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    stored_with_its_original(&db, &unknown).await;
     let inbox = desk.marco.get("/api/inbox").await;
     let id = inbox[0]["id"].as_str().unwrap();
     let discard = format!("/api/inbox/{id}/discard");
