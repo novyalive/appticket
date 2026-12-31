@@ -21,9 +21,8 @@ the one before may not run on the database they leave: going back then means res
   ([Trusted proxies](deploy.md#trusted-proxies)), everyone's failed sign-ins count under the proxy's one
   address. The chart's notes now warn when the Ingress is enabled and `core.signIn.trustedProxies` is
   empty, and the core's log when `HD_PUBLIC_URL` is `https://` and `HD_TRUSTED_PROXIES` is not set.
-
-- **Deliver what an add-on must still get.** An event for an add-on is now removed 30 days after it was
-  made, delivered or not. If an add-on that was switched off, or did not answer, must still get older ones,
+- **Deliver what an add-on must still get.** An event not delivered within 30 days of when it was made is
+  now removed. If an add-on that was switched off, or did not answer, must still get older ones,
   let it get them before the upgrade: switch it on, and where the core had given up, after twelve attempts,
   have them tried again with `hd addon set-url` and the URL the add-on has already. Administration shows how
   many are undelivered.
@@ -58,12 +57,13 @@ the one before may not run on the database they leave: going back then means res
   is set up, and then only those made from that moment on. The connection starts from the core, to port 6514
   as a rule ([Outgoing connections](deploy.md#outgoing-connections)). Administration says when entries do not
   arrive.
-
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
   30 days. The other undelivered ones are tried again, also where the core had given up after twelve attempts,
-  so an add-on can get events some days old: each is now retried until its 30 days have passed. Administration
+  so an add-on can get events some days old: each is now retried until its 30 days have passed. While an
+  add-on does not answer at all, one event at a time is tried, at most five minutes after the one before; when
+  it answers, all go, the oldest first, and meanwhile the other add-ons get theirs. Administration
   says for each add-on how many events ended undelivered, those from before the upgrade included, and since
   when ([the guide](guide/administration.md#add-ons)).
 

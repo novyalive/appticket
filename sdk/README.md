@@ -94,12 +94,16 @@ to skip duplicates, use the `id` inside the verified body.
 
 Answer quickly and do the work in the background: the core waits at most 10 seconds and delivers to
 add-ons one event at a time. Once the core has a 2xx answer it does not send that event again, so an
-add-on that fails later must retry the work itself. Any 2xx answer counts as delivered; anything
-else, a redirect included, or no answer within 10 seconds, is retried after 30 seconds, then with a
-doubling delay up to an hour, until 30 days have passed since the event was made. Take bodies of up to
+add-on that fails later must retry the work itself. Any 2xx answer counts as delivered. Any other, a
+redirect included, refuses that event alone: it is retried after 30 seconds, then with a doubling
+delay up to an hour, and the add-on's other events go on meanwhile. When there is no answer within 10
+seconds, or no connection, all the add-on's events wait: one at a time is tried, after 30 seconds, then
+with a doubling delay up to 5 minutes, and once the add-on answers they go out, the oldest first. So
+answer every event, if only to refuse it: one that is never answered makes the others wait too.
+Either way an event is retried until 30 days have passed since it was made. Take bodies of up to
 8 MiB, as the SDK's events router does: an e-mail's text is at most 1 MiB, but JSON can write a
-character in six bytes. Events may arrive more than once and, across retries, out of order: after
-twelve failed attempts an event also gives way to every other that is due.
+character in six bytes. Events may arrive more than once and, across retries, out of order. An event
+can also describe a state that has changed since: read the ticket before acting on it.
 
 The core stores an event only for the add-ons registered for its kind when it is made, and removes it
 once all of them have it: keep what the work needs, as the core does not have the event to give again.

@@ -58,12 +58,26 @@ pub const CONFLICTS_WRITE: &str = "conflicts:write";
 pub const REMOTE_SESSIONS_WRITE: &str = "remote_sessions:write";
 
 /// How long an event waits to be delivered, from when it was made: then it is attempted no more, is
-/// removed and counts as ended undelivered for the add-ons that did not get it ([`removal`]).
+/// removed and counts as ended undelivered for the add-ons that did not get it ([`removal`]). It is
+/// counted by the core's clock from the event's `created_at`, which the database's clock says.
 const KEPT: time::Duration = time::Duration::days(30);
 
-/// After this many failed attempts a delivery is retried only while no other is due: an add-on that has
-/// not answered for hours does not hold up the events of the others, which go out one at a time.
-const ATTEMPTS_IN_TURN: i32 = 12;
+/// The failed attempts of a delivery that each have a line in the log. Of those after, only the first
+/// for each add-on in a round has one ([`deliver_due`]).
+const ATTEMPTS_LOGGED: i32 = 12;
+
+/// The longest wait before another attempt at an event the add-on refused, and at one it did not answer,
+/// nor any other of the add-on's meanwhile. The second is short, so that an add-on that is back soon
+/// gets what waited for it.
+const LONGEST_WAIT_REFUSED: f64 = 3600.0;
+const LONGEST_WAIT_UNANSWERED: f64 = 300.0;
+
+/// How long to wait after `failures` failed attempts in a row: 30 seconds, then twice as long each
+/// time, up to `longest` seconds.
+fn wait_after(failures: i32, longest: f64) -> time::Duration {
+    let doubled = 30.0 * 2f64.powi((failures - 1).clamp(0, 20));
+    time::Duration::seconds_f64(doubled.min(longest))
+}
 
 /// Header names of an event delivery.
 pub const HEADER_EVENT_ID: &str = "hd-event-id";
@@ -258,11 +272,15 @@ pub async fn set_enabled(
     if addon.enabled == enabled {
         return Ok(());
     }
-    sqlx::query("UPDATE addons SET enabled = $2 WHERE id = $1")
-        .bind(addon.id)
-        .bind(enabled)
-        .execute(&mut *tx)
-        .await?;
+    // Switched on, it is tried at once, also if it did not answer before.
+    sqlx::query(
+        "UPDATE addons SET enabled = $2, deliveries_unanswered = 0, deliveries_held_until = NULL
+         WHERE id = $1",
+    )
+    .bind(addon.id)
+    .bind(enabled)
+    .execute(&mut *tx)
+    .await?;
     let what = What::AddonSwitched { on: enabled };
     let entry =
         security_record::write(&mut *tx, recording, what, &concerned(addon.id, name)).await?;
@@ -280,6 +298,12 @@ async fn retry_undelivered(tx: &mut Transaction<'_, Postgres>, addon: Uuid) -> R
     sqlx::query(
         "UPDATE event_deliveries SET attempts = 0, last_error = NULL, next_attempt_at = NULL
          WHERE addon_id = $1 AND delivered_at IS NULL",
+    )
+    .bind(addon)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE addons SET deliveries_unanswered = 0, deliveries_held_until = NULL WHERE id = $1",
     )
     .bind(addon)
     .execute(&mut **tx)
@@ -453,7 +477,8 @@ pub struct AddonRow {
     /// What its token may do.
     pub scopes: Vec<String>,
     pub enabled: bool,
-    /// Events not yet delivered, each retried until 30 days have passed since it was made.
+    /// Events not yet delivered: retried, or waiting while the add-on is switched off, until 30 days
+    /// after they were made.
     pub pending: i64,
     /// Undelivered events whose delivery has failed at least once.
     pub failing: i64,
@@ -751,10 +776,39 @@ struct Due {
     addon: String,
     url: String,
     event_secret: String,
-    kind: String,
-    data: Value,
-    created_at: OffsetDateTime,
     attempts: i32,
+    /// How many events in a row the add-on had not answered.
+    unanswered: i32,
+}
+
+/// Keeps that the add-on of `due` answered, or that it did not and so none of its events is tried for a
+/// while; not when another delivery has said so meanwhile, nor when the add-on was given another URL or
+/// other secrets, or was switched on, all of which have it tried at once. Outside the transaction of the
+/// delivery: whoever changes the add-on holds it and waits for its deliveries.
+async fn note_answered(
+    db: &PgPool,
+    due: &Due,
+    answered: bool,
+    now: OffsetDateTime,
+) -> sqlx::Result<()> {
+    if answered && due.unanswered == 0 {
+        return Ok(());
+    }
+    let unanswered = if answered { 0 } else { due.unanswered + 1 };
+    let held_until = (!answered).then(|| now + wait_after(unanswered, LONGEST_WAIT_UNANSWERED));
+    sqlx::query(
+        "UPDATE addons SET deliveries_unanswered = $4, deliveries_held_until = $5
+         WHERE id = $1 AND url = $2 AND event_secret = $3 AND deliveries_unanswered = $6",
+    )
+    .bind(due.addon_id)
+    .bind(&due.url)
+    .bind(&due.event_secret)
+    .bind(unanswered)
+    .bind(held_until)
+    .bind(due.unanswered)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The data of an event as `addon` receives it. The event keeps what every add-on receives; what
@@ -786,46 +840,68 @@ async fn data_for(
     Ok(data)
 }
 
-/// Delivers every due event younger than [`KEPT`] to enabled add-ons, one transaction each, and removes
-/// it with its last delivery. Returns how many arrived.
+/// One round: delivers every due event younger than [`KEPT`] to enabled add-ons, one transaction each,
+/// and removes it with its last delivery. Returns how many arrived.
+///
+/// - The add-ons take turns, each with its oldest due event: one with many events that take long to fail
+///   makes another wait for one attempt at a time.
+/// - An event the add-on refuses waits alone: the add-on's others go on.
+/// - When the add-on does not answer, all its events wait, for up to [`LONGEST_WAIT_UNANSWERED`], also
+///   when it is always for the same one that it does not. Then one is tried, of those tried least, so
+///   that an event the add-on never answers does not stay in front of the others. Once it answers, all go,
+///   the oldest first.
 pub async fn deliver_due(
     db: &PgPool,
     client: &reqwest::Client,
     clock: &Clock,
 ) -> anyhow::Result<usize> {
     let mut delivered = 0;
+    // The add-ons that had their turn in this round, the latest last, and those whose failures past
+    // `ATTEMPTS_LOGGED` have their line.
+    let mut served: Vec<Uuid> = Vec::new();
+    let mut logged = std::collections::HashSet::new();
     loop {
         let now = clock.now();
         let mut tx = db.begin().await?;
+        // Without what the event says, which is read for the chosen one alone.
         let due: Option<Due> = sqlx::query_as(
-            "SELECT d.event_id, d.addon_id, a.name AS addon, a.url, a.event_secret,
-                    e.kind, e.data, e.created_at, d.attempts
+            "SELECT d.event_id, d.addon_id, a.name AS addon, a.url, a.event_secret, d.attempts,
+                    a.deliveries_unanswered AS unanswered
              FROM event_deliveries d
              JOIN addons a ON a.id = d.addon_id
              JOIN events e ON e.id = d.event_id
              WHERE d.delivered_at IS NULL AND a.enabled AND e.created_at > $1
                AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= $2)
-             ORDER BY d.attempts >= $3, e.created_at
+               AND (a.deliveries_held_until IS NULL OR a.deliveries_held_until <= $2)
+             ORDER BY array_position($3, a.id) NULLS FIRST,
+                      CASE WHEN a.deliveries_unanswered > 0 THEN d.attempts END, e.created_at
              LIMIT 1
              FOR UPDATE OF d SKIP LOCKED",
         )
         .bind(now - KEPT)
         .bind(now)
-        .bind(ATTEMPTS_IN_TURN)
+        .bind(&served)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(due) = due else {
             return Ok(delivered);
         };
-        let data = data_for(&mut tx, due.addon_id, &due.kind, due.data).await?;
+        served.retain(|&addon| addon != due.addon_id);
+        served.push(due.addon_id);
+        let (kind, data, created_at): (String, Value, OffsetDateTime) =
+            sqlx::query_as("SELECT kind, data, created_at FROM events WHERE id = $1")
+                .bind(due.event_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let data = data_for(&mut tx, due.addon_id, &kind, data).await?;
         let body = serde_json::to_vec(&Envelope {
             id: due.event_id,
-            kind: &due.kind,
-            created_at: due.created_at,
+            kind: &kind,
+            created_at,
             data: &data,
         })?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let outcome = client
+        let answer = client
             .post(format!("{}/events", due.url))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header(HEADER_EVENT_ID, due.event_id.to_string())
@@ -836,23 +912,23 @@ pub async fn deliver_due(
             )
             .body(body)
             .send()
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| {
-                if r.status().is_success() {
-                    Ok(())
-                } else if matches!(r.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                    // Without the address it names, which may hold a secret: the reason is stored
-                    // and shown.
-                    Err(anyhow::anyhow!(
-                        "the add-on's URL answers with a redirect ({}), which the core does not \
-                         follow: change the URL to the address the add-on itself answers at",
-                        r.status()
-                    ))
-                } else {
-                    Err(anyhow::anyhow!("the add-on answered {}", r.status()))
-                }
-            });
+            .await;
+        let answered = answer.is_ok();
+        let outcome = answer.map_err(anyhow::Error::from).and_then(|r| {
+            if r.status().is_success() {
+                Ok(())
+            } else if matches!(r.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                // Without the address it names, which may hold a secret: the reason is stored
+                // and shown.
+                Err(anyhow::anyhow!(
+                    "the add-on's URL answers with a redirect ({}), which the core does not \
+                     follow: change the URL to the address the add-on itself answers at",
+                    r.status()
+                ))
+            } else {
+                Err(anyhow::anyhow!("the add-on answered {}", r.status()))
+            }
+        });
         match outcome {
             Ok(()) => {
                 // The event first: of two cores that deliver it to its last two add-ons at the same
@@ -876,9 +952,15 @@ pub async fn deliver_due(
             }
             Err(error) => {
                 let attempts = due.attempts + 1;
-                tracing::warn!(addon = %due.addon, event = %due.event_id, attempts,
-                    error = format!("{error:#}"), "could not deliver an event");
-                let delay = 30.0 * 2f64.powi((attempts - 1).clamp(0, 7)).min(120.0);
+                if attempts <= ATTEMPTS_LOGGED || logged.insert(due.addon_id) {
+                    tracing::warn!(addon = %due.addon, event = %due.event_id, attempts,
+                        error = format!("{error:#}"), "could not deliver an event");
+                }
+                let longest = if answered {
+                    LONGEST_WAIT_REFUSED
+                } else {
+                    LONGEST_WAIT_UNANSWERED
+                };
                 sqlx::query(
                     "UPDATE event_deliveries SET attempts = $3, last_error = $4,
                             next_attempt_at = $5
@@ -888,12 +970,13 @@ pub async fn deliver_due(
                 .bind(due.addon_id)
                 .bind(attempts)
                 .bind(format!("{error:#}"))
-                .bind(now + time::Duration::seconds_f64(delay))
+                .bind(now + wait_after(attempts, longest))
                 .execute(&mut *tx)
                 .await?;
             }
         }
         tx.commit().await?;
+        note_answered(db, &due, answered, now).await?;
     }
 }
 

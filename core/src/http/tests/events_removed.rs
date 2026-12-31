@@ -1,5 +1,6 @@
-//! Events are stored only for the add-ons that receive them, and removed once delivered to all of
-//! them or 30 days after they were made (docs/domain-rules.md, "Add-ons").
+//! Events are stored only for the add-ons that receive them, delivered so that no add-on holds up
+//! another, and removed once delivered to all of them or 30 days after they were made
+//! (docs/domain-rules.md, "Add-ons").
 //!
 //! The clock here is the system's moved on by the test: the database dates the events.
 
@@ -23,17 +24,34 @@ use crate::testing;
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A fake add-on that takes events, or refuses them, and keeps what it was sent.
+/// What a fake add-on does with an event.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Does {
+    #[default]
+    Takes,
+    Refuses,
+    /// Closes the connection without an answer.
+    NotAnswer,
+}
+
+/// A fake add-on that keeps what it was sent.
 #[derive(Clone, Default)]
 struct Taker(Arc<Mutex<Sent>>);
 
 #[derive(Default)]
 struct Sent {
-    refuses: bool,
+    does: Does,
+    /// What it does with the events of one ticket instead.
+    with_one: Option<(i64, Does)>,
     events: Vec<Value>,
     /// Where it waits before it answers.
     meets: Option<Arc<Barrier>>,
+    /// Its name goes there with each event.
+    turns: Option<Turns>,
 }
+
+/// The add-ons sent an event, in order.
+type Turns = Arc<Mutex<Vec<String>>>;
 
 impl Taker {
     /// Registers it as `name` for the events of `kinds`.
@@ -42,20 +60,30 @@ impl Taker {
         let app = axum::Router::new().route(
             "/events",
             axum::routing::post({
-                let taker = taker.clone();
+                let (taker, name) = (taker.clone(), name.to_owned());
                 move |axum::Json(event): axum::Json<Value>| async move {
-                    let (refuses, meets) = {
+                    let (does, meets) = {
                         let mut sent = taker.0.lock().unwrap();
+                        let does = match sent.with_one {
+                            Some((number, does)) if event["data"]["ticket_number"] == number => {
+                                does
+                            }
+                            _ => sent.does,
+                        };
                         sent.events.push(event);
-                        (sent.refuses, sent.meets.clone())
+                        if let Some(turns) = &sent.turns {
+                            turns.lock().unwrap().push(name);
+                        }
+                        (does, sent.meets.clone())
                     };
                     if let Some(meets) = meets {
                         meets.wait().await;
                     }
-                    if refuses {
-                        StatusCode::SERVICE_UNAVAILABLE
-                    } else {
-                        StatusCode::NO_CONTENT
+                    match does {
+                        Does::Takes => StatusCode::NO_CONTENT,
+                        Does::Refuses => StatusCode::SERVICE_UNAVAILABLE,
+                        // Ends the task of the connection, without the words of a panic.
+                        Does::NotAnswer => std::panic::resume_unwind(Box::new(())),
                     }
                 }
             }),
@@ -68,12 +96,21 @@ impl Taker {
         taker
     }
 
-    fn refuses(&self, refuses: bool) {
-        self.0.lock().unwrap().refuses = refuses;
+    fn now(&self, does: Does) {
+        self.0.lock().unwrap().does = does;
+    }
+
+    /// What it does with the events of the ticket `number`, whatever it does with the others.
+    fn with_one(&self, number: i64, does: Does) {
+        self.0.lock().unwrap().with_one = Some((number, does));
     }
 
     fn meets(&self, barrier: &Arc<Barrier>) {
         self.0.lock().unwrap().meets = Some(barrier.clone());
+    }
+
+    fn turns(&self, turns: &Turns) {
+        self.0.lock().unwrap().turns = Some(turns.clone());
     }
 
     /// The numbers of the tickets whose events it was sent since last asked.
@@ -187,7 +224,7 @@ async fn an_event_for_two_add_ons_stays_until_both_have_it(db: PgPool) {
     let desk = Desk::new(&db).await;
     let first = Taker::registered(&db, "assistant", &[TICKET_OPENED]).await;
     let second = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
-    second.refuses(true);
+    second.now(Does::Refuses);
     let number = desk.opens().await;
 
     assert_eq!(desk.delivers().await, 1);
@@ -196,7 +233,7 @@ async fn an_event_for_two_add_ons_stays_until_both_have_it(db: PgPool) {
     assert_eq!(desk.shown("assistant").await, (0, 0, Value::Null));
     assert_eq!(desk.shown("watchtower").await, (1, 0, Value::Null));
 
-    second.refuses(false);
+    second.now(Does::Takes);
     desk.clock.advance(HOUR);
     assert_eq!(desk.delivers().await, 1);
     assert_eq!(stored(&db).await, 0);
@@ -235,7 +272,7 @@ async fn an_undelivered_event_is_retried_for_thirty_days_then_goes_and_counts(db
     let _capture = logs.capture();
     let desk = Desk::new(&db).await;
     let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
-    taker.refuses(true);
+    taker.now(Does::Refuses);
     Taker::registered(&db, "assistant", &[TICKET_OPENED]).await;
     desk.switches("assistant", false).await;
     let made = desk.clock.now();
@@ -312,43 +349,218 @@ async fn an_add_on_switched_on_again_gets_what_is_younger_than_thirty_days(db: P
     assert_eq!((pending, ended, stored(&db).await), (0, 2, 0));
 }
 
-/// The events that failed for long give way to the others: what an add-on that answers is waiting for
-/// goes out before one more attempt at them.
+/// An add-on that does not answer is tried with one event a round, however many wait for it, also past
+/// twelve attempts: another add-on gets all of its own meanwhile, those that failed as often too, the
+/// oldest first.
 #[sqlx::test]
-async fn an_event_that_failed_for_long_gives_way_to_the_others(db: PgPool) {
+async fn an_add_on_that_does_not_answer_holds_up_no_other(db: PgPool) {
     let desk = Desk::new(&db).await;
     let silent = Taker::registered(&db, "assistant", &[TICKET_OPENED]).await;
-    silent.refuses(true);
-    let failed = desk.opens().await;
-    for _ in 0..12 {
-        assert_eq!(desk.delivers().await, 0);
-        desk.clock.advance(HOUR);
-    }
-    assert_eq!(silent.sent().len(), 12);
-    silent.refuses(false);
+    let other = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
+    silent.now(Does::NotAnswer);
+    from_before(&db, 1..=20, 3, Left::GivenUpFor("assistant")).await;
+    from_before(&db, 101..=103, 1, Left::GivenUpFor("watchtower")).await;
     let recent = desk.opens().await;
-    assert_eq!(desk.delivers().await, 2);
-    assert_eq!(silent.sent(), [recent, failed]);
+
+    assert_eq!(desk.delivers().await, 4);
+    let mut sent = other.sent();
+    assert_eq!(sent.pop(), Some(recent));
+    sent.sort();
+    assert_eq!(sent, [101, 102, 103], "made before the ticket");
+    assert_eq!(silent.sent().len(), 1);
+    assert_eq!(desk.delivers().await, 0);
+    assert!(silent.sent().is_empty(), "before 30 s");
+
+    // For as long as it does not answer, at most every five minutes.
+    let mut attempts = 0;
+    for _ in 0..60 {
+        desk.clock.advance(Duration::from_secs(60));
+        let number = desk.opens().await;
+        assert_eq!(desk.delivers().await, 1);
+        assert_eq!(other.sent(), [number]);
+        attempts += silent.sent().len();
+    }
+    assert!((12..=16).contains(&attempts), "{attempts} in an hour");
 }
 
-/// The events of an earlier version, the core's own words for them left in the database: `count` for
-/// each of the tickets counted from `first`, made `days` ago, for the add-on called `addon` if any.
-async fn from_before(db: &PgPool, first: i32, count: i32, days: i32, addon: Option<(&str, bool)>) {
+/// Add-ons take turns: one with many events that it refuses, however long each takes it, makes another
+/// wait for one of them at a time. Past twelve attempts they have one line in the log for each round.
+#[sqlx::test]
+async fn add_ons_take_turns(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let desk = Desk::new(&db).await;
+    let refusing = Taker::registered(&db, "assistant", &[TICKET_OPENED]).await;
+    let other = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
+    refusing.now(Does::Refuses);
+    let turns = Turns::default();
+    refusing.turns(&turns);
+    other.turns(&turns);
+    from_before(&db, 1..=6, 3, Left::GivenUpFor("assistant")).await;
+    from_before(&db, 101..=103, 1, Left::GivenUpFor("watchtower")).await;
+
+    assert_eq!(desk.delivers().await, 3);
+    let turns = std::mem::take(&mut *turns.lock().unwrap());
+    let places: Vec<usize> = (0..turns.len())
+        .filter(|&n| turns[n] == "watchtower")
+        .collect();
+    assert_eq!((turns.len(), places), (9, vec![1, 3, 5]), "{turns:?}");
+    let log = logs.text();
+    assert_eq!(
+        log.matches("could not deliver an event").count(),
+        1,
+        "{log}"
+    );
+}
+
+/// An event that the add-on always refuses waits alone: its others go out meanwhile. When it never
+/// answers for that event they go out between one attempt and the next, five minutes later at most.
+#[sqlx::test]
+async fn an_event_never_taken_does_not_hold_back_the_others(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
+    for does in [Does::Refuses, Does::NotAnswer] {
+        let never = desk.opens().await;
+        taker.with_one(never, does);
+        let mut taken = Vec::new();
+        for _ in 0..20 {
+            let others = [desk.opens().await, desk.opens().await];
+            for _ in 0..4 {
+                desk.delivers().await;
+                desk.clock.advance(Duration::from_secs(31));
+            }
+            taken.extend(taker.sent().into_iter().filter(|&number| number != never));
+            assert!(taken.ends_with(&others), "{others:?} in {taken:?}");
+            desk.clock.advance(Duration::from_secs(600));
+        }
+        assert!(taken.is_sorted(), "{taken:?}");
+        assert_eq!(taken.len(), 40, "each once");
+        // Also one made after many attempts with no other event to try.
+        for _ in 0..12 {
+            desk.clock.advance(Duration::from_secs(300));
+            desk.delivers().await;
+        }
+        taker.sent();
+        let late = desk.opens().await;
+        for _ in 0..6 {
+            desk.delivers().await;
+            desk.clock.advance(Duration::from_secs(60));
+        }
+        assert!(taker.sent().contains(&late));
+        // Taken in the end, so that the next one is alone.
+        taker.with_one(never, Does::Takes);
+        desk.clock.advance(HOUR);
+        assert_eq!(desk.delivers().await, 1);
+        taker.sent();
+    }
+}
+
+/// What waited for an add-on that did not answer for long goes out within five minutes of its coming
+/// back, the oldest first but for the one that found it back.
+#[sqlx::test]
+async fn an_add_on_back_after_long_gets_what_waited_oldest_first(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
+    taker.now(Does::NotAnswer);
+    let mut waiting = Vec::new();
+    for _ in 0..5 {
+        waiting.push(desk.opens().await);
+    }
+    for minute in 0..20 * 60 {
+        if minute % 200 == 0 {
+            waiting.push(desk.opens().await);
+        }
+        assert_eq!(desk.delivers().await, 0);
+        desk.clock.advance(Duration::from_secs(60));
+    }
+    taker.sent();
+
+    taker.now(Does::Takes);
+    let mut rounds = 0;
+    while desk.shown("watchtower").await.0 > 0 {
+        assert!(rounds < 6, "more than five minutes");
+        desk.delivers().await;
+        desk.clock.advance(Duration::from_secs(60));
+        rounds += 1;
+    }
+    let mut sent = taker.sent();
+    let first = sent.remove(0);
+    waiting.retain(|&number| number != first);
+    assert_eq!(sent, waiting);
+}
+
+/// Switched off and on again, an add-on that did not answer is tried at once, also when that is done
+/// during another attempt that it does not answer.
+#[sqlx::test]
+async fn an_add_on_switched_on_is_tried_at_once(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
+    taker.now(Does::NotAnswer);
+    desk.opens().await;
+    assert_eq!(desk.delivers().await, 0);
+    taker.now(Does::Takes);
+    taker.sent();
+    let number = desk.opens().await;
+    assert_eq!(desk.delivers().await, 0, "it waits with the other");
+    desk.switches("watchtower", false).await;
+    desk.switches("watchtower", true).await;
+    assert_eq!(desk.delivers().await, 1);
+    assert_eq!(taker.sent(), [number]);
+
+    taker.now(Does::NotAnswer);
+    desk.opens().await;
+    desk.clock.advance(HOUR);
+    assert_eq!(desk.delivers().await, 0);
+    desk.clock.advance(HOUR);
+    let answers = Arc::new(Barrier::new(2));
+    taker.meets(&answers);
+    taker.sent();
+    let meanwhile = async {
+        while taker.0.lock().unwrap().events.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        desk.switches("watchtower", false).await;
+        desk.switches("watchtower", true).await;
+        // For the next one: this attempt still ends without an answer.
+        taker.now(Does::Takes);
+        taker.0.lock().unwrap().meets = None;
+        answers.wait().await;
+    };
+    let (delivered, ()) = tokio::join!(desk.delivers(), meanwhile);
+    assert_eq!(delivered, 1, "the other event");
+}
+
+/// How an earlier version left an event in the database.
+enum Left {
+    ForNobody,
+    DeliveredTo(&'static str),
+    /// After twelve failed attempts, the last a day ago.
+    GivenUpFor(&'static str),
+}
+
+/// Events as an earlier version left them in the database: one for each ticket of `tickets`, made
+/// `days` ago.
+async fn from_before(db: &PgPool, tickets: std::ops::RangeInclusive<i32>, days: i32, left: Left) {
+    let (addon, delivered) = match left {
+        Left::ForNobody => (None, false),
+        Left::DeliveredTo(addon) => (Some(addon), true),
+        Left::GivenUpFor(addon) => (Some(addon), false),
+    };
     sqlx::query(
         "WITH made AS (
              INSERT INTO events (id, kind, data, created_at)
              SELECT gen_random_uuid(), 'ticket.opened', jsonb_build_object('ticket_number', n),
                     now() - make_interval(days => $3)
-             FROM generate_series($1, $1 + $2 - 1) n RETURNING id)
+             FROM generate_series($1, $2) n RETURNING id)
          INSERT INTO event_deliveries (event_id, addon_id, attempts, delivered_at, next_attempt_at)
          SELECT made.id, a.id, 12, CASE WHEN $5 THEN now() END, now() - interval '1 day'
          FROM made JOIN addons a ON a.name = $4",
     )
-    .bind(first)
-    .bind(count)
+    .bind(tickets.start())
+    .bind(tickets.end())
     .bind(days)
-    .bind(addon.map(|(name, _)| name))
-    .bind(addon.is_some_and(|(_, delivered)| delivered))
+    .bind(addon)
+    .bind(delivered)
     .execute(db)
     .await
     .unwrap();
@@ -361,10 +573,10 @@ async fn from_before(db: &PgPool, first: i32, count: i32, days: i32, addon: Opti
 async fn the_events_of_before_the_upgrade_follow_the_rule(db: PgPool) {
     let desk = Desk::new(&db).await;
     let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
-    from_before(&db, 100, 3, 2, None).await;
-    from_before(&db, 200, 4, 2, Some(("watchtower", true))).await;
-    from_before(&db, 300, 5, 200, Some(("watchtower", false))).await;
-    from_before(&db, 400, 1, 20, Some(("watchtower", false))).await;
+    from_before(&db, 100..=102, 2, Left::ForNobody).await;
+    from_before(&db, 200..=203, 2, Left::DeliveredTo("watchtower")).await;
+    from_before(&db, 300..=304, 200, Left::GivenUpFor("watchtower")).await;
+    from_before(&db, 400..=400, 20, Left::GivenUpFor("watchtower")).await;
     desk.removes().await;
     assert_eq!(stored(&db).await, 1);
     let (pending, ended, since) = desk.shown("watchtower").await;
@@ -382,8 +594,8 @@ async fn many_events_go_in_batches_and_on_after_a_restart(db: PgPool) {
     let _capture = logs.capture();
     let desk = Desk::new(&db).await;
     Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
-    from_before(&db, 1, 700, 200, Some(("watchtower", false))).await;
-    from_before(&db, 1001, 500, 2, Some(("watchtower", true))).await;
+    from_before(&db, 1..=700, 200, Left::GivenUpFor("watchtower")).await;
+    from_before(&db, 1001..=1500, 2, Left::DeliveredTo("watchtower")).await;
     // The second batch comes upon an event that something in the database holds back.
     for statement in [
         "CREATE TABLE held AS SELECT id FROM events ORDER BY id OFFSET 700 LIMIT 1",
@@ -417,13 +629,12 @@ async fn many_events_go_in_batches_and_on_after_a_restart(db: PgPool) {
 }
 
 /// One core removes events at a time: another that comes meanwhile leaves them to it. Neither tickets
-/// nor deliveries wait for a removal under way, nor does it wait for a delivery: that event goes at a
-/// later round, if it ends undelivered.
+/// nor deliveries wait for a removal under way.
 #[sqlx::test]
-async fn a_removal_holds_up_nobody_and_waits_for_no_delivery(db: PgPool) {
+async fn a_removal_holds_up_nobody(db: PgPool) {
     let desk = Desk::new(&db).await;
     let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
-    from_before(&db, 100, 3, 200, Some(("watchtower", false))).await;
+    from_before(&db, 100..=102, 200, Left::GivenUpFor("watchtower")).await;
 
     // Another core, stopped halfway through a batch.
     let mut other = db.begin().await.unwrap();
@@ -443,10 +654,20 @@ async fn a_removal_holds_up_nobody_and_waits_for_no_delivery(db: PgPool) {
     assert_eq!(taker.sent(), [number]);
     assert_eq!(desk.shown("watchtower").await, (3, 0, Value::Null));
     other.rollback().await.unwrap();
+    tokio::join!(desk.removes(), desk.removes(), desk.removes());
+    let (pending, ended, _) = desk.shown("watchtower").await;
+    assert_eq!((pending, ended, stored(&db).await), (0, 3, 0));
+}
 
-    // A delivery that began before the 30 days passed, and fails after.
+/// An event being delivered as its 30 days pass is left as it is, without waiting for it: it goes with
+/// its delivery if it arrives, and at a later round, counted, if it does not.
+#[sqlx::test]
+async fn a_removal_leaves_a_delivery_under_way(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let taker = Taker::registered(&db, "watchtower", &[TICKET_OPENED]).await;
+    from_before(&db, 100..=102, 200, Left::GivenUpFor("watchtower")).await;
     let answers = Arc::new(Barrier::new(2));
-    taker.refuses(true);
+    taker.now(Does::Refuses);
     let late = desk.opens().await;
     taker.meets(&answers);
     let young = Clock::shifted();
@@ -456,7 +677,7 @@ async fn a_removal_holds_up_nobody_and_waits_for_no_delivery(db: PgPool) {
         while taker.0.lock().unwrap().events.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::join!(desk.removes(), desk.removes(), desk.removes());
+        desk.removes().await;
         let (pending, ended, _) = desk.shown("watchtower").await;
         assert_eq!((pending, ended), (1, 3));
         answers.wait().await;

@@ -3,8 +3,8 @@
 Core and add-ons exchange JSON over HTTP in three ways, with no message broker:
 
 - **Events, core to add-on** ("a message arrived", "a ticket was resolved"): the core records each
-  event that some add-on receives in its own database and moves on; a delivery component sends it to
-  the add-on and retries while the add-on does not answer, so that nobody waits. The event is removed
+  event that some add-on receives in its own database and moves on, so that nobody waits; a delivery
+  component sends it to the add-on and retries while the add-on does not take it. The event is removed
   once every add-on it is for has it, or after 30 days, since it can hold what people wrote to the
   help desk ([ADR 0022](0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md)).
 - **Actions, add-on to core**: the add-on calls the core's API, for example to create a proposal or

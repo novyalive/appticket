@@ -4069,7 +4069,8 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description Events not yet delivered, each retried until 30 days have passed since it was made.
+             * @description Events not yet delivered: retried, or waiting while the add-on is switched off, until 30 days
+             *     after they were made.
              */
             pending: number;
             /** @description What its token may do. */

@@ -69,6 +69,7 @@
 //! [`ADDON_EVENTS_REMOVAL`], without waiting for it, then the add-ons whose count grows, by id, then of
 //! their deliveries and of the events those that nobody holds. A delivery holds itself while it is sent,
 //! and once made takes its event, alone: whoever holds an event waits for nothing more.
+//! Whether the add-on answered is kept in its row after that, in a statement of its own.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before
