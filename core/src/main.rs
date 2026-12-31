@@ -16,6 +16,7 @@ use crate::faults::Setting;
 mod actor;
 mod addon_tickets;
 mod addons;
+mod address_mask;
 mod advisory_locks;
 mod agents;
 mod announcements;

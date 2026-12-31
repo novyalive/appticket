@@ -370,6 +370,21 @@ pub enum Direction {
     Outbound,
 }
 
+/// Why the text of a received e-mail was not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum TextNotKept {
+    /// It is larger than the core reads: `size` bytes.
+    TooLarge { size: u64 },
+    /// The mail server did not give the whole message.
+    NotGiven,
+    /// It could not be read.
+    Unreadable,
+    /// A reason this version of the SDK does not know.
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimelineMessage {
     pub id: Uuid,
@@ -386,6 +401,11 @@ pub struct TimelineMessage {
     /// Empty from a core older than this field.
     #[serde(default)]
     pub removed_passages: Vec<u32>,
+    /// Why the text of a received e-mail was not kept, when `body_text` only says so, in English: its
+    /// original is in the mailbox the help desk reads. Empty for any other message, and from a core older
+    /// than this field.
+    #[serde(default)]
+    pub text_not_kept: Option<TextNotKept>,
     /// A mail system wrote it by itself, as an out-of-office reply: it is no answer of the
     /// requester's. False from a core older than this field.
     #[serde(default)]
@@ -452,6 +472,45 @@ mod tests {
         assert!(removed(&json).is_empty(), "an older core");
         json["removed_passages"] = serde_json::json!([6]);
         assert_eq!(removed(&json), [6]);
+    }
+
+    #[test]
+    fn a_message_says_why_its_text_was_not_kept_when_the_core_does() {
+        let mut json = serde_json::json!({
+            "kind": "message",
+            "id": "6f1c2a52-6d0e-4bd6-9a5e-0c1f3f7b9a01",
+            "direction": "inbound",
+            "from_address": "ada@brightfield.test",
+            "body_text": "[This message was too large to read (3.0 KiB).]",
+            "created_at": "2026-12-28T09:00:00Z",
+        });
+        let why = |json: &serde_json::Value| match serde_json::from_value(json.clone()) {
+            Ok(TimelineEntry::Message(message)) => message.text_not_kept,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(why(&json), None, "an older core");
+        for (said, read) in [
+            (serde_json::Value::Null, None),
+            (
+                serde_json::json!({"why": "too_large", "size": 3072}),
+                Some(TextNotKept::TooLarge { size: 3072 }),
+            ),
+            (
+                serde_json::json!({"why": "not_given"}),
+                Some(TextNotKept::NotGiven),
+            ),
+            (
+                serde_json::json!({"why": "unreadable"}),
+                Some(TextNotKept::Unreadable),
+            ),
+            (
+                serde_json::json!({"why": "encrypted", "by": "x"}),
+                Some(TextNotKept::Other),
+            ),
+        ] {
+            json["text_not_kept"] = said;
+            assert_eq!(why(&json), read, "{json}");
+        }
     }
 
     fn asset(details: serde_json::Value) -> Result<Asset, serde_json::Error> {

@@ -574,7 +574,7 @@
   "removedPassage.forGood": "This cannot be undone.",
   "removedPassage.everyone": "In its place everyone reads {mark}.",
   "removedPassage.quotedToo": "It also goes from the messages and notes that quote it, on this ticket, on those that follow it and on those it follows. Agents' drafts and add-ons' proposals there lose the same words wherever they have them.",
-  "removedPassage.originalToo": "The mailbox the help desk reads still has the e-mail: remove it from there too. Of an e-mail from before originals were no longer stored, the stored original goes whole, with its attachments, when the passage goes from its text or only the original has it.",
+  "removedPassage.originalToo": "A received e-mail is still in the mailbox the help desk reads: delete it there too. If its original was stored before the upgrade, that goes whole, with its attachments, when the passage goes from the text of the e-mail or only the original has it.",
   "removedPassage.sentStays": "An e-mail already sent does not change, and neither does a message that an add-on already has.",
   "removedPassage.back": "Go back",
   "removedPassage.remove": "Remove for good",

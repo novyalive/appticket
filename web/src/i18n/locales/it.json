@@ -582,7 +582,7 @@
   "removedPassage.forGood": "Non si può annullare.",
   "removedPassage.everyone": "Al suo posto tutti leggono {mark}.",
   "removedPassage.quotedToo": "Viene rimosso anche dai messaggi e dalle note che lo citano, su questo ticket, su quelli che lo seguono e su quelli che segue. Le bozze degli operatori e le proposte degli add-on su questi ticket perdono le stesse parole ovunque le abbiano.",
-  "removedPassage.originalToo": "La casella di posta che l'help desk legge ha ancora l'e-mail: eliminala anche da lì. Di un'e-mail di quando gli originali si conservavano, l'originale viene eliminato per intero, allegati compresi, quando il passaggio viene rimosso dal suo testo o si trova solo nell'originale.",
+  "removedPassage.originalToo": "Un'e-mail ricevuta resta nella casella di posta che l'help desk legge: eliminala anche da lì. Se il suo originale era stato conservato prima dell'aggiornamento, viene eliminato per intero, allegati compresi, quando il passaggio viene rimosso dal testo dell'e-mail o si trova solo nell'originale.",
   "removedPassage.sentStays": "Un'e-mail già inviata non cambia, e nemmeno un messaggio che un add-on ha già ricevuto.",
   "removedPassage.back": "Torna indietro",
   "removedPassage.remove": "Rimuovi definitivamente",

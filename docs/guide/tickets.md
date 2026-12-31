@@ -175,7 +175,7 @@ ticket, on those that follow it and on those it follows. Agents' drafts and add-
 same words wherever they have them.
 
 The original of a received e-mail, with its attachments, is only in the mailbox the help desk reads: delete it
-there too. Of e-mails received [before originals were no longer stored](../upgrading.md#next-version) the help
+there too. Of e-mails received before originals were no longer stored ([Upgrading](../upgrading.md)) the help
 desk still has it, and does not show it. It goes whole when the passage goes from the text of its message, or
 when only the original has the passage. A message that still has the same words keeps its original too, and you
 are told which: remove the words from there and both go. There they may be joined to the words next to them, as

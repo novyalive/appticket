@@ -335,9 +335,13 @@ same user name in `HD_IMAP_URL`: with another, only the messages' identifiers te
   (the IMAP `INTERNALDATE`): with other dates, only the identifiers tell what was read.
 - A message with an old date that came into the mailbox while it was being numbered anew, as one moved there
   from another folder, is skipped too. The log then says `the mail server numbered the mailbox anew: messages
-  skipped` and how many of them the help desk does not know. Those read before and since anonymised are among
-  them, so the number alone does not say that one is missing: look in the mailbox for messages with an old date
+  skipped` and how many of them the help desk does not know: look in the mailbox for messages with an old date
   that are not in the help desk.
+- While the server does not answer when the messages arrived, or refuses to say, the core asks again at every read
+  until an hour after the first failure, and reads no mail meanwhile: **Administration** says that reading fails.
+  Then it reads the mail, and only the identifiers tell what was read: the mail that was in the mailbox before
+  the help desk first read it comes in too. To prevent that, stop the core within the hour, and start it again
+  once the server says when the messages arrived; if the hour is over by then, it asks once more before it goes on.
 
 How much of a message it takes is bounded:
 

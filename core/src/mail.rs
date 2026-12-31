@@ -565,7 +565,7 @@ async fn route_or_park(
         return park(tx, raw, why, clock.now()).await;
     };
     let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
-    match route(&mut attempt, clock, &incoming).await {
+    let why_not_routed = match route(&mut attempt, clock, &incoming).await {
         Ok(routed) => {
             attempt.commit().await?;
             tracing::debug!(uid, ?routed, "routed message");
@@ -573,44 +573,70 @@ async fn route_or_park(
         }
         Err(error) => {
             attempt.rollback().await?;
-            could_not_be_routed(uid, error)?;
+            error
         }
+    };
+    if stored_meanwhile(&why_not_routed) {
+        tracing::debug!(uid, "another core stored the message at the same time");
+        return Ok(());
     }
-    // Its identifiers may be what the database does not take, such as one too long for an index.
+    if would_pass(&why_not_routed) {
+        return Err(why_not_routed);
+    }
+    park_as_it_is(tx, clock, &incoming, raw, why).await?;
+    tracing::warn!(
+        uid,
+        error = format!("{why_not_routed:#}"),
+        "could not route a message; parked in the inbox"
+    );
+    Ok(())
+}
+
+/// Puts `incoming` in the inbox with as much of it as the database takes: its identifiers may be what it does
+/// not, such as one too long for an index.
+async fn park_as_it_is(
+    tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
+    incoming: &Incoming,
+    raw: &[u8],
+    why: TextNotKept,
+) -> anyhow::Result<()> {
     let without_identifiers = Incoming {
         rfc_message_id: None,
         in_reply_to: Vec::new(),
         references: Vec::new(),
         ..incoming.clone()
     };
-    for incoming in [&incoming, &without_identifiers] {
+    for incoming in [incoming, &without_identifiers] {
         let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
         match insert_message(&mut attempt, incoming, None, clock.now()).await {
             Ok(_) => return Ok(attempt.commit().await?),
             Err(error) => {
                 attempt.rollback().await?;
-                could_not_be_routed(uid, error)?;
+                if would_pass(&error) {
+                    return Err(error);
+                }
             }
         }
     }
     park(tx, raw, why, clock.now()).await
 }
 
-/// Says that a message could not be routed, or gives `error` back when it would pass.
-fn could_not_be_routed(uid: i64, error: anyhow::Error) -> anyhow::Result<()> {
-    let of_database = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<sqlx::Error>()?.as_database_error());
-    if of_database.is_some_and(|said| crossed_another_change(said) || of_the_database_itself(said))
-    {
-        return Err(error);
-    }
-    tracing::warn!(
-        uid,
-        error = format!("{error:#}"),
-        "could not route a message; parked in the inbox"
-    );
-    Ok(())
+/// What the database said, when `error` is of it.
+fn of_database(error: &anyhow::Error) -> Option<&dyn sqlx::error::DatabaseError> {
+    let mut causes = error.chain();
+    causes.find_map(|cause| cause.downcast_ref::<sqlx::Error>()?.as_database_error())
+}
+
+/// Whether the message could not be stored as another core stored it since it was looked for.
+fn stored_meanwhile(error: &anyhow::Error) -> bool {
+    of_database(error).is_some_and(|said| said.constraint() == Some("messages_rfc_message_id_key"))
+}
+
+/// Whether the message may be stored at another time, as the database could not take it at this one.
+fn would_pass(error: &anyhow::Error) -> bool {
+    of_database(error)
+        .is_some_and(|said| crossed_another_change(said) || of_the_database_itself(said))
 }
 
 /// Puts an unreadable message in the inbox, which says `why` in place of its text. It is marked as automatic
@@ -1040,6 +1066,36 @@ mod tests {
             )
         };
         assert_eq!(kept, [expected(Some("1@brightfield.test")), expected(None)]);
+    }
+
+    /// Two cores read the same message at the same time: it is stored once, and not again without its
+    /// identifier by the one that comes second.
+    #[sqlx::test]
+    async fn a_message_two_cores_store_at_once_is_there_once(db: PgPool) {
+        let raw = b"From: ada@brightfield.test\r\nMessage-ID: <1@brightfield.test>\r\n\r\nIt jams.";
+        let clock = Clock::system();
+        let (mut one, mut other) = (db.begin().await.unwrap(), db.begin().await.unwrap());
+        store(&mut one, &clock, 1, raw).await.unwrap();
+        let waits = async {
+            let waiting = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                           WHERE datname = current_database() AND wait_event_type = 'Lock')";
+            while !sqlx::query_scalar::<_, bool>(waiting)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            one.commit().await.unwrap();
+        };
+        let (stored, ()) = tokio::join!(store(&mut other, &clock, 1, raw), waits);
+        stored.unwrap();
+        other.commit().await.unwrap();
+        let there: i64 = sqlx::query_scalar("SELECT count(*) FROM messages")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(there, 1);
     }
 
     /// What the database says of a moment, as a change crossed by another, is no reason to park a message: it
