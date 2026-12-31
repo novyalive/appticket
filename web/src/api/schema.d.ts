@@ -4046,6 +4046,17 @@ export interface components {
              */
             display_name?: string | null;
             enabled: boolean;
+            /**
+             * Format: int64
+             * @description Events that ended undelivered: not delivered to the add-on within 30 days of when they were
+             *     made, and removed.
+             */
+            ended_undelivered: number;
+            /**
+             * Format: date-time
+             * @description Since when they are counted: when the first of them ended; none while there is none.
+             */
+            ended_undelivered_since?: string | null;
             /** @description Event kinds it receives. */
             events: string[];
             /**
@@ -4058,7 +4069,7 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description Events not yet delivered.
+             * @description Events not yet delivered, each retried until 30 days have passed since it was made.
              */
             pending: number;
             /** @description What its token may do. */

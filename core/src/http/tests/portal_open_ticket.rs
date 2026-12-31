@@ -685,6 +685,7 @@ async fn replies_go_to_the_address_signed_in_with_until_the_requester_writes_by_
 /// ticket's number.
 #[sqlx::test]
 async fn add_ons_hear_of_the_message_received(db: PgPool) {
+    testing::listener(&db).await;
     let desk = desk(&db).await;
     let number = opened(&desk.ada, new_ticket("Cannot sign in", &desk.unlock, None)).await;
     let events: Vec<(String, Value)> =

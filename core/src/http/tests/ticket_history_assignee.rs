@@ -48,6 +48,7 @@ async fn assigns(client: &Client, number: i64, to: Option<Uuid>) -> (StatusCode,
 /// assignee nothing else of the ticket is another, nor are add-ons told of one.
 #[sqlx::test]
 async fn every_change_of_assignee_asked_for_is_in_the_history(db: PgPool) {
+    testing::listener(&db).await;
     let marco = Client::new(&db).await;
     let nora = agent_with(&db, "nora@northgate.test", &WORKS, &CustomerAccess::All).await;
     let customer = testing::customer(&db, "Brightfield").await;
@@ -223,6 +224,7 @@ async fn a_move_that_takes_the_assignee_off_says_both(db: PgPool) {
 /// change of it.
 #[sqlx::test]
 async fn add_ons_and_requesters_get_nothing_of_the_assignees(db: PgPool) {
+    testing::listener(&db).await;
     let marco = Client::new(&db).await;
     let nora = agent_with(&db, "nora@northgate.test", &WORKS, &CustomerAccess::All).await;
     let reader = addon(&db, &marco, "reader", &[TICKETS_READ]).await;

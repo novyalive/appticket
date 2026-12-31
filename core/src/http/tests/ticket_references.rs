@@ -96,6 +96,7 @@ async fn an_addon_opens_one_ticket_per_reference_through_the_api(db: PgPool) {
 /// other 200 with the same number, and neither fails.
 #[sqlx::test]
 async fn two_opens_with_the_same_reference_at_the_same_time_open_one_ticket(db: PgPool) {
+    testing::listener(&db).await;
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let watchtower = addon(&db, &api, "watchtower", &[TICKETS_WRITE]).await;
@@ -428,8 +429,21 @@ async fn only_the_opener_receives_the_reference_in_ticket_state_changed(db: PgPo
         assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
     }
 
+    // The reference is added as each add-on is sent the event.
+    let kept: (i64, i64) =
+        sqlx::query_as("SELECT count(*), count(*) FILTER (WHERE data ? 'reference') FROM events")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(kept, (2, 0));
+
     let client = crate::addons::http_client().unwrap();
-    assert_eq!(crate::addons::deliver_due(&db, &client).await.unwrap(), 4);
+    assert_eq!(
+        crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+            .await
+            .unwrap(),
+        4
+    );
     let mut seen: Vec<(String, i64, Value)> = seen
         .lock()
         .unwrap()
@@ -453,11 +467,6 @@ async fn only_the_opener_receives_the_reference_in_ticket_state_changed(db: PgPo
             ("watchtower".to_owned(), host, Value::Null),
         ]
     );
-    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE data ? 'reference'")
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    assert_eq!(kept, 0);
 }
 
 /// The specification and the add-on contract give the limit of a reference the core keeps.

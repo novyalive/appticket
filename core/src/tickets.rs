@@ -2153,6 +2153,7 @@ mod tests {
     /// ticket is in records nothing.
     #[sqlx::test]
     async fn an_agent_s_change_of_state_is_recorded_for_the_addons(db: PgPool) {
+        testing::listener(&db).await;
         let c = testing::customer(&db, "Brightfield").await;
         let r = testing::requester(&db, c, "ada@brightfield.test").await;
         let marco = testing::agent(&db, "marco@northgate.test").await;

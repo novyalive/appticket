@@ -96,9 +96,17 @@ Answer quickly and do the work in the background: the core waits at most 10 seco
 add-ons one event at a time. Once the core has a 2xx answer it does not send that event again, so an
 add-on that fails later must retry the work itself. Any 2xx answer counts as delivered; anything
 else, a redirect included, or no answer within 10 seconds, is retried after 30 seconds, then with a
-doubling delay up to an hour, twelve times in all. Take bodies of up to 8 MiB, as the SDK's events
-router does: an e-mail's text is at most 1 MiB, but JSON can write a character in six bytes. Events
-may arrive more than once and, across retries, out of order.
+doubling delay up to an hour, until 30 days have passed since the event was made. Take bodies of up to
+8 MiB, as the SDK's events router does: an e-mail's text is at most 1 MiB, but JSON can write a
+character in six bytes. Events may arrive more than once and, across retries, out of order: after
+twelve failed attempts an event also gives way to every other that is due.
+
+The core stores an event only for the add-ons registered for its kind when it is made, and removes it
+once all of them have it: keep what the work needs, as the core does not have the event to give again.
+An add-on registered later gets nothing from before. While an add-on is switched off its events wait,
+and go out when it is switched on. An event not delivered within 30 days of its `created_at`, for
+whatever reason, is removed, and Administration counts it for that add-on among those that ended
+undelivered. An add-on that was away for longer catches up from what it can read of the core.
 
 ### `message.received`
 

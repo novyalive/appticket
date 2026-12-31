@@ -153,6 +153,7 @@ fn take_marks(ticket: &mut Value, name: &str) -> Vec<bool> {
 /// next reply answers what she wrote. Her own words then reopen the ticket as ever.
 #[sqlx::test]
 async fn an_automatic_reply_joins_its_ticket_and_changes_nothing_else(db: PgPool) {
+    testing::listener(&db).await;
     let mut desk = Desk::new(&db).await;
     let (number, first) = desk.ticket_of_ada().await;
     let in_portal = format!("/api/portal/tickets/{number}");

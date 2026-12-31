@@ -12712,7 +12712,8 @@
           "scopes",
           "enabled",
           "pending",
-          "failing"
+          "failing",
+          "ended_undelivered"
         ],
         "properties": {
           "display_name": {
@@ -12724,6 +12725,19 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "ended_undelivered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events that ended undelivered: not delivered to the add-on within 30 days of when they were\nmade, and removed."
+          },
+          "ended_undelivered_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are counted: when the first of them ended; none while there is none."
           },
           "events": {
             "type": "array",
@@ -12750,7 +12764,7 @@
           "pending": {
             "type": "integer",
             "format": "int64",
-            "description": "Events not yet delivered."
+            "description": "Events not yet delivered, each retried until 30 days have passed since it was made."
           },
           "scopes": {
             "type": "array",

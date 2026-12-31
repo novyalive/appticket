@@ -172,7 +172,9 @@ async fn an_add_on_takes_the_event_of_the_longest_text(db: PgPool) {
     received(&db, "someone@elsewhere.test", &"\u{1}".repeat(2 * MIB)).await;
     let client = crate::addons::http_client().unwrap();
     assert_eq!(
-        crate::addons::deliver_due(&db, &client).await.unwrap(),
+        crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+            .await
+            .unwrap(),
         1,
         "not taken"
     );

@@ -34,6 +34,7 @@ mod customer_access;
 mod customer_sla;
 mod customers_narrowed;
 mod default_role;
+mod events_removed;
 mod figures_per_agent;
 mod find_requesters;
 mod hardware_uuid;
@@ -1349,7 +1350,9 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
 
     let client = crate::addons::http_client().unwrap();
     assert_eq!(
-        crate::addons::deliver_due(&db, &client).await.unwrap(),
+        crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+            .await
+            .unwrap(),
         0,
         "the add-on failed it"
     );
@@ -1359,7 +1362,9 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
         "one event, for watchtower only"
     );
     assert_eq!(
-        crate::addons::deliver_due(&db, &client).await.unwrap(),
+        crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
+            .await
+            .unwrap(),
         0,
         "not retried before its delay"
     );
@@ -1367,13 +1372,12 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
         .execute(&db)
         .await
         .unwrap();
-    assert_eq!(crate::addons::deliver_due(&db, &client).await.unwrap(), 1);
-    let attempts: i32 =
-        sqlx::query_scalar("SELECT attempts FROM event_deliveries WHERE delivered_at IS NOT NULL")
-            .fetch_one(&db)
+    assert_eq!(
+        crate::addons::deliver_due(&db, &client, &crate::clock::Clock::system())
             .await
-            .unwrap();
-    assert_eq!(attempts, 2);
+            .unwrap(),
+        1
+    );
     let (headers, body) = seen.lock().unwrap().pop().unwrap();
     let (_, failed) = seen.lock().unwrap().pop().unwrap();
     assert_eq!(failed, body, "the same event again");
@@ -2943,6 +2947,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
 /// the scope error, and so is a ticket it did not open.
 #[sqlx::test]
 async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
+    testing::listener(&db).await;
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let watchtower = crate::addons::register(

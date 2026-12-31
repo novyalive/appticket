@@ -733,6 +733,7 @@ mod tests {
     /// also get as `message.received`; one joining an open ticket changes no state.
     #[sqlx::test]
     async fn a_reply_reopening_its_ticket_is_recorded_as_changed_by_it(db: PgPool) {
+        crate::testing::listener(&db).await;
         customer(&db, "Brightfield", Some("brightfield.test")).await;
         let Routed::NewTicket { ticket_id } = route_one(
             &db,

@@ -363,6 +363,7 @@ mod tests {
     /// uses, none retired; the refusal names what does not fit, and nothing is opened.
     #[sqlx::test]
     async fn what_does_not_fit_the_customer_refuses_the_ticket(db: PgPool) {
+        testing::listener(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let gone = testing::customer(&db, "Old Mill").await;
@@ -663,6 +664,7 @@ mod tests {
     /// it; resolving it again changes nothing and records nothing, and a closed one is refused.
     #[sqlx::test]
     async fn an_addon_resolves_the_tickets_it_opened(db: PgPool) {
+        testing::listener(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let watchtower = addon(&db, "watchtower").await;
         let disk = open(
@@ -740,6 +742,7 @@ mod tests {
     /// and stay as they were.
     #[sqlx::test]
     async fn an_addon_resolves_no_ticket_it_did_not_open(db: PgPool) {
+        testing::listener(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let marco = testing::agent(&db, "marco@northgate.test").await;
@@ -1291,6 +1294,7 @@ mod tests {
     /// else the request says; it opens nothing else and records no event.
     #[sqlx::test]
     async fn opening_again_with_a_reference_answers_the_same_ticket(db: PgPool) {
+        testing::listener(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let watchtower = addon(&db, "watchtower").await;

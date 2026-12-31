@@ -232,7 +232,7 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
   /** Null for an agent who may read the URL but not change it. */
   url: UrlChange | null
 }) {
-  const { t, formatNumber } = useI18n()
+  const { t, formatNumber, formatTime } = useI18n()
   const shown = addonName(a.name, a.display_name)
   return (
     <>
@@ -284,10 +284,17 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
           </td>
         </tr>
       )}
-      {(a.names || a.conflicts) && (
+      {(a.ended_undelivered_since || a.names || a.conflicts) && (
         <tr className="addon-state">
           <td colSpan={6}>
             <div>
+              {a.ended_undelivered_since && (
+                <p className="small">
+                  {t('addons.endedUndelivered', {
+                    count: a.ended_undelivered, since: formatTime(a.ended_undelivered_since),
+                  })}
+                </p>
+              )}
               {a.names && <UncoveredNames names={a.names} />}
               {a.conflicts && <Conflicts list={a.conflicts} />}
             </div>
