@@ -3,7 +3,7 @@
 // alone. A shorter time first says how many entries it removes, and is sent with that number, so that the
 // core refuses it when they have become more, or when the time is no longer the one this page shows.
 import { useRef, useState, type FormEvent } from 'react'
-import { getSecurityRecordRemoval, getSecurityRecordRetention, setSecurityRecordRetention, type RecordKept } from './api/client'
+import { getSecurityRecordRemoval, getSecurityRecordRetention, setSecurityRecordRetention, type EntriesKept } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
@@ -13,7 +13,7 @@ import { useAction, useLoad } from './useAction'
 import { focusFirstInput } from './useKeyboardPlace'
 
 /** The limits, in months, that the core and its database hold. */
-const limits: Record<RecordKept, { shortest: number; longest: number }> = {
+const limits: Record<EntriesKept, { shortest: number; longest: number }> = {
   security: { shortest: 6, longest: 120 },
   others: { shortest: 1, longest: 24 },
 }
@@ -32,8 +32,8 @@ export function SecurityRecordRetentionCard({ onChanged, onSignedOut }: { onChan
         ? <p className="muted loading-line" role="status">{retention.error === null ? t('securityRecord.retention.loading') : ''}</p>
         : (
           <>
-            <Kept entries="security" kept={retention.data.months} {...parts} />
-            <Kept entries="others" kept={retention.data.other_entries_months} {...parts} />
+            <RetentionTime entries="security" now={retention.data.months} {...parts} />
+            <RetentionTime entries="others" now={retention.data.other_entries_months} {...parts} />
             <p className="hint">
               {t('securityRecord.retention.hint', {
                 shortest: formatNumber(limits.security.shortest), longest: formatNumber(limits.security.longest),
@@ -47,10 +47,10 @@ export function SecurityRecordRetentionCard({ onChanged, onSignedOut }: { onChan
   )
 }
 
-/** The time of the entries that share one, `kept` in months: a form for who changes it. */
-function Kept({ entries, kept, changes, reload, onChanged, onSignedOut }: {
-  entries: RecordKept
-  kept: number
+/** The retention time of the entries that share one, `now` in months: a form for who changes it. */
+function RetentionTime({ entries, now, changes, reload, onChanged, onSignedOut }: {
+  entries: EntriesKept
+  now: number
   changes: boolean
   reload: () => Promise<unknown>
   onChanged: () => void
@@ -67,7 +67,7 @@ function Kept({ entries, kept, changes, reload, onChanged, onSignedOut }: {
   function edit(months: string) {
     action.clear()
     // Put back to what is set, it is no longer edited.
-    setDraft(months === String(kept) ? null : months)
+    setDraft(months === String(now) ? null : months)
   }
 
   async function save(event: FormEvent) {
@@ -79,7 +79,7 @@ function Kept({ entries, kept, changes, reload, onChanged, onSignedOut }: {
     let confirmed = true
     const ok = await action.run(async () => {
       let removes: number | null = null
-      if (months < kept) {
+      if (months < now) {
         removes = (await getSecurityRecordRemoval(entries, months)).removes
         confirmed = window.confirm(removes === 0
           ? t(`securityRecord.retention.confirmNone.${entries}`, { months: monthsWords(months) })
@@ -107,13 +107,13 @@ function Kept({ entries, kept, changes, reload, onChanged, onSignedOut }: {
               months: (
                 <input type="number" required min={limits[entries].shortest} max={limits[entries].longest} step={1} inputMode="numeric"
                   aria-label={t(`securityRecord.retention.months.${entries}`)} readOnly={action.busy}
-                  value={draft ?? String(kept)} onChange={(e) => edit(e.target.value)} />
+                  value={draft ?? String(now)} onChange={(e) => edit(e.target.value)} />
               ),
             })}
           </div>
           <button type="submit" disabled={!draft} aria-label={t(`securityRecord.retention.save.${entries}`)}>{t('action.save')}</button>
         </form>
-      ) : <p>{rich(`securityRecord.retention.set.${entries}`, { months: <strong>{monthsWords(kept)}</strong> })}</p>}
+      ) : <p>{rich(`securityRecord.retention.set.${entries}`, { months: <strong>{monthsWords(now)}</strong> })}</p>}
       <Problem error={action.error} />
     </div>
   )

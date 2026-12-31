@@ -84,7 +84,7 @@ export const defaultStatisticsFilters: StatisticsFilters = {
 /** In the order the filter offers them. */
 export const origins: readonly TicketOrigin[] = ['mail', 'portal', 'addon', 'agent']
 
-/** What the security record is filtered by; '' does not narrow. */
+/** What the activity record is filtered by; '' does not narrow. */
 export interface SecurityRecordFilters {
   /** The first and the last day, `2026-11-27`, each on its own. */
   from: string
@@ -122,7 +122,7 @@ export type Route =
   /**
    * `tab`: the word in the address, null without one; the page knows its tabs (adminTabs.ts). `item`:
    * what of the tab is open, in the SLA tab alone: an SLA's id, or `new` for one to make. `filters`: what
-   * the security record is filtered by, in its tab alone and only when the address has them.
+   * the activity record is filtered by, in its tab alone and only when the address has them.
    */
   | { view: 'admin'; tab: string | null; item?: string; filters?: SecurityRecordFilters }
   /** `shortcuts`: whether the address leads to the switch of the single-key shortcuts on it. */
@@ -157,7 +157,7 @@ const assetListHref = '#/assets'
 export const servicesHref = '#/services'
 export const serviceHref = (id: string) => `#/services/${encodeURIComponent(id)}`
 export const adminHref = (tab?: AdminTab) => (tab ? `#/admin/${tab}` : '#/admin')
-/** The security record in the administration, with its filters. */
+/** The activity record in the administration, with its filters. */
 export function securityRecordHref(filters: SecurityRecordFilters): string {
   const query = new URLSearchParams(securityRecordQuery(filters)).toString()
   return `${adminHref('security-record')}${query ? `?${query}` : ''}`
@@ -301,7 +301,7 @@ function parseStatisticsFilters(search: string): StatisticsFilters {
   }
 }
 
-/** What the address filters the security record by, dropping what is none as the statistics do. */
+/** What the address filters the activity record by, dropping what is none as the statistics do. */
 function parseSecurityRecordFilters(search: string): SecurityRecordFilters {
   const params = new URLSearchParams(search)
   const given = (name: string) => params.get(name)?.trim() ?? ''

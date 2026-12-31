@@ -78,7 +78,7 @@ impl Exports {
 /// The answer that gives the agent the file.
 pub(super) type Download = ([(HeaderName, String); 4], Body);
 
-/// Writes the entry of an export in the security record.
+/// Writes the entry of an export in the activity record.
 pub(super) async fn record(core: &AppState, by: &Actor, export: &Exported) -> Result<()> {
     let (what, concerned) = (What::Exported(export), export.concerned());
     security_record::write(&core.db, core.recording(by), what, &concerned)
@@ -87,7 +87,7 @@ pub(super) async fn record(core: &AppState, by: &Actor, export: &Exported) -> Re
     Ok(())
 }
 
-/// Answers with the CSV file that `making` ends with, once its entry is in the security record, with what
+/// Answers with the CSV file that `making` ends with, once its entry is in the activity record, with what
 /// `making` says that it covers. When the entry cannot be written, no byte of the file goes out; a file
 /// that then does not reach the agent, or not whole, has its entry all the same.
 ///

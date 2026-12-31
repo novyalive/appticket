@@ -22,7 +22,7 @@ describe('the tabs an agent sees', () => {
       ['agents', 'roles', 'kinds', 'topics', 'addons', 'mail', 'remote-sessions', 'security-record', 'sla'])
   })
 
-  it('the security record with its own permission, beside those that need none', () => {
+  it('the activity record with its own permission, beside those that need none', () => {
     expect(ids(agent(['security_record.view']))).toEqual(['remote-sessions', 'security-record', 'sla'])
   })
 

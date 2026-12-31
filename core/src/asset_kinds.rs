@@ -97,7 +97,7 @@ pub(crate) async fn named<'e>(db: impl sqlx::PgExecutor<'e>, name: &str) -> Resu
     )
 }
 
-/// `kind` as an entry of the security record concerns it.
+/// `kind` as an entry of the activity record concerns it.
 fn concerned(kind: &AssetKind) -> Concerned {
     Concerned::AssetKind {
         id: kind.id,
@@ -134,9 +134,7 @@ pub async fn create(
         return refused(db, &kind.name, error).await;
     }
     let what = What::AssetKindCreated(&kind);
-    let entry = security_record::write(&mut *tx, recording, what, &concerned(&kind)).await?;
-    tx.commit().await?;
-    entry.log();
+    security_record::record_and_commit(tx, recording, what, &concerned(&kind)).await?;
     Ok(kind.id)
 }
 
@@ -186,10 +184,7 @@ pub async fn update(
         before: &before,
         after: &after,
     };
-    let entry = security_record::write(&mut *tx, recording, what, &concerned(&before)).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    security_record::record_and_commit(tx, recording, what, &concerned(&before)).await
 }
 
 fn clean(name: &str) -> Result<&str> {

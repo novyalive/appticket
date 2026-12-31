@@ -30,7 +30,7 @@ pub enum Error {
     /// The SLA, the installation's settings that go with the SLAs or a customer's own values do not
     /// change as asked: a rule as `Rule`, with a code in the API.
     Sla(SlaRefused),
-    /// A shorter retention time of the security record, sent without saying that it removes as many
+    /// A shorter retention time of the activity record, sent without saying that it removes as many
     /// entries as it does: a rule as `Rule`, with a code in the API.
     RetentionNotConfirmed(RetentionNotConfirmed),
     /// A syslog server without encryption, sent without saying that whoever asks knows what that means: a

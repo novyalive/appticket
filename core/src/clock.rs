@@ -9,7 +9,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 /// The time that failed sign-ins and sessions are measured by, and how a slowed sign-in waits;
-/// remote sessions are recorded and read by it too, the entries of the security record are dated by
+/// remote sessions are recorded and read by it too, the entries of the activity record are dated by
 /// it, and reads of live details end by it. So are dated the opening of a ticket, what is written on
 /// it and its changes (`ticket_history::instant_on`). The deliveries of events to add-ons are retried
 /// by it, and the 30 days an undelivered event is kept are counted by it, from when the event was made

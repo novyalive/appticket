@@ -56,7 +56,7 @@ impl SyslogSeverity {
 impl Kind {
     /// Every kind is here by its name, never by a `_`: one added without its category and its severity
     /// does not compile. One added here goes in [`Kind::ALL`] too.
-    fn class(self) -> (Category, SyslogSeverity) {
+    fn category_and_severity(self) -> (Category, SyslogSeverity) {
         use Category::*;
         use SyslogSeverity::*;
         match self {
@@ -126,11 +126,11 @@ impl Kind {
     }
 
     pub fn category(self) -> Category {
-        self.class().0
+        self.category_and_severity().0
     }
 
     pub fn severity(self) -> SyslogSeverity {
-        self.class().1
+        self.category_and_severity().1
     }
 
     /// Those with this severity, which no row of the record holds.

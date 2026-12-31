@@ -1,4 +1,4 @@
-//! The security record in Administration, for agents whose role allows reading it and who have
+//! The activity record in Administration, for agents whose role allows reading it and who have
 //! access to all customers, page by page or as a file, how long it is kept and the syslog server it is
 //! sent to, which an Administrator changes. Nothing in the API changes or removes an entry.
 
@@ -22,9 +22,9 @@ use super::exports::{Download, export};
 use super::{ApiError, AppState, Problem, asked_language, day, given};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
-use crate::security_record::classes::{Category, SyslogSeverity};
+use crate::security_record::categories::{Category, SyslogSeverity};
 use crate::security_record::retention::{
-    self, Kept, SecurityRecordRemoval, SecurityRecordRetention,
+    self, EntriesKept, SecurityRecordRemoval, SecurityRecordRetention,
 };
 use crate::security_record::syslog_server::{
     self, Encryption, SecurityRecordForwarding, SyslogServer, SyslogServerTried,
@@ -49,12 +49,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
 fn require_reader(agent: &SignedIn) -> Result<(), ApiError> {
     agent
         .customer_access
-        .require_all("read the security record")?;
+        .require_all("read the activity record")?;
     agent.grant.require(Permission::ViewSecurityRecord)?;
     Ok(())
 }
 
-/// What the security record is filtered by, the same for the page and for the file. Every filter is
+/// What the activity record is filtered by, the same for the page and for the file. Every filter is
 /// optional; together they all apply.
 // Strings parsed by the handler, so that a bad value is refused with a Problem body.
 #[derive(Deserialize, IntoParams)]
@@ -166,13 +166,13 @@ async fn list(
 ) -> Result<Json<SecurityRecordPage>, ApiError> {
     require_reader(&agent)?;
     let filters = filter.filters()?;
-    let before = super::page_before(query.before.as_deref(), "the security record")?;
+    let before = super::page_before(query.before.as_deref(), "the activity record")?;
     Ok(Json(
         security_record::list(&state.db, &filters, before).await?,
     ))
 }
 
-/// The agents and the roles that the security record can be filtered on, by name, for who reads it
+/// The agents and the roles that the activity record can be filtered on, by name, for who reads it
 /// without managing either: every one, also those with no entry. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/choices", tag = "admin",
     responses((status = OK, body = SecurityRecordChoices), (status = FORBIDDEN, body = Problem),
@@ -195,7 +195,7 @@ struct SecurityRecordExport {
     language: Option<String>,
 }
 
-/// The entries of the security record that the filters leave, all of them, as a CSV file to go on with
+/// The entries of the activity record that the filters leave, all of them, as a CSV file to go on with
 /// in a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its
 /// columns named in the first row with the words of the API. Its instants are in the installation's time
 /// zone. In `before` and `after` the values are told as `name: value`, with semicolons between them and
@@ -236,7 +236,7 @@ async fn export_record(
     export(state, turn, actor, making).await
 }
 
-/// How long the entries of the security record are kept before the core removes them, those of security and
+/// How long the entries of the activity record are kept before the core removes them, those of security and
 /// the others. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/retention", tag = "admin",
     responses((status = OK, body = SecurityRecordRetention), (status = FORBIDDEN, body = Problem),
@@ -251,29 +251,29 @@ async fn retention(
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-struct KeptEntries {
+struct WhichEntries {
     /// Which entries it is for: `security`, as unless given, or `others`, those of the other categories.
-    #[param(inline, value_type = Option<Kept>)]
+    #[param(inline, value_type = Option<EntriesKept>)]
     entries: Option<String>,
 }
 
-/// How many entries of the security record a retention time would remove, were it set now: what to
+/// How many entries of the activity record a retention time would remove, were it set now: what to
 /// confirm a shorter one with. Nothing changes. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/retention/{months}", tag = "admin",
     params(("months" = i32, Path, description = "The retention time, from 6 to 120 months for the \
-        entries of security, from 1 to 24 for the others"), KeptEntries),
+        entries of security, from 1 to 24 for the others"), WhichEntries),
     responses((status = OK, body = SecurityRecordRemoval), (status = BAD_REQUEST, body = Problem),
         (status = CONFLICT, body = Problem),
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn removal(
     State(state): State<AppState>,
     Path(months): Path<i32>,
-    Query(kept): Query<KeptEntries>,
+    Query(which): Query<WhichEntries>,
     agent: SignedIn,
 ) -> Result<Json<SecurityRecordRemoval>, ApiError> {
     require_reader(&agent)?;
-    let of = match given(&kept.entries) {
-        None => Kept::default(),
+    let of = match given(&which.entries) {
+        None => EntriesKept::default(),
         Some(written) => word(written).ok_or_else(|| {
             ApiError::BadRequest("the entries must be security or others".to_owned())
         })?,
@@ -287,7 +287,7 @@ pub struct ChangeSecurityRecordRetention {
     /// Which entries it is for: those of security, unless given, or those of the other categories, which
     /// share a time.
     #[serde(default)]
-    entries: Kept,
+    entries: EntriesKept,
     /// The retention time, in calendar months, from 6 to 120 for the entries of security and from 1 to 24
     /// for the others.
     months: i32,
@@ -296,7 +296,7 @@ pub struct ChangeSecurityRecordRetention {
     removes: Option<i64>,
 }
 
-/// Changes how long the entries of the security record are kept, those of security or the others, and
+/// Changes how long the entries of the activity record are kept, those of security or the others, and
 /// records it with the time before and after. Only an Administrator can. A shorter time is refused, with the
 /// code `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
 /// moment; the core removes them soon after. The same time as now changes nothing, and is not recorded.
@@ -325,7 +325,7 @@ async fn change_retention(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The syslog server that the entries of the security record are sent to, whether they arrive there, and
+/// The syslog server that the entries of the activity record are sent to, whether they arrive there, and
 /// how many ended before they could be sent. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/syslog-server", tag = "admin",
     responses((status = OK, body = SecurityRecordForwarding), (status = FORBIDDEN, body = Problem),
@@ -426,7 +426,7 @@ fn require_who_sets_it_up(agent: &SignedIn) -> Result<(), ApiError> {
 }
 
 /// Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
-/// the security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
+/// the activity record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
 /// encryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the
 /// server before. That one is sent the entry of the change first, unless it is only to be sent more: when it
 /// does not confirm within 5 seconds that it received it the change is made all the same, and the entry says

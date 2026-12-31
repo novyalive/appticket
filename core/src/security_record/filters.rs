@@ -1,4 +1,4 @@
-//! What the security record is filtered by (docs/domain-rules.md, "Security record"): the same filters
+//! What the activity record is filtered by (docs/domain-rules.md, "Security record"): the same filters
 //! for the page and for the file, and the agents and the roles there are to choose among.
 
 use serde::Serialize;
@@ -7,7 +7,7 @@ use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::classes::{Category, SyslogSeverity};
+use super::categories::{Category, SyslogSeverity};
 use super::{ByWhom, Concerns, Kind};
 use crate::error::{Result, rule};
 use crate::slas;
@@ -86,7 +86,8 @@ impl Filters {
             concerns_id,
             concerns,
             kind: self.kind,
-            category: self.category,
+            // A kind is of one category, whose entries an index finds.
+            category: self.category.or(self.kind.map(Kind::category)),
             of_severity: self.severity.map(Kind::of_severity),
         })
     }
@@ -126,7 +127,7 @@ macro_rules! filtering {
 }
 pub(super) use filtering;
 
-/// The agents and the roles that the security record can be filtered on.
+/// The agents and the roles that the activity record can be filtered on.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SecurityRecordChoices {
     /// By the name they have now, deactivated ones included.

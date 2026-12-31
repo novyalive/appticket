@@ -894,7 +894,7 @@ async fn reading_the_record_takes_its_permission_and_access_to_all_customers(db:
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(
         body,
-        json!({"error": "Your role does not allow reading the security record."})
+        json!({"error": "Your role does not allow reading the activity record."})
     );
 
     let brightfield = testing::customer(&db, "Brightfield").await;
@@ -904,7 +904,7 @@ async fn reading_the_record_takes_its_permission_and_access_to_all_customers(db:
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(
         body,
-        json!({"error": "Only an agent with access to all customers can read the security record."})
+        json!({"error": "Only an agent with access to all customers can read the activity record."})
     );
     // An add-on's token opens none of the agents' pages, whatever its scopes.
     let scopes = [TICKETS_READ, TICKETS_WRITE];
@@ -1010,7 +1010,7 @@ async fn the_record_is_read_in_pages_newest_first(db: PgPool) {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(
             body,
-            json!({"error": "Before must be the next of a page of the security record."})
+            json!({"error": "Before must be the next of a page of the activity record."})
         );
     }
 }

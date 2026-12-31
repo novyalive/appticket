@@ -1,4 +1,4 @@
-//! Sending the entries of the security record to the syslog server, by a task of the core that nobody
+//! Sending the entries of the activity record to the syslog server, by a task of the core that nobody
 //! waits for.
 //!
 //! # None is lost
@@ -42,6 +42,16 @@ use super::connection::{Failed, send};
 use super::syslog_message::{frames, hostname};
 use super::syslog_server::{SyslogServer, being_changed, set_up_now};
 use crate::clock::Clock;
+
+/// The SQL condition that an `entry` of the record that waits is of a category that the `server` is not sent.
+/// One of a change of the server is never left out: until the server confirms it, it goes whatever the
+/// categories are. Expands to a literal, to put into `concat!`.
+macro_rules! is_left_out {
+    () => {
+        "entry.category <> ALL (server.categories) AND entry.kind <> 'syslog_server.changed'"
+    };
+}
+pub(super) use is_left_out;
 
 /// How many entries go over one connection. After a failure it is one, until one arrives: what a server
 /// may be sent twice stays little, and one that is slow gets on.
@@ -115,7 +125,7 @@ impl Forwarder {
                 () = stopping => {
                     // Cut short, it still has the turn.
                     if let Err(error) = self.give_the_turn_back().await {
-                        tracing::warn!(%error, "leaving the turn to send the security record failed");
+                        tracing::warn!(%error, "leaving the turn to send the activity record failed");
                     }
                 }
             }
@@ -177,25 +187,30 @@ impl Forwarder {
 
     /// Clears, among the first [`BATCH`] that wait, those that can no longer be sent: whether there were any.
     /// Their entries were removed at the end of the retention time, which is counted, or are of a setting up
-    /// that was over when they were committed.
+    /// that was over when they were committed, or of a category that was left out meanwhile.
     async fn clear(&self) -> sqlx::Result<bool> {
         let mut tx = self.holding_the_server().await?;
-        let cleared: Vec<Uuid> = sqlx::query_scalar(
+        let cleared: Vec<Option<Uuid>> = sqlx::query_scalar(concat!(
             "DELETE FROM security_record_to_send waiting
              USING (SELECT at, entry_id FROM security_record_to_send
                     ORDER BY at, entry_id LIMIT $1) first
              WHERE (waiting.at, waiting.entry_id) = (first.at, first.entry_id)
                AND (NOT EXISTS (SELECT FROM syslog_server WHERE setup_id = waiting.setup_id)
-                    OR NOT EXISTS (SELECT FROM security_record WHERE id = waiting.entry_id))
-             RETURNING waiting.setup_id",
-        )
+                    OR NOT EXISTS (SELECT FROM security_record WHERE id = waiting.entry_id)
+                    OR EXISTS (SELECT FROM security_record entry, syslog_server server
+                               WHERE entry.id = waiting.entry_id AND ",
+            is_left_out!(),
+            "))
+             RETURNING CASE WHEN NOT EXISTS (SELECT FROM security_record WHERE id = waiting.entry_id)
+                            THEN waiting.setup_id END"
+        ))
         .bind(BATCH)
         .fetch_all(&mut *tx)
         .await?;
         if cleared.is_empty() {
             return Ok(false);
         }
-        // Of the setting up there is, only those whose entry is gone were cleared.
+        // Those whose entry is gone, of the setting up there is.
         sqlx::query(
             "UPDATE syslog_server SET ended_unsent = ended_unsent
                  + (SELECT count(*) FROM unnest($1::uuid[]) cleared WHERE cleared = setup_id)",
@@ -223,9 +238,12 @@ impl Forwarder {
         let entries: Vec<SecurityRecordEntry> = sqlx::query_as(concat!(
             "SELECT ",
             entry_columns!(),
-            " FROM security_record WHERE id IN (
+            " FROM security_record entry WHERE id IN (
                  SELECT entry_id FROM security_record_to_send WHERE setup_id = $1
                  ORDER BY at, entry_id LIMIT $2)
+             AND NOT EXISTS (SELECT FROM syslog_server server WHERE ",
+            is_left_out!(),
+            ")
              ORDER BY at, id"
         ))
         .bind(set_up.id)
@@ -319,7 +337,7 @@ impl Forwarder {
             tracing::info!(
                 host = set_up.server.host,
                 port = set_up.server.port,
-                "the syslog server takes the entries of the security record again"
+                "the syslog server takes the entries of the activity record again"
             );
         }
     }
@@ -335,7 +353,7 @@ impl Forwarder {
                 host = set_up.server.host,
                 port = set_up.server.port,
                 error = reason,
-                "the syslog server did not take the entries of the security record: they wait and are \
+                "the syslog server did not take the entries of the activity record: they wait and are \
                  sent again"
             );
         }

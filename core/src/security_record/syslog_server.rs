@@ -1,4 +1,4 @@
-//! The syslog server the entries of the security record are sent to (docs/domain-rules.md, "Security
+//! The syslog server the entries of the activity record are sent to (docs/domain-rules.md, "Security
 //! record"): what an Administrator tries, sets up, changes and removes, and what whoever reads the record
 //! is told of the sending. [`super::forwarding`] sends the entries.
 //!
@@ -11,9 +11,12 @@
 //! at most: any other is refused, and the entries that wait stay where they are.
 //!
 //! What the change writes is written once before, and undone: what the database refuses is refused before
-//! the server is told of anything, and the server is sent the entry as it will be. Should writing it fail
-//! all the same, the server has the entry of a change that was not made.
+//! the server is told of anything. The server is sent the entry as it was written then. Only the counts of
+//! what waits of a category left out can differ in the record, when entries are written or sent while the
+//! server is told: one that stays is then sent the record's own entry too. Should writing it fail all the
+//! same, the server has the entry of a change that was not made.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -28,11 +31,11 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::classes::{Category, SyslogSeverity};
+use super::categories::{Category, SyslogSeverity};
 use super::connection::{SyslogFailure, send};
-use super::forwarding::{CLOCKS_APART, all_well_if_nothing_waits};
+use super::forwarding::{CLOCKS_APART, all_well_if_nothing_waits, is_left_out};
 use super::syslog_message::{frames, test_frame};
-use super::{Concerned, Kind, Recording, Stamp, What, Written};
+use super::{Concerned, Recording, Stamp, What, Written};
 use crate::advisory_locks::{SYSLOG_SERVER, take_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, rule};
@@ -66,7 +69,7 @@ const FAILING_FOR: Duration = Duration::from_secs(15);
 /// How long the text of the authorities' certificates may be, in bytes: far more than a few take.
 const LONGEST_AUTHORITY: usize = 64 * 1024;
 
-/// The syslog server that the entries of the security record are sent to.
+/// The syslog server that the entries of the activity record are sent to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SyslogServer {
     /// Its name, such as `logs.example.com`, or its IP address: its certificate must be for it.
@@ -96,7 +99,7 @@ pub const USUAL_CATEGORIES: [Category; 3] = [
     Category::Operation,
 ];
 
-/// Where the entries of the security record are sent.
+/// Where the entries of the activity record are sent.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SecurityRecordForwarding {
     /// Null when no server is set up, and the entries go nowhere but the record and the core's log.
@@ -109,7 +112,7 @@ pub struct SecurityRecordForwarding {
     pub ended_unsent: i64,
 }
 
-/// Entries of the security record that the syslog server has not received.
+/// Entries of the activity record that the syslog server has not received.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EntriesNotArriving {
     /// When the first attempt failed.
@@ -469,14 +472,15 @@ async fn change(
     let stamp = Stamp::now(recording.clock);
     let Some(before) = change.told_first() else {
         let entry = change.write(&mut tx, recording, stamp, false).await?;
+        all_well_if_nothing_waits(&mut tx).await?;
         tx.commit().await?;
         entry.log();
         return Ok(());
     };
 
-    // As it will be, and undone.
+    // Written once, and undone.
     let mut rehearsal = sqlx::Acquire::begin(&mut tx).await?;
-    let Written(entry) = change
+    let Written(rehearsed) = change
         .write(&mut rehearsal, recording, stamp, false)
         .await?;
     rehearsal.rollback().await?;
@@ -488,13 +492,19 @@ async fn change(
         .await?;
     tx.commit().await?;
 
-    let message = frames(&entry, hostname);
+    let message = frames(&rehearsed, hostname);
     let told = send(recording.clock, before, &[message], TELLING).await;
     let changed = async {
         let mut tx = db.begin().await?;
         locked(&mut tx, recording, Some(mine)).await?;
         let entry = change.write(&mut tx, recording, stamp, told.is_err());
         let entry = entry.await?;
+        if change.stays() {
+            let has_it = told.is_ok() && entry.0.after == rehearsed.after;
+            wait_unless(has_it, &mut tx, &entry).await?;
+        }
+        // Only now that this entry waits, or does not: while it does the server still fails.
+        all_well_if_nothing_waits(&mut tx).await?;
         tx.commit().await?;
         Ok(entry)
     };
@@ -506,7 +516,7 @@ async fn change(
         Err(error) => {
             if told.is_ok() {
                 tracing::warn!(
-                    entry = %entry.id,
+                    entry = %rehearsed.id,
                     host = before.host,
                     port = before.port,
                     "the syslog server was told of a change of it that was then not made"
@@ -545,9 +555,8 @@ impl<'a> Change<'a> {
     /// `unconfirmed`.
     ///
     /// The entry is then sent as any other, when what the server is to be sent from now on includes it; that
-    /// of a removal goes to nobody from here. A server that stays and will be sent less is sent it all the
-    /// same until it has it, and no more once it confirmed it. The entries that wait of a category that is no
-    /// longer chosen are not sent.
+    /// of a removal goes to nobody from here. The entries that wait of a category that is no longer chosen are
+    /// not sent, and this one says how many they are now.
     async fn write(
         self,
         tx: &mut Transaction<'_, Postgres>,
@@ -555,23 +564,10 @@ impl<'a> Change<'a> {
         stamp: Stamp,
         unconfirmed: bool,
     ) -> Result<Written> {
-        let what = match (self.before, self.after) {
-            (None, Some(after)) => What::SyslogServerSetUp(after),
-            (Some(before), Some(after)) => What::SyslogServerChanged {
-                before,
-                after,
-                unconfirmed,
-            },
-            (Some(before), None) => What::SyslogServerRemoved {
-                before,
-                unconfirmed,
-            },
-            (None, None) => return rule("there is no syslog server to change"),
-        };
-        match self.after {
+        let left_out = &match self.after {
             Some(server) => {
                 self.keep(tx, server).await?;
-                self.leave_out(tx).await?;
+                self.leave_out(tx).await?
             }
             None => {
                 for statement in [
@@ -580,49 +576,52 @@ impl<'a> Change<'a> {
                 ] {
                     sqlx::query(statement).execute(&mut **tx).await?;
                 }
+                BTreeMap::new()
             }
-        }
+        };
+        let what = match (self.before, self.after) {
+            (None, Some(after)) => What::SyslogServerSetUp(after),
+            (Some(before), Some(after)) => What::SyslogServerChanged {
+                before,
+                after,
+                unconfirmed,
+                left_out,
+            },
+            (Some(before), None) => What::SyslogServerRemoved {
+                before,
+                unconfirmed,
+            },
+            (None, None) => return rule("there is no syslog server to change"),
+        };
         let concerned = &Concerned::SyslogServer;
-        let entry = super::write_as(stamp, &mut **tx, recording, what, concerned).await?;
-        if self.stays() && self.told_first().is_some() {
-            let waits = match unconfirmed {
-                true => {
-                    "INSERT INTO security_record_to_send (at, entry_id, setup_id)
-                     SELECT $1, $2, setup_id FROM syslog_server
-                     ON CONFLICT DO NOTHING"
-                }
-                false => "DELETE FROM security_record_to_send WHERE (at, entry_id) = ($1, $2)",
-            };
-            sqlx::query(waits)
-                .bind(entry.0.at)
-                .bind(stamp.id)
-                .execute(&mut **tx)
-                .await?;
-        }
-        Ok(entry)
+        Ok(super::write_as(stamp, &mut **tx, recording, what, concerned).await?)
     }
 
-    /// Has the entries that wait of a category that is no longer chosen wait no more; but one of a change of
-    /// the server, that it did not confirm, still goes.
-    async fn leave_out(self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
-        let chosen = |server: Option<&SyslogServer>| {
-            server.map_or(Vec::new(), |server| server.categories.clone())
-        };
-        let (mut left_out, still) = (chosen(self.before), chosen(self.after));
-        left_out.retain(|category| !still.contains(category));
-        if left_out.is_empty() {
-            return Ok(());
+    /// Has the entries that wait of a category that is no longer chosen wait no more, and says how many they
+    /// were of each; but one of a change of the server, that it did not confirm, still goes.
+    async fn leave_out(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+    ) -> sqlx::Result<BTreeMap<Category, i64>> {
+        let fewer = self.before.zip(self.after).is_some_and(|(before, after)| {
+            let mut sent = before.categories.iter();
+            sent.any(|category| !after.categories.contains(category))
+        });
+        if !fewer {
+            return Ok(BTreeMap::new());
         }
-        sqlx::query(
-            "DELETE FROM security_record_to_send waiting USING security_record entry
-             WHERE entry.id = waiting.entry_id AND entry.category = ANY($1) AND entry.kind <> $2",
-        )
-        .bind(left_out)
-        .bind(Kind::SyslogServerChanged)
-        .execute(&mut **tx)
+        let left_out: Vec<(Category, i64)> = sqlx::query_as(concat!(
+            "WITH left_out AS (
+                 DELETE FROM security_record_to_send waiting
+                 USING security_record entry, syslog_server server
+                 WHERE entry.id = waiting.entry_id AND ",
+            is_left_out!(),
+            " RETURNING entry.category)
+             SELECT category, count(*) FROM left_out GROUP BY category"
+        ))
+        .fetch_all(&mut **tx)
         .await?;
-        all_well_if_nothing_waits(tx).await?;
-        Ok(())
+        Ok(left_out.into_iter().collect())
     }
 
     /// Keeps `server` as the one there is: the same setting up while it is changed, so that what waits for the
@@ -653,6 +652,29 @@ impl<'a> Change<'a> {
         .await?;
         Ok(())
     }
+}
+
+/// Has `entry`, of a change of a server that stays and will be sent less, sent to it as any other entry,
+/// whatever its severity and category; not when it `has_it` already, as it is in the record.
+async fn wait_unless(
+    has_it: bool,
+    tx: &mut Transaction<'_, Postgres>,
+    Written(entry): &Written,
+) -> sqlx::Result<()> {
+    let waits = match has_it {
+        true => "DELETE FROM security_record_to_send WHERE (at, entry_id) = ($1, $2)",
+        false => {
+            "INSERT INTO security_record_to_send (at, entry_id, setup_id)
+             SELECT $1, $2, setup_id FROM syslog_server
+             ON CONFLICT DO NOTHING"
+        }
+    };
+    sqlx::query(waits)
+        .bind(entry.at)
+        .bind(entry.id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// The server there is, which nobody else changes until `tx` ends. It is refused to an agent who is no

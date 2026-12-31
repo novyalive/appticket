@@ -25,6 +25,9 @@ interface Values extends Partial<SlaSettings> {
   /** The topic it is under, by its place in the list in English; null at the top. */
   parent_path?: string | null
   seen_by_requesters?: boolean
+  /** The topics under one that was retired, retired with it: the first of them, and how many they are in all. */
+  retired_with_it?: { topic_path: string }[]
+  retired_with_it_count?: number
   moves_with_holder?: boolean
   icon?: AssetKindIcon
   display_name?: string | null
@@ -80,6 +83,11 @@ export function settingWords(words: Pick<I18n, 't' | 'locale'>, { category, befo
   }
   value('parent_path', t('topics.under'), (path) => path ?? t('topics.atTheTop'))
   if (now.seen_by_requesters !== undefined) lines.push(t(now.seen_by_requesters ? 'topics.shown' : 'topics.hidden'))
+  value('retired_with_it', t('securityRecord.setting.retiredWithIt'), (topics) => {
+    const paths = topics.map((topic) => topic.topic_path).join(', ')
+    const number = now.retired_with_it_count ?? topics.length
+    return number > topics.length ? t('securityRecord.setting.firstOf', { values: paths, number }) : paths
+  })
   value('moves_with_holder', t('kinds.placement'), (moves) => t(moves ? 'kinds.movesWithHolder' : 'kinds.staysAtSite'))
   value('icon', t('kinds.icon'), (icon) => t(`kindIcon.${icon}`))
   value('display_name', t('securityRecord.setting.displayName'), (name) => name ?? none)

@@ -2098,7 +2098,6 @@ async fn detail_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asset_kinds::AssetKindIcon;
 
     use crate::error::Error;
     use crate::testing::{self, sender, state};
@@ -2862,24 +2861,8 @@ mod tests {
         put_at(&db, ada, Some(lab)).await;
         let lena = testing::requester(&db, c, "lena@brightfield.test").await;
         put_at(&db, lena, Some(head)).await;
-        let laptop = crate::asset_kinds::create(
-            &db,
-            crate::security_record::Recording::command_line(),
-            "Laptop",
-            true,
-            AssetKindIcon::Generic,
-        )
-        .await
-        .unwrap();
-        let printer = crate::asset_kinds::create(
-            &db,
-            crate::security_record::Recording::command_line(),
-            "Printer",
-            false,
-            AssetKindIcon::Generic,
-        )
-        .await
-        .unwrap();
+        let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
+        let printer = crate::testing::asset_kind(&db, "Printer").await;
         let pc = crate::catalog::create_asset(
             &db,
             c,
@@ -2938,15 +2921,7 @@ mod tests {
         let lab = site(&db, c, "Lab").await;
         let ada = testing::requester(&db, c, "ada@brightfield.test").await;
         put_at(&db, ada, Some(head)).await;
-        let laptop = crate::asset_kinds::create(
-            &db,
-            crate::security_record::Recording::command_line(),
-            "Laptop",
-            true,
-            AssetKindIcon::Generic,
-        )
-        .await
-        .unwrap();
+        let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
         let pc = crate::catalog::create_asset(
             &db,
             c,

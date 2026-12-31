@@ -1,4 +1,4 @@
-//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category ([`classes`]):
+//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category ([`categories`]):
 //! of security, which gives the record its name here, in the API and in the database, are agents'
 //! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
 //! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
@@ -23,7 +23,7 @@
 //! Each goes to the core's own log too, once it is committed, and to the syslog server if there is one
 //! ([`forwarding`]).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,7 @@ use crate::roles::Permission;
 use crate::sentences::PerLanguage;
 use crate::slas::{Amount, Content, Settings};
 use crate::statistics::ExportCovered;
+use crate::topics::PATH_SEPARATOR;
 
 /// The columns of [`SecurityRecordEntry`].
 macro_rules! entry_columns {
@@ -54,7 +55,7 @@ macro_rules! entry_columns {
 }
 
 // After the macro above, which they use too.
-pub mod classes;
+pub mod categories;
 pub mod connection;
 mod export;
 mod filters;
@@ -63,8 +64,8 @@ pub mod retention;
 mod syslog_message;
 pub mod syslog_server;
 
-use classes::{Category, SyslogSeverity};
-use retention::Kept;
+use categories::{Category, SyslogSeverity};
+use retention::EntriesKept;
 pub use syslog_message::hostname;
 use syslog_server::SyslogServer;
 
@@ -241,9 +242,11 @@ pub enum Kind {
     #[sqlx(rename = "syslog_server.set_up")]
     SyslogServerSetUp,
     /// The syslog server's address, whether the entries are sent encrypted, the authority its certificate is
-    /// checked against or the lowest severity sent changed. Unless it was only to be sent more, the server
-    /// until then was told first: `confirmed_this_entry` in `before` is false when it did not confirm that it
-    /// received this entry, which it may have all the same, and is left out otherwise.
+    /// checked against, the lowest severity or the categories sent changed. Unless it was only to be sent
+    /// more, the server until then was told first: `confirmed_this_entry` in `before` is false when it did
+    /// not confirm that it received this entry, which it may have all the same, and is left out otherwise.
+    /// `waiting_left_out` in `after` has, by category, how many entries waited of those left out and are not
+    /// sent any more; it is not there when none did.
     #[serde(rename = "syslog_server.changed")]
     #[sqlx(rename = "syslog_server.changed")]
     SyslogServerChanged,
@@ -299,7 +302,9 @@ pub enum Kind {
     #[serde(rename = "topic.visibility_changed")]
     #[sqlx(rename = "topic.visibility_changed")]
     TopicVisibilityChanged,
-    /// A topic was retired, and those under it with it.
+    /// A topic was retired, and with it those under it that were not yet: `after` has them in
+    /// `retired_with_it`, the first 20 by their place in the list, each with its `topic_id` and its
+    /// `topic_path`, and how many they are in all in `retired_with_it_count`; neither is there when none was.
     #[serde(rename = "topic.retired")]
     #[sqlx(rename = "topic.retired")]
     TopicRetired,
@@ -439,7 +444,7 @@ pub enum What<'a> {
     },
     /// The retention time of the entries of security or of the others, in months, before and after.
     RetentionChanged {
-        of: Kept,
+        of: EntriesKept,
         before: i32,
         after: i32,
     },
@@ -450,6 +455,8 @@ pub enum What<'a> {
         after: &'a SyslogServer,
         /// Whether the server before was told first and did not confirm that it received this entry.
         unconfirmed: bool,
+        /// How many entries waited of each category that is left out, and are not sent any more.
+        left_out: &'a BTreeMap<Category, i64>,
     },
     SyslogServerRemoved {
         before: &'a SyslogServer,
@@ -500,7 +507,12 @@ pub enum What<'a> {
     TopicVisibilityChanged {
         seen_by_requesters: bool,
     },
-    TopicRetired,
+    TopicRetired {
+        /// The first of the topics under it that were retired with it.
+        with_it: &'a [NamedTopic],
+        /// How many those are in all.
+        in_all: i64,
+    },
     TopicBroughtBack,
     AssetKindCreated(&'a AssetKind),
     AssetKindEdited {
@@ -575,6 +587,25 @@ pub struct NamedSla {
 pub struct NamedTopic {
     pub id: Uuid,
     pub path: String,
+}
+
+impl NamedTopic {
+    /// The topic `id` under the names of `levels`, from the top of the list to its own. In a path that is
+    /// too long for an entry each name is cut, so that the last one, the topic's own, is always there.
+    pub fn new(id: Uuid, levels: &[&str]) -> NamedTopic {
+        let path = levels.join(PATH_SEPARATOR);
+        if path.chars().count() <= LONGEST {
+            return NamedTopic { id, path };
+        }
+        let separators = PATH_SEPARATOR.chars().count() * (levels.len() - 1);
+        // With room for the `…` of each.
+        let longest = (LONGEST - separators) / levels.len() - 1;
+        let levels: Vec<String> = levels.iter().map(|name| cut_to(name, longest)).collect();
+        NamedTopic {
+            id,
+            path: levels.join(PATH_SEPARATOR),
+        }
+    }
 }
 
 /// A customer access as an entry holds it: the customers of a list by their identifiers.
@@ -696,7 +727,7 @@ impl What<'_> {
             What::TopicRenamed { .. } => Kind::TopicRenamed,
             What::TopicMoved { .. } => Kind::TopicMoved,
             What::TopicVisibilityChanged { .. } => Kind::TopicVisibilityChanged,
-            What::TopicRetired => Kind::TopicRetired,
+            What::TopicRetired { .. } => Kind::TopicRetired,
             What::TopicBroughtBack => Kind::TopicBroughtBack,
             What::AssetKindCreated(_) => Kind::AssetKindCreated,
             What::AssetKindEdited { .. } => Kind::AssetKindEdited,
@@ -746,7 +777,7 @@ impl What<'_> {
                 "icon": kind.icon,
             })
         };
-        // The copy that the server received cannot say that it did, and is the same as the record's.
+        // Said only when it did not: the server is sent the entry before it can confirm it.
         let told = |mut server: Value, unconfirmed| {
             if unconfirmed {
                 server["confirmed_this_entry"] = json!(false);
@@ -832,8 +863,8 @@ impl What<'_> {
             }
             What::RetentionChanged { of, before, after } => {
                 let months = |months: i32| match of {
-                    Kept::Security => json!({"retention_months": months}),
-                    Kept::Others => json!({"other_entries_retention_months": months}),
+                    EntriesKept::Security => json!({"retention_months": months}),
+                    EntriesKept::Others => json!({"other_entries_retention_months": months}),
                 };
                 both(months(before), months(after))
             }
@@ -843,8 +874,12 @@ impl What<'_> {
                 before,
                 after,
                 unconfirmed,
+                left_out,
             } => {
-                let (old, new) = only_changed(before.recorded(), after.recorded(), 1);
+                let (old, mut new) = only_changed(before.recorded(), after.recorded(), 1);
+                if !left_out.is_empty() {
+                    new["waiting_left_out"] = json!(left_out);
+                }
                 both(told(old, unconfirmed), new)
             }
             What::SyslogServerRemoved {
@@ -864,7 +899,16 @@ impl What<'_> {
             What::SlaMadeDefault { before, after } => {
                 (before.map(|sla| json!(sla)), Some(json!(after)))
             }
-            What::SlaRetired | What::TopicRetired => retired(false, true),
+            What::SlaRetired => retired(false, true),
+            What::TopicRetired { with_it, in_all } => {
+                let (before, mut after) = (json!({"retired": false}), json!({"retired": true}));
+                if !with_it.is_empty() {
+                    let topic = |topic: &NamedTopic| json!({"topic_id": topic.id, "topic_path": topic.path});
+                    after["retired_with_it"] = with_it.iter().map(topic).collect();
+                    after["retired_with_it_count"] = json!(in_all);
+                }
+                both(before, after)
+            }
             What::TopicBroughtBack => retired(true, false),
             What::SlaSettingsChanged { before, after } => changed(json!(before), json!(after), 1),
             What::InboxTimeLimitChanged { before, after } => {
@@ -939,7 +983,7 @@ pub enum Concerned {
     PortalEmailLink,
     /// The statistics that single out an agent.
     FiguresPerAgent,
-    /// The security record itself.
+    /// The activity record itself.
     SecurityRecord,
     /// The statistics.
     Statistics,
@@ -1040,7 +1084,7 @@ pub enum Concerns {
     PortalEmailLink,
     /// The statistics that single out an agent.
     FiguresPerAgent,
-    /// The security record itself.
+    /// The activity record itself.
     SecurityRecord,
     /// The statistics.
     Statistics,
@@ -1057,7 +1101,7 @@ pub enum Concerns {
     LiveDetailsOrder,
 }
 
-/// An entry of the security record.
+/// An entry of the activity record.
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
 pub struct SecurityRecordEntry {
     pub id: Uuid,
@@ -1176,7 +1220,11 @@ const LONGEST: usize = 255;
 
 /// `text` as an entry holds it: whole, or its first [`LONGEST`] characters and `…`.
 fn cut(text: &str) -> String {
-    match text.char_indices().nth(LONGEST) {
+    cut_to(text, LONGEST)
+}
+
+fn cut_to(text: &str, longest: usize) -> String {
+    match text.char_indices().nth(longest) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
     }
@@ -1225,7 +1273,21 @@ pub async fn write(
     write_as(stamp, db, recording, what, concerned).await
 }
 
-/// The same, for an entry whose identifier and time are given already: they were told outside.
+/// Ends a change: writes the entry of `what` it did to `concerned`, commits `tx` and says the entry in the
+/// core's own log. For a change with one entry; one with more writes and logs them itself.
+pub async fn record_and_commit(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    recording: Recording<'_>,
+    what: What<'_>,
+    concerned: &Concerned,
+) -> Result<()> {
+    let entry = write(&mut *tx, recording, what, concerned).await?;
+    tx.commit().await?;
+    entry.log();
+    Ok(())
+}
+
+/// The same as [`write`], for an entry whose identifier and time are given already: they were told outside.
 async fn write_as(
     stamp: Stamp,
     db: impl sqlx::PgExecutor<'_>,
@@ -1286,7 +1348,7 @@ async fn write_as(
 /// How many entries a page has.
 pub const PAGE: usize = 50;
 
-/// A page of the security record, the most recent first.
+/// A page of the activity record, the most recent first.
 #[derive(Serialize, ToSchema)]
 pub struct SecurityRecordPage {
     /// At most 50.

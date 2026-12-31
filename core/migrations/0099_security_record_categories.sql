@@ -4,9 +4,11 @@
 -- The entries there are neither read nor written, however many they are: a column added with a default
 -- keeps it apart from the rows, and each check is NOT VALID, which holds for every entry written from now
 -- on. Those from before were held to a narrower list of kinds, all of them of security.
+--
+-- The defaults stay: a core of the version before, still at work while this one takes its place, names
+-- neither the category of an entry nor those of a server. Its entries are of security.
 ALTER TABLE security_record ADD COLUMN category text NOT NULL DEFAULT 'security';
 ALTER TABLE security_record
-    ALTER COLUMN category DROP DEFAULT,
     -- A kind is of one category, so that no mistake gives an entry of security the retention time of the
     -- others. No kind is of tickets or operation yet.
     DROP CONSTRAINT security_record_kind_check,
@@ -79,4 +81,3 @@ ALTER TABLE syslog_server
     ADD CONSTRAINT syslog_server_categories CHECK (cardinality(categories) > 0
         AND array_position(categories, NULL) IS NULL
         AND categories <@ ARRAY['security', 'configuration', 'tickets', 'operation']);
-ALTER TABLE syslog_server ALTER COLUMN categories DROP DEFAULT;

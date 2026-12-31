@@ -1,6 +1,6 @@
 // The addresses of the pages with tabs, a customer's, the administration and the statistics: which
 // tab an address opens, and the address of each tab; and the period and the filters that the address of
-// the statistics, and that of the security record, keeps. Which tabs the last two have is in adminTabs.test.ts and statisticsTabs.test.ts.
+// the statistics, and that of the activity record, keeps. Which tabs the last two have is in adminTabs.test.ts and statisticsTabs.test.ts.
 import { describe, expect, it } from 'vitest'
 import {
   accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, noSecurityRecordFilters, onlyOfTickets, parseRoute, securityRecordHref, securityRecordQuery, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
@@ -132,7 +132,7 @@ describe('the address of the tickets at risk', () => {
   })
 })
 
-describe('the security record\'s address', () => {
+describe('the activity record\'s address', () => {
   const agent = 'd4c1f7a2-3b5e-4f60-9a1b-2c3d4e5f6a7b'
   const role = '0b9e8d7c-6a5b-4c3d-8e2f-1a0b9c8d7e6f'
 
@@ -244,7 +244,7 @@ describe('a change of place', () => {
     ['another filter of the queue', '#/tickets', '#/tickets?assignee=me'],
     ['another filter of the assets', '#/assets', '#/assets?q=srv'],
     ['another filter of the statistics', '#/statistics/sla', '#/statistics/sla?period=week'],
-    ['another filter of the security record', '#/admin/security-record', '#/admin/security-record?by=core'],
+    ['another filter of the activity record', '#/admin/security-record', '#/admin/security-record?by=core'],
     ['the panel of a new ticket, which opens over the page', '#/tickets/12', '#/tickets/new'],
     ['the end of that panel', '#/tickets/new?asset=a1', '#/assets/a1'],
     ['the address it was', '#/tickets/12', '#/tickets/12'],

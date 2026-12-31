@@ -82,7 +82,7 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   giving it its topic), assign tickets to others, move tickets to another customer, sort the
   inbox, manage customers, manage the catalog (assets and services), manage topics, manage SLAs,
   manage agents, manage roles, manage add-ons, view the state of the mail and of signing in,
-  control assets remotely, see the figures of other agents (see Statistics), and read the security
+  control assets remotely, see the figures of other agents (see Statistics), and read the activity
   record (see Security record). The help desk defines the roles.
 - Managing customers covers their sites, external references, requesters and key requesters, and
   which SLA a customer has with its own values in place of the standard ones; managing the catalog
@@ -141,7 +141,7 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   caused by it never names it.
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
-  exporting the security record, changing how long the latter is kept and the syslog server it is sent
+  exporting the activity record, changing how long the latter is kept and the syslog server it is sent
   to, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
   and reading the record of it, creating, changing and removing services, creating, offboarding and
   bringing back customers, mapping a name of an add-on's system that no customer has yet, registering a
@@ -336,8 +336,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   read every tab, and opens no print dialog without it. The core does not see what the browser's own
   print command prints, which has no entry.
 - An entry of a change says what changed only, with the values before and after; what is added, created or
-  removed has all there was of it. A topic is named by its place in the list, in English. An entry of a
-  password says only whether the agent had one before and after, and one of an identity which identity
+  removed has all there was of it. A topic is named by its place in the list, in English; one retired has
+  those under it that were retired with it, the first 20 of the list, and how many they are in all. An entry
+  of a password says only whether the agent had one before and after, and one of an identity which identity
   providers the agent is linked to, by issuer, without the provider's identifier of the person. A new token
   and a new event secret are only said to be issued. An add-on's URL is there without the user name, password,
   query and fragment it may hold: when only those change, the entry has the same URL before and after. Nothing
@@ -409,8 +410,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   and do not wait: a change of it holds for the entries made from then on.
 - The categories to send are chosen too, at least one: security, configuration and operation unless
   changed. Entries of a category not chosen are not sent and do not wait. When a category is left out, what
-  still waits of it no longer does; one chosen again is sent from then on. The entry of the change has the
-  categories before and after.
+  still waits of it no longer does, but for the entry of a change of the server that it did not confirm; one
+  chosen again is sent from then on. The entry of the change has the categories before and after and, for
+  each one left out, how many of its entries waited at that moment and are not sent any more; one written at
+  the same time as the change is not sent either, and may not be counted.
 - Before a server is replaced, sent less or removed it is sent the entry of that change, whatever the lowest
   severity and the categories it is sent. It is replaced when it is reached or checked in any other way. It
   has 5 seconds: then the change goes ahead, and its entry says that the server did not confirm that it
@@ -419,8 +422,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - Forwarding starts with the entry of the setting up. When the server is changed, the entries that wait go to
   the new one, and so does the entry of the change if its lowest severity and its categories let it. A server
   that stays and will be sent less is sent it again until it confirms it, whatever its severity and category,
-  and no more after that. When the server is removed no connection is begun any more, not for the entries that
-  wait either, and a server set up later gets the entries from then on.
+  and no more after that; also when it confirmed it but the entry in the record counts more or fewer entries
+  that waited than the one it was told. When the server is removed no connection is begun any more, not for
+  the entries that wait either, and a server set up later gets the entries from then on.
 - Entries are sent in the order of the record, one core at a time, and wait while the server does not
   take them, whatever becomes of the core meanwhile. One committed after a later one was sent goes after
   it. An entry counts as sent once the server has closed the connection that carried it, after the core

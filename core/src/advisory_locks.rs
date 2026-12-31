@@ -13,7 +13,7 @@
 //!    [`SIGN_INS_FROM_ADDRESS`], and so [`LINK_REQUESTS_OF_ACCOUNT`] before
 //!    [`LINK_REQUESTS_FROM_ADDRESS`]), then the failures they count, and
 //!    [`PROVIDER_SIGN_INS_FROM_ADDRESS`], each in a transaction that takes nothing else but the
-//!    entry it may write in the security record; an add-on's ticket reference as it opens a ticket;
+//!    entry it may write in the activity record; an add-on's ticket reference as it opens a ticket;
 //!    [`ADDON_NAMES`], then the add-ons and their undelivered events; an add-on's list of names or of
 //!    conflicts, taken with nothing else.
 //! 2. The settings of the installation (`installation_settings`): whoever changes them, and a core that
@@ -53,14 +53,15 @@
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.
 //!
-//! An entry of the security record refers to nothing and waits for nobody: it is written wherever what
+//! An entry of the activity record refers to nothing and waits for nobody: it is written wherever what
 //! it tells of is. Those whose retention time has passed are removed by one core at a time, which
 //! takes [`SECURITY_RECORD_REMOVAL`], without waiting for it, then a shared lock on the settings, which
 //! say that time, and nothing else. The syslog server they go to is set up, changed and removed by one
-//! agent at a time: the agent is taken first, then [`SYSLOG_SERVER`], then its row, then, by a removal,
-//! the entries that wait to be sent, which it deletes. Writing an entry reads that row without a lock
+//! agent at a time: the agent is taken first, then [`SYSLOG_SERVER`], then its row, then the entries that
+//! wait to be sent and are not to be any more, which it deletes: all of them by a removal, those of a
+//! category that is left out by a change. Writing an entry reads that row without a lock
 //! and adds the entry to those. The core that sends them deletes them too, with that row taken first and
-//! nothing else, so that it and a removal wait for one another at the row alone. It takes its turn in the
+//! nothing else, so that it and an agent wait for one another at the row alone. It takes its turn in the
 //! same row, in a statement of its own, and holds nothing while it sends. Nor does a change of the server
 //! while the server until then is told of it: it takes the row for itself in the same way, and any other
 //! change that finds it so is refused.
@@ -122,7 +123,7 @@ pub const SLAS: i32 = 11;
 /// Turning figures per agent on and off, so that each finds them as the one before it left them and
 /// the record has no two in a row that did the same.
 pub const FIGURES_PER_AGENT: i32 = 12;
-/// Removing the entries of the security record whose retention time has passed: a core that finds
+/// Removing the entries of the activity record whose retention time has passed: a core that finds
 /// another at it leaves it to that one ([`try_the_turn`]).
 pub const SECURITY_RECORD_REMOVAL: i32 = 13;
 /// Setting up, changing and removing the syslog server, so that each finds it as the one before left it.

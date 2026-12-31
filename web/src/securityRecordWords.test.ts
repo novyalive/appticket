@@ -1,4 +1,4 @@
-// How an entry of the security record reads: what happened and how, what changed from what to what, who
+// How an entry of the activity record reads: what happened and how, what changed from what to what, who
 // did it and what it concerns.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Catalog } from './i18n/catalog'
@@ -31,7 +31,7 @@ const oakmont = { id: 'c-2', name: 'Oakmont', is_help_desk: false }
 const all = { customer_access: { kind: 'all' } }
 const list = (...ids: string[]) => ({ customer_access: { kind: 'list', customer_ids: ids } })
 
-describe('an entry of the security record', () => {
+describe('an entry of the activity record', () => {
   it.each([
     ['agent.signed_in', 'password', null, 'Signed in', 'With a local password'],
     ['agent.signed_in', 'openid_connect', null, 'Signed in', 'Through the identity provider'],
@@ -188,8 +188,10 @@ describe('an entry of a change', () => {
     }), 'Syslog server changed', ['Certificate checked against: from sha-256:4F:0A to the public authorities',
       'Lowest severity sent: from Informational to Warning']],
     ['a syslog server sent fewer categories', entry('syslog_server.changed', {
-      before: { categories: ['security', 'configuration', 'operation'] }, after: { categories: ['security'] },
-    }), 'Syslog server changed', ['Categories sent: from Security, Configuration, Operation to Security']],
+      before: { categories: ['security', 'configuration', 'operation'] },
+      after: { categories: ['security'], waiting_left_out: { configuration: 12, operation: 1 } },
+    }), 'Syslog server changed', ['Categories sent: from Security, Configuration, Operation to Security',
+      'Entries that waited and are not sent any more: Configuration 12, Operation 1']],
     ['a syslog server reached without encryption from now on', entry('syslog_server.changed', {
       before: { port: 6514, encrypted: true, authority_fingerprints: ['sha-256:4F:0A'] },
       after: { port: 514, encrypted: false, authority_fingerprints: [] },

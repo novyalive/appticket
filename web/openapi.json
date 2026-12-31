@@ -2830,7 +2830,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The agents and the roles that the security record can be filtered on, by name, for who reads it\nwithout managing either: every one, also those with no entry. Needs what reading the record does.",
+        "summary": "The agents and the roles that the activity record can be filtered on, by name, for who reads it\nwithout managing either: every one, also those with no entry. Needs what reading the record does.",
         "operationId": "choices",
         "responses": {
           "200": {
@@ -2868,7 +2868,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The entries of the security record that the filters leave, all of them, as a CSV file to go on with\nin a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its\ncolumns named in the first row with the words of the API. Its instants are in the installation's time\nzone. In `before` and `after` the values are told as `name: value`, with semicolons between them and\ncommas between the items of a list, a customer by the name it has now, or by its identifier once it is no\nlonger there. A text that could be read as more than one value is in quotation marks, those in it doubled.\nIn a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.\nThe export has an entry in the record, with its period and its filters, which the file itself does not\nhave; when that cannot be written, there is no file. Needs what reading the record does.",
+        "summary": "The entries of the activity record that the filters leave, all of them, as a CSV file to go on with\nin a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its\ncolumns named in the first row with the words of the API. Its instants are in the installation's time\nzone. In `before` and `after` the values are told as `name: value`, with semicolons between them and\ncommas between the items of a list, a customer by the name it has now, or by its identifier once it is no\nlonger there. A text that could be read as more than one value is in quotation marks, those in it doubled.\nIn a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.\nThe export has an entry in the record, with its period and its filters, which the file itself does not\nhave; when that cannot be written, there is no file. Needs what reading the record does.",
         "operationId": "export_record",
         "parameters": [
           {
@@ -3110,7 +3110,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "How long the entries of the security record are kept before the core removes them, those of security and\nthe others. Needs what reading the record does.",
+        "summary": "How long the entries of the activity record are kept before the core removes them, those of security and\nthe others. Needs what reading the record does.",
         "operationId": "retention",
         "responses": {
           "200": {
@@ -3146,7 +3146,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Changes how long the entries of the security record are kept, those of security or the others, and\nrecords it with the time before and after. Only an Administrator can. A shorter time is refused, with the\ncode `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that\nmoment; the core removes them soon after. The same time as now changes nothing, and is not recorded.",
+        "summary": "Changes how long the entries of the activity record are kept, those of security or the others, and\nrecords it with the time before and after. Only an Administrator can. A shorter time is refused, with the\ncode `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that\nmoment; the core removes them soon after. The same time as now changes nothing, and is not recorded.",
         "operationId": "change_retention",
         "requestBody": {
           "content": {
@@ -3195,7 +3195,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "How many entries of the security record a retention time would remove, were it set now: what to\nconfirm a shorter one with. Nothing changes. Needs what reading the record does.",
+        "summary": "How many entries of the activity record a retention time would remove, were it set now: what to\nconfirm a shorter one with. Nothing changes. Needs what reading the record does.",
         "operationId": "removal",
         "parameters": [
           {
@@ -3277,7 +3277,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The syslog server that the entries of the security record are sent to, whether they arrive there, and\nhow many ended before they could be sent. Needs what reading the record does.",
+        "summary": "The syslog server that the entries of the activity record are sent to, whether they arrive there, and\nhow many ended before they could be sent. Needs what reading the record does.",
         "operationId": "forwarding",
         "responses": {
           "200": {
@@ -3313,7 +3313,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without\nencryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the\nserver before. That one is sent the entry of the change first, unless it is only to be sent more: when it\ndoes not confirm within 5 seconds that it received it the change is made all the same, and the entry says\nso. Another change is refused meanwhile. The new one is not tried now. The same server as there is\nchanges nothing, and is not recorded. Without encryption it is refused, with the code\n`unencrypted_not_acknowledged`, unless `unencrypted_acknowledged` is true.",
+        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe activity record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without\nencryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the\nserver before. That one is sent the entry of the change first, unless it is only to be sent more: when it\ndoes not confirm within 5 seconds that it received it the change is made all the same, and the entry says\nso. Another change is refused meanwhile. The new one is not tried now. The same server as there is\nchanges nothing, and is not recorded. Without encryption it is refused, with the code\n`unencrypted_not_acknowledged`, unless `unencrypted_acknowledged` is true.",
         "operationId": "set_syslog_server",
         "requestBody": {
           "content": {
@@ -14064,7 +14064,7 @@
         ],
         "properties": {
           "entries": {
-            "$ref": "#/components/schemas/SecurityRecordKept",
+            "$ref": "#/components/schemas/SecurityRecordEntriesKept",
             "description": "Which entries it is for: those of security, unless given, or those of the other categories, which\nshare a time."
           },
           "months": {
@@ -15219,7 +15219,7 @@
       },
       "EntriesNotArriving": {
         "type": "object",
-        "description": "Entries of the security record that the syslog server has not received.",
+        "description": "Entries of the activity record that the syslog server has not received.",
         "required": [
           "since",
           "waiting"
@@ -18521,7 +18521,7 @@
       },
       "SecurityRecordChoices": {
         "type": "object",
-        "description": "The agents and the roles that the security record can be filtered on.",
+        "description": "The agents and the roles that the activity record can be filtered on.",
         "required": [
           "agents",
           "roles"
@@ -18543,9 +18543,17 @@
           }
         }
       },
+      "SecurityRecordEntriesKept": {
+        "type": "string",
+        "description": "Which entries have a retention time together.",
+        "enum": [
+          "security",
+          "others"
+        ]
+      },
       "SecurityRecordEntry": {
         "type": "object",
-        "description": "An entry of the security record.",
+        "description": "An entry of the activity record.",
         "required": [
           "id",
           "category",
@@ -18672,7 +18680,7 @@
       },
       "SecurityRecordForwarding": {
         "type": "object",
-        "description": "Where the entries of the security record are sent.",
+        "description": "Where the entries of the activity record are sent.",
         "required": [
           "ended_unsent"
         ],
@@ -18706,17 +18714,9 @@
           }
         }
       },
-      "SecurityRecordKept": {
-        "type": "string",
-        "description": "Which entries have a retention time together.",
-        "enum": [
-          "security",
-          "others"
-        ]
-      },
       "SecurityRecordPage": {
         "type": "object",
-        "description": "A page of the security record, the most recent first.",
+        "description": "A page of the activity record, the most recent first.",
         "required": [
           "entries"
         ],
@@ -18753,7 +18753,7 @@
       },
       "SecurityRecordRetention": {
         "type": "object",
-        "description": "How long the entries of the security record are kept.",
+        "description": "How long the entries of the activity record are kept.",
         "required": [
           "months",
           "other_entries_months"
@@ -21483,7 +21483,7 @@
       },
       "SyslogServer": {
         "type": "object",
-        "description": "The syslog server that the entries of the security record are sent to.",
+        "description": "The syslog server that the entries of the activity record are sent to.",
         "required": [
           "host",
           "port",

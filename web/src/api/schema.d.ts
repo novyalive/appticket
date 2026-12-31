@@ -887,7 +887,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The agents and the roles that the security record can be filtered on, by name, for who reads it
+         * The agents and the roles that the activity record can be filtered on, by name, for who reads it
          *     without managing either: every one, also those with no entry. Needs what reading the record does.
          */
         get: operations["choices"];
@@ -907,7 +907,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The entries of the security record that the filters leave, all of them, as a CSV file to go on with
+         * The entries of the activity record that the filters leave, all of them, as a CSV file to go on with
          *     in a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its
          *     columns named in the first row with the words of the API. Its instants are in the installation's time
          *     zone. In `before` and `after` the values are told as `name: value`, with semicolons between them and
@@ -934,12 +934,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How long the entries of the security record are kept before the core removes them, those of security and
+         * How long the entries of the activity record are kept before the core removes them, those of security and
          *     the others. Needs what reading the record does.
          */
         get: operations["retention"];
         /**
-         * Changes how long the entries of the security record are kept, those of security or the others, and
+         * Changes how long the entries of the activity record are kept, those of security or the others, and
          *     records it with the time before and after. Only an Administrator can. A shorter time is refused, with the
          *     code `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
          *     moment; the core removes them soon after. The same time as now changes nothing, and is not recorded.
@@ -960,7 +960,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How many entries of the security record a retention time would remove, were it set now: what to
+         * How many entries of the activity record a retention time would remove, were it set now: what to
          *     confirm a shorter one with. Nothing changes. Needs what reading the record does.
          */
         get: operations["removal"];
@@ -980,13 +980,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The syslog server that the entries of the security record are sent to, whether they arrive there, and
+         * The syslog server that the entries of the activity record are sent to, whether they arrive there, and
          *     how many ended before they could be sent. Needs what reading the record does.
          */
         get: operations["forwarding"];
         /**
          * Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of
-         *     the security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
+         *     the activity record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without
          *     encryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the
          *     server before. That one is sent the entry of the change first, unless it is only to be sent more: when it
          *     does not confirm within 5 seconds that it received it the change is made all the same, and the entry says
@@ -4535,7 +4535,7 @@ export interface components {
              * @description Which entries it is for: those of security, unless given, or those of the other categories, which
              *     share a time.
              */
-            entries?: components["schemas"]["SecurityRecordKept"];
+            entries?: components["schemas"]["SecurityRecordEntriesKept"];
             /**
              * Format: int32
              * @description The retention time, in calendar months, from 6 to 120 for the entries of security and from 1 to 24
@@ -4953,7 +4953,7 @@ export interface components {
             /** @description The add-on's identifier for the session, as it answered the core's request for the link. */
             id: string;
         };
-        /** @description Entries of the security record that the syslog server has not received. */
+        /** @description Entries of the activity record that the syslog server has not received. */
         EntriesNotArriving: {
             reason?: components["schemas"]["SyslogFailure"] | null;
             /**
@@ -6232,7 +6232,7 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @description The agents and the roles that the security record can be filtered on. */
+        /** @description The agents and the roles that the activity record can be filtered on. */
         SecurityRecordChoices: {
             /** @description By the name they have now, deactivated ones included. */
             agents: components["schemas"]["SecurityRecordAgent"][];
@@ -6242,7 +6242,12 @@ export interface components {
              */
             roles: components["schemas"]["SecurityRecordRole"][];
         };
-        /** @description An entry of the security record. */
+        /**
+         * @description Which entries have a retention time together.
+         * @enum {string}
+         */
+        SecurityRecordEntriesKept: "security" | "others";
+        /** @description An entry of the activity record. */
         SecurityRecordEntry: {
             /**
              * @description The address the request came from, which failed sign-ins are counted under; null for what no
@@ -6310,7 +6315,7 @@ export interface components {
             severity: components["schemas"]["SyslogSeverity"];
             sign_in_method?: components["schemas"]["SignInMethod"] | null;
         };
-        /** @description Where the entries of the security record are sent. */
+        /** @description Where the entries of the activity record are sent. */
         SecurityRecordForwarding: {
             /**
              * Format: int64
@@ -6321,12 +6326,7 @@ export interface components {
             not_arriving?: components["schemas"]["EntriesNotArriving"] | null;
             syslog_server?: components["schemas"]["SyslogServer"] | null;
         };
-        /**
-         * @description Which entries have a retention time together.
-         * @enum {string}
-         */
-        SecurityRecordKept: "security" | "others";
-        /** @description A page of the security record, the most recent first. */
+        /** @description A page of the activity record, the most recent first. */
         SecurityRecordPage: {
             /** @description At most 50. */
             entries: components["schemas"]["SecurityRecordEntry"][];
@@ -6341,7 +6341,7 @@ export interface components {
              */
             removes: number;
         };
-        /** @description How long the entries of the security record are kept. */
+        /** @description How long the entries of the activity record are kept. */
         SecurityRecordRetention: {
             /**
              * Format: int32
@@ -7550,7 +7550,7 @@ export interface components {
          * @enum {string}
          */
         SyslogFailure: "name_not_found" | "refused" | "no_answer" | "no_tls" | "certificate_of_another_authority" | "certificate_for_another_name" | "certificate_out_of_date" | "certificate_not_accepted" | "certificate_asked_for" | "closed" | "never_closed";
-        /** @description The syslog server that the entries of the security record are sent to. */
+        /** @description The syslog server that the entries of the activity record are sent to. */
         SyslogServer: {
             /**
              * @description The fingerprint of each of those certificates, such as `sha-256:4F:0A:…`; none for the public
