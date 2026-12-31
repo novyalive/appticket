@@ -1,13 +1,14 @@
-//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category
-//! ([`categories`]): of security, which gives the record its name here, in the API and in the database,
-//! are agents' sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles,
-//! customer access and add-ons, of whether people can sign in with a local password or an e-mail link
-//! and figures per agent are on, of how long the record itself is kept and of the syslog server it is
-//! sent to, the passages removed from messages and notes, and what agents export; of configuration, the
-//! changes to the installation's other settings and to customers, requesters, sites, assets and
-//! services; of operation, how the product runs: the core's starts and stops ([`crate::core_runs`]) and
-//! what fails and works again ([`crate::faults`]). Nobody changes an entry, and only the core removes
-//! it, once its retention time has passed ([`retention`]).
+//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category ([`categories`]):
+//! of security, which gives the record its name here, in the API and in the database, are agents'
+//! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
+//! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
+//! are on, of how long the record itself is kept and of the syslog server it is sent to, the passages
+//! removed from messages and notes, whether the work on tickets is recorded, and what agents export; of
+//! configuration, the changes to the installation's other settings and to customers, requesters, sites,
+//! assets and services; of tickets, the work on them, once the help desk has it recorded
+//! ([`ticket_work`]); of operation, how the product runs: the core's starts and stops
+//! ([`crate::core_runs`]) and what fails and works again ([`crate::faults`]). Nobody changes an entry, and
+//! only the core removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -25,8 +26,8 @@
 //! service by its identifier only, with the names of the fields that changed and never what they
 //! say: entries never change, while who these are may have to. Their names are looked up as the
 //! entry is read ([`Mentioned`]).
-//! Each goes to the core's own log too, once it is committed, and to the syslog server if there is one
-//! ([`forwarding`]).
+//! Each goes to the core's own log too, once it is committed, but for those of tickets, and to the syslog
+//! server if there is one ([`forwarding`]).
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
@@ -49,8 +50,10 @@ use crate::pages::{self, Before};
 use crate::removed_passages::WrittenOn;
 use crate::roles::Permission;
 use crate::sentences::PerLanguage;
-use crate::slas::{Amount, Content, Settings};
+use crate::slas::{Amount, Content, Settings, written_day};
 use crate::statistics::ExportCovered;
+use crate::ticket_history::{UnassignedBecause, WaitedFor};
+use crate::tickets::{Party, Priority, TicketOrigin, TicketState};
 use crate::topics::PATH_SEPARATOR;
 
 /// The columns of [`SecurityRecordEntry`].
@@ -72,6 +75,7 @@ mod mentioned;
 pub mod retention;
 mod syslog_message;
 pub mod syslog_server;
+pub mod ticket_work;
 
 use categories::{Category, SyslogSeverity};
 use retention::EntriesKept;
@@ -233,6 +237,16 @@ pub enum Kind {
     #[serde(rename = "figures_per_agent.turned_off")]
     #[sqlx(rename = "figures_per_agent.turned_off")]
     FiguresPerAgentTurnedOff,
+    /// The recording of the work on tickets was turned on: from then on it has entries of the category
+    /// `tickets`.
+    #[serde(rename = "ticket_work_recording.turned_on")]
+    #[sqlx(rename = "ticket_work_recording.turned_on")]
+    TicketWorkRecordingTurnedOn,
+    /// The recording of the work on tickets was turned off. Its entries stay until their retention time
+    /// ends.
+    #[serde(rename = "ticket_work_recording.turned_off")]
+    #[sqlx(rename = "ticket_work_recording.turned_off")]
+    TicketWorkRecordingTurnedOff,
     /// How long the entries of the record are kept changed: `before` and `after` say it in
     /// `retention_months`.
     #[serde(rename = "security_record.retention_changed")]
@@ -594,6 +608,49 @@ pub enum Kind {
     #[serde(rename = "addon.assets_changed")]
     #[sqlx(rename = "addon.assets_changed")]
     AddonAssetsChanged,
+    /// A ticket was opened: `after` has its `origin`, its `customer_id`, its `priority` and, when it was
+    /// opened with a topic, its `topic_id` and its `topic_path`. As all the kinds of the category
+    /// `tickets`, only while the help desk has the work on tickets recorded.
+    #[serde(rename = "ticket.opened")]
+    #[sqlx(rename = "ticket.opened")]
+    TicketOpened,
+    /// A ticket went to another state, `state`: in `after` also what it waits for from then on, in
+    /// `waiting_reason`, and in `agreed_date` the day an intervention was agreed for.
+    #[serde(rename = "ticket.state_changed")]
+    #[sqlx(rename = "ticket.state_changed")]
+    TicketStateChanged,
+    /// A waiting ticket went on waiting for another reason, or for an intervention agreed for another day.
+    #[serde(rename = "ticket.waiting_reason_changed")]
+    #[sqlx(rename = "ticket.waiting_reason_changed")]
+    TicketWaitingReasonChanged,
+    /// A ticket was given another priority.
+    #[serde(rename = "ticket.priority_changed")]
+    #[sqlx(rename = "ticket.priority_changed")]
+    TicketPriorityChanged,
+    /// A ticket was given another topic, or its first, or none: `topic_id` and `topic_path`, both null for
+    /// none.
+    #[serde(rename = "ticket.topic_changed")]
+    #[sqlx(rename = "ticket.topic_changed")]
+    TicketTopicChanged,
+    /// A ticket was assigned to an agent, passed from one to another or left to nobody: `assignee_id` and
+    /// `assignee_name`, both null for nobody. `because` is there in `after` when nobody asked for it itself:
+    /// `agent_deactivated`, `customer_access_changed` or `ticket_moved`.
+    #[serde(rename = "ticket.assignee_changed")]
+    #[sqlx(rename = "ticket.assignee_changed")]
+    TicketAssigneeChanged,
+    /// A ticket moved to another customer, on its own or with its requester.
+    #[serde(rename = "ticket.customer_changed")]
+    #[sqlx(rename = "ticket.customer_changed")]
+    TicketCustomerChanged,
+    /// An agent sent a reply on a ticket: one entry, to however many people it went. An announcement is no
+    /// reply and has none.
+    #[serde(rename = "ticket.reply_sent")]
+    #[sqlx(rename = "ticket.reply_sent")]
+    TicketReplySent,
+    /// A note was added to a ticket, also as it was opened or as the solution kept on it.
+    #[serde(rename = "ticket.note_added")]
+    #[sqlx(rename = "ticket.note_added")]
+    TicketNoteAdded,
 }
 
 /// How an agent signs in.
@@ -706,6 +763,9 @@ pub enum What<'a> {
     /// How many sessions ended with the portal's e-mail link already off.
     PortalEmailLinkSessionsEnded(i64),
     FiguresPerAgentTurned {
+        on: bool,
+    },
+    TicketWorkRecordingTurned {
         on: bool,
     },
     /// The retention time of the entries of security or of the others, in months, before and after.
@@ -905,6 +965,44 @@ pub enum What<'a> {
         from: OffsetDateTime,
         until: OffsetDateTime,
     },
+    TicketOpened {
+        origin: TicketOrigin,
+        customer: Uuid,
+        priority: Priority,
+        topic: Option<&'a NamedTopic>,
+    },
+    TicketStateChanged {
+        before: TicketState,
+        after: TicketState,
+        /// What it waits for from then on, when it is known.
+        waiting: Option<WaitedFor>,
+    },
+    TicketWaitingReasonChanged {
+        before: WaitedFor,
+        after: WaitedFor,
+    },
+    TicketPriorityChanged {
+        before: Priority,
+        after: Priority,
+    },
+    /// None where the ticket had no topic, or has none any more.
+    TicketTopicChanged {
+        before: Option<&'a NamedTopic>,
+        after: Option<&'a NamedTopic>,
+    },
+    /// None for nobody.
+    TicketAssigneeChanged {
+        before: Option<&'a Party>,
+        after: Option<&'a Party>,
+        because: Option<UnassignedBecause>,
+    },
+    /// The customer it was of, and the one it is of.
+    TicketCustomerChanged {
+        before: Uuid,
+        after: Uuid,
+    },
+    TicketReplySent,
+    TicketNoteAdded,
 }
 
 /// What the core makes a requester for, by itself.
@@ -1155,6 +1253,8 @@ impl What<'_> {
             What::PortalEmailLinkSessionsEnded(_) => Kind::PortalEmailLinkSessionsEnded,
             What::FiguresPerAgentTurned { on: true } => Kind::FiguresPerAgentTurnedOn,
             What::FiguresPerAgentTurned { on: false } => Kind::FiguresPerAgentTurnedOff,
+            What::TicketWorkRecordingTurned { on: true } => Kind::TicketWorkRecordingTurnedOn,
+            What::TicketWorkRecordingTurned { on: false } => Kind::TicketWorkRecordingTurnedOff,
             What::RetentionChanged { .. } => Kind::RetentionChanged,
             What::Exported(Exported::Record(_)) => Kind::RecordExported,
             What::Exported(Exported::Statistics(_)) => Kind::StatisticsExported,
@@ -1237,6 +1337,15 @@ impl What<'_> {
             What::ServiceAssetRemoved(_) => Kind::ServiceAssetRemoved,
             What::ImportApplied(_) => Kind::ImportApplied,
             What::AddonAssetsChanged { .. } => Kind::AddonAssetsChanged,
+            What::TicketReplySent => Kind::TicketReplySent,
+            What::TicketNoteAdded => Kind::TicketNoteAdded,
+            What::TicketOpened { .. } => Kind::TicketOpened,
+            What::TicketStateChanged { .. } => Kind::TicketStateChanged,
+            What::TicketWaitingReasonChanged { .. } => Kind::TicketWaitingReasonChanged,
+            What::TicketPriorityChanged { .. } => Kind::TicketPriorityChanged,
+            What::TicketTopicChanged { .. } => Kind::TicketTopicChanged,
+            What::TicketAssigneeChanged { .. } => Kind::TicketAssigneeChanged,
+            What::TicketCustomerChanged { .. } => Kind::TicketCustomerChanged,
         }
     }
 
@@ -1280,6 +1389,21 @@ impl What<'_> {
                 "moves_with_holder": kind.moves_with_holder,
                 "icon": kind.icon,
             })
+        };
+        let topic = |topic: Option<&NamedTopic>| {
+            json!({"topic_id": topic.map(|topic| topic.id),
+                   "topic_path": topic.map(|topic| &topic.path)})
+        };
+        let assignee = |agent: Option<&Party>| {
+            json!({"assignee_id": agent.map(|agent| agent.id),
+                   "assignee_name": agent.map(|agent| &agent.name)})
+        };
+        let waited_for = |waited: WaitedFor| {
+            let mut told = json!({"waiting_reason": waited.reason});
+            if let Some(date) = waited.agreed_date {
+                told["agreed_date"] = json!(written_day(date));
+            }
+            told
         };
         // Said only when it did not: the server is sent the entry before it can confirm it.
         let told = |mut server: Value, unconfirmed| {
@@ -1380,7 +1504,8 @@ impl What<'_> {
             }
             What::LocalSignInSwitched { on }
             | What::PortalEmailLinkSwitched { on }
-            | What::FiguresPerAgentTurned { on } => both(json!({"on": !on}), json!({"on": on})),
+            | What::FiguresPerAgentTurned { on }
+            | What::TicketWorkRecordingTurned { on } => both(json!({"on": !on}), json!({"on": on})),
             What::LocalSignInSessionsEnded(ended) | What::PortalEmailLinkSessionsEnded(ended) => {
                 (None, Some(json!({"sessions_ended": ended})))
             }
@@ -1551,7 +1676,10 @@ impl What<'_> {
             What::RequesterMerged(merged) => {
                 (None, Some(json!({"merged_requester_id": merged})))
             }
-            What::RequesterMoved { before, after } => both(customer(before), customer(after)),
+            What::RequesterMoved { before, after }
+            | What::TicketCustomerChanged { before, after } => {
+                both(customer(before), customer(after))
+            }
             What::SiteCreated { customer: of } | What::AssetCreated { customer: of } => {
                 (None, Some(customer(of)))
             }
@@ -1578,6 +1706,49 @@ impl What<'_> {
                     "until": instant(until),
                 })),
             ),
+            What::TicketOpened {
+                origin,
+                customer: of,
+                priority,
+                topic: given,
+            } => {
+                let mut opened = match given {
+                    Some(given) => topic(Some(given)),
+                    None => json!({}),
+                };
+                opened["origin"] = json!(origin);
+                opened["customer_id"] = json!(of);
+                opened["priority"] = json!(priority);
+                (None, Some(opened))
+            }
+            What::TicketStateChanged {
+                before,
+                after,
+                waiting,
+            } => {
+                let mut now = waiting.map_or_else(|| json!({}), waited_for);
+                now["state"] = json!(after);
+                both(json!({"state": before}), now)
+            }
+            What::TicketWaitingReasonChanged { before, after } => {
+                both(waited_for(before), waited_for(after))
+            }
+            What::TicketPriorityChanged { before, after } => {
+                both(json!({"priority": before}), json!({"priority": after}))
+            }
+            What::TicketTopicChanged { before, after } => both(topic(before), topic(after)),
+            What::TicketAssigneeChanged {
+                before,
+                after,
+                because,
+            } => {
+                let mut now = assignee(after);
+                if let Some(because) = because {
+                    now["because"] = json!(because);
+                }
+                both(assignee(before), now)
+            }
+            What::TicketReplySent | What::TicketNoteAdded => (None, None),
         }
     }
 
@@ -1615,6 +1786,8 @@ pub enum Concerned {
     PortalEmailLink,
     /// The statistics that single out an agent.
     FiguresPerAgent,
+    /// Whether the work on tickets is in the activity record.
+    TicketWorkRecording,
     /// The activity record itself.
     SecurityRecord,
     /// The statistics.
@@ -1697,6 +1870,7 @@ impl Concerned {
             Concerned::LocalSignIn => only_one(Concerns::LocalSignIn),
             Concerned::PortalEmailLink => only_one(Concerns::PortalEmailLink),
             Concerned::FiguresPerAgent => only_one(Concerns::FiguresPerAgent),
+            Concerned::TicketWorkRecording => only_one(Concerns::TicketWorkRecording),
             Concerned::SecurityRecord => only_one(Concerns::SecurityRecord),
             Concerned::Statistics => only_one(Concerns::Statistics),
             Concerned::SyslogServer => only_one(Concerns::SyslogServer),
@@ -1734,8 +1908,11 @@ pub enum ByWhom {
     Core,
     /// Nobody known: whoever did not sign in.
     Nobody,
-    /// An add-on, with its token: the one that the entry concerns.
+    /// An add-on, with its token: the one in `by_name`, or without a name the one that the entry concerns.
     Addon,
+    /// A message received by e-mail or written in the portal, which opened a ticket or reopened it. The entry
+    /// does not say from whom it was.
+    Message,
 }
 
 /// What an entry concerns.
@@ -1756,6 +1933,8 @@ pub enum Concerns {
     PortalEmailLink,
     /// The statistics that single out an agent.
     FiguresPerAgent,
+    /// Whether the work on tickets is in the activity record.
+    TicketWorkRecording,
     /// The activity record itself.
     SecurityRecord,
     /// The statistics.
@@ -1805,10 +1984,10 @@ pub struct SecurityRecordEntry {
     pub by_whom: ByWhom,
     /// The agent who did it; null when it was no agent.
     pub by_agent_id: Option<Uuid>,
-    /// The agent's name then.
+    /// The agent's name then, or that of the add-on that worked on a ticket, the one it is registered with.
     pub by_name: Option<String>,
     /// The address the request came from, which failed sign-ins are counted under; null for what no
-    /// request asked for.
+    /// request asked for and for the work on tickets.
     pub address: Option<String>,
     pub concerns: Concerns,
     /// The agent, the role, the add-on, the SLA, the topic, the asset kind, the ticket, the customer, the

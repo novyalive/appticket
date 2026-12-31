@@ -298,7 +298,7 @@ pub async fn route(
         tx,
         Opening {
             id: ticket_id,
-            opener: Opener::Mail,
+            opener: Opener::Mail { sorted_by: None },
             customer: customer_id,
             requester: Some(requester_id),
             title,

@@ -17,7 +17,7 @@ use crate::outbound::Sender;
 use crate::removed_passages::{self, Text};
 use crate::requesters::SiteRef;
 use crate::roles::Permission;
-use crate::security_record::{self, Recording};
+use crate::security_record::{self, Recording, What};
 use crate::slas::TicketSla;
 use crate::solution::{self, OutgoingMail, Written};
 use crate::ticket_deadlines::{self, Kind, TicketDeadline};
@@ -108,51 +108,52 @@ pub async fn set_priority(
 /// refused, while the one the ticket already has, retired or not, is written again; either way it
 /// is the agent's work on the ticket, as changing its priority is. A topic given closes the open
 /// topic proposal on the ticket.
-pub async fn set_topic(db: &PgPool, number: i64, topic: Option<Uuid>) -> Result<()> {
-    write_topic(db, number, topic, None).await
+pub async fn set_topic(
+    db: &PgPool,
+    clock: &Clock,
+    number: i64,
+    topic: Option<Uuid>,
+    agent: Uuid,
+) -> Result<()> {
+    write_topic(db, clock, number, topic, agent, None).await
 }
 
-/// An agent's acceptance of a topic proposal.
-pub struct Accepting {
-    pub proposal: Uuid,
-    pub agent: Uuid,
-}
-
-/// Gives the ticket the topic `topic` as [`set_topic`] does, by accepting a proposal, recorded as
+/// Gives the ticket the topic `topic` as [`set_topic`] does, by accepting `proposal`, recorded as
 /// accepted with it; only while the ticket has none: one that got a topic meanwhile keeps it.
 pub async fn accept_topic(
     db: &PgPool,
+    clock: &Clock,
     number: i64,
     topic: Uuid,
-    accepting: Accepting,
+    proposal: Uuid,
+    agent: Uuid,
 ) -> Result<()> {
-    write_topic(db, number, Some(topic), Some(accepting)).await
+    write_topic(db, clock, number, Some(topic), agent, Some(proposal)).await
 }
 
-/// Writes the ticket's topic, by hand or by accepting a proposal, which is refused when the ticket
-/// has one.
+/// Writes the ticket's topic, by hand or by accepting the proposal `accepted`, which is refused when the
+/// ticket has one.
 async fn write_topic(
     db: &PgPool,
+    clock: &Clock,
     number: i64,
     topic: Option<Uuid>,
-    accepting: Option<Accepting>,
+    agent: Uuid,
+    accepted: Option<Uuid>,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
-    if let Some(Accepting { agent, .. }) = &accepting {
+    if accepted.is_some() {
         // Recording who accepts locks them: before the ticket, as deactivating them does.
-        lock_agents(&mut tx, &[*agent]).await?;
+        lock_agents(&mut tx, &[agent]).await?;
     }
     let (ticket_id, state) = lock(&mut tx, number).await?;
     not_closed(state)?;
-    if accepting.is_some() {
-        let has_one: bool =
-            sqlx::query_scalar("SELECT topic_id IS NOT NULL FROM tickets WHERE id = $1")
-                .bind(ticket_id)
-                .fetch_one(&mut *tx)
-                .await?;
-        if has_one {
-            return already_has_a_topic();
-        }
+    let before: Option<Uuid> = sqlx::query_scalar("SELECT topic_id FROM tickets WHERE id = $1")
+        .bind(ticket_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if accepted.is_some() && before.is_some() {
+        return already_has_a_topic();
     }
     let updated = sqlx::query(
         "UPDATE tickets SET topic_id = $2, updated_at = now(), worked_on_by_agent = true
@@ -167,12 +168,16 @@ async fn write_topic(
     }
     // After the ticket, as proposing a topic locks them. At most one topic proposal is open on a
     // ticket, so the one accepted leaves no other.
-    match accepting {
-        Some(Accepting { proposal, agent }) => {
+    match accepted {
+        Some(proposal) => {
             crate::proposals::topic_accepted(&mut tx, proposal, agent).await?;
         }
         None if topic.is_some() => crate::proposals::close_topic(&mut tx, ticket_id).await?,
         None => {}
+    }
+    if topic != before {
+        let topics = (before, topic);
+        ticket_history::tell_topic(&mut tx, clock, ticket_id, topics, agent).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -478,6 +483,11 @@ pub(crate) async fn insert_note(
     .bind(at)
     .execute(&mut **tx)
     .await?;
+    let by = match author {
+        NoteAuthor::Agent(agent) => Changer::Agent(agent),
+        NoteAuthor::Addon(addon) => Changer::Addon(addon),
+    };
+    ticket_history::tell_done(tx, ticket, What::TicketNoteAdded, by, at).await?;
     Ok(id)
 }
 
@@ -946,6 +956,8 @@ pub(crate) async fn send(
     for to in recipients {
         queued.push(outgoing.queue(tx, sender, to).await?);
     }
+    let by = Changer::Agent(author);
+    ticket_history::tell_done(tx, ticket, What::TicketReplySent, by, at).await?;
     crate::drafts::clear(tx, ticket, author).await?;
     Ok(queued)
 }
@@ -1007,7 +1019,10 @@ pub(crate) async fn keep_sent_elsewhere(
     .bind(at)
     .execute(&mut **tx)
     .await;
-    addressed(kept, to)
+    addressed(kept, to)?;
+    let by = Changer::Agent(reply.author);
+    ticket_history::tell_done(tx, ticket, What::TicketReplySent, by, at).await?;
+    Ok(())
 }
 
 /// The subject of a reply on the ticket.
@@ -1239,7 +1254,7 @@ pub async fn open(
         &mut tx,
         Opening {
             id,
-            opener: Opener::Agent,
+            opener: Opener::Agent(author),
             customer,
             requester,
             title,
@@ -1267,8 +1282,8 @@ pub async fn open(
 /// What opens a ticket, which gives the ticket its origin.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Opener<'a> {
-    /// A message received by e-mail, by itself or by an agent who sorts it from the inbox.
-    Mail,
+    /// A message received by e-mail, by itself or by the agent who sorts it from the inbox.
+    Mail { sorted_by: Option<Uuid> },
     /// A requester, in the portal.
     Portal,
     /// The add-on `id`, with the ticket reference it gave, if any.
@@ -1277,7 +1292,7 @@ pub(crate) enum Opener<'a> {
         reference: Option<&'a str>,
     },
     /// An agent, by hand.
-    Agent,
+    Agent(Uuid),
 }
 
 /// A ticket being opened.
@@ -1314,10 +1329,10 @@ pub(crate) async fn insert_opened(
     ticket: Opening<'_>,
 ) -> sqlx::Result<i64> {
     let (origin, addon, reference) = match ticket.opener {
-        Opener::Mail => (TicketOrigin::Mail, None, None),
+        Opener::Mail { .. } => (TicketOrigin::Mail, None, None),
         Opener::Portal => (TicketOrigin::Portal, None, None),
         Opener::Addon { id, reference } => (TicketOrigin::Addon, Some(id), reference),
-        Opener::Agent => (TicketOrigin::Agent, None, None),
+        Opener::Agent(_) => (TicketOrigin::Agent, None, None),
     };
     let (number, sla_version): (i64, Option<Uuid>) = sqlx::query_as(concat!(
         "INSERT INTO tickets (id, origin, customer_id, requester_id, title, priority, topic_id,
@@ -1345,6 +1360,7 @@ pub(crate) async fn insert_opened(
     if sla_version.is_some() {
         ticket_deadlines::start(tx, ticket.id, &Kind::ALL, ticket.at).await?;
     }
+    ticket_history::tell_opened(tx, &ticket, origin).await?;
     Ok(number)
 }
 
@@ -1763,7 +1779,7 @@ pub struct FollowedTicket {
     pub title: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct Party {
     pub id: Uuid,
     pub name: String,

@@ -49,6 +49,12 @@
 //!    customer taken before; [`FIGURES_PER_AGENT`], with nothing else after the agent who turns
 //!    them on or off; last the mailbox's cursor, after the message read.
 //!
+//! Whoever writes the history of a ticket, opens one or writes on it shares [`TICKET_WORK_RECORDING`] just
+//! after, to read whether that is recorded. An Administrator who turns the recording on or off is taken
+//! first, then that turn, alone, then the settings, and nothing after. As work under way may still wait for
+//! other work, which would then wait behind the Administrator, that turn is waited for less than it takes the
+//! database to look for a circle, and given up.
+//!
 //! A passage being removed takes the messages of the inbox that answer the conversation, the agent, the
 //! tickets of the conversation `FOR UPDATE`, so that nothing is written on them meanwhile, then their
 //! messages (one being sent is waited for: the outbox holds nothing else), notes, drafts and proposals, and
@@ -147,11 +153,25 @@ pub const SYSLOG_SERVER: i32 = 14;
 /// Removing the events for add-ons that are delivered or have ended undelivered: as for the security
 /// record, a core that finds another at it leaves it to that one ([`try_the_turn`]).
 pub const ADDON_EVENTS_REMOVAL: i32 = 15;
+/// Whether the work on tickets is recorded: whoever writes the history of a ticket shares the turn
+/// ([`share_the_turn`]), and whoever turns the recording on or off takes it alone, so that no work under
+/// way is recorded in part.
+pub const TICKET_WORK_RECORDING: i32 = 16;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`
 /// ends.
 pub(crate) async fn take_the_turn(tx: &mut PgConnection, class: i32) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, 0)")
+        .bind(class)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Shares the turn of the class `class` until the transaction of `tx` ends: with all others that share it,
+/// and with nobody who takes it ([`take_the_turn`]).
+pub(crate) async fn share_the_turn(tx: &mut PgConnection, class: i32) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, 0)")
         .bind(class)
         .execute(tx)
         .await?;

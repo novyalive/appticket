@@ -183,7 +183,11 @@ impl Words {
                 ("customer_access", access) => ("customer_access", self.customer_access(access)),
                 ("topic_path", path) => (
                     "topic_path",
-                    plain(path.get(self.language.tag()).unwrap_or(&path["en"])),
+                    plain(
+                        path.get(self.language.tag())
+                            .or(path.get("en"))
+                            .unwrap_or(path),
+                    ),
                 ),
                 (name, value) => (name, plain(value)),
             };

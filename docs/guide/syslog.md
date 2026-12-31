@@ -63,7 +63,10 @@ of the categories you tick, one at least:
 
 - **Security**: sign-ins, changes to who may do what, exports.
 - **Configuration**: changes to the other settings, such as SLAs and topics.
-- **Tickets**: the work on tickets. It is off unless you tick it. This version writes no entry of it yet.
+- **Tickets**: [the work on tickets](administration.md#the-work-on-tickets), act by act. It is off unless you
+  tick it, and has entries only while the help desk records that work: turning the recording on ticks nothing
+  here. Whoever reads the server then sees what each agent does, so weigh it as you did the recording. All its
+  entries are informational.
 - **Operation**: [how the product itself runs](administration.md#of-operation), such as its starts and stops,
   and what stops working and works again.
 
@@ -96,7 +99,7 @@ seconds.
 |---|---|---|
 | *Entries have not been arriving since …: 12 wait, and are sent once the server takes them.* | Three attempts to send have failed, and 15 seconds or more have passed since the first, which is the time it says. It has how many entries wait, and why the last attempt failed. None is lost: the core goes on trying, up to every 5 minutes. | [What the reason says](#when-the-server-does-not-take-what-it-is-sent). After that wait up to 5 minutes, or change the server if it is another one now. |
 | *Entries stopped arriving on …: 12 still wait, and are being sent.* | The server takes entries again, or was changed, and those that waited are on their way. | Nothing: the notice goes once all have arrived. If it goes back to the one above, the server fails again. |
-| *3 entries reached the end of their retention time before they could be sent …* | The server was away for as long as the record keeps its entries. These were removed from the record, and the server never had them: they are in the core's log only, if you keep it. The count is since the server was set up, and changing the server does not start it again. An entry that ends while it is being sent may be counted until it has arrived. | Have the entries arrive again before others end, and [keep them for longer](administration.md#how-long-it-is-kept) if it takes time. |
+| *3 entries reached the end of their retention time before they could be sent …* | The server was away for as long as the record keeps its entries. These were removed from the record, and the server never had them: they are in the core's log only, if you keep it, and those of tickets not even there. The count is since the server was set up, and changing the server does not start it again. An entry that ends while it is being sent may be counted until it has arrived. | Have the entries arrive again before others end, and [keep them for longer](administration.md#how-long-it-is-kept) if it takes time. |
 
 The record itself has an entry when the server begins to fail, at the same moment as the first notice, and
 one once all have arrived. They are of operation, an error and informational, and reach the server too, once
@@ -226,6 +229,9 @@ The entry of an agent given another role, on one line:
 - The host name is that of the address agents open (`HD_PUBLIC_URL`), or `-` when it is not set.
 - `hd-core` is what sends, and `security_record` the type of message, the same for every entry, of whichever
   category: `category` tells them apart.
+- `by_whom` is `agent`, `command_line`, `core`, `addon`, `message` (a message received on a ticket, without
+  saying from whom) or `nobody`. `by_name` is the agent's name or, on a ticket, that of the add-on.
+- An entry of the work on a ticket has its number in `concerns_name`, and no `address`.
 - The values are the ones [the API](../upgrading.md#scripts-that-use-the-api) gives an entry, by the same
   names, without those it does not have. `before` and `after` are JSON. `refused_for` is `account`,
   `address` or `account,address`. Customers are there by their internal identifier only.
@@ -267,6 +273,8 @@ none does.
 | Portal's e-mail link switched off | `portal_email_link.switched_off` | security | warning |
 | Figures per agent turned on | `figures_per_agent.turned_on` | security | warning |
 | Figures per agent turned off | `figures_per_agent.turned_off` | security | warning |
+| Recording of the work on tickets turned on | `ticket_work_recording.turned_on` | security | warning |
+| Recording of the work on tickets turned off | `ticket_work_recording.turned_off` | security | warning |
 | Retention time changed | `security_record.retention_changed` | security | warning |
 | Syslog server changed | `syslog_server.changed` | security | warning |
 | Core ended without stopping | `core.stopped_unexpectedly` | operation | warning |
@@ -347,6 +355,15 @@ none does.
 | Import applied | `import.applied` | configuration | notice |
 | Signed in | `agent.signed_in` | security | informational |
 | Signed out | `agent.signed_out` | security | informational |
+| Ticket opened | `ticket.opened` | tickets | informational |
+| State changed | `ticket.state_changed` | tickets | informational |
+| Waiting reason changed | `ticket.waiting_reason_changed` | tickets | informational |
+| Priority changed | `ticket.priority_changed` | tickets | informational |
+| Topic of the ticket changed | `ticket.topic_changed` | tickets | informational |
+| Assignee changed | `ticket.assignee_changed` | tickets | informational |
+| Customer of the ticket changed | `ticket.customer_changed` | tickets | informational |
+| Reply sent | `ticket.reply_sent` | tickets | informational |
+| Note added | `ticket.note_added` | tickets | informational |
 | Core started | `core.started` | operation | informational |
 | Core stopped | `core.stopped` | operation | informational |
 | Core upgraded | `core.upgraded` | operation | informational |

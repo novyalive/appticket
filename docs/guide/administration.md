@@ -153,10 +153,10 @@ syslog server gets it, and has a **severity**, by what happened alone:
 
 | Category | What it has |
 |---|---|
-| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note |
+| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note |
 | **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
-| **Tickets** | Nothing yet: this version writes no entry of them |
+| **Tickets** | [The work on tickets](#the-work-on-tickets), act by act, only while the help desk has it recorded: at first it has not |
 
 [The severities](syslog.md#the-severities) of every kind of entry are in the page on the syslog server.
 
@@ -209,6 +209,7 @@ identity provider or as it starts. Under what happened, the entry says what it w
   core did it. A start that ends none leaves no entry. Switching off from the command line what is off
   already does the same, and the entry says that the command line did it.
 - **Figures per agent**: turned on or off.
+- **The recording of the work on tickets**: [turned on or off](#the-work-on-tickets).
 
 ### Of configuration
 
@@ -321,6 +322,63 @@ answered, or the error in full.
 | A message that was read could not be kept | Look at the core's log for what message it was, and why. |
 | The file of the certificate authorities could not be read | Check the path in `HD_MAIL_CA_FILE`, and restart the core. |
 
+### The work on tickets
+
+Who did what on which ticket, act by act and in one list for the whole help desk. It is off after installing
+and after upgrading, and while it is off work on tickets leaves nothing in the record nor on the syslog
+server.
+
+It is for a help desk that has to show, later and in one place, who worked on what and when: to look into an
+incident, or for a customer or an auditor who asks for it. If you want to know how one ticket went, its
+[history](tickets.md#the-conversation-and-the-history) says it already. If you want to know how the help desk
+is doing, use the [statistics](statistics.md).
+
+**What it has**: a ticket opened; its state, its waiting reason, its priority, its topic, its assignee or its
+customer changed, with the values before and after; a reply sent; a note added. Each has who did it, when,
+and the ticket's number. It is so whoever did it: an agent, also on many tickets at once, an add-on, by its
+name, or a message received by e-mail or in the portal, which opens or reopens a ticket; the entry says only
+that it was a message.
+
+**What it never has**: the title or a text of a ticket, the name or the address of a requester, nor the
+address the agent worked from. Reading a ticket leaves no entry, nor do drafts, announcements, links between
+tickets, and assets or services added to a ticket.
+
+#### What to consider first
+
+- It shows the work of each agent, act by act and at the minute. Whoever reads the activity record sees it,
+  and can filter it on one agent and export it: look at which roles have that permission.
+- It goes to the [syslog server](syslog.md#choosing-the-categories) only if you also choose the category
+  **Tickets** there. Whoever reads that server then sees it too, for as long as the server keeps it.
+- Rules on monitoring at work may ask for more than turning it on, such as telling the agents first, or
+  agreeing it with them or with who represents them. The product gives no legal advice and cannot check it:
+  **ask your own adviser before**.
+- Choose [how long it is kept](#how-long-it-is-kept): the time is that of every category but security, 3
+  months unless changed.
+- A busy help desk makes many entries: filter by **Category** to read the others.
+
+#### Turning it on and off
+
+Only an agent with the Administrator role does it, in **Administration > Activity record**, on the card **Work
+on tickets in the activity record**: press **Record the work on tickets…**, read what it does, and confirm.
+From then on every agent reads in **Your account** that it is on and since when.
+
+**Stop recording the work on tickets** ends it. The entries there are stay until their retention time ends.
+Turning it on again does not bring back what was done meanwhile. Both leave an entry of security, with who did
+it. When the page says that work on tickets that takes long is under way, nothing was changed: try again in a
+moment.
+
+#### How it differs
+
+| | The work on tickets | A ticket's history | [Figures per agent](#figures-per-agent) |
+|---|---|---|---|
+| What it is | Each act, on every ticket, in one list | The changes of state, priority, customer and assignee of one ticket, in its conversation | Totals and times by agent, in the statistics |
+| Who sees it | Who may read the activity record | Every agent who can read the ticket | Each agent their own; the others' with a permission |
+| At first | Off | Always on | Off |
+| How long | Until its retention time ends | As long as the ticket | As long as the tickets it counts |
+
+Each is apart from the others: turning one on or off changes neither of the others. What the record has of a
+change agrees with the ticket's history, to the same instant.
+
 ### What is not in it
 
 One request may leave two entries, such as a role renamed and given other permissions at once, or an
@@ -342,11 +400,11 @@ does not say who signed in.
 Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
 written, nobody signs in, nothing is exported, and none of the changes above is made, from the command line or
 by an add-on either. Whoever controls the database itself is beyond what the product can hold back, so give
-that access to few people, and [send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry also goes to
-the core's own log, with the message `security record`: a platform that collects the logs of the installation
-has a copy, which the retention time does not touch. A customer is there by its internal identifier. An `hd`
-command writes its entries' lines where it is run, on standard error: the copy of those may not be in the log
-that the platform collects, while the record has them all.
+that access to few people, and [send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry, but for those of
+the work on tickets, also goes to the core's own log, with the message `security record`: a platform that
+collects the logs of the installation has a copy, which the retention time does not touch. A customer is there
+by its internal identifier. An `hd` command writes its entries' lines where it is run, on standard error: the
+copy of those may not be in the log that the platform collects, while the record has them all.
 
 ### Filter it
 
@@ -356,8 +414,8 @@ Above the entries, choose what to look for. The filters work together:
   zone. One alone is enough.
 - **Category** and **Severity**: one of each. A severity gives the entries of that one alone, not of the more
   severe ones too.
-- **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, the
-  add-on itself, or nobody known, as for a failed sign-in.
+- **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, an
+  add-on, a message received, or nobody known, as for a failed sign-in.
 - **What it concerns**: an agent, a role, also one removed since, or something else, such as any add-on,
   any customer or the accounts no agent has.
 - **What happened**: one kind of entry.

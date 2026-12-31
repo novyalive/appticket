@@ -1861,9 +1861,20 @@ export interface Messages {
   "securityRecord.kind.portal_email_link.sessions_ended": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.figures_per_agent.turned_on": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.figures_per_agent.turned_off": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket_work_recording.turned_on": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket_work_recording.turned_off": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.security_record.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.ticket.passage_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.opened": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.state_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.waiting_reason_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.priority_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.topic_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.assignee_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.customer_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.reply_sent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.ticket.note_added": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.statistics.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.syslog_server.set_up": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.syslog_server.changed": { plural: false; placeholders: never; tags: never }
@@ -1972,6 +1983,8 @@ export interface Messages {
   "securityRecord.by.command_line": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.core": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.addon": { plural: false; placeholders: never; tags: never }
+  "securityRecord.by.message": { plural: false; placeholders: never; tags: never }
+  "securityRecord.addonItself": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.nobody": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.unknown_account": { plural: false; placeholders: never; tags: never }
@@ -1981,10 +1994,14 @@ export interface Messages {
   "securityRecord.about.local_sign_in": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.portal_email_link": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.figures_per_agent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.ticket_work_recording": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.statistics": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.syslog_server": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.ticket": { plural: false; placeholders: never; tags: never }
+  "securityRecord.unassigned.agent_deactivated": { plural: false; placeholders: never; tags: never }
+  "securityRecord.unassigned.customer_access_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.unassigned.ticket_moved": { plural: false; placeholders: never; tags: never }
   "securityRecord.passage.fromMessage": { plural: false; placeholders: never; tags: never }
   "securityRecord.passage.fromNote": { plural: false; placeholders: never; tags: never }
   "securityRecord.passage.alsoOn": { plural: false; placeholders: "tickets"; tags: never }
@@ -2274,6 +2291,27 @@ export interface Messages {
   "figuresPerAgent.turnedOn": { plural: false; placeholders: never; tags: never }
   "figuresPerAgent.turnedOff": { plural: false; placeholders: never; tags: never }
   "figuresPerAgent.record": { plural: false; placeholders: never; tags: never }
+  "ticketWork.title": { plural: false; placeholders: never; tags: never }
+  "ticketWork.who": { plural: false; placeholders: never; tags: never }
+  "ticketWork.loading": { plural: false; placeholders: never; tags: never }
+  "ticketWork.on": { plural: false; placeholders: never; tags: never }
+  "ticketWork.off": { plural: false; placeholders: never; tags: never }
+  "ticketWork.since": { plural: false; placeholders: "date"; tags: never }
+  "ticketWork.whileOn": { plural: false; placeholders: never; tags: never }
+  "ticketWork.whileOff": { plural: false; placeholders: never; tags: never }
+  "ticketWork.turnOn": { plural: false; placeholders: never; tags: never }
+  "ticketWork.turnOff": { plural: false; placeholders: never; tags: never }
+  "ticketWork.notice": { plural: false; placeholders: never; tags: never }
+  "ticketWork.noticeShown": { plural: false; placeholders: never; tags: never }
+  "ticketWork.noticeRead": { plural: false; placeholders: never; tags: never }
+  "ticketWork.noticeRules": { plural: false; placeholders: never; tags: never }
+  "ticketWork.noticeTold": { plural: false; placeholders: never; tags: never }
+  "ticketWork.confirm": { plural: false; placeholders: never; tags: never }
+  "ticketWork.confirmOff": { plural: false; placeholders: never; tags: never }
+  "ticketWork.turnedOn": { plural: false; placeholders: never; tags: never }
+  "ticketWork.turnedOff": { plural: false; placeholders: never; tags: never }
+  "ticketWork.yoursOn": { plural: false; placeholders: never; tags: never }
+  "ticketWork.yoursOff": { plural: false; placeholders: never; tags: never }
   "addons.title": { plural: false; placeholders: never; tags: never }
   "addons.empty": { plural: false; placeholders: never; tags: never }
   "addons.name": { plural: false; placeholders: never; tags: never }

@@ -78,9 +78,6 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "PUT /api/addon/conflicts",
             "PUT /api/addon/names",
             "POST /api/addon/proposals",
-            "POST /api/addon/tickets",
-            "POST /api/addon/tickets/{number}/notes",
-            "POST /api/addon/tickets/{number}/resolve",
         ],
     ),
     (
@@ -92,32 +89,41 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &[
             "DELETE /api/portal/session",
             "POST /api/portal/sign-in-link",
-            "POST /api/portal/tickets",
-            "POST /api/portal/tickets/{number}/messages",
         ],
     ),
     (
-        "work on tickets, the inbox and proposals, by agents whose role and customer access \
-         have entries when they change",
+        "the work on tickets, which has entries once the help desk has it recorded, as \
+         `ticket_work_in_the_record` tests, and none until then",
         &[
+            "POST /api/addon/tickets",
+            "POST /api/addon/tickets/{number}/notes",
+            "POST /api/addon/tickets/{number}/resolve",
             "POST /api/inbox/{id}/attach",
+            "POST /api/portal/tickets",
+            "POST /api/portal/tickets/{number}/messages",
+            "PUT /api/tickets/{number}/assignee",
+            "POST /api/tickets/{number}/notes",
+            "PUT /api/tickets/{number}/priority",
+            "POST /api/tickets/{number}/replies",
+            "POST /api/tickets/{number}/resolve-children",
+            "PUT /api/tickets/{number}/state",
+            "PUT /api/tickets/{number}/topic",
+        ],
+    ),
+    (
+        "what else is done on tickets, the inbox and proposals, which is none of the acts that the \
+         recording of the work on tickets is said to show",
+        &[
             "POST /api/inbox/{id}/discard",
             "POST /api/proposals/{id}/discard",
             "POST /api/tickets/{number}/announcements",
             "DELETE /api/tickets/{number}/assets/{asset}",
             "PUT /api/tickets/{number}/assets/{asset}",
-            "PUT /api/tickets/{number}/assignee",
             "PUT /api/tickets/{number}/draft",
-            "POST /api/tickets/{number}/notes",
             "DELETE /api/tickets/{number}/parent",
             "PUT /api/tickets/{number}/parent",
-            "PUT /api/tickets/{number}/priority",
-            "POST /api/tickets/{number}/replies",
-            "POST /api/tickets/{number}/resolve-children",
             "DELETE /api/tickets/{number}/services/{service}",
             "PUT /api/tickets/{number}/services/{service}",
-            "PUT /api/tickets/{number}/state",
-            "PUT /api/tickets/{number}/topic",
         ],
     ),
     (
@@ -208,6 +214,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/statistics/sla",
             "GET /api/statistics/team",
             "GET /api/statistics/times",
+            "GET /api/ticket-work-recording",
             "GET /api/tickets",
             "GET /api/tickets/at-risk-count",
             "GET /api/tickets/my-open-count",
@@ -542,6 +549,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             "/api/figures-per-agent".to_owned(),
             Some(json!({"on": true, "acknowledged": true})),
             &["figures_per_agent.turned_on"],
+        ),
+        change(
+            "PUT /api/ticket-work-recording",
+            "/api/ticket-work-recording".to_owned(),
+            Some(json!({"on": true, "acknowledged": true})),
+            &["ticket_work_recording.turned_on"],
         ),
         change(
             "PUT /api/admin/security-record/retention",

@@ -106,6 +106,7 @@ mod ticket_references;
 mod ticket_topics;
 mod ticket_turns;
 mod ticket_waiting_reason;
+mod ticket_work_in_the_record;
 mod tickets_at_risk;
 mod tickets_following_closed_ones;
 mod tickets_of_an_asset;

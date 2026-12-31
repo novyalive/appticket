@@ -18,7 +18,7 @@ pub enum Category {
     Security,
     /// Changes to the settings of the installation.
     Configuration,
-    /// The work on tickets. No entry is of it yet.
+    /// The work on tickets, while the help desk has it recorded.
     Tickets,
     /// How the product runs: its starts and stops, and what fails and works again.
     Operation,
@@ -82,6 +82,8 @@ impl Kind {
             | Kind::PortalEmailLinkSwitchedOff
             | Kind::FiguresPerAgentTurnedOn
             | Kind::FiguresPerAgentTurnedOff
+            | Kind::TicketWorkRecordingTurnedOn
+            | Kind::TicketWorkRecordingTurnedOff
             | Kind::RetentionChanged
             | Kind::SyslogServerChanged => (Security, Warning),
             Kind::AgentAdded
@@ -160,6 +162,16 @@ impl Kind {
             | Kind::ServiceAssetRemoved
             | Kind::ImportApplied
             | Kind::AddonAssetsChanged => (Configuration, Notice),
+            // The ordinary work of a help desk.
+            Kind::TicketOpened
+            | Kind::TicketStateChanged
+            | Kind::TicketWaitingReasonChanged
+            | Kind::TicketPriorityChanged
+            | Kind::TicketTopicChanged
+            | Kind::TicketAssigneeChanged
+            | Kind::TicketCustomerChanged
+            | Kind::TicketReplySent
+            | Kind::TicketNoteAdded => (Tickets, Informational),
             // Nobody can use the product.
             Kind::DatabaseFaultBegan => (Operation, Critical),
             // A function does not work.
@@ -234,6 +246,8 @@ impl Kind {
         Kind::PortalEmailLinkSessionsEnded,
         Kind::FiguresPerAgentTurnedOn,
         Kind::FiguresPerAgentTurnedOff,
+        Kind::TicketWorkRecordingTurnedOn,
+        Kind::TicketWorkRecordingTurnedOff,
         Kind::RetentionChanged,
         Kind::RecordExported,
         Kind::StatisticsExported,
@@ -312,6 +326,15 @@ impl Kind {
         Kind::ServiceAssetRemoved,
         Kind::ImportApplied,
         Kind::AddonAssetsChanged,
+        Kind::TicketOpened,
+        Kind::TicketStateChanged,
+        Kind::TicketWaitingReasonChanged,
+        Kind::TicketPriorityChanged,
+        Kind::TicketTopicChanged,
+        Kind::TicketAssigneeChanged,
+        Kind::TicketCustomerChanged,
+        Kind::TicketReplySent,
+        Kind::TicketNoteAdded,
     ];
 }
 

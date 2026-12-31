@@ -1,9 +1,16 @@
 //! The history of each ticket (docs/domain-rules.md, "Tickets"): every change of its state, its
 //! waiting reason, its priority, its customer and its assignee, with its instant and who or what made
 //! it. The core's own record, apart from the events told to add-ons.
+//!
+//! While the help desk has the work on tickets recorded, each change written here has its entry in the
+//! activity record, made of what the history says of it; so has what the history does not hold as it is
+//! on the ticket itself: its opening, its topic, the replies sent and the notes added
+//! ([`crate::security_record::ticket_work`]).
+
+use std::collections::HashMap;
 
 use serde::Serialize;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -11,7 +18,9 @@ use uuid::Uuid;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result};
-use crate::tickets::{Party, Priority, TicketState, message_shown};
+use crate::security_record::What;
+use crate::security_record::ticket_work::{self, Act, Worker};
+use crate::tickets::{Opener, Opening, Party, Priority, TicketOrigin, TicketState, message_shown};
 use crate::waiting::{NewState, Waiting, WaitingReason, agreed_date_as_written};
 
 /// Who or what changes a ticket.
@@ -60,6 +69,175 @@ pub enum UnassignedBecause {
     /// The ticket moved to a customer the assignee has no access to: the move comes just before, at
     /// the same instant.
     TicketMoved,
+}
+
+/// A change just written in the history: what the entry of it in the activity record is made of.
+#[derive(sqlx::FromRow)]
+struct WrittenChange {
+    ticket_id: Uuid,
+    changed_at: OffsetDateTime,
+    old_state: Option<TicketState>,
+    new_state: Option<TicketState>,
+    old_waiting_reason: Option<WaitingReason>,
+    old_agreed_date: Option<Date>,
+    new_waiting_reason: Option<WaitingReason>,
+    new_agreed_date: Option<Date>,
+    old_priority: Option<Priority>,
+    new_priority: Option<Priority>,
+    old_customer_id: Option<Uuid>,
+    new_customer_id: Option<Uuid>,
+    old_assignee_id: Option<Uuid>,
+    new_assignee_id: Option<Uuid>,
+    unassigned_because: Option<UnassignedBecause>,
+}
+
+/// The columns of [`WrittenChange`]. Expands to a literal, to put into `concat!`.
+macro_rules! written_change {
+    () => {
+        "ticket_id, changed_at, old_state, new_state, old_waiting_reason, old_agreed_date,
+         new_waiting_reason, new_agreed_date, old_priority, new_priority, old_customer_id,
+         new_customer_id, old_assignee_id, new_assignee_id, unassigned_because"
+    };
+}
+
+impl WrittenChange {
+    /// What the entry of the change tells, with the assignees among `agents`.
+    fn what<'a>(&self, agents: &'a HashMap<Uuid, Party>) -> What<'a> {
+        let agent = |id: Option<Uuid>| id.and_then(|id| agents.get(&id));
+        let waited = |reason: Option<WaitingReason>, agreed_date| {
+            reason.map(|reason| WaitedFor {
+                reason,
+                agreed_date,
+            })
+        };
+        let old = waited(self.old_waiting_reason, self.old_agreed_date);
+        let new = waited(self.new_waiting_reason, self.new_agreed_date);
+        if let Some((before, after)) = self.old_state.zip(self.new_state) {
+            What::TicketStateChanged {
+                before,
+                after,
+                waiting: new,
+            }
+        } else if let Some((before, after)) = old.zip(new) {
+            What::TicketWaitingReasonChanged { before, after }
+        } else if let Some((before, after)) = self.old_priority.zip(self.new_priority) {
+            What::TicketPriorityChanged { before, after }
+        } else if let Some((before, after)) = self.old_customer_id.zip(self.new_customer_id) {
+            What::TicketCustomerChanged { before, after }
+        } else {
+            What::TicketAssigneeChanged {
+                before: agent(self.old_assignee_id),
+                after: agent(self.new_assignee_id),
+                because: self.unassigned_because,
+            }
+        }
+    }
+}
+
+/// Writes in the activity record, when the work on tickets is recorded, the `changes` just written in the
+/// history, made by `by`.
+async fn tell(tx: &mut PgConnection, by: Worker, changes: &[WrittenChange]) -> sqlx::Result<()> {
+    if changes.is_empty() || !ticket_work::is_recorded(&mut *tx).await? {
+        return Ok(());
+    }
+    let mut assignees: Vec<Uuid> = changes
+        .iter()
+        .flat_map(|change| [change.old_assignee_id, change.new_assignee_id])
+        .flatten()
+        .collect();
+    assignees.sort_unstable();
+    assignees.dedup();
+    let agents: HashMap<Uuid, Party> = if assignees.is_empty() {
+        HashMap::new()
+    } else {
+        let named: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, name FROM agents WHERE id = ANY($1)")
+                .bind(assignees)
+                .fetch_all(&mut *tx)
+                .await?;
+        named
+            .into_iter()
+            .map(|(id, name)| (id, Party { id, name }))
+            .collect()
+    };
+    let acts: Vec<Act> = changes
+        .iter()
+        .map(|change| Act {
+            ticket: change.ticket_id,
+            at: change.changed_at,
+            what: change.what(&agents),
+        })
+        .collect();
+    ticket_work::write(tx, by, &acts).await
+}
+
+/// Writes in the activity record, when the work on tickets is recorded, that `ticket` was opened.
+pub(crate) async fn tell_opened(
+    tx: &mut PgConnection,
+    ticket: &Opening<'_>,
+    origin: TicketOrigin,
+) -> sqlx::Result<()> {
+    if !ticket_work::is_recorded(&mut *tx).await? {
+        return Ok(());
+    }
+    let topic = crate::topics::named_if_any(&mut *tx, ticket.topic).await?;
+    let what = What::TicketOpened {
+        origin,
+        customer: ticket.customer,
+        priority: ticket.priority,
+        topic: topic.as_ref(),
+    };
+    let by = match ticket.opener {
+        Opener::Agent(agent)
+        | Opener::Mail {
+            sorted_by: Some(agent),
+        } => Worker::Agent(agent),
+        Opener::Addon { id, .. } => Worker::Addon(id),
+        Opener::Mail { sorted_by: None } | Opener::Portal => Worker::Message,
+    };
+    let act = Act {
+        ticket: ticket.id,
+        at: ticket.at,
+        what,
+    };
+    ticket_work::write(tx, by, &[act]).await
+}
+
+/// Writes in the activity record, when the work on tickets is recorded, that `agent` gave `ticket`, which
+/// had the first topic, the second one; none for no topic.
+pub(crate) async fn tell_topic(
+    tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
+    ticket: Uuid,
+    (before, after): (Option<Uuid>, Option<Uuid>),
+    agent: Uuid,
+) -> sqlx::Result<()> {
+    if !ticket_work::is_recorded(tx).await? {
+        return Ok(());
+    }
+    let before = crate::topics::named_if_any(tx, before).await?;
+    let after = crate::topics::named_if_any(tx, after).await?;
+    let what = What::TicketTopicChanged {
+        before: before.as_ref(),
+        after: after.as_ref(),
+    };
+    let at = instant_on(tx, ticket, clock).await?;
+    ticket_work::write(tx, Worker::Agent(agent), &[Act { ticket, at, what }]).await
+}
+
+/// Writes in the activity record, when the work on tickets is recorded, what is done on `ticket` and is no
+/// change of its history: `what`, by `by`, at the instant `at` of what is written on it.
+pub(crate) async fn tell_done(
+    tx: &mut PgConnection,
+    ticket: Uuid,
+    what: What<'_>,
+    by: Changer,
+    at: OffsetDateTime,
+) -> sqlx::Result<()> {
+    if !ticket_work::is_recorded(&mut *tx).await? {
+        return Ok(());
+    }
+    ticket_work::write(tx, by.into(), &[Act { ticket, at, what }]).await
 }
 
 /// The SQL expression for the last instant on the ticket `t`: of its opening, its turn, its last
@@ -133,7 +311,7 @@ pub(crate) async fn record(
         Changer::Message(id) => (None, Some(id), None),
         Changer::Addon(id) => (None, None, Some(id)),
     };
-    sqlx::query_as(concat!(
+    let changes: Vec<WrittenChange> = sqlx::query_as(concat!(
         "INSERT INTO ticket_history (ticket_id, changed_at, old_state, new_state,
                                      old_priority, new_priority, old_customer_id, new_customer_id,
                                      agent_id, message_id, addon_id,
@@ -157,7 +335,8 @@ pub(crate) async fn record(
                 OR (t.state = $3 AND (t.waiting_reason, t.agreed_date)
                                      IS DISTINCT FROM ($9::text, $10::date)))
          ORDER BY t.number
-         RETURNING ticket_id, changed_at"
+         RETURNING ",
+        written_change!()
     ))
     .bind(tickets)
     .bind(at)
@@ -170,7 +349,12 @@ pub(crate) async fn record(
     .bind(waiting.map(Waiting::reason))
     .bind(waiting.and_then(Waiting::agreed_date))
     .fetch_all(&mut **tx)
-    .await
+    .await?;
+    tell(tx, by.into(), &changes).await?;
+    Ok(changes
+        .into_iter()
+        .map(|change| (change.ticket_id, change.changed_at))
+        .collect())
 }
 
 /// Writes in the history, as [`record`] does, that the assignee of each of `tickets` changes to `to`,
@@ -191,7 +375,7 @@ pub(crate) async fn record_assignee(
         }
         NewAssignee::TicketMoved { by } => (None, Some(Because::TicketMoved), Some(by)),
     };
-    sqlx::query(concat!(
+    let changes: Vec<WrittenChange> = sqlx::query_as(concat!(
         "INSERT INTO ticket_history (ticket_id, changed_at, old_assignee_id, new_assignee_id,
                                      unassigned_because, agent_id)
          SELECT t.id, greatest($2, ",
@@ -199,16 +383,19 @@ pub(crate) async fn record_assignee(
         "), t.assignee_id, $3, $4, $5
          FROM tickets t
          WHERE t.id = ANY($1) AND t.assignee_id IS DISTINCT FROM $3
-         ORDER BY t.number"
+         ORDER BY t.number
+         RETURNING ",
+        written_change!()
     ))
     .bind(tickets)
     .bind(at)
     .bind(assignee)
     .bind(because)
     .bind(by)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    // Only the command line changes an assignee without an agent.
+    tell(tx, by.map_or(Worker::CommandLine, Worker::Agent), &changes).await
 }
 
 /// A change in a ticket's history.
@@ -264,7 +451,7 @@ pub enum TicketChanged {
 }
 
 /// What a ticket waited for.
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 pub struct WaitedFor {
     pub reason: WaitingReason,
     /// The day the intervention was agreed for, as year, month and day; null with any other reason.

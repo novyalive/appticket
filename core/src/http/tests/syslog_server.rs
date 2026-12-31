@@ -12,10 +12,13 @@ use uuid::Uuid;
 
 use self::receiver::{Authority, Behaviour, GREETING, Message, Receiver, entries_in};
 use super::own_password::MARCO;
+use super::portal_messages::e_mail;
 use super::security_record::{OFFICE, RECORD, all_entries, go_away_while_it_waits, refuse_entries};
 use super::statistics::Desk;
 use super::statistics_export::{EXPORT as STATISTICS, File};
+use super::ticket_history::opened;
 use super::ticket_turns::instant;
+use super::ticket_work_in_the_record::turn_on;
 use super::{Client, Logs, addon, agent_with, role_with, sign_in_from};
 use crate::actor::Actor;
 use crate::addons::{TICKETS_READ, TICKETS_WRITE};
@@ -586,6 +589,113 @@ async fn entries_of_a_category_that_is_not_chosen_are_neither_sent_nor_kept_wait
         received,
         [set_up, changed, setting, failed].map(Clone::clone)
     );
+}
+
+/// The work on tickets reaches the server only while it is recorded and the server's settings say so; what
+/// the server gets has nothing of what the ticket says or of whose it is, and nor has the record.
+#[sqlx::test]
+async fn the_work_on_tickets_is_sent_once_chosen_and_says_nothing_of_whom_it_is_for(db: PgPool) {
+    let admin = Client::new(&db).await;
+    let authority = Authority::new();
+    let receiver = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let recognisable = [
+        "Zanzibar",
+        "Quetzal",
+        "zq-address",
+        "Xylophone",
+        "Yttrium",
+        "Wolfram",
+        "Vermilion",
+    ];
+    let [title, person, address, message, note, solution, posted] = recognisable;
+    let address = format!("{address}@brightfield.test");
+    let all = ["security", "configuration", "tickets", "operation"];
+    set(&admin, only(&all, server(&receiver, &authority))).await;
+    let mut core = a_core(&admin);
+
+    // On a ticket opened with a note, one opened by the requester's e-mail and one of the portal.
+    let work = async || {
+        let new = json!({"customer_id": brightfield, "title": title, "requester_email": address,
+                         "note": note});
+        let by_hand = opened(&admin, "/api/tickets", new).await;
+        let mailed = e_mail(&db, &address, person, title, None).await;
+        let requester = Client::requester(&db, &address).await;
+        let uri = format!("/api/portal/tickets/{mailed}/messages");
+        for number in [by_hand, mailed] {
+            let priority = json!({"priority": "high"});
+            let uri = format!("/api/tickets/{number}/priority");
+            admin
+                .does("PUT", &uri, priority, StatusCode::NO_CONTENT)
+                .await;
+            admin.solves(number, solution).await;
+        }
+        let body = json!({"body": posted});
+        requester
+            .does("POST", &uri, body, StatusCode::CREATED)
+            .await;
+        let body = json!({"body": message});
+        let uri = format!("/api/tickets/{mailed}/notes");
+        admin.does("POST", &uri, body, StatusCode::CREATED).await;
+    };
+    let of_tickets = |entries: &[Value]| -> Vec<Value> {
+        let tickets = entries
+            .iter()
+            .filter(|entry| entry["category"] == "tickets");
+        tickets.cloned().collect()
+    };
+
+    // Off, nothing is in the record, waits or is sent.
+    core.send_waiting().await;
+    receiver.take();
+    work().await;
+    let waiting = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM security_record_to_send")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(waiting().await, 0);
+    core.send_waiting().await;
+    assert_eq!(receiver.messages(), 0);
+    assert_eq!(of_tickets(&record(&admin).await), Vec::<Value>::new());
+
+    // On, everything is, as the record has it.
+    turn_on(&admin).await;
+    work().await;
+    core.send_waiting().await;
+    let messages = receiver.take();
+    let sent = of_tickets(&entries_in(&messages));
+    let mut told = of_tickets(&record(&admin).await);
+    assert_eq!(told.len(), 11, "{told:?}");
+    let in_order = |entries: &mut Vec<Value>| entries.sort_by_key(|entry| entry["id"].to_string());
+    let mut sorted = sent.clone();
+    in_order(&mut sorted);
+    in_order(&mut told);
+    assert_eq!(sorted, told);
+    let file = "/api/admin/security-record/export";
+    let (_, _, file) = admin.download(file).await;
+    let everything = [
+        format!("{:?}", all_entries(&admin).await),
+        format!("{sent:?}"),
+        String::from_utf8(file).unwrap(),
+    ];
+    for text in everything {
+        assert!(text.contains("ticket.reply_sent"), "{text}");
+        for word in recognisable {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+    }
+
+    // On, but not among the categories that the server is sent, as when nothing is said of them.
+    set(&admin, server(&receiver, &authority)).await;
+    core.send_waiting().await;
+    receiver.take();
+    work().await;
+    assert_eq!(waiting().await, 0);
+    core.send_waiting().await;
+    assert_eq!(receiver.messages(), 0);
+    assert_eq!(of_tickets(&record(&admin).await).len(), 22);
 }
 
 /// A server that will be sent no more of a category is told first, and what waits of that category is not

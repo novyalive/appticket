@@ -1,10 +1,11 @@
 // The activity record, each entry with its category and severity: of security, agents' sign-ins, the failed and
 // refused ones, their sign-outs, the changes to agents, roles and customer access, of how long it is kept and
 // of where it is sent, and the exports; of configuration, the changes to the installation's settings and to
-// customers, requesters, sites, assets and services; of operation, how the product runs. For
-// agents whose role allows reading it. The most recent first, 50 at a time: Refresh starts again from the
-// most recent. The address keeps what it is filtered by, and Export gives every entry of the filters.
-// Above it, how long it is kept and the syslog server it is sent to.
+// customers, requesters, sites, assets and services; of tickets, the work on them while it is recorded; of
+// operation, how the product runs. For agents whose role allows reading it. The most recent first, 50 at a
+// time: Refresh starts again from the most recent. The address keeps what it is filtered by, and Export gives
+// every entry of the filters.
+// Above it, how long it is kept, whether the work on tickets is in it and the syslog server it is sent to.
 import { Fragment, useCallback, useState } from 'react'
 import {
   listSecurityRecord, securityRecordChoices, securityRecordExport,
@@ -30,6 +31,8 @@ import {
 } from './securityRecordWords'
 import { daysProblem } from './statisticsWords'
 import { SyslogServerCard } from './SyslogServer'
+import { TicketWorkRecordingCard } from './TicketWorkRecording'
+import { ticketWorkWords } from './ticketWorkWords'
 import { useAction, useLoad } from './useAction'
 import { useExport } from './useExport'
 import { WaitingButton } from './WaitingButton'
@@ -89,6 +92,7 @@ export function AdminSecurityRecord({ onSignedOut }: { onSignedOut: () => void }
   return (
     <>
       <SecurityRecordRetentionCard onChanged={refresh} onSignedOut={onSignedOut} />
+      <TicketWorkRecordingCard onChanged={refresh} onSignedOut={onSignedOut} />
       <SyslogServerCard onChanged={refresh} onSignedOut={onSignedOut} />
       <Card title={t('securityRecord.title')} className="security-record-card" actions={(
         <>
@@ -174,6 +178,7 @@ function Filters({ filters, narrowed, onSignedOut }: {
     personalData: t('securityRecord.kinds.personalData'),
     exports: t('securityRecord.kinds.exports'),
     record: t('securityRecord.about.security_record'),
+    tickets: t('securityRecord.category.tickets'),
     operation: t('securityRecord.category.operation'),
   }
   return (
@@ -248,7 +253,7 @@ function Row({ entry }: { entry: SecurityRecordEntry }) {
       </td>
       <td className={refused ? 'what refused' : 'what'}>
         {kindWords(t, entry)}
-        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...changeWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map(underneath)}
+        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...changeWords(i18n, entry), ...ticketWorkWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map(underneath)}
       </td>
       <td className="name">{byWhomWords(t, entry)}</td>
       <td className="name">{now.name ?? concernsWords(t, entry)}{now.about.map(underneath)}</td>
