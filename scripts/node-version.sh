@@ -8,7 +8,7 @@
 #   bash scripts/node-version.sh
 #
 # Environment: REPO, the repository to read (this one). It exits with 1 when one differs from the
-# image's or is not found. scripts/test-fixed-versions.sh tests it.
+# image's or is not found, or when a setup-node step has none. scripts/test-fixed-versions.sh tests it.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,8 +31,12 @@ expect() {
 
 setups=0
 for workflow in .github/workflows/*; do
-  grep -q 'actions/setup-node@' "$workflow" || continue
+  grep -qi 'actions/setup-node@' "$workflow" || continue
   setups=$((setups + 1))
+  steps=$(grep -ci 'actions/setup-node@' "$workflow")
+  versions=$(grep -cE '^ *node-version: ' "$workflow" || true)
+  [ "$steps" -eq "$versions" ] \
+    || problem "$workflow: $steps setup-node steps, and $versions give a node-version"
   expect "$workflow" 'node-version: *([^ ]*)'
 done
 [ "$setups" -gt 0 ] || problem "no workflow has a setup-node step"

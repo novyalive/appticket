@@ -30,19 +30,19 @@ dependabot='dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>'
 github='GitHub <noreply@''github.com>'
 someone='Ada Example <ada@example.com>'
 
-# What Dependabot writes: the comparison of astro reads as an e-mail address, that of tool as an IP
-# address, and the last line is an address.
+# What Dependabot writes: the links that compare two versions of a package read as e-mail addresses,
+# and the last line has one.
 usual='Bump the site-packages group in /site with 2 updates
 
-Bumps the site-packages group in /site with 2 updates: [astro](https://github.com/withastro/astro) and [tool](https://github.com/example/tool).
+Bumps the site-packages group in /site with 2 updates: [astro](https://github.com/withastro/astro) and [@example/tool](https://github.com/example/tool).
 
 
 Updates `astro` from 7.5.5 to 7.5.6
 - [Release notes](https://github.com/withastro/astro/releases)
 - [Commits](https://github.com/withastro/astro/compare/astro@''7.5.5...astro@''7.5.6)
 
-Updates `tool` from 1.2.3''.4 to 1.2.3''.5
-- [Commits](https://github.com/example/tool/compare/v1.2.3''.4...v1.2.3''.5)
+Updates `@example/tool` from 1.2.3 to 1.2.4
+- [Commits](https://github.com/example/tool/compare/@example/tool@''1.2.3...@example/tool@''1.2.4)
 
 ---
 updated-dependencies:
@@ -55,9 +55,9 @@ updated-dependencies:
 
 Signed-off-by: dependabot[bot] <support@''github.com>'
 
-dependency_files=(Cargo.toml Cargo.lock core/Cargo.toml sdk/rust/Cargo.toml addons/zabbix/Cargo.toml
-  web/package.json web/package-lock.json site/package.json site/package-lock.json
-  deploy/Dockerfile .github/workflows/ci.yml .github/workflows/release.yml)
+# Those of this repository, so that one that the check does not know yet fails the first case.
+mapfile -t dependency_files < <(git -C "$root" ls-files \
+  | grep -E '(^|/)(Cargo\.(toml|lock)|package(-lock)?\.json|Dockerfile)$|^\.github/workflows/')
 other_files=(README.md .github/dependabot.yml .github/workflows/scripts/run.sh .cargo/audit.toml
   core/build.rs core/src/Cargo.toml addons/zabbix/src/Cargo.toml web/vite.config.ts
   web/src/package.json web/.npmrc scripts/scan-clean.sh dev/Dockerfile deploy/Dockerfile.md
@@ -152,6 +152,18 @@ GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.com GIT_COMMITTER_NAME=x GIT_COMMIT
 commit "$dependabot" "$github" "$usual"
 refused "Dependabot's that merges two others" "$only"
 
+# In CI the pull request's author is known too.
+change Cargo.lock
+commit "$dependabot" "$github" "$usual"
+SCAN_PULL_REQUEST_AUTHOR='dependabot[bot]' taken "Dependabot's, in a pull request of its own"
+change Cargo.lock
+commit "$dependabot" "$github" "$usual"
+SCAN_PULL_REQUEST_AUTHOR=ada refused "Dependabot's, in someone else's pull request" \
+  "author or committer is not novyadev"
+change Cargo.lock
+commit "$novyadev" "$novyadev" 'Any change'
+SCAN_PULL_REQUEST_AUTHOR='dependabot[bot]' taken "novyadev's, added to Dependabot's pull request"
+
 # The name alone, which anyone can write.
 change Cargo.lock
 commit "dependabot[bot] <ada@example.com>" "$github" "$usual"
@@ -166,11 +178,24 @@ change README.md
 commit "$dependabot" "$novyadev" "Bump the crates group with 1 update"
 refused "Dependabot's name, committed by novyadev, with another file" "$only"
 
-# What the exception does not cover, in one of Dependabot's.
+# What the exception does not cover, in one of Dependabot's. The addresses here are in two strings
+# too: they stand for real ones, which this file could not have.
 echo 'from 192.168.7''.7' > Cargo.lock
 git add -A
 commit "$dependabot" "$github" "$usual"
 refused "an address in the lines Dependabot's adds" "ip not allowed"
+for text in 'Thanks to ada@''example.dev' '<support@''github.com>' \
+  '[Ada](https://github.com/example/tool/issues/ada@''example.dev)' \
+  '[Commits](https://github.com/example/tool/compare/ada@''example.dev...tool@''1.2.4)'; do
+  change Cargo.lock
+  commit "$dependabot" "$github" "$usual
+$text"
+  refused "in Dependabot's message: $text" "e-mail not allowed"
+done
+change Cargo.lock
+commit "$dependabot" "$github" "$usual
+See 192.168.7"'.7'
+refused "an IP address in Dependabot's message" "ip not allowed"
 change Cargo.lock
 commit "$dependabot" "$github" "$usual
 Co-authored-by: Claude <claude@example.com>"
@@ -198,5 +223,20 @@ refused "someone else's" "author or committer is not novyadev"
 change Cargo.lock
 commit "$someone" "$novyadev" 'A change'
 refused "someone else's committed by novyadev" "author or committer is not novyadev"
+
+# Dependabot looks where .github/dependabot.yml says: at each lock file, Dockerfile and workflow.
+while IFS= read -r file; do
+  case "$file" in
+    .github/workflows/*) kind=github-actions directory=/ ;;
+    *Cargo.lock) kind=cargo directory=/$(dirname "$file") ;;
+    *Dockerfile) kind=docker directory=/$(dirname "$file") ;;
+    *) kind=npm directory=/$(dirname "$file") ;;
+  esac
+  directory=${directory%.}
+  grep -A 1 -xF "  - package-ecosystem: $kind" "$root/.github/dependabot.yml" \
+    | grep -xF "    directory: $directory" > /dev/null \
+    || problem "no $kind in $directory, for $file"
+done < <(printf '%s\n' "${dependency_files[@]}" | grep -vE '(Cargo\.toml|package\.json)$')
+finish ".github/dependabot.yml has every directory with dependencies"
 
 summary

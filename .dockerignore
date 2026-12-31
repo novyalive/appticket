@@ -4,6 +4,7 @@
 .githooks
 target
 web/node_modules
+web/api-types/node_modules
 web/dist
 site
 .env

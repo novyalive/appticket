@@ -13,8 +13,11 @@
 # And two on commits (AGENTS.md, Commits): novyadev is the author and the committer, and no
 # message credits a coding assistant. The one exception is Dependabot, the author of the updates it
 # proposes on GitHub: its commits are taken when they change nothing but the files those updates are
-# made in, and then the addresses in their message are not checked, which are its own and what looks
-# like one in its links. Everything else is, in them too. scripts/test-scan-clean.sh tests it.
+# made in, and their message may have its signature and the links that compare two versions of a
+# package, name@1.2.3 and name@1.2.4, which read as addresses. Everything else is checked in them as
+# in the others. For a commit of a pull request, CI gives the pull request's author in
+# SCAN_PULL_REQUEST_AUTHOR, and the exception holds only when that is Dependabot too.
+# scripts/test-scan-clean.sh tests it.
 #
 # Usage:
 #   scripts/scan-clean.sh                 tracked and untracked, not ignored, files
@@ -73,27 +76,28 @@ past_author_ok='novyalive@users.noreply.github.com'
 # the workflows.
 dependabot='49699333+dependabot[bot]@users.noreply.github.com'
 github='noreply@''github.com'
-update_re=$'^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t(Cargo\\.(toml|lock)|(core|sdk/rust|addons/[^/]+)/Cargo\\.toml|(web|site)/package(-lock)?\\.json|deploy/Dockerfile|\\.github/workflows/[^/]+\\.ya?ml)$'
+pull_request_author=${SCAN_PULL_REQUEST_AUTHOR-dependabot[bot]}
+update_re=$'^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t(Cargo\\.(toml|lock)|(core|sdk/rust|addons/[^/]+)/Cargo\\.toml|(web|web/api-types|site)/package(-lock)?\\.json|deploy/Dockerfile|\\.github/workflows/[^/]+\\.ya?ml)$'
+# What its message may have that reads as an address: its signature, which is left out of the check,
+# and a link that compares two versions of a package, which is checked without the at sign before
+# each version.
+signature='Signed-off-by: dependabot[bot] <support@''github.com>'
+version_re='([A-Za-z0-9_./@-]*)@(v?[0-9]+(\.[0-9]+)*)'
+compare_re="(\(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/compare/)$version_re\.\.\.$version_re\)"
 # A line that credits a coding assistant: a trailer such as Co-Authored-By, or its signature.
 credit_re='^[[:space:]]*[a-z-]+-by:.*(claude|anthropic)|generated (with|by).*claude'
 
 found=0
 report() { echo "$1: $2" >&2; found=1; }
 
-# Reports every line of the file $2 that the denylist refuses, labelled with $1. Runs in this shell,
-# as the checks below (nothing is piped into them), so that report() can set $found.
-check_denylist() {
-  local label=$1 file=$2 hits
-  [ -n "$patterns" ] || return 0
-  hits=$(grep -niE -f "$patterns" "$file" || true)
-  [ -n "$hits" ] && while IFS= read -r line; do report "$label" "denylist: $line"; done <<< "$hits"
-  return 0
-}
-
-# Reports every violation in the file $2, labelled with $1.
+# Reports every violation in the file $2, labelled with $1. Runs in this shell (nothing is
+# piped into it), so that report() can set $found.
 check_file() {
   local label=$1 file=$2 hits
-  check_denylist "$label" "$file"
+  if [ -n "$patterns" ]; then
+    hits=$(grep -niE -f "$patterns" "$file" || true)
+    [ -n "$hits" ] && while IFS= read -r line; do report "$label" "denylist: $line"; done <<< "$hits"
+  fi
   hits=$( (grep -noE "$ip_re" "$file" || true) | while IFS=: read -r n ip; do
     grep -qE "$ip_ok" <<< "$ip" || echo "$n:$ip"
   done)
@@ -152,15 +156,15 @@ case "$mode" in
     author=$(git log -1 --format=%ae "$c")
     committer=$(git log -1 --format=%ce "$c")
     update=
-    if [ "$author" = "$dependabot" ]; then
+    if [ "$author" = "$dependabot" ] && [ "$pull_request_author" = 'dependabot[bot]' ]; then
       case "$committer" in "$author_ok"|"$github") update=yes ;; esac
     fi
     git log -1 --format=%B "$c" > "$tmp"
     if [ -n "$update" ]; then
-      check_denylist "commit $c message" "$tmp"
-    else
-      check_file "commit $c message" "$tmp"
+      message=$({ grep -vxF "$signature" "$tmp" || true; } | sed -E "s#$compare_re#\1\2 \3 \5 \6)#g")
+      printf '%s\n' "$message" > "$tmp"
     fi
+    check_file "commit $c message" "$tmp"
     check_credit "commit $c message" "$tmp"
     git_q diff-tree --root --no-commit-id --name-only -r "$c" > "$tmp"
     check_file "commit $c paths" "$tmp"

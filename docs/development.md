@@ -402,6 +402,7 @@ cargo install cargo-audit --locked
 cargo audit                   # from the repository's root, where it finds .cargo/audit.toml
 (cd web && npm audit --omit=dev)
 (cd site && npm audit)        # its packages all build the site: --omit=dev would check none
+(cd web/api-types && npm audit)  # nor here, where they write the UI's API types
 ```
 
 A vulnerability fails it. Crates that `cargo audit` calls unmaintained, unsound or yanked are listed
@@ -426,21 +427,28 @@ css-select 7 or later.
 ## Updates
 
 Every action the workflows use is fixed to a commit, with its version beside it, and every base image
-of `deploy/Dockerfile` to a digest, with its tag. `scripts/fixed-versions.sh`, which CI runs, fails on
-one that is not, and its header says what it leaves out.
+of `deploy/Dockerfile` to a digest, with its tag. So are the tools that build and publish the images
+and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. `scripts/fixed-versions.sh`,
+which CI runs, fails on one that is not, and its header says what it leaves out.
 
 GitHub's Dependabot proposes the updates, as `.github/dependabot.yml` asks: on Mondays, in one pull
 request for each kind (crates, npm packages of the UI, npm packages of the documentation site, actions
-and base images), with the versions that have been out for seven days. A fix of a vulnerability is
-proposed as soon as it is known, in a pull request of its own. All of it happens on GitHub, with no
-token of an account. The file cannot switch on the proposals of fixes: the maintainer does, once, in
-the repository's Settings, Advanced Security, *Dependabot security updates*, which needs *Dependabot
-alerts* on.
+and base images), with the versions that have been out for seven days. openapi-typescript, which
+writes the UI's API types, has one of its own. All of it happens on GitHub, with no token of an
+account.
 
-Nothing merges by itself, and no workflow may do it: a person merges a proposal, once every check is
-green.
+A fix of a vulnerability in a crate or an npm package is proposed as soon as it is known, in a pull
+request of its own. The file cannot switch this on: the maintainer does, once, in the repository's
+Settings, Advanced Security, *Dependabot security updates*, which needs *Dependabot alerts* on. GitHub
+does not do it for an action fixed to a commit, which it raises no alert for, nor for a base image:
+their fixes come as any other version. For these the maintainer follows the security alerts of their
+repositories on GitHub (*Watch*, *Custom*, *Security alerts*) and takes a fix at once by hand, writing
+the new version with its commit or digest, read as below.
 
-### Before merging a proposal
+Nothing merges by itself, and no workflow may do it: a person merges Dependabot's pull request, once
+every check is green.
+
+### Before merging an update
 
 1. The pull request is dependabot's, and so are its commits, which GitHub shows as *Verified*. The
    check `clean` refuses one of its commits that changes anything but dependency files, the Dockerfile
@@ -477,10 +485,10 @@ To take the rest of a pull request without one of its updates, comment
 | The update | By hand | Without it |
 |---|---|---|
 | A crate that changes the API specification, such as utoipa | `npm run api` in `web/` ([API specification](#api-specification)) | the job `core` fails: the UI's copy or its types are not current |
-| Another major version of Node.js, of its image or of `@types/node` | the same version in `deploy/Dockerfile`, in `web/package.json` with its lock file, in every `node-version` of the workflows and under [Prerequisites](#prerequisites) | the job `clean` fails: `scripts/node-version.sh` names the files |
+| Another major version of Node.js, which is not proposed | the same version in the image of `deploy/Dockerfile`, in `web/package.json` with its lock file, in every `node-version` of the workflows and under [Prerequisites](#prerequisites) | the job `clean` fails: `scripts/node-version.sh` names the files |
 | A version in a `Cargo.toml` or `package.json` changed by hand | the lock file: `cargo update -p <crate>`, `npm install` | `cargo … --locked` and `npm ci` fail; Dependabot changes both files itself |
 
-Add it to the proposal: `gh pr checkout <number>`, a commit of novyadev's and `git push`. Dependabot
+Add it to the pull request: `gh pr checkout <number>`, a commit of novyadev's and `git push`. Dependabot
 then leaves the pull request alone, also when `main` moves on. An update of a crate or package that an
 exclusion or an override names may make it unneeded: see [Advisories](#advisories).
 
@@ -488,9 +496,18 @@ exclusion or an override names may make it unneeded: see [Advisories](#advisorie
 
 - What is fixed for a reason: the time-zone database ([below](#the-time-zone-database)), and the
   overrides of `site/package.json` ([Advisories](#advisories)).
-- Versions written elsewhere, updated by hand: the images that the chart, `deploy/compose`,
-  `compose.yaml` and the tests run, Helm 3 and `cargo-audit` in the workflows, and
-  openapi-typescript with its TypeScript in the script `api` of `web/package.json`.
+- The major version of Node.js, in its image and in `@types/node`: it is chosen by hand, among those
+  with long-term support, and changes everywhere at once (above). The major version of the TypeScript
+  that openapi-typescript runs on ([API specification](#api-specification)).
+- The tools in the workflows, which Dependabot does not see: QEMU's image (`image` of
+  `docker/setup-qemu-action`), BuildKit's (`driver-opts` of `docker/setup-buildx-action`), Helm
+  (`version` of `azure/setup-helm`, with a Helm 3 in the job `chart-helm3`) and `cargo-audit`. By hand,
+  now and then and when one of them publishes a fix: write the new version at each place that has it.
+  The versions are those of the images [tonistiigi/binfmt](https://hub.docker.com/r/tonistiigi/binfmt/tags)
+  (`qemu-v…`) and [moby/buildkit](https://hub.docker.com/r/moby/buildkit/tags) (`v…`), whose digests the
+  command above reads (`repositories/moby/buildkit/tags/v0.35.2`), and of
+  [Helm's releases](https://github.com/helm/helm/releases).
+- The images that the chart, `deploy/compose`, `compose.yaml` and the tests run, updated by hand.
 
 ## The time-zone database
 
@@ -539,8 +556,8 @@ keeps whether its latest read was its own in a ref, `ownLatest` (`web/src/AssetP
 
 `npm run api` (in `web/`) regenerates `web/openapi.json` and the TypeScript types in
 `web/src/api/schema.d.ts` from the core; run it after changing the API. It runs openapi-typescript
-through `npx` with its own TypeScript 5, because it does not support the TypeScript 7 the UI is
-built with.
+from `web/api-types`, which has its own lock file and its own TypeScript 5, because it does not
+support the TypeScript 7 the UI is built with.
 
 ## Releasing a version
 

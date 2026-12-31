@@ -7,15 +7,23 @@
 # - each image a Dockerfile starts from or takes files from (FROM, COPY and ADD --from, a mount's
 #   from, a "# syntax=" line), each docker:// action and the container a job runs in, to a digest,
 #   with its tag (name:tag@sha256:...). The digest is that of the image for every platform, which
-#   this cannot tell: docs/development.md (Updates) says how to read it.
+#   this cannot tell: docs/development.md (Updates) says how to read it. So is an image named as
+#   docker-image://, wherever a workflow has it;
+# - the tools that three of the actions used here fetch, by what the step gives the action: the
+#   emulator of docker/setup-qemu-action (image) and the builder of docker/setup-buildx-action
+#   (driver-opts) to a digest, the Helm of azure/setup-helm (version) to a version.
 #
 # It reads the workflows in .github/workflows, every action.yml and every file named as a Dockerfile
 # or Containerfile, as git lists them. A stage of the same Dockerfile and an action of this
 # repository are fixed by the commit they are in. An image or an action named through a variable is
-# refused: what it stands for cannot be read here, nor updated by Dependabot. So is a `uses` written
-# between braces.
+# refused: what it stands for cannot be read here, nor updated by Dependabot. So is what this does
+# not read: in a workflow a line that starts with an anchor, an alias, a tag or a ?, a name with
+# escapes, a uses, an image or a container between braces, and the append of
+# docker/setup-buildx-action; in a Dockerfile a here-document, another escape character and a first
+# line in JSON. It reads a workflow line by line and not as YAML, for the way the files here are
+# written: one written on purpose to mislead it may, and is for whoever reviews the change to see.
 #
-# It leaves out the images that only run beside the tests, a job's services and those that a step or
+# It leaves out what the runner itself brings, and the images that only run beside the tests, a job's services and those that a step or
 # a script starts with docker run, and those the installs run (compose.yaml, deploy/compose and the
 # chart): nothing of theirs goes into what is published.
 #
@@ -46,7 +54,10 @@ image_check='
     if (name !~ /^[^:]+:[^:]+$/) return image " does not say its tag: write name:tag@sha256:..."
     return ""
   }
-  function found(line, what) { if (what != "") print FILENAME ":" line ": " what }
+  # Files are read as ./name, since awk would take a name with a = for an assignment.
+  function found(line, what) { if (what != "") print substr(FILENAME, 3) ":" line ": " what }
+  # A byte order mark, which the readers of these files skip.
+  FNR == 1 { sub(/^\357\273\277/, "") }
 '
 
 # workflow_problems FILE: what FILE, a workflow or an action, does not fix, a line each.
@@ -66,7 +77,7 @@ workflow_problems() {
     function action_problem(action,   at) {
       if (action ~ /^docker:\/\//) return image_problem(substr(action, 10))
       # Whether an action of this repository is there is seen after awk.
-      if (action ~ /^\.\//) { print FILENAME ":" NR "\tlocal\t" action; return "" }
+      if (action ~ /^\.\//) { print substr(FILENAME, 3) ":" NR "\tlocal\t" action; return "" }
       at = index(action, "@")
       if (action !~ /^[A-Za-z0-9_.-]+\/[^@ ]+@[0-9a-f]+$/ || !is_hex(substr(action, at + 1), 40))
         return (action == "" ? "uses" : action) \
@@ -75,15 +86,58 @@ workflow_problems() {
         return action " does not say its version: write it alone in a comment beside it, as # v1.2.3"
       return ""
     }
+    # What a step has to give the action it uses for the tool it fetches to be fixed: missing says
+    # it, until the step gives it.
+    function tool_of(action) {
+      sub(/@.*$/, "", action)
+      # GitHub takes the name in any case.
+      action = tolower(action)
+      if (action == "docker/setup-qemu-action")
+        missing = "does not fix its image: give it after uses, in with, image: name:tag@sha256:..."
+      else if (action == "docker/setup-buildx-action")
+        missing = "does not fix its builder: give it after uses, in with, " \
+          "driver-opts: image=name:tag@sha256:..."
+      else if (action == "azure/setup-helm")
+        missing = "does not fix its version: give it after uses, in with, version: v1.2.3"
+      else return
+      tool = action
+      tool_line = NR
+      tool_indent = indent
+      in_with = 0
+    }
+    function tool_input(key,   value) {
+      if (tool ~ /qemu/ && key ~ /^image:/) found(NR, image_problem(value_of(key)))
+      else if (tool ~ /buildx/ && key ~ /^driver-opts:.*image=/) {
+        value = value_of(key)
+        sub(/^(.*,)?image=/, "", value)
+        sub(/,.*$/, "", value)
+        found(NR, image_problem(value))
+      } else if (tool ~ /helm/ && key ~ /^version:/ && value_of(key) ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) ;
+      else return
+      missing = ""
+    }
+    function tool_ends() {
+      if (missing != "") found(tool_line, tool " " missing)
+      missing = ""
+    }
     { sub(/\r$/, "") }
+    /\r/ { found(NR, "a carriage return within a line, which this check does not read") }
     /^[ \t]*$/ { next }
     {
       match($0, /^ */)
       indent = RLENGTH
+      if ($0 !~ /^ *#/) {
+        text = $0
+        while (match(text, /docker-image:\/\/[^ \t"\047,}]*/)) {
+          found(NR, image_problem(substr(text, RSTART + 15, RLENGTH - 15)))
+          text = substr(text, RSTART + RLENGTH)
+        }
+      }
       # The text of a block (run: |) goes on while its lines are indented more than its key.
       if (block != "" && indent > block) next
       block = ""
       if ($0 ~ /^ *#/) next
+      if (missing != "" && indent < tool_indent) tool_ends()
       key = $0
       # A key after a dash is as deep as its first letter.
       while (match(key, /^ *- +/)) key = sprintf("%" RLENGTH "s", "") substr(key, RLENGTH + 1)
@@ -95,11 +149,21 @@ workflow_problems() {
       if (bare ~ /:[ \t]+[|>][0-9+-]*$/) block = indent
       if (container != "" && indent <= container) container = ""
 
-      if (key ~ /^["\047]?uses["\047]?[ \t]*:([ \t]|$)/) {
-        found(NR, action_problem(value_of(key)))
-      } else if (key ~ /[{,][ \t]*["\047]?uses["\047]?[ \t]*:/) {
-        found(NR, "uses is to be on a line of its own, for this check to read it")
-      } else if (key ~ /^["\047]?container["\047]?[ \t]*:([ \t]|$)/) {
+      if (missing != "" && indent == tool_indent) in_with = key ~ /^with:/
+      else if (missing != "" && in_with) tool_input(key)
+
+      if (key ~ /^([&*!]|\?([ \t]|$))/ || key ~ /(^|[{,[][ \t]*)"[^"]*\\[^"]*"[ \t]*:/) {
+        found(NR, "starts with an anchor, an alias, a tag or a ?, or has a name with escapes, " \
+          "which this check does not read")
+      } else if (key ~ /^(uses[ \t]*:([ \t]|$)|["\047]uses["\047][ \t]*:)/) {
+        value = value_of(key)
+        found(NR, action_problem(value))
+        tool_of(value)
+      } else if (key ~ /^append[ \t]*:/) {
+        found(NR, "append adds builders of its own, which this check does not read")
+      } else if (key ~ /[{,[][ \t]*["\047]?(uses|image|container)["\047]?[ \t]*:/) {
+        found(NR, "each uses, image or container is to be on a line of its own, for this check to read it")
+      } else if (key ~ /^(container[ \t]*:([ \t]|$)|["\047]container["\047][ \t]*:)/) {
         value = value_of(key)
         if (value == "") container = indent
         else found(NR, image_problem(value))
@@ -109,10 +173,11 @@ workflow_problems() {
         value = value_of(key)
         sub(/^docker:\/\//, "", value)
         # A Dockerfile, by the names that are checked, is read as such.
-        if (value !~ /(^|\/)(Dockerfile|Containerfile)(\.[^\/:]*)?$/) found(NR, image_problem(value))
+        if (value ~ /[:@]/ || tolower(value) !~ /(^|\/)(dockerfile|containerfile)([._-][^\/]*)?$/) found(NR, image_problem(value))
       }
     }
-  ' "$1"
+    END { tool_ends() }
+  ' "./$1"
 }
 
 # dockerfile_problems FILE: what the Dockerfile FILE does not fix, a line each.
@@ -124,6 +189,8 @@ dockerfile_problems() {
       return image_problem(name)
     }
     function instruction(text, line,   words, word, i, option, name) {
+      if (text ~ /(^|[^<])<<[^<]/)
+        found(line, "has a here-document, which this check does not read: copy a file instead")
       words = split(text, word, /[ \t]+/)
       i = 1
       if (toupper(word[i]) == "ONBUILD") i++
@@ -138,13 +205,18 @@ dockerfile_problems() {
       for (; i <= words && word[i] ~ /^--/; i++) {
         option = word[i]
         if (option ~ /^--from=/) found(line, source_problem(substr(option, 8)))
-        else if (option ~ /^--mount=/ && match(option, /[=,]from=[^,]*/))
-          found(line, source_problem(substr(option, RSTART + 6, RLENGTH - 6)))
+        else if (option ~ /^--mount=/) {
+          gsub(/["\047]/, "", option)
+          if (match(tolower(option), /[=,]from=[^,]*/))
+            found(line, source_problem(substr(option, RSTART + 6, RLENGTH - 6)))
+        }
       }
     }
     { sub(/\r$/, "") }
-    /^[ \t]*#/ {
-      if (started == "" && match(tolower($0), /^[ \t]*#[ \t]*syntax[ \t]*=[ \t]*/)) {
+    /^[ \t]*#/ || (started == "" && /^\/\//) {
+      if (started == "" && tolower($0) ~ /^[ \t]*#[ \t]*escape[ \t]*=/)
+        found(NR, "sets another escape character, which this check does not read")
+      if (started == "" && match(tolower($0), /^[ \t]*(#|\/\/)[ \t]*syntax[ \t]*=[ \t]*/)) {
         value = substr($0, RLENGTH + 1)
         sub(/[ \t]+$/, "", value)
         found(NR, image_problem(value))
@@ -152,18 +224,19 @@ dockerfile_problems() {
       next
     }
     /^[ \t]*$/ { next }
+    started == "" && /^[ \t]*\{/ { found(NR, "a first line in JSON, which this check does not read") }
     {
-      sub(/^[ \t]+/, "")
-      if (started == "" || !continued) { started = NR; text = "" }
+      if (!continued) { sub(/^[ \t]+/, ""); started = NR; text = "" }
+      # As Docker does, with nothing between the two lines: a word can go on in the next.
       text = text $0
-      continued = sub(/[ \t]*\\[ \t]*$/, " ", text)
+      continued = sub(/\\[ \t]*$/, "", text)
       if (!continued) instruction(text, started)
     }
     END { if (continued) instruction(text, started) }
-  ' "$1"
+  ' "./$1"
 }
 
-mapfile -t files < <(git ls-files --cached --others --exclude-standard --deduplicate)
+mapfile -d '' -t files < <(git ls-files -z --cached --others --exclude-standard --deduplicate)
 
 # is_local_action PATH: whether ./PATH is a workflow or an action git lists here.
 is_local_action() {
@@ -184,8 +257,9 @@ for file in "${files[@]}"; do
   if [[ "$file" =~ ^\.github/workflows/[^/]+\.ya?ml$ || "$file" =~ (^|/)action\.ya?ml$ ]]; then
     [[ "$file" != .github/workflows/* ]] || workflows=$((workflows + 1))
     output=$(workflow_problems "$file")
-  elif [[ "$file" =~ (^|/)(Dockerfile|Containerfile)(\.[^/]*)?$ \
-    || "$file" =~ \.([Dd]ockerfile|[Cc]ontainerfile)$ ]]; then
+  elif [[ "${file,,}" =~ (^|/)(dockerfile|containerfile)([._-][^/]*)?$ \
+    || "${file,,}" =~ [._-](dockerfile|containerfile|docker)$ ]] \
+    && [[ "$file" != *.dockerignore ]]; then
     dockerfiles=$((dockerfiles + 1))
     output=$(dockerfile_problems "$file")
   else
