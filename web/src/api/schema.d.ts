@@ -861,12 +861,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
-         *     failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-         *     and after, those of how long the record is kept and where it is sent, and what agents exported. The
-         *     most recent first, 50 at a time. With filters, only the entries they leave: `next` then goes on under
-         *     the same ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
-         *     permission to read it (`security_record.view`) and access to all customers.
+         * The security record: agents' sign-ins, the failed ones, the first refused by the limits on failed
+         *     sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the ways to sign in and
+         *     figures per agent, with the values before and after, those of how long the record is kept and where
+         *     it is sent, and what agents exported. The most recent first, 50 at a time. With filters, only the
+         *     entries they leave: `next` then goes on under the same ones. Nobody changes them, and each is
+         *     removed once its retention time has passed. Needs the permission to read it (`security_record.view`)
+         *     and access to all customers.
          */
         get: operations["list"];
         put?: never;
@@ -6194,7 +6195,8 @@ export interface components {
              * @description The values before a change, by name, such as `role_name` or `permissions`: what the kind says
              *     changed, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,
              *     and when nothing was there before. A customer is there by its identifier only, a new secret as
-             *     `issued`, and a URL without its user name, password, query and fragment, null when it cannot be read.
+             *     `issued`, and a URL without its user name, password, query and fragment: null when it cannot be
+             *     read, or has an `@` after its host, as when a part of a password is there.
              */
             before?: {
                 [key: string]: unknown;
@@ -6216,9 +6218,9 @@ export interface components {
             concerns_id?: string | null;
             /**
              * @description The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
-             *     address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
-             *     the place of the rest. An account that no agent has is only said to be unknown, without what was
-             *     typed for it. Null for what `concerns_id` is null for.
+             *     address or the URL of an identity provider or an add-on of more than 255 characters is cut in the
+             *     entry, `…` in the place of the rest. An account that no agent has is only said to be unknown,
+             *     without what was typed for it. Null for what `concerns_id` is null for.
              */
             concerns_name?: string | null;
             /**

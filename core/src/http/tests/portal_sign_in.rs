@@ -1758,7 +1758,8 @@ async fn with_the_e_mail_link_off_requesters_sign_in_through_the_provider_only(d
     assert_eq!(
         crate::email_link::switch_off(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
+            &crate::auth::SessionLimits::for_tests(),
             true
         )
         .await
@@ -1786,12 +1787,9 @@ async fn with_the_e_mail_link_off_requesters_sign_in_through_the_provider_only(d
         "ada@brightfield.test"
     );
 
-    crate::email_link::switch_on(
-        &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
-    )
-    .await
-    .unwrap();
+    crate::email_link::switch_on(&db, crate::security_record::Recording::command_line())
+        .await
+        .unwrap();
     assert_eq!(sign_in_options(&portal).await["email_link"], true);
     let link = link_for(&state, "ada@brightfield.test").await;
     assert_eq!(follow(&portal, &link, "en").await.0, StatusCode::OK);
@@ -1803,7 +1801,8 @@ async fn a_link_sent_as_the_e_mail_link_goes_off_opens_nothing(db: PgPool) {
     ada(&db).await;
     crate::email_link::switch_off(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
+        &crate::auth::SessionLimits::for_tests(),
         true,
     )
     .await
@@ -1826,7 +1825,8 @@ async fn without_a_provider_the_e_mail_link_works_though_switched_off(db: PgPool
     ada(&db).await;
     crate::email_link::switch_off(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
+        &crate::auth::SessionLimits::for_tests(),
         true,
     )
     .await

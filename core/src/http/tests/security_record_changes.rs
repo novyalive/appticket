@@ -68,7 +68,15 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "the work an add-on does with its token, as its scopes let it",
+        "remote sessions, opened and ended: they have a record of their own, with who and when",
+        &[
+            "POST /api/addon/remote-sessions/end",
+            "POST /api/assets/{id}/remote-sessions",
+        ],
+    ),
+    (
+        "the work an add-on does with its token, within the scopes that the entry of its \
+         registration says",
         &[
             "POST /api/addon/assets",
             "PUT /api/addon/assets/{id}",
@@ -77,14 +85,13 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "PUT /api/addon/conflicts",
             "PUT /api/addon/names",
             "POST /api/addon/proposals",
-            "POST /api/addon/remote-sessions/end",
             "POST /api/addon/tickets",
             "POST /api/addon/tickets/{number}/notes",
             "POST /api/addon/tickets/{number}/resolve",
         ],
     ),
     (
-        "the portal, where requesters sign in and write",
+        "what requesters do in the portal: they are no agents, whose record this is",
         &[
             "PUT /api/portal/language",
             "DELETE /api/portal/session",
@@ -95,38 +102,12 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "the work of the help desk and what it is set up with: tickets, the inbox, proposals, \
-         customers and their requesters, the catalog, topics, SLAs and imports",
+        "who the requesters are, what they may see and follow in the portal and whose mail is a \
+         customer's: requesters are no agents, whose record this is",
         &[
-            "POST /api/asset-kinds",
-            "PUT /api/asset-kinds/{id}",
-            "POST /api/asset-link-proposals/{id}/accept",
-            "POST /api/asset-link-proposals/{id}/discard",
-            "PUT /api/assets/{id}",
-            "POST /api/assets/{id}/link-into",
-            "POST /api/assets/{id}/remote-sessions",
-            "POST /api/assets/{id}/retire",
-            "POST /api/customers/all",
-            "PUT /api/customers/{id}",
-            "POST /api/customers/{id}/assets",
-            "POST /api/customers/{id}/bring-back",
             "POST /api/customers/{id}/domains",
             "DELETE /api/customers/{id}/domains/{domain}",
-            "POST /api/customers/{id}/external-references",
-            "POST /api/customers/{id}/offboard",
             "POST /api/customers/{id}/requesters",
-            "POST /api/customers/{id}/sites",
-            "PUT /api/customers/{id}/sla",
-            "PUT /api/customers/{id}/sla-values",
-            "DELETE /api/external-references/{id}",
-            "POST /api/imports",
-            "POST /api/imports/preview",
-            "PUT /api/inbox-time-limit",
-            "POST /api/inbox/{id}/attach",
-            "POST /api/inbox/{id}/discard",
-            "POST /api/inbox/{id}/ticket",
-            "POST /api/proposals/{id}/accept",
-            "POST /api/proposals/{id}/discard",
             "PUT /api/requesters/{id}",
             "POST /api/requesters/{id}/addresses",
             "DELETE /api/requesters/{id}/addresses/{address}",
@@ -136,22 +117,18 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "PUT /api/requesters/{id}/key",
             "POST /api/requesters/{id}/merge",
             "POST /api/requesters/{id}/move",
-            "POST /api/services",
-            "PUT /api/services/{id}",
-            "DELETE /api/services/{id}/assets/{asset}",
-            "PUT /api/services/{id}/assets/{asset}",
-            "DELETE /api/services/{id}/customers/{customer}",
-            "PUT /api/services/{id}/customers/{customer}",
-            "POST /api/services/{id}/retire",
-            "PUT /api/sites/{id}",
-            "POST /api/sites/{id}/retire",
-            "PUT /api/sla-settings",
-            "POST /api/slas",
-            "POST /api/slas/{id}/default",
-            "PUT /api/slas/{id}/name",
-            "POST /api/slas/{id}/retire",
-            "POST /api/slas/{id}/versions",
-            "POST /api/slas/{id}/what-if",
+            "PUT /api/topics/{id}/seen-by-requesters",
+        ],
+    ),
+    (
+        "work on tickets, the inbox and proposals, by agents whose role and customer access \
+         have entries when they change",
+        &[
+            "POST /api/inbox/{id}/attach",
+            "POST /api/inbox/{id}/discard",
+            "POST /api/inbox/{id}/ticket",
+            "POST /api/proposals/{id}/accept",
+            "POST /api/proposals/{id}/discard",
             "POST /api/tickets",
             "POST /api/tickets/{number}/announcements",
             "DELETE /api/tickets/{number}/assets/{asset}",
@@ -169,12 +146,59 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "PUT /api/tickets/{number}/services/{service}",
             "PUT /api/tickets/{number}/state",
             "PUT /api/tickets/{number}/topic",
+        ],
+    ),
+    (
+        "the catalog, customers, their references in other systems and imports of them: what an \
+         agent or an add-on may do stays as it was",
+        &[
+            "POST /api/asset-kinds",
+            "PUT /api/asset-kinds/{id}",
+            "POST /api/asset-link-proposals/{id}/accept",
+            "POST /api/asset-link-proposals/{id}/discard",
+            "PUT /api/assets/{id}",
+            "POST /api/assets/{id}/link-into",
+            "POST /api/assets/{id}/retire",
+            "POST /api/customers/all",
+            "PUT /api/customers/{id}",
+            "POST /api/customers/{id}/assets",
+            "POST /api/customers/{id}/bring-back",
+            "POST /api/customers/{id}/external-references",
+            "POST /api/customers/{id}/offboard",
+            "POST /api/customers/{id}/sites",
+            "DELETE /api/external-references/{id}",
+            "POST /api/imports",
+            "POST /api/imports/preview",
+            "POST /api/services",
+            "PUT /api/services/{id}",
+            "DELETE /api/services/{id}/assets/{asset}",
+            "PUT /api/services/{id}/assets/{asset}",
+            "DELETE /api/services/{id}/customers/{customer}",
+            "PUT /api/services/{id}/customers/{customer}",
+            "POST /api/services/{id}/retire",
+            "PUT /api/sites/{id}",
+            "POST /api/sites/{id}/retire",
+        ],
+    ),
+    (
+        "what tickets are measured by and sorted under: what an agent or an add-on may do stays \
+         as it was",
+        &[
+            "PUT /api/customers/{id}/sla",
+            "PUT /api/customers/{id}/sla-values",
+            "PUT /api/inbox-time-limit",
+            "PUT /api/sla-settings",
+            "POST /api/slas",
+            "POST /api/slas/{id}/default",
+            "PUT /api/slas/{id}/name",
+            "POST /api/slas/{id}/retire",
+            "POST /api/slas/{id}/versions",
+            "POST /api/slas/{id}/what-if",
             "POST /api/topics",
             "POST /api/topics/{id}/bring-back",
             "PUT /api/topics/{id}/names",
             "PUT /api/topics/{id}/parent",
             "POST /api/topics/{id}/retire",
-            "PUT /api/topics/{id}/seen-by-requesters",
         ],
     ),
     (
@@ -316,8 +340,9 @@ pub(super) async fn access(db: &PgPool) -> Value {
 
 /// Every route of the API leaves the entries of what it changed, or exported, and none when it is asked
 /// for what is so already; when the entry cannot be written, nothing changes. The routes are all those
-/// of the specification, whatever their method: one added later fails here until it is among those
-/// walked, or among those that need no entry ([`WITHOUT_ENTRY`]) with why.
+/// of the specification, whatever their method, and clippy refuses one that is not in it
+/// (core/clippy.toml): one added later fails here until it is among those walked, or among those that need
+/// no entry ([`WITHOUT_ENTRY`]) with why.
 #[sqlx::test]
 async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let api = Client::new(&db)

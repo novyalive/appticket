@@ -978,8 +978,7 @@ mod tests {
 
     #[sqlx::test]
     async fn the_first_agent_is_an_administrator_and_later_ones_get_the_default(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let first = add(&db, cli, "Ada@Helpdesk.test", "Ada", None, None)
             .await
             .unwrap();
@@ -1013,8 +1012,7 @@ mod tests {
 
     #[sqlx::test]
     async fn the_last_administrator_stays(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let ada = add(&db, cli, "ada@helpdesk.test", "Ada", None, None)
             .await
             .unwrap()
@@ -1046,8 +1044,7 @@ mod tests {
 
     #[sqlx::test]
     async fn nobody_hands_out_more_than_they_hold(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         add(&db, cli, "ada@helpdesk.test", "Ada", None, None)
             .await
             .unwrap();
@@ -1104,8 +1101,7 @@ mod tests {
 
     #[sqlx::test]
     async fn deactivating_ends_sessions_and_unassigns_open_tickets(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         add(&db, cli, "ada@helpdesk.test", "Ada", None, None)
             .await
             .unwrap();
@@ -1168,10 +1164,9 @@ mod tests {
 
     #[sqlx::test]
     async fn changing_ones_own_password_needs_the_current_one(db: PgPool) {
-        let cli = Actor::command_line();
         let ada = add(
             &db,
-            testing::recording(&cli),
+            Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,
@@ -1235,8 +1230,7 @@ mod tests {
     /// command line, can give them one.
     #[sqlx::test]
     async fn an_agent_without_a_local_password_is_given_one_by_who_manages_agents(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         add(&db, cli, "ada@helpdesk.test", "Ada", None, None)
             .await
             .unwrap();
@@ -1324,8 +1318,7 @@ mod tests {
 
     #[sqlx::test]
     async fn the_list_shows_how_each_agent_signs_in_and_when_they_last_did(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let ada = add(
             &db,
             cli,
@@ -1405,8 +1398,7 @@ mod tests {
     /// Ada, the first agent and an Administrator, who acts; and Lena, with a local password and
     /// an identity of the provider, signed in both ways: her two sessions' tokens.
     async fn lena_signed_in_both_ways(db: &PgPool) -> (Uuid, Uuid, String, String) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let ada = add(db, cli, "ada@helpdesk.test", "Ada", None, None)
             .await
             .unwrap()
@@ -1481,8 +1473,7 @@ mod tests {
     /// needs a local password to be unlinked, since linking again depends on the provider.
     #[sqlx::test]
     async fn an_agent_keeps_a_way_to_sign_in(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let (ada, lena, _, _) = lena_signed_in_both_ways(&db).await;
         let by_ada = acting(ada);
         let by_ada = testing::recording(&by_ada);
@@ -1523,8 +1514,7 @@ mod tests {
     /// an Administrator on an Administrator; and nobody on themselves.
     #[sqlx::test]
     async fn sign_in_is_administered_under_the_rules_for_acting_on_an_agent(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let (ada, lena, _, _) = lena_signed_in_both_ways(&db).await;
         let workers = roles::create(&db, cli, "Workers", &[Permission::WorkTickets])
             .await
@@ -1628,8 +1618,7 @@ mod tests {
 
     #[sqlx::test]
     async fn a_linked_agents_name_and_email_are_not_edited(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         add(&db, cli, "ada@helpdesk.test", "Ada", None, None)
             .await
             .unwrap();

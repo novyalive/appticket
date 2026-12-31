@@ -503,7 +503,7 @@ async fn add_ons_hear_whether_a_message_is_automatic(db: PgPool) {
     let events = [crate::addons::MESSAGE_RECEIVED.into()];
     crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &events,

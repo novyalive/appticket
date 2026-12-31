@@ -1033,7 +1033,7 @@ mod tests {
         use hd_addon_sdk::live_details::{self as sdk, in_english};
         let watchtower = crate::addons::register(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             "watchtower",
             "http://127.0.0.1:9",
             &[],
@@ -1218,7 +1218,7 @@ mod tests {
         addon_at(&db, "inventory", &off_url).await;
         crate::addons::set_enabled(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             "inventory",
             false,
         )
@@ -1302,7 +1302,7 @@ mod tests {
         testing::link_addon(&db, srv, "alarms", "alarm-5").await;
         crate::addons::set_enabled(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             "alarms",
             false,
         )

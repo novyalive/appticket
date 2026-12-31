@@ -134,7 +134,7 @@ async fn an_addon_that_does_not_offer_the_bulk_read_or_breaks_its_contract_gives
     }
     crate::addons::set_enabled(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "backups",
         false,
     )
@@ -240,10 +240,9 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
             }
         }
     }));
-    let cli = crate::actor::Actor::command_line();
     crate::addons::set_url(
         &db,
-        crate::testing::recording(&cli),
+        crate::security_record::Recording::command_line(),
         "watchtower",
         &serve(addon).await,
     )
@@ -262,7 +261,7 @@ async fn an_addon_built_on_the_sdk_serves_the_bulk_read(db: PgPool) {
     );
     crate::addons::set_url(
         &db,
-        crate::testing::recording(&cli),
+        crate::security_record::Recording::command_line(),
         "inventory",
         &serve(inventory).await,
     )

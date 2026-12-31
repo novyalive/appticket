@@ -11,8 +11,16 @@ use super::security_record_changes::access;
 use crate::Command;
 use crate::cli;
 
-/// The commands that need no entry, with why.
+/// The commands that need no entry, as [`commands`] has them, with why.
 const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
+    (
+        "where the database is, which every command takes and none changes",
+        &[
+            "hd --database-url --database-url-file --database-host --database-port \
+             --database-name --database-user --database-password --database-password-file \
+             --database-sslmode --database-ca-file",
+        ],
+    ),
     (
         "reading, which changes nothing",
         &[
@@ -22,33 +30,58 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "openapi",
             "role list",
             "role permissions",
-            "sign-in check",
-            "sign-in email-link",
+            "sign-in check --oidc-issuer --oidc-client-id --oidc-client-secret \
+             --oidc-client-secret-file --oidc-label --oidc-authorized-group --oidc-group-claim \
+             --public-url",
+            "sign-in email-link --portal-oidc-issuer --portal-oidc-client-id \
+             --portal-oidc-client-secret --portal-oidc-client-secret-file --portal-oidc-label \
+             --portal-oidc-authorized-group --portal-oidc-group-claim --public-url",
             "sign-in local",
         ],
     ),
     (
-        "the customers of the help desk and what is imported of them, as through the API",
-        &["customer add", "import"],
+        "the customers of the help desk and what is imported of them: neither what an agent nor what an \
+         add-on may do changes",
+        &[
+            "customer add NAME --domain --help-desk",
+            "import --customers --sites --requesters --assets --apply --left-out",
+        ],
     ),
     (
-        "the form of the database, which every other command brings up to date too",
+        "the form of the database and what a new version starts with, also of roles and their \
+         permissions: nobody chooses it, and docs/upgrading.md says it",
         &["migrate"],
     ),
 ];
 
 /// The command that goes on running, with the test that looks at the entries of its start.
 const TESTED_APART: &[(&str, &str)] = &[(
-    "serve",
+    "serve --listen --imap-url --imap-url-file --smtp-url --smtp-url-file --mail-ca-file --mail-from \
+     --mail-from-name --imap-import-existing --imap-poll-seconds --mail-max-message-bytes --web-dir \
+     --frame-ancestors --sign-in-failures --sign-in-window-seconds --sign-in-links-per-domain \
+     --trusted-proxies --session-idle-minutes --session-max-hours --public-url --oidc-issuer \
+     --oidc-client-id --oidc-client-secret --oidc-client-secret-file --oidc-label \
+     --oidc-authorized-group --oidc-group-claim --portal-oidc-issuer --portal-oidc-client-id \
+     --portal-oidc-client-secret --portal-oidc-client-secret-file --portal-oidc-label \
+     --portal-oidc-authorized-group --portal-oidc-group-claim",
     "`the_core_records_the_sessions_it_ends_as_it_starts`, of the process itself",
 )];
 
-/// Each command there is to give, such as `role add`: also one that has others under it and does
-/// something of its own without them, such as `sign-in local`.
+/// Each command there is to give, with what it takes, such as `role rename NAME NEW_NAME`, so that an
+/// option it is given later is looked at too: also one that has others under it and does something of
+/// its own without them, such as `sign-in local`, and `hd` itself, with what every command takes.
 fn commands(command: &clap::Command, path: &str) -> Vec<String> {
     let mut found = Vec::new();
-    if !command.is_subcommand_required_set() {
-        found.push(path.to_owned());
+    let takes: Vec<String> = command
+        .get_arguments()
+        .map(|arg| match arg.get_long() {
+            Some(option) => format!(" --{option}"),
+            None => format!(" {}", arg.get_id().as_str().to_uppercase()),
+        })
+        .collect();
+    if !command.is_subcommand_required_set() || !takes.is_empty() {
+        let name = if path.is_empty() { "hd" } else { path };
+        found.push(name.to_owned() + &takes.concat());
     }
     for under in command.get_subcommands() {
         let path = format!("{path} {}", under.get_name());
@@ -58,7 +91,7 @@ fn commands(command: &clap::Command, path: &str) -> Vec<String> {
 }
 
 /// Runs `hd` with `args`, as its own `main` does once it has the database.
-async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
+pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
     let args = [&["hd"], args].concat();
     match crate::tests::parse(&args)?.command {
         Command::Customer(command) => cli::customer(db, command).await,
@@ -75,7 +108,7 @@ async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
 
 /// A command that leaves entries.
 struct Change {
-    /// As the command line has it, without its arguments.
+    /// As [`commands`] has it.
     command: &'static str,
     args: &'static [&'static str],
     /// The kind of each entry it leaves, and what it concerns.
@@ -106,86 +139,111 @@ const fn once(change: Change) -> Change {
 
 const BO: &str = "bo@northgate.test";
 
+/// An identity provider for agents, as `serve` and `hd sign-in local off` take it.
+pub(super) const STAFF_PROVIDER: &[&str] = &[
+    "--oidc-issuer",
+    "https://login.example.com/realms/staff",
+    "--oidc-client-id",
+    "helpdesk",
+    "--oidc-client-secret",
+    "invented-secret",
+    "--public-url",
+    "https://helpdesk.example.com",
+];
+
+/// An identity provider for requesters, as `serve` and `hd sign-in email-link off` take it.
+pub(super) const CUSTOMERS_PROVIDER: &[&str] = &[
+    "--portal-oidc-issuer",
+    "https://login.example.com/realms/customers",
+    "--portal-oidc-client-id",
+    "helpdesk-portal",
+    "--portal-oidc-client-secret",
+    "invented-secret",
+    "--public-url",
+    "https://helpdesk.example.com",
+];
+
 const WALKED: &[Change] = &[
     once(change(
-        "role add",
+        "role add NAME --permission",
         &["Front desk", "--permission", "tickets.reply"],
         &[("role.created", "Front desk")],
     )),
     once(change(
-        "agent add",
+        "agent add EMAIL --name --role --password --password-file",
         &[BO, "--name", "Bo"],
         &[("agent.added", "Bo")],
     )),
     change(
-        "agent set-role",
+        "agent set-role EMAIL ROLE",
         &[BO, "Front desk"],
         &[("agent.role_changed", "Bo")],
     ),
     once(change(
-        "agent set-password",
+        "agent set-password EMAIL --password --password-file",
         &[BO],
         &[("agent.password_reset", "Bo")],
     )),
-    change("agent deactivate", &[BO], &[("agent.deactivated", "Bo")]),
-    change("agent reactivate", &[BO], &[("agent.reactivated", "Bo")]),
     change(
-        "role set",
+        "agent deactivate EMAIL",
+        &[BO],
+        &[("agent.deactivated", "Bo")],
+    ),
+    change(
+        "agent reactivate EMAIL",
+        &[BO],
+        &[("agent.reactivated", "Bo")],
+    ),
+    change(
+        "role set NAME --permission",
         &["Front desk", "--permission", "tickets.open"],
         &[("role.permissions_changed", "Front desk")],
     ),
     once(change(
-        "role rename",
+        "role rename NAME NEW_NAME",
         &["Front desk", "Reception"],
         &[("role.renamed", "Front desk")],
     )),
     change(
-        "role default",
+        "role default NAME",
         &["Reception"],
         &[("role.made_default", "Reception")],
     ),
     once(change(
-        "role remove",
+        "role remove NAME",
         &["Unused"],
         &[("role.removed", "Unused")],
     )),
     once(change(
-        "addon add",
+        "addon add NAME --url --event --scope",
         &["watchtower", "--url", "https://watchtower.example.com"],
         &[("addon.registered", "watchtower")],
     )),
     change(
-        "addon disable",
+        "addon disable NAME",
         &["watchtower"],
         &[("addon.switched_off", "watchtower")],
     ),
     change(
-        "addon enable",
+        "addon enable NAME",
         &["watchtower"],
         &[("addon.switched_on", "watchtower")],
     ),
     change(
-        "addon set-url",
+        "addon set-url NAME URL",
         &["watchtower", "https://watchtower.example.com/hd"],
         &[("addon.url_changed", "watchtower")],
     ),
     once(change(
-        "addon new-token",
+        "addon new-token NAME",
         &["watchtower"],
         &[("addon.secrets_issued", "watchtower")],
     )),
     change(
-        "sign-in local off",
-        &[
-            "--oidc-issuer",
-            "https://login.example.com/realms/staff",
-            "--oidc-client-id",
-            "helpdesk",
-            "--oidc-client-secret",
-            "invented-secret",
-            "--public-url",
-            "https://helpdesk.example.com",
-        ],
+        "sign-in local off --session-idle-minutes --session-max-hours --oidc-issuer --oidc-client-id \
+         --oidc-client-secret --oidc-client-secret-file --oidc-label --oidc-authorized-group \
+         --oidc-group-claim --public-url",
+        STAFF_PROVIDER,
         &[("local_sign_in.switched_off", "local_sign_in")],
     ),
     change(
@@ -194,17 +252,10 @@ const WALKED: &[Change] = &[
         &[("local_sign_in.switched_on", "local_sign_in")],
     ),
     change(
-        "sign-in email-link off",
-        &[
-            "--portal-oidc-issuer",
-            "https://login.example.com/realms/customers",
-            "--portal-oidc-client-id",
-            "helpdesk-portal",
-            "--portal-oidc-client-secret",
-            "invented-secret",
-            "--public-url",
-            "https://helpdesk.example.com",
-        ],
+        "sign-in email-link off --session-idle-minutes --session-max-hours --portal-oidc-issuer \
+         --portal-oidc-client-id --portal-oidc-client-secret --portal-oidc-client-secret-file \
+         --portal-oidc-label --portal-oidc-authorized-group --portal-oidc-group-claim --public-url",
+        CUSTOMERS_PROVIDER,
         &[("portal_email_link.switched_off", "portal_email_link")],
     ),
     change(
@@ -216,8 +267,9 @@ const WALKED: &[Change] = &[
 
 /// Every `hd` command leaves the entries of what it changed, made by the command line and from no
 /// address, and none when what it is asked for is so already; when the entry cannot be written, it fails
-/// and nothing changes. The commands are those `hd` takes: one added later fails here until it is among
-/// those walked, or among those that need no entry ([`WITHOUT_ENTRY`]) with why.
+/// and nothing changes. The commands are those `hd` takes: one added later, or an option added to
+/// one, fails here until it is among those walked, or among those that need none ([`WITHOUT_ENTRY`]) with
+/// why.
 #[sqlx::test]
 async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let mut given = commands(&<crate::Cli as clap::CommandFactory>::command(), "");
@@ -228,8 +280,8 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
     given.sort();
     assert_eq!(
         given, known,
-        "a command that changes what others may do is to leave an entry and be walked here; any other \
-         is to be named in WITHOUT_ENTRY with why"
+        "a command that changes what others may do, also by an option, is to leave an entry and be walked \
+         here; any other is to be named in WITHOUT_ENTRY with why"
     );
 
     let api = Client::new(&db).await;
@@ -240,7 +292,12 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         .unwrap();
     role_with(&db, "Unused", &[]).await;
     for change in WALKED {
-        let command: Vec<&str> = change.command.split(' ').collect();
+        // Without what it takes, which `args` gives.
+        let command: Vec<&str> = change
+            .command
+            .split(' ')
+            .take_while(|word| word.starts_with(|first: char| first.is_lowercase()))
+            .collect();
         let args = [&command, change.args].concat();
         let before = access(&db).await;
         refuse_entries(&db, true).await;

@@ -22,6 +22,7 @@
 //! ([`forwarding`]).
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -432,14 +433,26 @@ fn customers_in(values: &Option<Value>) -> Vec<Uuid> {
 const ISSUED: &str = "issued";
 
 /// `url` without what in it may be a secret, as an entry holds it: its user name, password, query and
-/// fragment. None when it cannot be read as a web address, so that nobody can tell what it holds.
+/// fragment. None when it cannot be read as a web address, or has an `@` after its host
+/// ([`at_after_the_host`]), so that nobody can tell what it holds.
 fn without_secrets(url: &str) -> Option<String> {
     let mut url = url::Url::parse(url).ok().filter(|url| url.has_host())?;
+    if at_after_the_host(&url) {
+        return None;
+    }
     url.set_username("").ok()?;
     url.set_password(None).ok()?;
     url.set_query(None);
     url.set_fragment(None);
     Some(url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// Whether `url` has an `@` after its host, also percent-encoded. In a user name or password that has a
+/// `/`, `\`, `?` or `#` not percent-encoded, the host ends there: what is read as the host, the port and the
+/// rest are then parts of them.
+pub(crate) fn at_after_the_host(url: &url::Url) -> bool {
+    let rest = &url[url::Position::BeforePath..];
+    rest.contains('@') || rest.contains("%40")
 }
 
 impl What<'_> {
@@ -756,9 +769,9 @@ pub struct SecurityRecordEntry {
     /// an account that no agent has.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
-    /// address or an identity provider's URL of more than 255 characters is cut in the entry, `…` in
-    /// the place of the rest. An account that no agent has is only said to be unknown, without what was
-    /// typed for it. Null for what `concerns_id` is null for.
+    /// address or the URL of an identity provider or an add-on of more than 255 characters is cut in the
+    /// entry, `…` in the place of the rest. An account that no agent has is only said to be unknown,
+    /// without what was typed for it. Null for what `concerns_id` is null for.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
@@ -768,7 +781,8 @@ pub struct SecurityRecordEntry {
     /// The values before a change, by name, such as `role_name` or `permissions`: what the kind says
     /// changed, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,
     /// and when nothing was there before. A customer is there by its identifier only, a new secret as
-    /// `issued`, and a URL without its user name, password, query and fragment, null when it cannot be read.
+    /// `issued`, and a URL without its user name, password, query and fragment: null when it cannot be
+    /// read, or has an `@` after its host, as when a part of a password is there.
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub before: Option<Value>,
     /// The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
@@ -831,7 +845,17 @@ pub struct Recording<'a> {
     pub clock: &'a Clock,
 }
 
-/// How many characters of a name, an address or an issuer an entry holds, whatever their own length:
+impl Recording<'static> {
+    /// What an `hd` command does, by the system's clock.
+    pub fn command_line() -> Recording<'static> {
+        static COMMAND_LINE: LazyLock<(Actor, Clock)> =
+            LazyLock::new(|| (Actor::command_line(), Clock::system()));
+        let (by, clock) = &*COMMAND_LINE;
+        Recording { by, clock }
+    }
+}
+
+/// How many characters of a name, an address or a URL an entry holds, whatever their own length:
 /// entries stay for long, and nobody shortens them later.
 const LONGEST: usize = 255;
 

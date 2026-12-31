@@ -2622,7 +2622,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on\nfailed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before\nand after, those of how long the record is kept and where it is sent, and what agents exported. The\nmost recent first, 50 at a time. With filters, only the entries they leave: `next` then goes on under\nthe same ones. Nobody changes them, and each is removed once its retention time has passed. Needs the\npermission to read it (`security_record.view`) and access to all customers.",
+        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on failed\nsign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the ways to sign in and\nfigures per agent, with the values before and after, those of how long the record is kept and where\nit is sent, and what agents exported. The most recent first, 50 at a time. With filters, only the\nentries they leave: `next` then goes on under the same ones. Nobody changes them, and each is\nremoved once its retention time has passed. Needs the permission to read it (`security_record.view`)\nand access to all customers.",
         "operationId": "list",
         "parameters": [
           {
@@ -18298,7 +18298,7 @@
               "object",
               "null"
             ],
-            "description": "The values before a change, by name, such as `role_name` or `permissions`: what the kind says\nchanged, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,\nand when nothing was there before. A customer is there by its identifier only, a new secret as\n`issued`, and a URL without its user name, password, query and fragment, null when it cannot be read.",
+            "description": "The values before a change, by name, such as `role_name` or `permissions`: what the kind says\nchanged, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,\nand when nothing was there before. A customer is there by its identifier only, a new secret as\n`issued`, and a URL without its user name, password, query and fragment: null when it cannot be\nread, or has an `@` after its host, as when a part of a password is there.",
             "additionalProperties": {},
             "propertyNames": {
               "type": "string"
@@ -18338,7 +18338,7 @@
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or an identity provider's URL of more than 255 characters is cut in the entry, `…` in\nthe place of the rest. An account that no agent has is only said to be unknown, without what was\ntyped for it. Null for what `concerns_id` is null for."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or the URL of an identity provider or an add-on of more than 255 characters is cut in the\nentry, `…` in the place of the rest. An account that no agent has is only said to be unknown,\nwithout what was typed for it. Null for what `concerns_id` is null for."
           },
           "customers": {
             "type": "array",

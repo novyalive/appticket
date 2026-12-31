@@ -72,7 +72,7 @@ async fn an_event_answered_with_a_redirect_is_not_delivered_and_is_retried(db: P
     .await;
     crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "watchtower",
         &url,
         &[TICKET_OPENED.into()],

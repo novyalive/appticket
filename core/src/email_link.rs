@@ -6,9 +6,10 @@
 
 use sqlx::{PgExecutor, PgPool};
 
-use crate::auth::{self, OpenedWith, SessionLimits, SessionStore};
+use crate::auth::SessionLimits;
 use crate::error::{Result, rule};
-use crate::security_record::{self, Concerned, Recording, What, Written};
+use crate::security_record::Recording;
+use crate::way_to_sign_in::WayToSignIn;
 
 /// What only an Administrator can do, or the command line, as its refusal says it; no route reaches it.
 const SWITCH: &str = "switch the portal's e-mail link on or off";
@@ -47,24 +48,16 @@ pub(crate) async fn usable_for_a_link(
     )
 }
 
-/// As [`switched_on`], with the settings held until the transaction ends.
-async fn hold(tx: &mut sqlx::PgConnection) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT portal_email_link FROM installation_settings FOR UPDATE")
-            .fetch_one(tx)
-            .await?,
-    )
-}
-
 /// Switches the e-mail link off: the links not yet followed are void, with their e-mail if still
 /// queued, and every session opened with a link ends, while those opened through the identity
 /// provider for requesters stay. Refused while no identity provider for requesters is configured.
-/// Returns how many sessions ended.
+/// Returns how many sessions still open by `limits` ended.
 pub async fn switch_off(
     db: &PgPool,
     recording: Recording<'_>,
+    limits: &SessionLimits,
     provider_configured: bool,
-) -> Result<u64> {
+) -> Result<i64> {
     recording.by.grant().require_administrator(SWITCH)?;
     if !provider_configured {
         return rule(
@@ -72,65 +65,16 @@ pub async fn switch_off(
              configured: requesters could not sign in to the portal at all",
         );
     }
-    let mut tx = db.begin().await?;
-    let was_on = hold(&mut tx).await?;
-    sqlx::query("UPDATE installation_settings SET portal_email_link = false")
-        .execute(&mut *tx)
-        .await?;
-    void_links(&mut tx).await?;
-    let ended = sqlx::query("DELETE FROM requester_sessions WHERE opened_with = 'email_link'")
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    let what = if was_on {
-        Some(What::PortalEmailLinkSwitched { on: false })
-    } else {
-        (ended > 0).then_some(What::PortalEmailLinkSessionsEnded(ended as i64))
-    };
-    let entry = match what {
-        Some(what) => Some(write(&mut tx, recording, what).await?),
-        None => None,
-    };
-    tx.commit().await?;
-    security_record::log(entry);
-    Ok(ended)
-}
-
-/// Voids the links not yet followed. The sessions opened with one are ended after it, in this order, so
-/// that a link being followed at the same moment either is voided first, and opens nothing, or
-/// opens its session before the sessions are ended.
-async fn void_links(tx: &mut sqlx::PgConnection) -> Result<()> {
-    sqlx::query("DELETE FROM portal_sign_in_links")
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
-/// Writes the entry of `what`, which concerns the portal's e-mail link.
-async fn write(
-    tx: &mut sqlx::PgConnection,
-    recording: Recording<'_>,
-    what: What<'_>,
-) -> sqlx::Result<Written> {
-    security_record::write(tx, recording, what, &Concerned::PortalEmailLink).await
+    WayToSignIn::PortalEmailLink
+        .switch_off(db, recording, limits)
+        .await
 }
 
 /// Switches the e-mail link back on. Always possible, so that an identity provider for requesters
 /// that cannot be reached never locks requesters out.
 pub async fn switch_on(db: &PgPool, recording: Recording<'_>) -> Result<()> {
     recording.by.grant().require_administrator(SWITCH)?;
-    let mut tx = db.begin().await?;
-    if hold(&mut tx).await? {
-        return Ok(());
-    }
-    sqlx::query("UPDATE installation_settings SET portal_email_link = true")
-        .execute(&mut *tx)
-        .await?;
-    let what = What::PortalEmailLinkSwitched { on: true };
-    let entry = write(&mut tx, recording, what).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
+    WayToSignIn::PortalEmailLink.switch_on(db, recording).await
 }
 
 /// What the core does about the e-mail link as it starts: with it switched off and an identity
@@ -146,7 +90,7 @@ pub async fn at_startup(
     provider_configured: bool,
 ) -> Result<i64> {
     let mut tx = db.begin().await?;
-    if hold(&mut tx).await? {
+    if WayToSignIn::PortalEmailLink.hold(&mut tx).await? {
         return Ok(0);
     }
     if !provider_configured {
@@ -161,31 +105,19 @@ pub async fn at_startup(
         "the e-mail link is off: requesters sign in to the portal through the identity provider \
          for requesters"
     );
-    void_links(&mut tx).await?;
-    let ended = auth::end_all_opened_with(
-        &mut tx,
-        SessionStore::Requesters,
-        OpenedWith::EmailLink,
-        limits,
-    )
-    .await?;
-    let entry = if ended > 0 {
-        let what = What::PortalEmailLinkSessionsEnded(ended);
-        Some(write(&mut tx, recording, what).await?)
-    } else {
-        None
-    };
-    tx.commit().await?;
+    let ended = WayToSignIn::PortalEmailLink
+        .end_those_left(tx, recording, limits)
+        .await?;
     if ended > 0 {
         tracing::info!(ended, "portal sessions opened with an e-mail link ended");
     }
-    security_record::log(entry);
     Ok(ended)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::actor::Actor;
+    use crate::security_record::Recording;
     use sqlx::PgPool;
 
     fn limits() -> crate::auth::SessionLimits {
@@ -215,7 +147,7 @@ mod tests {
             0
         );
 
-        crate::email_link::switch_off(&db, crate::testing::recording(&Actor::command_line()), true)
+        crate::email_link::switch_off(&db, Recording::command_line(), &limits(), true)
             .await
             .unwrap();
         crate::portal::open_session(&db, ada, "ada@brightfield.test", now)
@@ -278,9 +210,14 @@ mod tests {
                 .await
                 .unwrap()
         };
-        super::switch_off(&db, crate::testing::recording(&Actor::command_line()), true)
-            .await
-            .unwrap();
+        super::switch_off(
+            &db,
+            Recording::command_line(),
+            &super::tests::limits(),
+            true,
+        )
+        .await
+        .unwrap();
         send(true).await.unwrap();
         assert_eq!(queued().await, 0);
         send(false).await.unwrap();

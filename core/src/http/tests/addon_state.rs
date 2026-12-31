@@ -243,7 +243,6 @@ async fn an_administrator_changes_an_addon_s_url(db: PgPool) {
 /// role counts as it is at each request, and the command line changes the URL.
 #[sqlx::test]
 async fn managing_addons_does_not_change_an_addon_s_url(db: PgPool) {
-    use crate::actor::Actor;
     use crate::cli::AddonCommand;
 
     let managers = role_with(&db, "Add-ons", &[Permission::ManageAddons]).await;
@@ -279,8 +278,7 @@ async fn managing_addons_does_not_change_an_addon_s_url(db: PgPool) {
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}: {json}");
     }
 
-    let cli = Actor::command_line();
-    let cli = testing::recording(&cli);
+    let cli = crate::security_record::Recording::command_line();
     let role = |name| crate::roles::id_by_name(&db, name);
     let administrators = role("Administrator").await.unwrap();
     crate::agents::set_role(&db, cli, api.agent, administrators)
@@ -358,7 +356,7 @@ async fn an_addon_built_on_the_sdk_reports_its_conflicts(db: PgPool) {
     let api = Client::new(&db).await;
     let registered = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "watchtower",
         "http://127.0.0.1:9",
         &[],

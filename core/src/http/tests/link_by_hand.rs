@@ -841,7 +841,7 @@ async fn the_other_addons_of_an_asset_linked_by_hand_pass_to_the_chosen_one(db: 
         .unwrap();
     crate::addons::set_enabled(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "rackmon",
         false,
     )
@@ -876,7 +876,7 @@ async fn the_other_addons_of_an_asset_linked_by_hand_pass_to_the_chosen_one(db: 
     );
     crate::addons::set_enabled(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "rackmon",
         true,
     )
@@ -1829,7 +1829,7 @@ async fn switching_an_addon_off_does_not_wait_for_a_link_by_hand(db: PgPool) {
         assert!(testing::some_statement_waits_for_a_lock(&db).await);
         crate::addons::set_enabled(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             "netscope",
             false,
         )

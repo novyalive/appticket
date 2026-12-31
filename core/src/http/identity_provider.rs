@@ -589,7 +589,7 @@ pub(super) mod tests {
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
         crate::agents::add(
             db,
-            crate::testing::recording(&Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             email,
             name,
             None,
@@ -696,7 +696,8 @@ pub(super) mod tests {
         let before = before.cookie("hd_session").expect("a session");
         crate::local_sign_in::switch_off(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            crate::security_record::Recording::command_line(),
+            &crate::auth::SessionLimits::for_tests(),
             true,
         )
         .await

@@ -58,6 +58,10 @@ fn page(
 /// `api` plus the UI built into `dir`: hashed files under `/assets/` (404 when missing), other
 /// files of `dir`, `portal/index.html` for any other path under `/portal/`, and `index.html` for
 /// any other path. Unknown `/api` paths stay JSON errors.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the files of the UI are only read, and are no route of the API"
+)]
 pub fn with_web(api: Router, dir: &Path) -> Router {
     let hashed = ServeDir::new(dir.join("assets"));
     let assets = service_fn(move |request: Request| {

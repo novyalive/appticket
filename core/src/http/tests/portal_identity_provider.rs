@@ -1158,7 +1158,8 @@ async fn administration_shows_how_requesters_sign_in(db: PgPool) {
     );
     crate::email_link::switch_off(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
+        &crate::auth::SessionLimits::for_tests(),
         true,
     )
     .await
@@ -1433,7 +1434,7 @@ async fn keycloak_sign_ins_the_rules_refuse_get_the_same_answer(db: PgPool) {
 async fn an_agents_sign_in_does_not_come_back_to_the_portal(db: PgPool) {
     crate::agents::add(
         &db,
-        testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "lena.marsh@example.com",
         "Lena",
         None,

@@ -56,7 +56,7 @@ pub async fn asset_kind(db: &PgPool, name: &str) -> Uuid {
 pub async fn addon(db: &PgPool, name: &str) -> crate::addons::Registered {
     crate::addons::register(
         db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         name,
         "http://127.0.0.1:9",
         &[],
@@ -321,8 +321,8 @@ pub async fn assign(db: &PgPool, number: i64, agent: Option<Uuid>) -> crate::err
 
 /// Deactivates the agent as `hd agent deactivate` does, which no agent makes; how many tickets lost them.
 pub async fn deactivate(db: &PgPool, agent: Uuid) -> crate::error::Result<u64> {
-    let cli = crate::actor::Actor::command_line();
-    crate::agents::deactivate(db, recording(&cli), agent).await
+    let cli = crate::security_record::Recording::command_line();
+    crate::agents::deactivate(db, cli, agent).await
 }
 
 /// What `by` does, recorded by the system's clock.
@@ -451,7 +451,7 @@ pub async fn serve(app: axum::Router) -> String {
 pub async fn addon_at(db: &PgPool, name: &str, url: &str) -> crate::addons::Registered {
     crate::addons::register(
         db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         name,
         url,
         &[],

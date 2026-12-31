@@ -568,6 +568,10 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(portal_identity_provider::routes())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the specification is not in itself; reading it changes nothing"
+)]
 pub fn router(state: AppState) -> Router {
     let (router, spec) = api_router().split_for_parts();
     let own_origin = state.own_origin.clone();

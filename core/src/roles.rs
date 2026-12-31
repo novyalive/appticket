@@ -591,7 +591,7 @@ mod tests {
         assert!(!roles[2].default && !roles[2].administrator);
         let id = create(
             &db,
-            testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "Everything",
             &Permission::ALL,
         )
@@ -606,8 +606,7 @@ mod tests {
 
     #[sqlx::test]
     async fn roles_are_guarded(db: PgPool) {
-        let cli = Actor::command_line();
-        let cli = testing::recording(&cli);
+        let cli = Recording::command_line();
         let roles = list(&db).await.unwrap();
         let (admin, default) = (roles[0].id, roles[1].id);
         assert!(matches!(

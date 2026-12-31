@@ -1,3 +1,7 @@
+// The tests serve add-ons and identity providers of their own. Clippy looks at the core's own routes where
+// it is built without the tests (core/clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -74,6 +78,7 @@ mod tls;
 mod topics;
 mod triage;
 mod waiting;
+mod way_to_sign_in;
 mod working_time;
 
 #[derive(Parser)]
@@ -152,13 +157,8 @@ enum Command {
         #[arg(long, env = "HD_TRUSTED_PROXIES", default_value = "", hide_default_value = true,
             value_parser = http::parse_proxies)]
         trusted_proxies: http::TrustedProxies,
-        /// Minutes without the agent's activity after which their session ends (5 to 480, and
-        /// not more than HD_SESSION_MAX_HOURS). The UI's own refreshes are no activity.
-        #[arg(long, env = "HD_SESSION_IDLE_MINUTES", default_value_t = 60)]
-        session_idle_minutes: u32,
-        /// Hours after the sign-in at which a session ends, whatever the agent does (1 to 24).
-        #[arg(long, env = "HD_SESSION_MAX_HOURS", default_value_t = 10)]
-        session_max_hours: u32,
+        #[command(flatten)]
+        session_limits: auth::SessionLimitSettings,
         /// The address agents open the help desk at, such as https://helpdesk.example.com:
         /// https:// unless on this machine. The identity providers send agents and requesters
         /// back to it after they sign in; needed with an identity provider. A browser that names
@@ -262,13 +262,12 @@ async fn main() -> anyhow::Result<()> {
             sign_in_window_seconds,
             sign_in_links_per_domain,
             trusted_proxies,
-            session_idle_minutes,
-            session_max_hours,
+            session_limits,
             public_url,
             identity_provider,
             portal_identity_provider,
         } => {
-            let session_limits = auth::SessionLimits::new(session_idle_minutes, session_max_hours)?;
+            let session_limits = session_limits.limits()?;
             // A provider configured in part stops the core; one that is down at startup does not,
             // since it is asked only when an agent signs in through it.
             let (identity_provider, identity_provider_activity) = match oidc::Config::from_settings(
