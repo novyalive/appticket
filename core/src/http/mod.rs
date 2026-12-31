@@ -390,6 +390,7 @@ pub struct AppState {
     pub exports: exports::Exports,
     /// The turns that the what-ifs of the SLAs being edited take.
     pub what_ifs: what_ifs::WhatIfs,
+    pub syslog_tries: security_record::SyslogTries,
 }
 
 impl AppState {
@@ -445,6 +446,7 @@ impl AppState {
             after_answer: tokio_util::task::TaskTracker::new(),
             exports: Default::default(),
             what_ifs: Default::default(),
+            syslog_tries: Default::default(),
         }
     }
 
@@ -651,6 +653,8 @@ pub enum ApiError {
     TooManyWhatIfs,
     /// A what-if of an SLA given up, as it takes too long to count.
     WhatIfTooLong,
+    /// A syslog server to be tried while as many as can be at once are.
+    TooManySyslogTries,
     Internal(anyhow::Error),
 }
 
@@ -762,6 +766,14 @@ impl IntoResponse for ApiError {
                     StatusCode::SERVICE_UNAVAILABLE,
                     "how other SLAs would have gone is being counted: try again in a moment"
                         .to_owned(),
+                )
+            }
+            ApiError::TooManySyslogTries => {
+                retry_after = Some(15);
+                code = Some(ProblemCode::TooManySyslogTries);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "other syslog servers are being tried: try again in a few seconds".to_owned(),
                 )
             }
             ApiError::WhatIfTooLong => {
@@ -1037,6 +1049,8 @@ pub enum ProblemCode {
     TooManyWhatIfs,
     /// What an SLA being edited would have done, given up as it took too long to count.
     WhatIfTooLong,
+    /// A syslog server to be tried while others are.
+    TooManySyslogTries,
 }
 
 /// The header with which the UI says that a request is one it makes on its own, such as a

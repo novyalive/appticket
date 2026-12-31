@@ -379,26 +379,28 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   5425), with the entry as structured data. They go over plain TCP (RFC 6587) only when whoever sets the
   server up says that they know that the entries can be read on the way; the entry of the change has which of
   the two it is. Only an agent with the Administrator role tries a server, sets it up, changes or removes it,
-  in Administration, and whoever reads the record sees it. Each of the three has an
-  entry, with the server before and after and the authority of its certificate by fingerprint; setting
-  the same server changes nothing and has none.
+  in Administration, and whoever reads the record sees it. Setting up, changing and
+  removing each have an entry, with the server before and after and the authority of its certificate by
+  fingerprint; setting the same server changes nothing and has none.
 - The server's certificate must be for the name or the address the server is given by, and of a public
   authority or, when certificates of authorities are given with the server, of one of those and no
   other. A private key given in their place is refused, and nothing of it is kept.
 - Trying a server sends it one test message, which is no entry, and saves nothing. The answer says that the
-  server took it or gives one of a list of reasons, and nothing that the server sent, nor does the log.
+  server took it or gives one of a list of reasons, and nothing that the server sent, nor does the log. Each
+  core tries two servers at a time, and refuses to try another until one ends.
 - Each kind of entry has one severity: critical, error, warning, notice or informational. Entries less
   severe than the lowest one chosen, which is informational unless changed, are not sent and do not wait:
-  a change of it holds for the entries made from then on. The entry of a change of the server is sent
-  when the lowest severity until then or the new one lets it, so that the server is told before it is sent
-  less.
-- Before a server is replaced or removed it is sent the entry of that change, whatever the lowest severity
-  it is sent. It has 5 seconds: then the change goes ahead, and its entry says that the server did not receive
-  it. Meanwhile any other change of the server is refused. A change of the lowest severity alone replaces no
-  server.
+  a change of it holds for the entries made from then on.
+- Before a server is replaced, sent less or removed it is sent the entry of that change, whatever the lowest
+  severity it is sent. It is replaced when it is reached or checked in any other way. It has 5 seconds: then
+  the change goes ahead, and its entry says that the server did not confirm that it received it. Meanwhile
+  any other change of the server is refused, and no connection is begun to send the entries that wait. An
+  agent who is no longer an Administrator by then changes nothing.
 - Forwarding starts with the entry of the setting up. When the server is changed, the entries that wait
-  go to the new one, and so does the entry of the change. When it is removed nothing more is sent, not the
-  entries that wait either, and a server set up later gets the entries from then on.
+  go to the new one, and so does the entry of the change if its lowest severity lets it. A server that stays
+  and will be sent less is sent it again until it confirms it, whatever its severity, and no more after that.
+  When the server is removed no connection is begun any more, not for the entries that wait either, and a
+  server set up later gets the entries from then on.
 - Entries are sent in the order of the record, one core at a time, and wait while the server does not
   take them, whatever becomes of the core meanwhile. One committed after a later one was sent goes after
   it. An entry counts as sent once the server has closed the connection that carried it, after the core
@@ -406,8 +408,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   same identifier. One that the server never takes holds back those after it: none is left out. No sign-in
   and no change but that of the server waits for any of this. An entry whose retention time passes before it
   was sent is removed as any other, and is not sent: these are counted, from the setting up of the server on.
-- Whoever reads the record is told that entries are not arriving from the third attempt that fails, with when
-  the first one did, how many entries wait and why the last attempt failed, until none waits any more.
+- Whoever reads the record is told that entries are not arriving from the third attempt that fails, once 15
+  seconds have passed since the first one did, with that time, how many entries wait and why the last attempt
+  failed, until none waits any more.
 - An entry too long for one message goes in several, numbered, that together have all of it: none is cut.
 
 ## Tickets

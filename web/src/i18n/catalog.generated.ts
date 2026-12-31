@@ -41,6 +41,7 @@ export interface Messages {
   "error.atRiskOutOfRange": { plural: false; placeholders: never; tags: never }
   "error.notFromOwnPages": { plural: false; placeholders: never; tags: never }
   "error.tooManyExports": { plural: false; placeholders: never; tags: never }
+  "error.tooManySyslogTries": { plural: false; placeholders: never; tags: never }
   "error.tooManyWhatIfs": { plural: false; placeholders: never; tags: never }
   "error.whatIfTooLong": { plural: false; placeholders: never; tags: never }
   "error.brokenOff": { plural: false; placeholders: never; tags: never }
@@ -1833,7 +1834,7 @@ export interface Messages {
   "securityRecord.noCustomer": { plural: false; placeholders: never; tags: never }
   "securityRecord.customersGone": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.withoutPassword": { plural: false; placeholders: never; tags: never }
-  "securityRecord.serverMissedIt": { plural: false; placeholders: never; tags: never }
+  "securityRecord.serverDidNotConfirm": { plural: false; placeholders: never; tags: never }
   "securityRecord.firstPassword": { plural: false; placeholders: never; tags: never }
   "securityRecord.atSignIn": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.agent": { plural: false; placeholders: never; tags: never }

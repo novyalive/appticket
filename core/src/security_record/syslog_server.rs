@@ -4,10 +4,11 @@
 //!
 //! # The server until now is told first
 //!
-//! The entry of a change goes to the server used until then before another takes over or none does, so that
-//! the sending never stops without a word there. An entry never changes, and says when that server did not
-//! receive it: so the core tells it before it writes the entry. No transaction is open meanwhile. The change
-//! has the server's row for itself instead, for [`CHANGE_TAKES`] at most, and any other is refused.
+//! The entry of a change goes to the server used until then before another takes over, none does or it is
+//! sent less, so that the sending never stops without a word there. An entry never changes, and says when
+//! that server did not confirm that it received it: so the core tells it before it writes the entry. No
+//! transaction is open meanwhile. The change has the server's row for itself instead, for [`CHANGE_TAKES`]
+//! at most: any other is refused, and the entries that wait stay where they are.
 //!
 //! What the change writes is written once before, and undone: what the database refuses is refused before
 //! the server is told of anything, and the server is sent the entry as it will be. Should writing it fail
@@ -48,16 +49,19 @@ const PORT_WITHOUT_ENCRYPTION: u16 = 514;
 /// How long trying a server takes at most.
 const TRYING: Duration = Duration::from_secs(15);
 
-/// How long the server until now has to receive the entry of its change, which then goes ahead.
+/// How long the server until now has to confirm the entry of its change, which then goes ahead.
 const TELLING: Duration = Duration::from_secs(5);
 
 /// How long a change has the server's row for itself: more than telling the server and writing take. One
-/// whose core ended meanwhile holds the others up for so long, and for as long as clocks are apart.
+/// whose core ended meanwhile holds up the others, and the sending of what waits, for so long and for as long
+/// as clocks are apart.
 const CHANGE_TAKES: Duration = Duration::from_secs(30);
 
-/// From how many failed attempts on who reads the record is told that entries are not arriving: the first
-/// ones are within some 15 seconds, so that a server that restarts goes unsaid.
+/// From how many failed attempts on who reads the record is told that entries are not arriving, and how long
+/// after the first of them: a server that restarts goes unsaid, also when several cores make those attempts
+/// one right after the other.
 const FAILURES_SAID: i32 = 3;
+const FAILING_FOR: Duration = Duration::from_secs(15);
 
 /// How long the text of the authorities' certificates may be, in bytes: far more than a few take.
 const LONGEST_AUTHORITY: usize = 64 * 1024;
@@ -87,8 +91,8 @@ pub struct SyslogServer {
 pub struct SecurityRecordForwarding {
     /// Null when no server is set up, and the entries go nowhere but the record and the core's log.
     pub syslog_server: Option<SyslogServer>,
-    /// Set from the third attempt to send that fails until every entry that waits has arrived; null
-    /// otherwise.
+    /// Set from the third attempt to send that fails, once 15 seconds have passed since the first one, until
+    /// every entry that waits has arrived; null otherwise.
     pub not_arriving: Option<EntriesNotArriving>,
     /// How many entries were removed at the end of their retention time before they could be sent, since the
     /// server was set up.
@@ -139,7 +143,9 @@ impl SyslogServer {
             false => PORT_WITHOUT_ENCRYPTION,
         });
         if port == 0 {
-            return rule("the syslog server's port is from 1 to 65535, 6514 as a rule");
+            return rule(
+                "the syslog server's port is from 1 to 65535: 6514 as a rule, or 514 without encryption",
+            );
         }
         if !encrypted && certificate_authority.is_some() {
             return rule(
@@ -159,8 +165,9 @@ impl SyslogServer {
     }
 
     /// Whether `other` is reached the same way and checked for the same: only the entries it is sent differ.
+    /// The statement of a failed attempt ([`super::forwarding`]) compares the same values.
     fn is_reached_as(&self, other: &SyslogServer) -> bool {
-        let how = |server: &SyslogServer| {
+        fn how(server: &SyslogServer) -> (&str, u16, bool, Option<&str>) {
             let SyslogServer {
                 host,
                 port,
@@ -168,9 +175,9 @@ impl SyslogServer {
                 certificate_authority,
                 authority_fingerprints: _,
                 lowest_severity: _,
-            } = server.clone();
-            (host, port, encrypted, certificate_authority)
-        };
+            } = server;
+            (host, *port, *encrypted, certificate_authority.as_deref())
+        }
         how(self) == how(other)
     }
 
@@ -280,7 +287,7 @@ fn fingerprints(certificates: Option<&str>) -> Vec<String> {
 }
 
 /// The server there is now, if one is set up, and whether the entries arrive.
-pub async fn current(db: &PgPool) -> Result<SecurityRecordForwarding> {
+pub async fn current(db: &PgPool, clock: &Clock) -> Result<SecurityRecordForwarding> {
     // In one statement, so that an entry removed meanwhile is counted once: with those that wait for it to be
     // cleared or with those cleared.
     let how_it_goes: Option<HowItGoes> = sqlx::query_as(
@@ -303,7 +310,11 @@ pub async fn current(db: &PgPool) -> Result<SecurityRecordForwarding> {
             ended_unsent: 0,
         });
     };
-    let said = now.failed_attempts >= FAILURES_SAID && now.waiting > 0;
+    // A clock put back since does not keep it unsaid.
+    let a_moment = |since| (Duration::ZERO..FAILING_FOR).contains(&(clock.now() - since));
+    let said = now.failed_attempts >= FAILURES_SAID
+        && now.waiting > 0
+        && !now.failing_since.is_some_and(a_moment);
     Ok(SecurityRecordForwarding {
         syslog_server: Some(now.server.into()),
         not_arriving: now
@@ -426,10 +437,7 @@ async fn change(
         return Ok(());
     }
     let stamp = Stamp::now(recording.clock);
-    let left = change
-        .before
-        .filter(|before| after.is_none_or(|after| !after.is_reached_as(before)));
-    let Some(left) = left else {
+    let Some(before) = change.told_first() else {
         let entry = change.write(&mut tx, recording, stamp, false).await?;
         tx.commit().await?;
         entry.log();
@@ -450,8 +458,8 @@ async fn change(
         .await?;
     tx.commit().await?;
 
-    let told = [frames(&entry, hostname)];
-    let told = send(recording.clock, left, &told, TELLING).await;
+    let message = frames(&entry, hostname);
+    let told = send(recording.clock, before, &[message], TELLING).await;
     let changed = async {
         let mut tx = db.begin().await?;
         locked(&mut tx, recording, Some(mine)).await?;
@@ -469,8 +477,8 @@ async fn change(
             if told.is_ok() {
                 tracing::warn!(
                     entry = %entry.id,
-                    host = left.host,
-                    port = left.port,
+                    host = before.host,
+                    port = before.port,
                     "the syslog server was told of a change of it that was then not made"
                 );
             }
@@ -486,37 +494,52 @@ async fn change(
     }
 }
 
-impl Change<'_> {
-    /// Writes the change and its entry, which says when the server until now `missed` it.
+impl<'a> Change<'a> {
+    /// The server until now, when it is to be told before the change is made: it is replaced or removed, or
+    /// will be sent less.
+    fn told_first(self) -> Option<&'a SyslogServer> {
+        self.before.filter(|before| {
+            self.after.is_none_or(|after| {
+                !after.is_reached_as(before)
+                    || !after
+                        .lowest_severity
+                        .lets_as_much_as(before.lowest_severity)
+            })
+        })
+    }
+
+    /// Whether the server stays, only sent more or less.
+    fn stays(self) -> bool {
+        let there = self.before.zip(self.after);
+        there.is_some_and(|(before, after)| after.is_reached_as(before))
+    }
+
+    /// Writes the change and its entry, which says when the server until now, told first, left it
+    /// `unconfirmed`.
     ///
-    /// The entry is sent when the lowest severity until then or the new one lets it, so that whoever watches
-    /// the server is told that it will be sent less; that of a removal goes to nobody from here.
+    /// The entry is then sent as any other, when the lowest severity there is from now on lets it; that of a
+    /// removal goes to nobody from here. A server that stays and will be sent less is sent it whatever its
+    /// severity until it has it, and no more once it confirmed it.
     async fn write(
         self,
         tx: &mut Transaction<'_, Postgres>,
         recording: Recording<'_>,
         stamp: Stamp,
-        missed: bool,
+        unconfirmed: bool,
     ) -> Result<Written> {
         let what = match (self.before, self.after) {
             (None, Some(after)) => What::SyslogServerSetUp(after),
             (Some(before), Some(after)) => What::SyslogServerChanged {
                 before,
                 after,
-                missed,
+                unconfirmed,
             },
-            (Some(before), None) => What::SyslogServerRemoved { before, missed },
+            (Some(before), None) => What::SyslogServerRemoved {
+                before,
+                unconfirmed,
+            },
             (None, None) => return rule("there is no syslog server to change"),
         };
-        let concerned = &Concerned::SyslogServer;
-        // Writing it goes by the severity there is: that until now when it lets more, or as much.
-        let by_the_one_before = matches!((self.before, self.after), (Some(before), Some(after))
-            if before.lowest_severity.lets_as_much_as(after.lowest_severity));
-        let mut entry = None;
-        if by_the_one_before {
-            let written = super::write_as(stamp, &mut **tx, recording, what, concerned);
-            entry = Some(written.await?);
-        }
         match self.after {
             Some(server) => self.keep(tx, server).await?,
             None => {
@@ -528,18 +551,29 @@ impl Change<'_> {
                 }
             }
         }
-        match entry {
-            Some(entry) => Ok(entry),
-            None => Ok(super::write_as(stamp, &mut **tx, recording, what, concerned).await?),
+        let concerned = &Concerned::SyslogServer;
+        let entry = super::write_as(stamp, &mut **tx, recording, what, concerned).await?;
+        if self.stays() && self.told_first().is_some() {
+            let waits = match unconfirmed {
+                true => {
+                    "INSERT INTO security_record_to_send (at, entry_id, setup_id)
+                     SELECT $1, $2, setup_id FROM syslog_server
+                     ON CONFLICT DO NOTHING"
+                }
+                false => "DELETE FROM security_record_to_send WHERE (at, entry_id) = ($1, $2)",
+            };
+            sqlx::query(waits)
+                .bind(entry.0.at)
+                .bind(stamp.id)
+                .execute(&mut **tx)
+                .await?;
         }
+        Ok(entry)
     }
 
     /// Keeps `server` as the one there is: the same setting up while it is changed, so that what waits for the
     /// one before is still sent. Why the one before failed says nothing of another.
     async fn keep(self, tx: &mut Transaction<'_, Postgres>, server: &SyslogServer) -> Result<()> {
-        let another = self
-            .before
-            .is_none_or(|before| !server.is_reached_as(before));
         sqlx::query(
             "INSERT INTO syslog_server AS there
                  (setup_id, host, port, encrypted, certificate_authority, lowest_severity)
@@ -557,39 +591,45 @@ impl Change<'_> {
         .bind(server.encrypted)
         .bind(&server.certificate_authority)
         .bind(server.lowest_severity)
-        .bind(another)
+        .bind(!self.stays())
         .execute(&mut **tx)
         .await?;
         Ok(())
     }
 }
 
-/// The server there is, which nobody else changes until `tx` ends. A change that another agent is making,
-/// or that `mine` is no longer the one being made, is refused.
+/// The server there is, which nobody else changes until `tx` ends. It is refused to an agent who is no
+/// Administrator now, while another agent makes a change, and when `mine` is no longer the one being made.
 async fn locked(
     tx: &mut Transaction<'_, Postgres>,
     recording: Recording<'_>,
     mine: Option<Uuid>,
 ) -> Result<Option<SyslogServer>> {
     let agent = recording.by.require_agent(CHANGE)?;
-    // Whether they are active and their access, as they are now.
+    // Whether they are active, their access and their role, as they are now.
     crate::agents::lock_signed_in(tx, agent)
         .await?
         .require_all(CHANGE)?;
+    crate::roles::require_administrator_now(tx, agent, CHANGE).await?;
     take_the_turn(tx, SYSLOG_SERVER).await?;
-    let now = recording.clock.now();
-    let changing: Option<Uuid> = sqlx::query_scalar(
-        "SELECT changing FROM syslog_server WHERE changing_until BETWEEN $1 AND $2",
-    )
-    .bind(now - CLOCKS_APART)
-    .bind(now + CHANGE_TAKES + CLOCKS_APART)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if changing != mine {
+    if being_changed(&mut **tx, recording.clock).await? != mine {
         return rule(
             "the syslog server is being changed by someone else at this moment: look at what it is in a \
              few seconds, and try again",
         );
     }
     Ok(set_up_now(&mut **tx).await?.map(|(_, server)| server))
+}
+
+/// The change of the server that is being made, if there is one: while the server there is is told of it.
+pub(super) async fn being_changed(
+    db: impl PgExecutor<'_>,
+    clock: &Clock,
+) -> sqlx::Result<Option<Uuid>> {
+    let now = clock.now();
+    sqlx::query_scalar("SELECT changing FROM syslog_server WHERE changing_until BETWEEN $1 AND $2")
+        .bind(now - CLOCKS_APART)
+        .bind(now + CHANGE_TAKES + CLOCKS_APART)
+        .fetch_optional(db)
+        .await
 }

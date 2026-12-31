@@ -796,8 +796,8 @@ no other:
 | a syslog server, over TLS on port 6514 as a rule, or without encryption on port 514 | when an Administrator tries one or sets one up for the [security record](guide/syslog.md) |
 
 The syslog server is not a setting of the installation: its name, its port, whether the connection is
-encrypted and the authority of its certificate are in Administration and in the database. The chart's NetworkPolicies let the core out to
-anywhere.
+encrypted and the authority of its certificate are in Administration and in the database. The chart's
+NetworkPolicies let the core out to anywhere.
 
 ### Importing customers, sites, requesters and assets
 

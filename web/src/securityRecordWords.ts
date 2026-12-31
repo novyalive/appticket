@@ -85,8 +85,8 @@ interface Values {
   host?: string
   port?: number
   encrypted?: boolean
-  /** Of the syslog server before: false when it did not receive the entry of its own change. */
-  received_this_entry?: boolean
+  /** Of the syslog server before: false when it did not confirm that it received the entry of its own change. */
+  confirmed_this_entry?: boolean
   authority_fingerprints?: string[]
   lowest_severity?: SyslogSeverity
 }
@@ -195,7 +195,7 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   }
   const severity = (lowest: SyslogSeverity | undefined) => lowest && t(`syslogServer.severity.${lowest}`)
   value(t('syslogServer.lowest'), severity(old.lowest_severity), severity(now.lowest_severity))
-  if (old.received_this_entry === false) lines.push(t('securityRecord.serverMissedIt'))
+  if (old.confirmed_this_entry === false) lines.push(t('securityRecord.serverDidNotConfirm'))
 
   // The core changes an agent by itself only as they sign in through the identity provider.
   if (by_whom === 'core' && kind.startsWith('agent.')) lines.push(t('securityRecord.atSignIn'))

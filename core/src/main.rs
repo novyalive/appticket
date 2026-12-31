@@ -416,6 +416,7 @@ async fn main() -> anyhow::Result<()> {
                 after_answer: tokio_util::task::TaskTracker::new(),
                 exports: Default::default(),
                 what_ifs: Default::default(),
+                syslog_tries: Default::default(),
             };
             let served = http::serve(state, listen, web_dir, frame_ancestors).await;
             // Whatever is not sent by then waits in the database for the next core.

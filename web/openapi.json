@@ -3190,7 +3190,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without\nencryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the\nserver before. That one is sent the entry of the change first, unless only the lowest severity changes:\nwhen it does not take it within 5 seconds the change is made all the same, and the entry says so. The\nnew one is not tried now. The same server as there is changes nothing, and is not recorded. Without\nencryption it is refused, with the code `unencrypted_not_acknowledged`, unless\n`unencrypted_acknowledged` is true.",
+        "summary": "Sets up the syslog server, or changes it, and records it. Only an Administrator can. The entries of\nthe security record made from then on are sent to it (RFC 5424) over TLS (RFC 5425), or without\nencryption over TCP (RFC 6587), the one of the setting up first, and those that still waited for the\nserver before. That one is sent the entry of the change first, unless it is only to be sent more: when it\ndoes not confirm within 5 seconds that it received it the change is made all the same, and the entry says\nso. Another change is refused meanwhile. The new one is not tried now. The same server as there is\nchanges nothing, and is not recorded. Without encryption it is refused, with the code\n`unencrypted_not_acknowledged`, unless `unencrypted_acknowledged` is true.",
         "operationId": "set_syslog_server",
         "requestBody": {
           "content": {
@@ -3237,7 +3237,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of\nits removal first: when it does not take it within 5 seconds it is removed all the same, and the entry\nsays so. No other entry is sent any more, not those that still wait either: they stay in the record.\nWithout a server it changes nothing, and is not recorded.",
+        "summary": "Removes the syslog server, and records it. Only an Administrator can. The server is sent the entry of\nits removal first: when it does not confirm within 5 seconds that it received it, it is removed all the\nsame, and the entry says so. Another change is refused meanwhile. No other entry is sent from then on, not\nthose that still wait either: they stay in the record.\nWithout a server it changes nothing, and is not recorded.",
         "operationId": "remove_syslog_server",
         "responses": {
           "204": {},
@@ -3276,7 +3276,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Sends a test message to a syslog server, given as when it is set up, and says whether the server took\nit, or else why not: one of the reasons there are, and nothing of what the server sent. Only an\nAdministrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message\nis no entry of the record, and the lowest severity has no part in it. Refused as setting that server up\nwould be.",
+        "summary": "Sends a test message to a syslog server, given as when it is set up, and says whether the server took\nit, or else why not: one of the reasons there are, and nothing of what the server sent. Only an\nAdministrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message\nis no entry of the record, and the lowest severity has no part in it. Refused as setting that server up\nwould be, and with the `code` `too_many_syslog_tries` while two servers are being tried.",
         "operationId": "try_syslog_server",
         "requestBody": {
           "content": {
@@ -3317,6 +3317,16 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Other servers are being tried: try again after the time in Retry-After",
             "content": {
               "application/json": {
                 "schema": {
@@ -17375,7 +17385,8 @@
           "sign_in_links_off",
           "too_many_exports",
           "too_many_what_ifs",
-          "what_if_too_long"
+          "what_if_too_long",
+          "too_many_syslog_tries"
         ]
       },
       "ProblemCount": {
@@ -18491,7 +18502,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EntriesNotArriving",
-                "description": "Set from the third attempt to send that fails until every entry that waits has arrived; null\notherwise."
+                "description": "Set from the third attempt to send that fails, once 15 seconds have passed since the first one, until\nevery entry that waits has arrived; null otherwise."
               },
               {
                 "type": "null"

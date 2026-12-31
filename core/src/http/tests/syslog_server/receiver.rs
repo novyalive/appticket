@@ -1,11 +1,14 @@
 //! A syslog server for the tests: it receives messages over TLS, or over plain TCP, as RFC 5425 and RFC
-//! 6587 frame them and RFC 5424 writes them, stops, comes back on the same port, and misbehaves when told to. It reads the messages
-//! strictly, by the grammar of the RFCs and not by what the core has.
+//! 6587 frame them and RFC 5424 writes them, stops, comes back on the same port, and misbehaves when told
+//! to. It reads the messages strictly, by the grammar of the RFCs and not by what the core has.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
+use rcgen::{
+    BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair,
+};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -39,13 +42,18 @@ impl Authority {
         self.0.key().serialize_pem()
     }
 
-    /// What a server for `names` presents, signed by this authority and good until `not_after`: to
-    /// whoever connects, and to those only who have a certificate of this authority too.
-    fn server_configs(&self, names: &[&str], not_after: OffsetDateTime) -> Configs {
+    /// What a server for `names` presents, signed by this authority, with what `special` makes of its
+    /// certificate: to whoever connects, and to those only who have one of this authority too.
+    fn server_configs(
+        &self,
+        names: &[&str],
+        special: impl FnOnce(&mut CertificateParams),
+    ) -> Configs {
         let key = KeyPair::generate().unwrap();
         let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
         let mut params = CertificateParams::new(names).unwrap();
-        params.not_after = not_after;
+        params.not_after = OffsetDateTime::now_utc() + time::Duration::days(30);
+        special(&mut params);
         let certificate = params.signed_by(&key, &self.0).unwrap();
         let provider = Arc::new(crypto::ring::default_provider());
         let mut roots = RootCertStore::empty();
@@ -119,8 +127,7 @@ pub struct Receiver {
 impl Receiver {
     /// Starts one on a free port, with a certificate of `authority` for `names`.
     pub async fn start(authority: &Authority, names: &[&str], behaviour: Behaviour) -> Receiver {
-        let for_long = OffsetDateTime::now_utc() + time::Duration::days(30);
-        Receiver::start_until(for_long, authority, names, behaviour).await
+        Receiver::started(Some(authority.server_configs(names, |_| {})), behaviour).await
     }
 
     /// The same, whose certificate is good until `not_after`.
@@ -130,7 +137,19 @@ impl Receiver {
         names: &[&str],
         behaviour: Behaviour,
     ) -> Receiver {
-        let configs = authority.server_configs(names, not_after);
+        let configs = authority.server_configs(names, |params| params.not_after = not_after);
+        Receiver::started(Some(configs), behaviour).await
+    }
+
+    /// The same, whose certificate is good for a client only.
+    pub async fn start_as_a_client(
+        authority: &Authority,
+        names: &[&str],
+        behaviour: Behaviour,
+    ) -> Receiver {
+        let configs = authority.server_configs(names, |params| {
+            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        });
         Receiver::started(Some(configs), behaviour).await
     }
 

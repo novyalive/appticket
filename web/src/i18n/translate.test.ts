@@ -47,6 +47,8 @@ describe('what a refusal says', () => {
     ['unencrypted_not_acknowledged',
       'Without encryption the entries can be read on the way: confirm that you know it.',
       'Senza cifratura le voci si possono leggere lungo il percorso: conferma di saperlo.'],
+    ['too_many_syslog_tries', 'Other syslog servers are being tried: try again in a few seconds.',
+      'Sono in corso altre prove di server syslog: riprova tra qualche secondo.'],
     ['too_many_exports', 'Other exports are being made: try again in a minute.', 'Sono in corso altre esportazioni: riprova tra un minuto.'],
   ] as const)('%s in each language', (code, english, italian) => {
     expect(said(code)).toEqual([english, italian])
