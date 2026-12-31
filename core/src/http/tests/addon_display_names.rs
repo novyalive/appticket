@@ -41,7 +41,7 @@ async fn addon_at(db: &PgPool, api: &Client, name: &str, url: &str, scopes: &[&s
     let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
     let registered = crate::addons::register(
         db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         name,
         url,
         &[],

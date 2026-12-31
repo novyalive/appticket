@@ -1,0 +1,15 @@
+# A route of the core is registered with `routes!`, which puts it in the OpenAPI specification: the tests
+# that go through every route, such as the one of the security record, take the routes from there.
+disallowed-methods = [
+    { path = "axum::Router::route", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "axum::Router::route_service", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "axum::Router::nest_service", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "axum::Router::fallback", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "axum::Router::fallback_service", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "axum::Router::method_not_allowed_fallback", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "utoipa_axum::router::OpenApiRouter::route", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "utoipa_axum::router::OpenApiRouter::route_service", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "utoipa_axum::router::OpenApiRouter::nest_service", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "utoipa_axum::router::OpenApiRouter::fallback", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+    { path = "utoipa_axum::router::OpenApiRouter::fallback_service", reason = "register it with `routes!`, so that it is in the OpenAPI specification" },
+]

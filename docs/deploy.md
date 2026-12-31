@@ -504,8 +504,9 @@ Once requesters sign in through the identity provider for requesters, the e-mail
 switched off for the whole installation, so that the provider decides who comes in. Whether it is
 on is kept in the database, not in the deployment, and changed with `hd`, as
 [local sign-in](#switching-local-sign-in-off) is. Switching it off is refused while no identity
-provider for requesters is configured: `hd` reads the provider's settings from its environment, so
-run it in the core's container, where the chart sets them.
+provider for requesters is configured: `hd` reads the provider's settings, and the
+[limits of a session](#sessions) that tell which ones are still open, from its environment, so run it
+in the core's container, where the chart sets them.
 
 ```sh
 kubectl -n helpdesk exec deploy/hd-core -- hd sign-in email-link off   # requesters sign in through the provider only
@@ -742,8 +743,9 @@ agent made by a first sign-in (`hd agent set-role <e-mail> Administrator`).
 Once agents sign in through the provider, local passwords can be switched off for the whole
 installation, so that the provider decides who comes in. Whether local sign-in is on is kept in
 the database, not in the deployment, and changed with `hd`. Switching it off is refused while no
-identity provider is configured: `hd` reads the provider's settings from its environment, so run
-it in the core's container, as below, where the chart sets them.
+identity provider is configured: `hd` reads the provider's settings, and the
+[limits of a session](#sessions) that tell which ones are still open, from its environment, so run it
+in the core's container, as below, where the chart sets them.
 
 1. Make sure an agent with the Administrator role can sign in through the provider;
    [`hd sign-in check`](#checking-the-identity-provider) first tells whether the provider answers

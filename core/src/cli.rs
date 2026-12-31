@@ -8,9 +8,8 @@ use clap::Subcommand;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::actor::Actor;
 use crate::agents;
-use crate::clock::Clock;
+use crate::auth::SessionLimitSettings;
 use crate::roles::{self, Grant, Permission};
 use crate::security_record::Recording;
 
@@ -132,10 +131,7 @@ pub enum AgentCommand {
 /// given.
 pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let recording = Recording {
-        by: &Actor::command_line(),
-        clock: &Clock::system(),
-    };
+    let recording = Recording::command_line();
     match command {
         AgentCommand::Add {
             email,
@@ -283,6 +279,8 @@ pub enum LocalSignIn {
     /// password ends. Refused while no identity provider is configured.
     Off {
         #[command(flatten)]
+        session_limits: SessionLimitSettings,
+        #[command(flatten)]
         provider: Box<IdentityProviderArgs>,
     },
 }
@@ -295,6 +293,8 @@ pub enum EmailLinkSwitch {
     /// links not yet followed are void, and every session opened with one ends. Refused while no
     /// identity provider for requesters is configured.
     Off {
+        #[command(flatten)]
+        session_limits: SessionLimitSettings,
         #[command(flatten)]
         provider: Box<PortalIdentityProviderArgs>,
     },
@@ -347,10 +347,7 @@ pub async fn sign_in(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let recording = Recording {
-        by: &Actor::command_line(),
-        clock: &Clock::system(),
-    };
+    let recording = Recording::command_line();
     let switch = match command {
         SignInCommand::Local { switch } => switch,
         SignInCommand::EmailLink { provider, switch } => {
@@ -369,9 +366,12 @@ pub async fn sign_in(
                 .map_err(fail)?;
             writeln!(out, "local sign-in is on")?;
         }
-        Some(LocalSignIn::Off { provider }) => {
-            let config = provider.config()?;
-            let ended = crate::local_sign_in::switch_off(db, recording, config.is_some())
+        Some(LocalSignIn::Off {
+            session_limits,
+            provider,
+        }) => {
+            let (limits, config) = (session_limits.limits()?, provider.config()?);
+            let ended = crate::local_sign_in::switch_off(db, recording, &limits, config.is_some())
                 .await
                 .map_err(fail)?;
             let sessions = if ended == 1 { "session" } else { "sessions" };
@@ -393,10 +393,7 @@ async fn email_link(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let recording = Recording {
-        by: &Actor::command_line(),
-        clock: &Clock::system(),
-    };
+    let recording = Recording::command_line();
     match switch {
         None => {
             let on = crate::email_link::switched_on(db).await.map_err(fail)?;
@@ -418,8 +415,12 @@ async fn email_link(
                 .map_err(fail)?;
             writeln!(out, "the portal's e-mail link is on")?;
         }
-        Some(EmailLinkSwitch::Off { provider }) => {
-            let ended = crate::email_link::switch_off(db, recording, provider.config()?.is_some())
+        Some(EmailLinkSwitch::Off {
+            session_limits,
+            provider,
+        }) => {
+            let (limits, config) = (session_limits.limits()?, provider.config()?);
+            let ended = crate::email_link::switch_off(db, recording, &limits, config.is_some())
                 .await
                 .map_err(fail)?;
             let sessions = if ended == 1 { "session" } else { "sessions" };
@@ -516,10 +517,7 @@ fn parse_permissions(names: &[String]) -> anyhow::Result<Vec<Permission>> {
 
 pub async fn role(db: &PgPool, command: RoleCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let recording = Recording {
-        by: &Actor::command_line(),
-        clock: &Clock::system(),
-    };
+    let recording = Recording::command_line();
     match command {
         RoleCommand::List => {
             for r in roles::list(db).await.map_err(fail)? {
@@ -644,10 +642,7 @@ fn print_credentials(credentials: &crate::addons::Registered) {
 
 pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let recording = Recording {
-        by: &Actor::command_line(),
-        clock: &Clock::system(),
-    };
+    let recording = Recording::command_line();
     // The refusal of a name no add-on has, with the name and where the names are.
     let unknown = |name: &str| {
         let name = name.to_owned();
@@ -947,6 +942,7 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 mod tests {
     use super::*;
     use crate::auth::OpenedWith;
+    use crate::clock::Clock;
     use crate::customer_access::CustomerAccess;
 
     #[test]
@@ -991,6 +987,7 @@ mod tests {
     fn off(given: &[&str]) -> SignInCommand {
         SignInCommand::Local {
             switch: Some(LocalSignIn::Off {
+                session_limits: SessionLimitSettings::for_tests(),
                 provider: Box::new(provider_settings(given)),
             }),
         }
@@ -1012,7 +1009,7 @@ mod tests {
 
         let agent = crate::testing::agent(&db, "ada@northgate.test").await;
         for opened_with in [OpenedWith::Password, OpenedWith::OpenIdConnect] {
-            crate::auth::tests::open_session(&db, agent, opened_with, crate::auth::tests::now())
+            crate::auth::tests::open_session(&db, agent, opened_with, Clock::system().now())
                 .await
                 .unwrap();
         }
@@ -1073,6 +1070,7 @@ mod tests {
         SignInCommand::EmailLink {
             provider: Box::new(portal_provider_settings(&[])),
             switch: Some(EmailLinkSwitch::Off {
+                session_limits: SessionLimitSettings::for_tests(),
                 provider: Box::new(portal_provider_settings(given)),
             }),
         }
@@ -1090,7 +1088,7 @@ mod tests {
     async fn ada_by_link(db: &PgPool) -> String {
         let brightfield = crate::testing::customer(db, "Brightfield").await;
         let ada = crate::testing::requester(db, brightfield, "ada@brightfield.test").await;
-        let now = crate::auth::tests::now();
+        let now = Clock::system().now();
         crate::portal::open_session(db, ada, "ada@brightfield.test", now)
             .await
             .unwrap()

@@ -143,7 +143,7 @@ async fn an_addon_that_does_not_answer_leaves_the_list_of_tickets_working(db: Pg
     addon_at(&db, "printers", &url).await;
     crate::addons::set_enabled(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "printers",
         false,
     )

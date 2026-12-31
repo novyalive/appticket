@@ -113,12 +113,13 @@ struct SecurityRecordQuery {
     before: Option<String>,
 }
 
-/// The security record: agents' sign-ins, the failed ones, the first refused by the limits on
-/// failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-/// and after, those of how long the record is kept and where it is sent, and what agents exported. The
-/// most recent first, 50 at a time. With filters, only the entries they leave: `next` then goes on under
-/// the same ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
-/// permission to read it (`security_record.view`) and access to all customers.
+/// The security record: agents' sign-ins, the failed ones, the first refused by the limits on failed
+/// sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the ways to sign in and
+/// figures per agent, with the values before and after, those of how long the record is kept and where
+/// it is sent, and what agents exported. The most recent first, 50 at a time. With filters, only the
+/// entries they leave: `next` then goes on under the same ones. Nobody changes them, and each is
+/// removed once its retention time has passed. Needs the permission to read it (`security_record.view`)
+/// and access to all customers.
 #[utoipa::path(get, path = "/api/admin/security-record", tag = "admin",
     params(SecurityRecordFilter, SecurityRecordQuery),
     responses((status = OK, body = SecurityRecordPage), (status = BAD_REQUEST, body = Problem),

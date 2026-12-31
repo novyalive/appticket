@@ -95,7 +95,7 @@ async fn a_text_over_1_mib_is_kept_cut_and_says_so(db: PgPool) {
     let api = Client::new(&db).await;
     crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &[crate::addons::MESSAGE_RECEIVED.into()],
@@ -150,7 +150,7 @@ async fn an_add_on_takes_the_event_of_the_longest_text(db: PgPool) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let addon = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "assistant",
         &url,
         &[crate::addons::MESSAGE_RECEIVED.into()],
@@ -527,7 +527,7 @@ async fn a_long_subject_and_sender_s_name_are_kept_cut_in_the_inbox(db: PgPool) 
     let events = [crate::addons::MESSAGE_RECEIVED.into()];
     crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &events,
@@ -591,7 +591,7 @@ async fn a_ticket_opened_from_a_message_has_the_kept_subject_and_name(db: PgPool
     let events = [crate::addons::MESSAGE_RECEIVED.into()];
     crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "assistant",
         "http://127.0.0.1:9",
         &events,

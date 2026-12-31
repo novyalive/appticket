@@ -247,7 +247,7 @@ mod tests {
     async fn addon(db: &PgPool, name: &str) -> Uuid {
         crate::addons::register(
             db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             name,
             "http://127.0.0.1:9",
             &[],

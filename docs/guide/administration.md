@@ -154,8 +154,8 @@ Each entry says when it happened, who did it, what it concerns and the address i
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.
 
-Changes are there whoever makes them: an agent, the command line, or the core at a sign-in through the
-identity provider. Under what happened, the entry says what it was before and after:
+Changes are there whoever makes them: an agent, the command line, or the core, at a sign-in through the
+identity provider or as it starts. Under what happened, the entry says what it was before and after:
 
 - **Agents**: added, also at their first sign-in through the identity provider; edited, which is their
   name or e-mail address, also when they come from the identity provider; given another role;
@@ -168,12 +168,14 @@ identity provider. Under what happened, the entry says what it was before and af
 - **Add-ons**: registered, with the events it receives and the scopes of its token; switched on or off;
   given another URL; issued a new token and event secret. The entry never holds these two, and has the
   URL without the user name, password, query and fragment it may hold: when only those changed, it says
-  that the part that changed is not kept.
+  that the part that changed is not kept. Of a URL with an `@` after its host, where a part of a password
+  may be, it has nothing.
 - **How people sign in**: local sign-in switched on or off, and the portal's e-mail link, both from the
   command line. When the core starts while one of the two is off, it ends the sessions still open that
   were opened that way, such as those that a restored backup brought back: the entry **Sessions with a
   local password ended**, or **Portal sessions with an e-mail link ended**, says how many, and that the
-  core did it. A start that ends none leaves no entry.
+  core did it. A start that ends none leaves no entry. Switching off from the command line what is off
+  already does the same, and the entry says that the command line did it.
 - **Figures per agent**: turned on or off.
 
 The order of the add-ons for live details and an add-on's display name leave no entry, and nor do changes
@@ -183,10 +185,10 @@ One request may leave two entries, such as a role renamed and given other permis
 agent with a list of customers who becomes an Administrator. A change that changes nothing, or that is
 refused, leaves none.
 
-**An account no agent has** is shown as such, without what was typed: it may have been a password typed
-in the wrong field. The names of agents and roles are those of that moment, also when they have changed
-since; of a very long one, the entry has the beginning. Customers are shown by their current name, as the
-record does not keep it; one that is no longer there is only said to be so.
+**An account no agent has** is shown as such, without what was typed: it may have been a password typed in
+the wrong field. The names of agents and roles are those of that moment, also when they have changed
+since; of a very long one, as of a very long URL, the entry has the beginning. Customers are shown by
+their current name, as the record does not keep it; one that is no longer there is only said to be so.
 Requesters' sign-ins to the portal are not in the record. Three cases leave no entry: a password typed
 while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
 sets out, because too many from its address are under way; and a return from the identity provider that

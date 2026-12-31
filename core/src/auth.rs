@@ -30,6 +30,34 @@ pub struct SessionLimits {
     clock: Clock,
 }
 
+/// The limits of the sessions as `serve` takes them, and the commands that end sessions, to tell those
+/// still open.
+#[derive(clap::Args, Clone, Copy, Debug)]
+pub struct SessionLimitSettings {
+    /// Minutes without the agent's activity after which their session ends (5 to 480, and
+    /// not more than HD_SESSION_MAX_HOURS). The UI's own refreshes are no activity.
+    #[arg(long, env = "HD_SESSION_IDLE_MINUTES", default_value_t = 60)]
+    session_idle_minutes: u32,
+    /// Hours after the sign-in at which a session ends, whatever the agent does (1 to 24).
+    #[arg(long, env = "HD_SESSION_MAX_HOURS", default_value_t = 10)]
+    session_max_hours: u32,
+}
+
+impl SessionLimitSettings {
+    pub fn limits(self) -> anyhow::Result<SessionLimits> {
+        SessionLimits::new(self.session_idle_minutes, self.session_max_hours)
+    }
+
+    /// Those by default.
+    #[cfg(test)]
+    pub fn for_tests() -> SessionLimitSettings {
+        SessionLimitSettings {
+            session_idle_minutes: 60,
+            session_max_hours: 10,
+        }
+    }
+}
+
 impl SessionLimits {
     /// Sessions that end after `idle_minutes` without activity (HD_SESSION_IDLE_MINUTES, 5 to
     /// 480) and `max_hours` after the sign-in (HD_SESSION_MAX_HOURS, 1 to 24), the first not
@@ -730,7 +758,7 @@ pub(crate) mod tests {
     async fn a_local_password_opens_a_session_opened_with_it(db: PgPool) {
         crate::agents::add(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,
@@ -751,7 +779,7 @@ pub(crate) mod tests {
     async fn a_local_password_opens_no_session_once_local_sign_in_is_off(db: PgPool) {
         crate::agents::add(
             &db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,

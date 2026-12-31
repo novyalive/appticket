@@ -219,7 +219,8 @@ async fn sessions_opened_before_they_recorded_how_count_as_opened_with_a_link(db
     assert_eq!(session(&ada).await.0, StatusCode::OK);
     crate::email_link::switch_off(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
+        &crate::auth::SessionLimits::for_tests(),
         true,
     )
     .await

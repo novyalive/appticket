@@ -337,7 +337,7 @@ async fn the_core_refuses_what_cannot_be_opened_and_records_why(db: PgPool) {
     addon_at(&db, "inventory", &inventory_url).await;
     crate::addons::set_enabled(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "inventory",
         false,
     )
@@ -647,7 +647,7 @@ async fn a_link_the_core_refuses_keeps_the_addon_s_identifier_but_is_no_session(
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
     let meshcentral = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "meshcentral",
         &stub.url,
         &[],
@@ -866,7 +866,7 @@ async fn a_remote_session_ends_by_the_addon_s_call_or_at_the_link_s_end(db: PgPo
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
     let meshcentral = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "meshcentral",
         &stub.url,
         &[],
@@ -879,7 +879,7 @@ async fn a_remote_session_ends_by_the_addon_s_call_or_at_the_link_s_end(db: PgPo
         Client::new_with_token(&db, &meshcentral.token, admin.agent).in_state(admin.state.clone());
     let other = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "inventory",
         "http://127.0.0.1:9",
         &[],
@@ -1020,7 +1020,7 @@ async fn a_remote_session_opened_from_a_ticket_shows_in_its_history(db: PgPool) 
     ];
     let meshcentral = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "meshcentral",
         &stub.url,
         &[],
@@ -1112,7 +1112,7 @@ async fn an_addon_built_on_the_sdk_opens_and_ends_remote_sessions(db: PgPool) {
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
     let meshcentral = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "meshcentral",
         "http://127.0.0.1:9",
         &[],
@@ -1570,7 +1570,7 @@ async fn an_asset_s_page_reads_how_each_remote_session_went(db: PgPool) {
     let scope = [crate::addons::REMOTE_SESSIONS_WRITE.to_owned()];
     let meshcentral = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "meshcentral",
         &stub.url,
         &[],
@@ -1762,7 +1762,7 @@ async fn remote_access_names_the_addon_by_its_display_name(db: PgPool) {
     // Switched off, it is still named so.
     crate::addons::set_enabled(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "meshcentral",
         false,
     )

@@ -867,7 +867,7 @@ mod tests {
     async fn assistant(db: &PgPool) {
         crate::addons::register(
             db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             "assistant",
             "http://127.0.0.1:9",
             &[],

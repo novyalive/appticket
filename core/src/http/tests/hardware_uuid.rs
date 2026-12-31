@@ -384,7 +384,7 @@ async fn an_addon_built_on_the_sdk_supplies_hardware_uuids_and_reads_back_what_t
     let scopes = [DIRECTORY_READ, CATALOG_WRITE, CONFLICTS_WRITE].map(String::from);
     let registered = crate::addons::register(
         &db,
-        crate::testing::recording(&crate::actor::Actor::command_line()),
+        crate::security_record::Recording::command_line(),
         "watchtower",
         "http://127.0.0.1:9",
         &[],

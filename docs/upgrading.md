@@ -64,6 +64,13 @@ the one before may not run on the database they leave: going back then means res
 - The changes that leave an entry fail when it cannot be written (500, or the `hd` command fails): nothing
   changes then. The core does not start either when it cannot write the entry of the sessions it ends as
   it starts with local sign-in or the portal's e-mail link off.
+- An add-on's URL with an `@` after its host, also as `%40`, is refused (409, or the `hd` command fails):
+  part of a user name or password may be there, which are written with `/` as `%2F`, `\` as `%5C`, `?` as
+  `%3F`, `#` as `%23` and `@` as `%40`. One that an add-on has already goes on working. No refusal repeats
+  the URL.
+- `hd sign-in local off` and `hd sign-in email-link off` take the limits of a session as `serve` does,
+  `HD_SESSION_IDLE_MINUTES` and `HD_SESSION_MAX_HOURS`, and refuse those out of bounds. The sessions they say
+  ended are those still open by them.
 - `GET /api/admin/security-record/retention` reads how many months its entries are kept, with the same
   permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`.
   A shorter time also takes `removes`, how many entries it removes, which

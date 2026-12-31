@@ -5,9 +5,10 @@
 
 use sqlx::{PgExecutor, PgPool};
 
-use crate::auth::{self, OpenedWith, SessionLimits, SessionStore};
+use crate::auth::SessionLimits;
 use crate::error::{Result, rule};
-use crate::security_record::{self, Concerned, Recording, What, Written};
+use crate::security_record::Recording;
+use crate::way_to_sign_in::WayToSignIn;
 
 /// What only an Administrator can do, or the command line, as its refusal says it; no route reaches it.
 const SWITCH: &str = "switch local sign-in on or off";
@@ -43,24 +44,15 @@ pub async fn is_on(db: impl PgExecutor<'_>) -> Result<bool> {
     )
 }
 
-/// As [`is_on`], with the settings held until the transaction ends: sign-ins under way finish first,
-/// and none starts until then.
-async fn hold(tx: &mut sqlx::PgConnection) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT local_sign_in FROM installation_settings FOR UPDATE")
-            .fetch_one(tx)
-            .await?,
-    )
-}
-
 /// Switches local sign-in off, which ends every session opened with a local password and keeps
 /// those opened through the identity provider; refused while no identity provider is configured.
-/// Returns how many sessions ended.
+/// Returns how many sessions still open by `limits` ended.
 pub async fn switch_off(
     db: &PgPool,
     recording: Recording<'_>,
+    limits: &SessionLimits,
     identity_provider_configured: bool,
-) -> Result<u64> {
+) -> Result<i64> {
     recording.by.grant().require_administrator(SWITCH)?;
     if !identity_provider_configured {
         return rule(
@@ -68,56 +60,14 @@ pub async fn switch_off(
              agents could not sign in at all",
         );
     }
-    let mut tx = db.begin().await?;
-    // Held, so that every session counted here is one the switch ends.
-    let was_on = hold(&mut tx).await?;
-    // The trigger on the setting would end these sessions too, but would not say how many.
-    let ended = sqlx::query("DELETE FROM agent_sessions WHERE opened_with = 'password'")
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    sqlx::query("UPDATE installation_settings SET local_sign_in = false")
-        .execute(&mut *tx)
-        .await?;
-    let what = if was_on {
-        Some(What::LocalSignInSwitched { on: false })
-    } else {
-        (ended > 0).then_some(What::LocalSignInSessionsEnded(ended as i64))
-    };
-    let entry = match what {
-        Some(what) => Some(write(&mut tx, recording, what).await?),
-        None => None,
-    };
-    tx.commit().await?;
-    security_record::log(entry);
-    Ok(ended)
+    WayToSignIn::Local.switch_off(db, recording, limits).await
 }
 
 /// Switches local sign-in back on. Always possible, so that an unreachable identity provider
 /// never locks the help desk out.
 pub async fn switch_on(db: &PgPool, recording: Recording<'_>) -> Result<()> {
     recording.by.grant().require_administrator(SWITCH)?;
-    let mut tx = db.begin().await?;
-    if hold(&mut tx).await? {
-        return Ok(());
-    }
-    sqlx::query("UPDATE installation_settings SET local_sign_in = true")
-        .execute(&mut *tx)
-        .await?;
-    let what = What::LocalSignInSwitched { on: true };
-    let entry = write(&mut tx, recording, what).await?;
-    tx.commit().await?;
-    entry.log();
-    Ok(())
-}
-
-/// Writes the entry of `what`, which concerns local sign-in.
-async fn write(
-    tx: &mut sqlx::PgConnection,
-    recording: Recording<'_>,
-    what: What<'_>,
-) -> sqlx::Result<Written> {
-    security_record::write(tx, recording, what, &Concerned::LocalSignIn).await
+    WayToSignIn::Local.switch_on(db, recording).await
 }
 
 /// What the core does about local sign-in as it starts: with local sign-in off, it ends any
@@ -133,7 +83,7 @@ pub async fn at_startup(
     identity_provider_configured: bool,
 ) -> Result<i64> {
     let mut tx = db.begin().await?;
-    if hold(&mut tx).await? {
+    if WayToSignIn::Local.hold(&mut tx).await? {
         return Ok(0);
     }
     if identity_provider_configured {
@@ -144,26 +94,19 @@ pub async fn at_startup(
              until `hd sign-in local on` switches local sign-in back on"
         );
     }
-    let ended =
-        auth::end_all_opened_with(&mut tx, SessionStore::Agents, OpenedWith::Password, limits)
-            .await?;
-    let entry = if ended > 0 {
-        let what = What::LocalSignInSessionsEnded(ended);
-        Some(write(&mut tx, recording, what).await?)
-    } else {
-        None
-    };
-    tx.commit().await?;
+    let ended = WayToSignIn::Local
+        .end_those_left(tx, recording, limits)
+        .await?;
     if ended > 0 {
         tracing::info!(ended, "sessions opened with a local password ended");
     }
-    security_record::log(entry);
     Ok(ended)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::actor::Actor;
+    use crate::security_record::Recording;
     use sqlx::PgPool;
     use uuid::Uuid;
 
@@ -297,7 +240,7 @@ mod tests {
     async fn switching_local_sign_in_off_ends_password_sessions_and_keeps_the_others(db: PgPool) {
         agent_with_sessions(&db).await;
         assert!(super::is_on(&db).await.unwrap());
-        let ended = super::switch_off(&db, crate::testing::recording(&Actor::command_line()), true)
+        let ended = super::switch_off(&db, Recording::command_line(), &limits(), true)
             .await
             .unwrap();
         assert_eq!(ended, 1);
@@ -306,12 +249,12 @@ mod tests {
 
         // Switching it off again changes nothing; switching it on lets passwords in again.
         assert_eq!(
-            super::switch_off(&db, crate::testing::recording(&Actor::command_line()), true)
+            super::switch_off(&db, Recording::command_line(), &limits(), true)
                 .await
                 .unwrap(),
             0
         );
-        super::switch_on(&db, crate::testing::recording(&Actor::command_line()))
+        super::switch_on(&db, Recording::command_line())
             .await
             .unwrap();
         assert!(super::is_on(&db).await.unwrap());
@@ -320,12 +263,7 @@ mod tests {
     #[sqlx::test]
     async fn local_sign_in_stays_on_while_no_identity_provider_is_configured(db: PgPool) {
         agent_with_sessions(&db).await;
-        let refused = super::switch_off(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            false,
-        )
-        .await;
+        let refused = super::switch_off(&db, Recording::command_line(), &limits(), false).await;
         assert!(
             matches!(&refused, Err(crate::error::Error::Rule(why)) if why.contains("identity provider")),
             "{refused:?}"

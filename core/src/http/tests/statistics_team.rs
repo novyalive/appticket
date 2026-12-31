@@ -65,7 +65,7 @@ impl Team {
         .await;
         crate::addons::register(
             &desk.db,
-            crate::testing::recording(&crate::actor::Actor::command_line()),
+            crate::security_record::Recording::command_line(),
             "meshcentral",
             &stub.url,
             &[],

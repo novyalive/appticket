@@ -82,14 +82,27 @@ pub fn token_hash(token: &str) -> Vec<u8> {
 }
 
 /// An add-on's URL as the core keeps it: http or https, without a trailing slash, since the core
-/// appends `/events` and `/assets/…` to it.
+/// appends `/events` and `/assets/…` to it. A refusal does not repeat it, as it may hold a password.
 fn addon_url(url: &str) -> Result<String> {
-    let parsed = url::Url::parse(url).map_err(|_| Error::Rule(format!("{url:?} is not a URL")))?;
+    let Ok(parsed) = url::Url::parse(url) else {
+        return rule(format!(
+            "an add-on's URL must be a whole one, such as https://addon.example.com; {ESCAPE}"
+        ));
+    };
     if !matches!(parsed.scheme(), "http" | "https") {
         return rule("an add-on's URL must use http or https");
     }
+    if security_record::at_after_the_host(&parsed) {
+        return rule(format!(
+            "an add-on's URL cannot have an @ after its host; {ESCAPE}"
+        ));
+    }
     Ok(parsed.as_str().trim_end_matches('/').to_owned())
 }
+
+/// How to write what ends a user name or password too early.
+const ESCAPE: &str =
+    "in a user name or a password, write / as %2F, \\ as %5C, ? as %3F, # as %23 and @ as %40";
 
 /// The names an add-on is known by.
 #[derive(sqlx::FromRow)]
@@ -883,7 +896,6 @@ pub async fn caller(db: &PgPool, token: &str) -> Result<Option<Caller>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actor::Actor;
     use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
     use std::sync::{Arc, Mutex};
 
@@ -902,7 +914,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                crate::testing::recording(&Actor::command_line()),
+                Recording::command_line(),
                 "Assistant",
                 "http://127.0.0.1:1",
                 &kinds,
@@ -914,7 +926,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                crate::testing::recording(&Actor::command_line()),
+                Recording::command_line(),
                 "assistant",
                 "ftp://x.test",
                 &kinds,
@@ -926,7 +938,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                crate::testing::recording(&Actor::command_line()),
+                Recording::command_line(),
                 "assistant",
                 "http://x.test",
                 &["ticket.eaten".into()],
@@ -937,7 +949,7 @@ mod tests {
         );
         register(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "assistant",
             "http://x.test/",
             &kinds,
@@ -948,7 +960,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                crate::testing::recording(&Actor::command_line()),
+                Recording::command_line(),
                 "assistant",
                 "http://y.test",
                 &kinds,
@@ -981,7 +993,7 @@ mod tests {
 
         let addon = register(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "assistant",
             &url,
             &[MESSAGE_RECEIVED.into()],
@@ -1011,14 +1023,9 @@ mod tests {
         assert_eq!(envelope["kind"], MESSAGE_RECEIVED);
         assert_eq!(envelope["data"]["subject"], "Printer jams");
 
-        set_enabled(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            "assistant",
-            false,
-        )
-        .await
-        .unwrap();
+        set_enabled(&db, Recording::command_line(), "assistant", false)
+            .await
+            .unwrap();
         assert!(
             caller(&db, &addon.token).await.unwrap().is_none(),
             "token refused while off"
@@ -1030,14 +1037,9 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
         assert_eq!(list(&db).await.unwrap()[0].pending, 1, "the event waits");
-        set_enabled(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            "assistant",
-            true,
-        )
-        .await
-        .unwrap();
+        set_enabled(&db, Recording::command_line(), "assistant", true)
+            .await
+            .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
         assert!(caller(&db, &addon.token).await.unwrap().is_some());
     }
@@ -1095,7 +1097,7 @@ mod tests {
         let wrong = closed_url().await;
         register(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "watchtower",
             &wrong,
             &[MESSAGE_RECEIVED.into()],
@@ -1111,11 +1113,10 @@ mod tests {
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
         assert_eq!(list(&db).await.unwrap()[0].failing, 1);
 
-        let cli = Actor::command_line();
         let (right, received) = fake_addon_taking_events().await;
         set_url(
             &db,
-            crate::testing::recording(&cli),
+            Recording::command_line(),
             "watchtower",
             &format!("{right}/"),
         )
@@ -1136,12 +1137,31 @@ mod tests {
         assert_eq!(received.reads.lock().unwrap()[0].0, "host-1");
     }
 
+    /// A ticket that opens while an add-on is being changed does not wait for the change: its event is
+    /// recorded for the add-on meanwhile.
+    #[sqlx::test]
+    async fn events_are_recorded_for_an_add_on_that_is_being_changed(db: PgPool) {
+        crate::testing::addon_at(&db, "watchtower", "http://x.test").await;
+        sqlx::query("UPDATE addons SET events = $1")
+            .bind([MESSAGE_RECEIVED])
+            .execute(&db)
+            .await
+            .unwrap();
+        let mut change = db.begin().await.unwrap();
+        hold(&mut change, "watchtower").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), emit_one(&db))
+            .await
+            .expect("the event waits for the change");
+        change.commit().await.unwrap();
+        assert_eq!(list(&db).await.unwrap()[0].pending, 1);
+    }
+
     /// The URL is checked as at registration, and an unknown add-on is refused.
     #[sqlx::test]
     async fn a_new_url_is_checked_and_the_addon_must_exist(db: PgPool) {
         register(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "watchtower",
             "http://x.test",
             &[],
@@ -1149,29 +1169,17 @@ mod tests {
         )
         .await
         .unwrap();
-        let cli = Actor::command_line();
         for url in ["not a url", "ftp://x.test"] {
-            let set = set_url(&db, crate::testing::recording(&cli), "watchtower", url).await;
+            let set = set_url(&db, Recording::command_line(), "watchtower", url).await;
             assert!(matches!(set, Err(Error::Rule(_))), "{url}");
         }
         assert_eq!(list(&db).await.unwrap()[0].url, "http://x.test");
         assert!(matches!(
-            set_url(
-                &db,
-                crate::testing::recording(&cli),
-                "nobody",
-                "http://y.test"
-            )
-            .await,
+            set_url(&db, Recording::command_line(), "nobody", "http://y.test").await,
             Err(Error::NotFound(_))
         ));
         assert!(matches!(
-            new_token(
-                &db,
-                crate::testing::recording(&Actor::command_line()),
-                "nobody"
-            )
-            .await,
+            new_token(&db, Recording::command_line(), "nobody").await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1186,7 +1194,7 @@ mod tests {
         let (url, received) = fake_addon_taking_events().await;
         let old = register(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "watchtower",
             &url,
             &[MESSAGE_RECEIVED.into()],
@@ -1197,34 +1205,20 @@ mod tests {
         let customer = crate::testing::customer(&db, "Brightfield").await;
         let asset =
             crate::testing::supplied_asset(&db, customer, "SRV-01", "watchtower", "host-1").await;
-        set_enabled(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            "watchtower",
-            false,
-        )
-        .await
-        .unwrap();
+        set_enabled(&db, Recording::command_line(), "watchtower", false)
+            .await
+            .unwrap();
         emit_one(&db).await;
 
-        let new = new_token(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            "watchtower",
-        )
-        .await
-        .unwrap();
+        let new = new_token(&db, Recording::command_line(), "watchtower")
+            .await
+            .unwrap();
         assert_eq!(new.id, old.id);
         assert_ne!(new.token, old.token);
         assert_ne!(new.event_secret, old.event_secret);
-        set_enabled(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            "watchtower",
-            true,
-        )
-        .await
-        .unwrap();
+        set_enabled(&db, Recording::command_line(), "watchtower", true)
+            .await
+            .unwrap();
         assert!(
             caller(&db, &old.token).await.unwrap().is_none(),
             "old token"
@@ -1260,7 +1254,7 @@ mod tests {
         let wrong = closed_url().await;
         register(
             &db,
-            crate::testing::recording(&Actor::command_line()),
+            Recording::command_line(),
             "watchtower",
             &wrong,
             &[MESSAGE_RECEIVED.into()],
@@ -1281,13 +1275,9 @@ mod tests {
             .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0, "its delay");
 
-        let new = new_token(
-            &db,
-            crate::testing::recording(&Actor::command_line()),
-            "watchtower",
-        )
-        .await
-        .unwrap();
+        let new = new_token(&db, Recording::command_line(), "watchtower")
+            .await
+            .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
         let (headers, body) = received.events.lock().unwrap().pop().unwrap();
         assert!(signed_with(&headers, &new.event_secret, &body));
