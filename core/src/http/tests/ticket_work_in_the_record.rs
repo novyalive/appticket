@@ -348,7 +348,7 @@ async fn each_act_of_an_agent_has_its_entry(db: PgPool) {
     let him = json!({"assignee_id": marco, "assignee_name": "marco"});
     let agreed = json!({"waiting_reason": "agreed_intervention", "agreed_date": "2099-05-04"});
     let state = |state: &str| json!({"state": state});
-    let mut expected = vec![
+    let expected = vec![
         entry(
             "opened",
             "marco",
@@ -389,13 +389,13 @@ async fn each_act_of_an_agent_has_its_entry(db: PgPool) {
             agreed,
         ),
         entry("assignee_changed", "marco", him, nobody),
+        entry("reply_sent", "marco", Value::Null, Value::Null),
         entry(
             "state_changed",
             "marco",
             state("waiting"),
             state("resolved"),
         ),
-        entry("reply_sent", "marco", Value::Null, Value::Null),
         entry("state_changed", "marco", state("resolved"), state("open")),
         entry(
             "customer_changed",
@@ -404,14 +404,8 @@ async fn each_act_of_an_agent_has_its_entry(db: PgPool) {
             json!({"customer_id": oakmont}),
         ),
     ];
-    // Those of one act have one instant, and no order among themselves.
-    let in_order = |entries: &mut Vec<(String, String, Value, Value)>| {
-        entries.sort_by_key(|(kind, _, before, after)| format!("{kind} {before} {after}"));
-    };
-    let mut told = on(&admin, number).await;
-    in_order(&mut told);
-    in_order(&mut expected);
-    assert_eq!(told, expected);
+    // Those of one act have one instant, and the order they were written in.
+    assert_eq!(on(&admin, number).await, expected);
     agrees(&admin, number).await;
 
     // Where an agent works from is in none, and the customers have the name they have now.
@@ -508,10 +502,8 @@ async fn each_act_of_an_add_on_the_portal_and_an_e_mail_has_its_entry(db: PgPool
     let disk = opened(&watchtower, "/api/addon/tickets", body).await;
     let uri = format!("/api/addon/tickets/{disk}/resolve");
     watchtower.does("POST", &uri, json!({}), DONE).await;
-    let mut told = on(&admin, disk).await;
-    told[..2].sort_by_key(|(kind, ..)| kind == "ticket.note_added");
     assert_eq!(
-        told,
+        on(&admin, disk).await,
         [
             opened_from("addon", "watchtower"),
             entry("note_added", "watchtower", Value::Null, Value::Null),
@@ -566,6 +558,70 @@ async fn each_act_of_an_add_on_the_portal_and_an_e_mail_has_its_entry(db: PgPool
         [opened_from("mail", "marco"), given]
     );
     for number in [mailed, in_portal, disk, by_hand, proposed] {
+        agrees(&admin, number).await;
+    }
+}
+
+/// A reply has one entry on each ticket that keeps it, however many it goes to: the key requesters of a
+/// ticket without a requester, and the children of a parent, one of which keeps two messages of the reply,
+/// its own to a key requester and that to its requester, who is written to on another.
+#[sqlx::test]
+async fn a_reply_to_several_people_has_one_entry_on_each_ticket(db: PgPool) {
+    let admin = Client::new(&db).await;
+    let own = testing::help_desk(&db).await;
+    let brightfield = testing::customer(&db, "Brightfield").await;
+    let ada = testing::requester(&db, brightfield, ADA).await;
+    let both = ["kim@brightfield.test", "sara@brightfield.test"];
+    for key in both {
+        let key = testing::requester(&db, brightfield, key).await;
+        crate::key_requesters::mark(&db, testing::cli(), key, None)
+            .await
+            .unwrap();
+    }
+    let parent = testing::ticket(&db, own, None, "<outage@northgate.test>").await;
+    let nobodys = testing::ticket(&db, brightfield, None, "<1@brightfield.test>").await;
+    let quiet = testing::ticket(&db, brightfield, Some(ada), "<2@brightfield.test>").await;
+    let written_on = testing::ticket(&db, brightfield, Some(ada), "<3@brightfield.test>").await;
+    testing::message_from(&db, written_on, ADA).await;
+    turn_on(&admin).await;
+    let outbound = async |number: i64| -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM messages m JOIN tickets t ON t.id = m.ticket_id
+             WHERE t.number = $1 AND m.direction = 'outbound'",
+        )
+        .bind(number)
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    };
+    let kinds = async |number: i64| -> Vec<String> {
+        on(&admin, number).await.into_iter().map(|e| e.0).collect()
+    };
+
+    let uri = format!("/api/tickets/{nobodys}/replies");
+    let body = json!({"body": "We are looking into it."});
+    admin.does("POST", &uri, body, StatusCode::ACCEPTED).await;
+    assert_eq!(outbound(nobodys).await, 2);
+    // The reply leaves the ticket waiting.
+    assert_eq!(
+        kinds(nobodys).await,
+        ["ticket.reply_sent", "ticket.state_changed"]
+    );
+
+    for child in [quiet, written_on] {
+        testing::attach(&db, child, parent).await.unwrap();
+    }
+    let uri = format!("/api/tickets/{parent}/resolve-children");
+    let body = json!({"body": "It is mended."});
+    admin.does("POST", &uri, body, StatusCode::OK).await;
+    // To the two key requesters, and the one to Ada, who got it on the other.
+    assert_eq!(outbound(quiet).await, 3);
+    assert_eq!(outbound(written_on).await, 1);
+    for number in [quiet, written_on] {
+        assert_eq!(
+            kinds(number).await,
+            ["ticket.reply_sent", "ticket.state_changed"]
+        );
         agrees(&admin, number).await;
     }
 }
@@ -652,6 +708,17 @@ async fn a_change_of_many_tickets_has_an_entry_for_each(db: PgPool) {
     let gone = |by: &str| (by.to_owned(), json!("agent_deactivated"));
     assert_eq!(because(on(&admin, hers).await)[1..], [gone("marco")]);
     assert_eq!(because(on(&admin, also_hers).await), [gone("command_line")]);
+
+    // An agent whose customer access no longer has the customer of what is assigned to them.
+    let dora = agent_with(&db, "dora@northgate.test", &[], &CustomerAccess::All).await;
+    assign(hers, dora.agent).await;
+    let uri = format!("/api/admin/agents/{}/customer-access", dora.agent);
+    let narrower = json!({"kind": "list", "customer_ids": [brightfield]});
+    let narrowed = admin.call("PUT", &uri, Some(narrower)).await;
+    assert!(narrowed.0.is_success(), "{}", narrowed.1);
+    let lost = because(on(&admin, hers).await);
+    let narrowed = ("marco".to_owned(), json!("customer_access_changed"));
+    assert_eq!(lost.last(), Some(&narrowed));
     for number in [parent, hers, also_hers, nobodys] {
         agrees(&admin, number).await;
     }
@@ -711,17 +778,12 @@ async fn turning_it_off_waits_for_the_work_under_way(db: PgPool) {
     testing::requester(&db, brightfield, ADA).await;
     turn_on(&admin).await;
     let under_way = opening(&db, "Under way").await;
-    let (_, (), ()) = tokio::join!(
-        turn_off(&admin),
-        async {
-            assert!(testing::statements_wait_for_locks(&db, 1).await);
-            under_way.commit().await.unwrap();
-        },
-        async {
-            assert!(testing::statements_wait_for_locks(&db, 1).await);
-            opening(&db, "After").await.commit().await.unwrap();
-        }
-    );
+    tokio::join!(turn_off(&admin), async {
+        // Looked for once: the wait ends as soon as the work under way does.
+        assert!(testing::some_statement_waits_for_a_lock(&db).await);
+        let after = async { opening(&db, "After").await.commit().await.unwrap() };
+        tokio::join!(after, async { under_way.commit().await.unwrap() });
+    });
     assert_eq!(admin.get(RECORDING).await["on"], false);
     let recorded: Vec<Value> = work(&admin).await;
     assert_eq!(recorded.len(), 1, "{recorded:?}");
@@ -745,6 +807,65 @@ async fn turning_it_off_gives_up_on_work_that_takes_long(db: PgPool) {
     assert_eq!(admin.get(RECORDING).await["on"], true);
     assert_eq!(work(&admin).await.len(), 1);
     turn_off(&admin).await;
+}
+
+/// Nor is it held up by a change of the settings under way, which the switch waits for as well: it gives up
+/// in the same way.
+#[sqlx::test]
+async fn turning_it_on_gives_up_on_settings_held_for_long(db: PgPool) {
+    let admin = Client::new(&db).await;
+    let mut held = db.begin().await.unwrap();
+    sqlx::query("SELECT FROM installation_settings FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let on = json!({"on": true, "acknowledged": true});
+    let switched = admin.does("PUT", RECORDING, on, StatusCode::CONFLICT);
+    let answer = tokio::time::timeout(Duration::from_secs(20), switched)
+        .await
+        .expect("it gives up");
+    assert!(answer.to_string().contains("try again"), "{answer}");
+    held.rollback().await.unwrap();
+    assert_eq!(admin.get(RECORDING).await["on"], false);
+    turn_on(&admin).await;
+}
+
+/// Whoever is no Administrator any more by the time their request has its turn is refused.
+#[sqlx::test]
+async fn the_role_is_read_again_as_it_is_switched(db: PgPool) {
+    let admin = Client::new(&db).await;
+    let lena = agent_with(&db, "lena@northgate.test", &[], &CustomerAccess::All).await;
+    let set_role = "UPDATE agents SET role_id = $2 WHERE id = $1";
+    let role = async |of: Uuid| -> Uuid {
+        sqlx::query_scalar("SELECT role_id FROM agents WHERE id = $1")
+            .bind(of)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let (administrators, others) = (role(admin.agent).await, role(lena.agent).await);
+    sqlx::query(set_role)
+        .bind(lena.agent)
+        .bind(administrators)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut demoted = db.begin().await.unwrap();
+    sqlx::query(set_role)
+        .bind(lena.agent)
+        .bind(others)
+        .execute(&mut *demoted)
+        .await
+        .unwrap();
+    let on = json!({"on": true, "acknowledged": true});
+    tokio::join!(
+        lena.does("PUT", RECORDING, on, StatusCode::FORBIDDEN),
+        async {
+            assert!(testing::statements_wait_for_locks(&db, 1).await);
+            demoted.commit().await.unwrap();
+        }
+    );
+    assert_eq!(admin.get(RECORDING).await["on"], false);
 }
 
 /// The core's own log, which whoever runs the installation reads, does not have the work on tickets, while

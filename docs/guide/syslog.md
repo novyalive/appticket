@@ -230,7 +230,8 @@ The entry of an agent given another role, on one line:
 - `hd-core` is what sends, and `security_record` the type of message, the same for every entry, of whichever
   category: `category` tells them apart.
 - `by_whom` is `agent`, `command_line`, `core`, `addon`, `message` (a message received on a ticket, without
-  saying from whom) or `nobody`. `by_name` is the agent's name or, on a ticket, that of the add-on.
+  saying from whom) or `nobody`. `by_name` is the agent's name or, on a ticket, the one the add-on is
+  registered with.
 - An entry of the work on a ticket has its number in `concerns_name`, and no `address`.
 - The values are the ones [the API](../upgrading.md#scripts-that-use-the-api) gives an entry, by the same
   names, without those it does not have. `before` and `after` are JSON. `refused_for` is `account`,

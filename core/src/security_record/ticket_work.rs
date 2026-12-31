@@ -14,8 +14,11 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{ByWhom, Concerned, Concerns, Kind, LONGEST, Recording, What, cut_all};
+use super::{
+    ByWhom, Concerned, Concerns, Kind, LONGEST, Recording, What, cut_all, cut_name, keep_to_send,
+};
 use crate::advisory_locks::{TICKET_WORK_RECORDING, share_the_turn, take_the_turn};
+use crate::clock::Clock;
 use crate::error::{Result, rule};
 use crate::ticket_history::Changer;
 
@@ -44,9 +47,10 @@ pub async fn state(db: impl PgExecutor<'_>) -> sqlx::Result<TicketWorkRecording>
     })
 }
 
-/// How long turning it on or off waits for the work under way, which holds new work up meanwhile. Less than
-/// the second after which the database ends a circle of changes that wait for one another by failing one: it
-/// is never work on a ticket that fails for it.
+/// How long turning it on or off waits for each of the two things that may be in use, the work under way, then
+/// the settings: about 1.6 seconds in all, for which it holds new work up. Each is less than the second after
+/// which the database ends a circle of changes that wait for one another by failing one, unless its
+/// `deadlock_timeout` was changed: so it is not work on a ticket that fails for it.
 const WAIT_FOR_WORK: &str = "SET LOCAL lock_timeout = '800ms'";
 
 /// Has the work on tickets recorded from now on, which needs the acknowledgement, or no longer, with the
@@ -69,32 +73,42 @@ pub async fn switch(
         );
     }
     let mut tx = db.begin().await?;
-    // Whether they are active and their access, as they are now.
+    // Whether they are active, their access and their role, as they are now.
     crate::agents::lock_signed_in(&mut tx, agent)
         .await?
         .require_all(SWITCH)?;
-    sqlx::query(WAIT_FOR_WORK).execute(&mut *tx).await?;
-    match take_the_turn(&mut tx, TICKET_WORK_RECORDING).await {
+    crate::roles::require_administrator_now(&mut tx, agent, SWITCH).await?;
+    match write_switch(&mut tx, recording.clock, on).await {
         Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("55P03") => {
             return rule(
-                "nothing was changed: work on tickets that takes long is under way; try again in \
-                 a moment",
+                "nothing was changed: work on tickets that takes long, or another change of the \
+                 settings, is under way; try again in a moment",
             );
         }
-        turn => turn?,
+        Ok(false) => return Ok(()),
+        written => written?,
+    };
+    let what = What::TicketWorkRecordingTurned { on };
+    super::record_and_commit(tx, recording, what, &Concerned::TicketWorkRecording).await
+}
+
+/// Writes that the work on tickets is recorded from now on, or no longer, once the work under way is done:
+/// whether that changes it. It holds new work up, so no lock is waited for longer than
+/// [`WAIT_FOR_WORK`], that of the settings included, which other changes of them take.
+async fn write_switch(tx: &mut PgConnection, clock: &Clock, on: bool) -> sqlx::Result<bool> {
+    sqlx::query(WAIT_FOR_WORK).execute(&mut *tx).await?;
+    take_the_turn(tx, TICKET_WORK_RECORDING).await?;
+    if state(&mut *tx).await?.on == on {
+        return Ok(false);
     }
+    sqlx::query("UPDATE installation_settings SET ticket_work_recorded_since = $1")
+        .bind(on.then(|| clock.now()))
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("SET LOCAL lock_timeout TO DEFAULT")
         .execute(&mut *tx)
         .await?;
-    if state(&mut *tx).await?.on == on {
-        return Ok(());
-    }
-    sqlx::query("UPDATE installation_settings SET ticket_work_recorded_since = $1")
-        .bind(on.then(|| recording.clock.now()))
-        .execute(&mut *tx)
-        .await?;
-    let what = What::TicketWorkRecordingTurned { on };
-    super::record_and_commit(tx, recording, what, &Concerned::TicketWorkRecording).await
+    Ok(true)
 }
 
 /// Whether the work on tickets is recorded, which stays so until the transaction of `tx` ends: either all
@@ -134,9 +148,12 @@ pub(crate) struct Act<'a> {
     pub what: What<'a>,
 }
 
-/// Writes the entry of each of `acts`, done by `by`, and keeps those that the
-/// syslog server takes to be sent to it. Only while the work on tickets is recorded ([`is_recorded`]).
-/// In one statement, as a change can reach many tickets at once.
+/// Writes the entry of each of `acts`, done by `by`, and keeps those that the syslog server takes to be sent
+/// to it. Only while the work on tickets is recorded ([`is_recorded`]). In one statement, as a change can
+/// reach many tickets at once.
+///
+/// What one act does has one instant, by which the record is ordered and then by identifier: these grow as
+/// they are made, so that it reads in the order it was written.
 pub(crate) async fn write(tx: &mut PgConnection, by: Worker, acts: &[Act<'_>]) -> sqlx::Result<()> {
     let (by_whom, agent, addon) = match by {
         Worker::Agent(id) => (ByWhom::Agent, Some(id), None),
@@ -154,28 +171,27 @@ pub(crate) async fn write(tx: &mut PgConnection, by: Worker, acts: &[Act<'_>]) -
             (before.map(cut_all), after.map(cut_all))
         })
         .unzip();
-    sqlx::query(
+    sqlx::query(concat!(
         "WITH act AS (
-             SELECT gen_random_uuid() AS id, a.*, t.number
+             SELECT a.*, t.number
              FROM unnest($1::uuid[], $2::timestamptz[], $3::text[], $4::text[], $5::smallint[],
-                         $6::jsonb[], $7::jsonb[])
-                  AS a (ticket_id, at, kind, category, severity, before, after)
+                         $6::jsonb[], $7::jsonb[], $13::uuid[])
+                  AS a (ticket_id, at, kind, category, severity, before, after, id)
              JOIN tickets t ON t.id = a.ticket_id
          ), entry AS (
              INSERT INTO security_record
                  (id, kind, at, by_whom, by_agent_id, by_name, concerns, concerns_id,
                   concerns_name, before, after, category)
              SELECT id, kind, at, $8, $9,
-                    (SELECT CASE WHEN length(name) > $12 THEN left(name, $12) || '…' ELSE name END
-                     FROM (SELECT name FROM agents WHERE id = $9
+                    (SELECT ",
+        cut_name!("$12"),
+        " FROM (SELECT name FROM agents WHERE id = $9
                            UNION ALL SELECT name FROM addons WHERE id = $10) worker),
                     $11, ticket_id, number::text, before, after, category
              FROM act
-         )
-         INSERT INTO security_record_to_send (at, entry_id, setup_id)
-         SELECT act.at, act.id, server.setup_id FROM act, syslog_server server
-         WHERE server.lowest_severity >= act.severity AND act.category = ANY(server.categories)",
-    )
+         ) ",
+        keep_to_send!("act", "written.severity", "written.category"),
+    ))
     .bind(acts.iter().map(|act| act.ticket).collect::<Vec<_>>())
     .bind(acts.iter().map(|act| act.at).collect::<Vec<_>>())
     .bind(&kinds)
@@ -188,6 +204,7 @@ pub(crate) async fn write(tx: &mut PgConnection, by: Worker, acts: &[Act<'_>]) -
     .bind(addon)
     .bind(Concerns::Ticket)
     .bind(LONGEST as i32)
+    .bind(acts.iter().map(|_| Uuid::now_v7()).collect::<Vec<_>>())
     .execute(tx)
     .await?;
     Ok(())

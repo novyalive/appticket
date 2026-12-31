@@ -101,8 +101,9 @@ macro_rules! written_change {
 }
 
 impl WrittenChange {
-    /// What the entry of the change tells, with the assignees among `agents`.
-    fn what<'a>(&self, agents: &'a HashMap<Uuid, Party>) -> What<'a> {
+    /// What the entry of the change tells, with the assignees among `agents`; none for a sort of change
+    /// that has none here, as [`of_ticket`] reads them.
+    fn what<'a>(&self, agents: &'a HashMap<Uuid, Party>) -> Option<What<'a>> {
         let agent = |id: Option<Uuid>| id.and_then(|id| agents.get(&id));
         let waited = |reason: Option<WaitingReason>, agreed_date| {
             reason.map(|reason| WaitedFor {
@@ -112,7 +113,7 @@ impl WrittenChange {
         };
         let old = waited(self.old_waiting_reason, self.old_agreed_date);
         let new = waited(self.new_waiting_reason, self.new_agreed_date);
-        if let Some((before, after)) = self.old_state.zip(self.new_state) {
+        let what = if let Some((before, after)) = self.old_state.zip(self.new_state) {
             What::TicketStateChanged {
                 before,
                 after,
@@ -124,19 +125,26 @@ impl WrittenChange {
             What::TicketPriorityChanged { before, after }
         } else if let Some((before, after)) = self.old_customer_id.zip(self.new_customer_id) {
             What::TicketCustomerChanged { before, after }
-        } else {
+        } else if self.old_assignee_id.or(self.new_assignee_id).is_some() {
             What::TicketAssigneeChanged {
                 before: agent(self.old_assignee_id),
                 after: agent(self.new_assignee_id),
                 because: self.unassigned_because,
             }
-        }
+        } else {
+            return None;
+        };
+        Some(what)
     }
 }
 
 /// Writes in the activity record, when the work on tickets is recorded, the `changes` just written in the
 /// history, made by `by`.
-async fn tell(tx: &mut PgConnection, by: Worker, changes: &[WrittenChange]) -> sqlx::Result<()> {
+async fn record_changes_work(
+    tx: &mut PgConnection,
+    by: Worker,
+    changes: &[WrittenChange],
+) -> sqlx::Result<()> {
     if changes.is_empty() || !ticket_work::is_recorded(&mut *tx).await? {
         return Ok(());
     }
@@ -162,17 +170,27 @@ async fn tell(tx: &mut PgConnection, by: Worker, changes: &[WrittenChange]) -> s
     };
     let acts: Vec<Act> = changes
         .iter()
-        .map(|change| Act {
-            ticket: change.ticket_id,
-            at: change.changed_at,
-            what: change.what(&agents),
+        .filter_map(|change| {
+            let what = change.what(&agents);
+            if what.is_none() {
+                tracing::error!(
+                    ticket = %change.ticket_id,
+                    at = %change.changed_at,
+                    "a change in a ticket's history has no entry in the activity record"
+                );
+            }
+            Some(Act {
+                ticket: change.ticket_id,
+                at: change.changed_at,
+                what: what?,
+            })
         })
         .collect();
     ticket_work::write(tx, by, &acts).await
 }
 
 /// Writes in the activity record, when the work on tickets is recorded, that `ticket` was opened.
-pub(crate) async fn tell_opened(
+pub(crate) async fn record_opening_work(
     tx: &mut PgConnection,
     ticket: &Opening<'_>,
     origin: TicketOrigin,
@@ -205,7 +223,7 @@ pub(crate) async fn tell_opened(
 
 /// Writes in the activity record, when the work on tickets is recorded, that `agent` gave `ticket`, which
 /// had the first topic, the second one; none for no topic.
-pub(crate) async fn tell_topic(
+pub(crate) async fn record_topic_work(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     ticket: Uuid,
@@ -227,7 +245,7 @@ pub(crate) async fn tell_topic(
 
 /// Writes in the activity record, when the work on tickets is recorded, what is done on `ticket` and is no
 /// change of its history: `what`, by `by`, at the instant `at` of what is written on it.
-pub(crate) async fn tell_done(
+pub(crate) async fn record_written_work(
     tx: &mut PgConnection,
     ticket: Uuid,
     what: What<'_>,
@@ -350,7 +368,7 @@ pub(crate) async fn record(
     .bind(waiting.and_then(Waiting::agreed_date))
     .fetch_all(&mut **tx)
     .await?;
-    tell(tx, by.into(), &changes).await?;
+    record_changes_work(tx, by.into(), &changes).await?;
     Ok(changes
         .into_iter()
         .map(|change| (change.ticket_id, change.changed_at))
@@ -395,7 +413,7 @@ pub(crate) async fn record_assignee(
     .fetch_all(&mut **tx)
     .await?;
     // Only the command line changes an assignee without an agent.
-    tell(tx, by.map_or(Worker::CommandLine, Worker::Agent), &changes).await
+    record_changes_work(tx, by.map_or(Worker::CommandLine, Worker::Agent), &changes).await
 }
 
 /// A change in a ticket's history.

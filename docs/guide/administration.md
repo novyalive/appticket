@@ -335,20 +335,26 @@ is doing, use the [statistics](statistics.md).
 
 **What it has**: a ticket opened; its state, its waiting reason, its priority, its topic, its assignee or its
 customer changed, with the values before and after; a reply sent; a note added. Each has who did it, when,
-and the ticket's number. It is so whoever did it: an agent, also on many tickets at once, an add-on, by its
-name, or a message received by e-mail or in the portal, which opens or reopens a ticket; the entry says only
-that it was a message.
+and the ticket's number. It is so whoever did it: an agent, also on many tickets at once, an add-on, by the
+name it is registered with, or a message received by e-mail or in the portal, which opens or reopens a ticket;
+the entry says only that it was a message.
 
 **What it never has**: the title or a text of a ticket, the name or the address of a requester, nor the
 address the agent worked from. Reading a ticket leaves no entry, nor do drafts, announcements, links between
 tickets, and assets or services added to a ticket.
 
+When work on a ticket adds, names or moves a requester, as when a new sender writes, that has [an entry of its
+own](#of-customers-requesters-sites-assets-and-services), whether or not the recording is on, written at
+almost the same moment. The page shows the requester's current name on it, so the two read together can tell
+whose the ticket is. The syslog server gets only the requester's internal identifier.
+
 #### What to consider first
 
-- It shows the work of each agent, act by act and at the minute. Whoever reads the activity record sees it,
+- It shows the work of each agent, act by act and to the minute. Whoever reads the activity record sees it,
   and can filter it on one agent and export it: look at which roles have that permission.
 - It goes to the [syslog server](syslog.md#choosing-the-categories) only if you also choose the category
-  **Tickets** there. Whoever reads that server then sees it too, for as long as the server keeps it.
+  **Tickets** there. If it is chosen already, the notice says so: the entries leave at once. Whoever reads
+  that server then sees it too, for as long as the server keeps it.
 - Rules on monitoring at work may ask for more than turning it on, such as telling the agents first, or
   agreeing it with them or with who represents them. The product gives no legal advice and cannot check it:
   **ask your own adviser before**.
@@ -364,8 +370,8 @@ From then on every agent reads in **Your account** that it is on and since when.
 
 **Stop recording the work on tickets** ends it. The entries there are stay until their retention time ends.
 Turning it on again does not bring back what was done meanwhile. Both leave an entry of security, with who did
-it. When the page says that work on tickets that takes long is under way, nothing was changed: try again in a
-moment.
+it. When the page says that work on tickets that takes long, or another change of the settings, is under way,
+nothing was changed: try again in a moment.
 
 #### How it differs
 
@@ -397,14 +403,15 @@ while local sign-in is off, which is not checked; a sign-in through the identity
 sets out, because too many from its address are under way; and a return from the identity provider that
 does not say who signed in.
 
-Nobody changes an entry, and the record cannot be switched off in the product; when an entry cannot be
-written, nobody signs in, nothing is exported, and none of the changes above is made, from the command line or
-by an add-on either. Whoever controls the database itself is beyond what the product can hold back, so give
-that access to few people, and [send a copy](#a-copy-on-a-syslog-server) elsewhere. Each entry, but for those of
-the work on tickets, also goes to the core's own log, with the message `security record`: a platform that
-collects the logs of the installation has a copy, which the retention time does not touch. A customer is there
-by its internal identifier. An `hd` command writes its entries' lines where it is run, on standard error: the
-copy of those may not be in the log that the platform collects, while the record has them all.
+Nobody changes an entry, and the record cannot be switched off in the product, but for [the work on
+tickets](#the-work-on-tickets); when an entry cannot be written, nobody signs in, nothing is exported, and
+none of the changes above is made, from the command line or by an add-on either. Whoever controls the database
+itself is beyond what the product can hold back, so give that access to few people, and [send a
+copy](#a-copy-on-a-syslog-server) elsewhere. Each entry, but for those of the work on tickets, also goes to
+the core's own log, with the message `security record`: a platform that collects the logs of the installation
+has a copy, which the retention time does not touch. A customer is there by its internal identifier. An `hd`
+command writes its entries' lines where it is run, on standard error: the copy of those may not be in the log
+that the platform collects, while the record has them all.
 
 ### Filter it
 

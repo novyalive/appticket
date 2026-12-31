@@ -480,7 +480,7 @@ pub enum Kind {
     #[serde(rename = "customer.brought_back")]
     #[sqlx(rename = "customer.brought_back")]
     CustomerBroughtBack,
-    /// A requester was created: `after` has their customer in `customer_id`; in `from`, `incoming_mail`
+    /// A requester was created: `after` has their customer in `customer_id`; in `made_for`, `incoming_mail`
     /// or `portal` when the core made them for an e-mail or a sign-in to the portal; and in
     /// `address_from_requester_id` the departed requester whose address passed to them, if one did.
     #[serde(rename = "requester.created")]
@@ -2183,6 +2183,42 @@ pub async fn record_and_commit(
     Ok(())
 }
 
+/// The SQL expression for the name `name` cut as [`cut`] does, at the parameter `$longest`. Expands to a
+/// literal, to put into `concat!`.
+macro_rules! cut_name {
+    ($longest:literal) => {
+        concat!(
+            "CASE WHEN length(name) > ",
+            $longest,
+            " THEN left(name, ",
+            $longest,
+            ") || '…' ELSE name END"
+        )
+    };
+}
+use cut_name;
+
+/// The SQL statement that keeps the entries just written, whose `id` and `at` are in `$entries`, to be sent
+/// when there is a syslog server that takes their severity and their category. Expands to a literal, to put
+/// into `concat!`.
+macro_rules! keep_to_send {
+    ($entries:literal, $severity:literal, $category:literal) => {
+        concat!(
+            "INSERT INTO security_record_to_send (at, entry_id, setup_id)
+             SELECT written.at, written.id, server.setup_id
+             FROM ",
+            $entries,
+            " written, syslog_server server
+             WHERE server.lowest_severity >= ",
+            $severity,
+            " AND ",
+            $category,
+            " = ANY(server.categories)"
+        )
+    };
+}
+use keep_to_send;
+
 /// The same as [`write`], for an entry whose identifier and time are given already: they were told outside.
 async fn write_as(
     stamp: Stamp,
@@ -2206,16 +2242,15 @@ async fn write_as(
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
               concerns_name, sign_in_method, refused_for, before, after, category)
          VALUES ($1, $2, $3, $4, $5,
-                 (SELECT CASE WHEN length(name) > $14 THEN left(name, $14) || '…' ELSE name END
-                  FROM agents WHERE id = $5),
+                 (SELECT ",
+        cut_name!("$14"),
+        " FROM agents WHERE id = $5),
                  $6, $7, $8, $9, $10, $11, $12, $13, $16)
          RETURNING ",
         entry_columns!(),
-        "), to_send AS (
-             INSERT INTO security_record_to_send (at, entry_id, setup_id)
-             SELECT entry.at, entry.id, server.setup_id FROM entry, syslog_server server
-             WHERE server.lowest_severity >= $15 AND $16 = ANY(server.categories)
-         )
+        "), to_send AS (",
+        keep_to_send!("entry", "$15", "$16"),
+        ")
          SELECT ",
         entry_columns!(),
         " FROM entry"

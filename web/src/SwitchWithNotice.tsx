@@ -26,14 +26,26 @@ export interface SwitchWords {
   turnedOff: string
 }
 
-export function SwitchWithNotice({ on, since, words, turns, turn, reload, onSignedOut }: {
+/** Whether it is on, in words beside the mark, and since when or who made it so. */
+export function SwitchState({ on, since, children }: { on: boolean; since: ReactNode; children: ReactNode }) {
+  return (
+    <p className="switch-state">
+      <WorkingStateMark state={on ? 'on' : 'off'}>{children}</WorkingStateMark>
+      {since && <span className="hint">{since}</span>}
+    </p>
+  )
+}
+
+export function SwitchWithNotice({ on, since, words, noticeAlso, maySwitch, switchTo, reload, onSignedOut }: {
   on: boolean
   /** Since when, or who and when, beside the state. */
   since: ReactNode
   words: SwitchWords
+  /** What else the notice says, which depends on how things are as it opens. */
+  noticeAlso?: ReactNode
   /** Whether the agent may turn it on or off. */
-  turns: boolean
-  turn: (on: boolean) => Promise<void>
+  maySwitch: boolean
+  switchTo: (on: boolean) => Promise<void>
   /** Reads again how it is, once it was turned on or off. */
   reload: () => Promise<unknown>
   onSignedOut: () => void
@@ -65,7 +77,7 @@ export function SwitchWithNotice({ on, since, words, turns, turn, reload, onSign
     // Not by disabling the button, which would lose the keyboard's place when the core refuses.
     if (action.busy) return
     if (!to && !window.confirm(words.confirmOff)) return
-    void action.run(() => turn(to)).then(async (ok) => {
+    void action.run(() => switchTo(to)).then(async (ok) => {
       if (!ok) return
       await reload()
       toast({ message: to ? words.turnedOn : words.turnedOff })
@@ -75,15 +87,13 @@ export function SwitchWithNotice({ on, since, words, turns, turn, reload, onSign
 
   return (
     <>
-      <p className="figures-state">
-        <WorkingStateMark state={on ? 'on' : 'off'}>{words.state}</WorkingStateMark>
-        {since && <span className="hint">{since}</span>}
-      </p>
+      <SwitchState on={on} since={since}>{words.state}</SwitchState>
       <p>{words.meaning}</p>
-      {turns && (reading && !on ? (
-        <div ref={notice} className="warning figures-notice" role="group" aria-labelledby={noticeId} tabIndex={-1}>
+      {maySwitch && (reading && !on ? (
+        <div ref={notice} className="warning switch-notice" role="group" aria-labelledby={noticeId} tabIndex={-1}>
           <h3 id={noticeId}>{words.notice}</h3>
           {words.noticeParts.map((part) => <p key={part}>{part}</p>)}
+          {noticeAlso}
           <Problem error={action.error} />
           <div className="role-actions">
             <button type="button" className="primary" onClick={() => change(true)}>{words.confirm}</button>

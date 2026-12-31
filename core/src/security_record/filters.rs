@@ -165,7 +165,7 @@ pub async fn choices(db: &mut PgConnection) -> Result<SecurityRecordChoices> {
                  SELECT id, name, false AS removed FROM roles
                  UNION ALL
                  SELECT concerns_id, concerns_name, true FROM security_record
-                 WHERE kind = 'role.removed'
+                 WHERE kind = 'role.removed' AND category = 'security'
              ) r ORDER BY lower(name), id",
         )
         .fetch_all(db)

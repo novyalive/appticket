@@ -62,6 +62,7 @@ mod remote_access;
 mod security_record;
 mod slas;
 mod statistics;
+mod ticket_work_recording;
 mod tickets;
 mod topics;
 mod web;
@@ -612,6 +613,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(figures_per_agent::routes())
         .merge(remote_access::routes())
         .merge(security_record::routes())
+        .merge(ticket_work_recording::routes())
         .merge(addon::routes())
         .merge(admin::routes())
         .merge(portal::routes())

@@ -3134,8 +3134,9 @@ export interface paths {
         /**
          * Turns the recording of the work on tickets on or off, and records it. Only an Administrator can, and
          *     turning it on needs the acknowledgement. From then on each ticket opened, each change of its state, its
-         *     priority, its topic, its assignee and its customer, each reply sent and each note added leaves an entry
-         *     of the category `tickets`, or none any more; the entries there are stay until their retention time ends.
+         *     waiting reason, its priority, its topic, its assignee and its customer, each reply sent and each note
+         *     added leaves an entry of the category `tickets`, or none any more; the entries there are stay until their
+         *     retention time ends.
          *     It does not send them to the syslog server: the categories of that say so. Where it is so already
          *     nothing changes and nothing is recorded. The history of each ticket does not depend on it.
          */

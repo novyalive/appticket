@@ -53,7 +53,8 @@
 //! after, to read whether that is recorded. An Administrator who turns the recording on or off is taken
 //! first, then that turn, alone, then the settings, and nothing after. As work under way may still wait for
 //! other work, which would then wait behind the Administrator, that turn is waited for less than it takes the
-//! database to look for a circle, and given up.
+//! database to look for a circle (0.8 seconds), and given up. So are the settings, which another change of
+//! them may hold: new work waits behind the Administrator for about 1.6 seconds at most, the two together.
 //!
 //! A passage being removed takes the messages of the inbox that answer the conversation, the agent, the
 //! tickets of the conversation `FOR UPDATE`, so that nothing is written on them meanwhile, then their

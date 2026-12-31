@@ -50,7 +50,7 @@ unicode-normalization = "0.1.26"
 url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["uuid", "time"] }
 utoipa-axum = "0.3.0"
-uuid = { version = "1.29.3", features = ["v4", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
 webpki-roots = "1.0.12"
 # Estimates how easily a password is guessed, with its own lists of common passwords and words. It asks
 # nobody: nothing of a password leaves the core.

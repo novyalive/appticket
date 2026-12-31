@@ -11,7 +11,8 @@ use super::security_record::{all_entries, go_away_while_it_waits};
 use super::security_record_changes::{Change, change, changes, once, since};
 use super::security_record_commands::run;
 use super::syslog_server::receiver::entries_in;
-use super::syslog_server::{a_core, set_up};
+use super::syslog_server::{a_core, only, server, set, set_up};
+use super::ticket_work_in_the_record::turn_on;
 use super::{Client, Logs, addon};
 use crate::addon_runs::{LONGEST, QUIET, tell_of_those_over};
 use crate::addons::{CATALOG_WRITE, PROPOSALS_WRITE};
@@ -428,8 +429,8 @@ async fn work_on_tickets(
     [opened, sorted, proposed]: [&str; 3],
 ) {
     let db = &api.state.db;
-    let ticket = json!({"customer_id": customer, "title": "Printer jams",
-                        "requester_email": opened});
+    let ticket = json!({"customer_id": customer, "title": "Quenby printer jams",
+                        "requester_email": opened, "note": "Quenby will call back."});
     let ticket = api
         .does("POST", "/api/tickets", ticket, StatusCode::CREATED)
         .await;
@@ -457,10 +458,14 @@ async fn work_on_tickets(
 
 /// Nothing that customers, requesters, sites, assets and services have of their own is in the record, in
 /// the core's log or in what the syslog server receives, whichever way it is changed: by every route of
-/// the agents, those of tickets included, a command, an add-on, an incoming e-mail or the portal.
+/// the agents, those of tickets included, a command, an add-on, an incoming e-mail or the portal. Nor is
+/// what a ticket says, or whose it is, while the work on tickets is recorded and sent too.
 #[sqlx::test]
 async fn no_value_of_a_field_is_in_the_record_the_log_or_what_is_sent(db: PgPool) {
-    let (api, _authority, receiver) = set_up(&db).await;
+    let (api, authority, receiver) = set_up(&db).await;
+    let all = ["security", "configuration", "tickets", "operation"];
+    set(&api, only(&all, server(&receiver, &authority))).await;
+    turn_on(&api).await;
     let tracker = addon(&db, &api, "tracker", &[CATALOG_WRITE]).await;
     let assistant = addon(&db, &api, "assistant", &[PROPOSALS_WRITE]).await;
     let walked = walked(&api).await;
@@ -524,6 +529,10 @@ async fn no_value_of_a_field_is_in_the_record_the_log_or_what_is_sent(db: PgPool
         }
     }
     assert_eq!(told("addon.assets_changed"), 1);
+    // Three by an agent, and one by the e-mail.
+    assert_eq!(told("ticket.opened"), 4);
+    assert_eq!(told("ticket.note_added"), 1);
+    assert!(told("ticket.customer_changed") > 0);
     for kind in ["customer.created", "import.applied"] {
         let by_command =
             |entry: &&Value| entry["kind"] == kind && entry["by_whom"] == "command_line";
@@ -1108,6 +1117,117 @@ async fn a_ticket_that_makes_or_moves_a_requester_leaves_the_entry_of_that(db: P
     for entry in &entries {
         assert_eq!(entry["by_agent_id"], json!(api.agent));
         assert_eq!(entry["address"], "192.0.2.1");
+    }
+}
+
+/// While the work on tickets is recorded, what makes or moves a requester with a ticket has the entry of the
+/// requester, the same as while it is not, and beside it that of each ticket: one of each, both or neither.
+#[sqlx::test]
+async fn a_requester_and_the_ticket_worked_on_have_an_entry_each(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mill = testing::customer(&db, "Brightfield").await;
+    let yard = testing::customer(&db, "Oakmont").await;
+    let assistant = addon(&db, &api, "assistant", &[PROPOSALS_WRITE]).await;
+    let domains = format!("/api/customers/{mill}/domains");
+    let domain = json!({"domain": "brightfield.test"});
+    api.does("POST", &domains, domain, StatusCode::NO_CONTENT)
+        .await;
+    turn_on(&api).await;
+    let mut told = all_entries(&api).await.len();
+    // The kinds of the entries written since the last time, with who made what each tells of, sorted.
+    let mut new_ones = async || {
+        let entries = since(&api, told).await;
+        told += entries.len();
+        let word = |entry: &Value, field: &str| entry[field].as_str().unwrap().to_owned();
+        let mut kinds: Vec<_> = entries
+            .iter()
+            .map(|entry| (word(entry, "kind"), word(entry, "by_whom")))
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let by = |whom: &str, kinds: &[&str]| -> Vec<(String, String)> {
+        let one = |kind: &&str| ((*kind).to_owned(), whom.to_owned());
+        kinds.iter().map(one).collect()
+    };
+
+    let addresses = [super::ADA, "bea@brightfield.test", "cleo@brightfield.test"];
+    work_on_tickets(&api, &assistant, (mill, yard), addresses).await;
+    let kinds = [
+        "requester.created",
+        "requester.created",
+        "requester.created",
+        "requester.moved",
+        "ticket.customer_changed",
+        "ticket.note_added",
+        "ticket.opened",
+        "ticket.opened",
+        "ticket.opened",
+    ];
+    assert_eq!(new_ones().await, by("agent", &kinds));
+
+    // The requester whom an e-mail makes is made by the core, and the ticket is opened by the e-mail.
+    receive(
+        &db,
+        &api.state.clock,
+        "From: dina@brightfield.test\r\nMessage-ID: <1@brightfield.test>\r\n\
+         Subject: Printer\r\n\r\nHi.\r\n",
+    )
+    .await;
+    let mut both = by("core", &["requester.created"]);
+    both.extend(by("message", &["ticket.opened"]));
+    assert_eq!(new_ones().await, both);
+
+    // A requester moved with two tickets.
+    let ada: Uuid =
+        sqlx::query_scalar("SELECT requester_id FROM requester_addresses WHERE address = $1")
+            .bind(super::ADA)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    testing::ticket(&db, yard, Some(ada), "<2@brightfield.test>").await;
+    let uri = format!("/api/requesters/{ada}/move");
+    let to = json!({"customer_id": mill});
+    api.does("POST", &uri, to, StatusCode::OK).await;
+    let kinds = [
+        "requester.moved",
+        "ticket.customer_changed",
+        "ticket.customer_changed",
+    ];
+    assert_eq!(new_ones().await, by("agent", &kinds));
+
+    // When the entry of either cannot be written, there is neither the requester nor the ticket.
+    let there = async || -> (i64, i64) {
+        sqlx::query_as("SELECT (SELECT count(*) FROM requesters), (SELECT count(*) FROM tickets)")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let before = there().await;
+    for refused in ["configuration", "tickets"] {
+        let refuse = format!(
+            "ALTER TABLE security_record ADD CONSTRAINT refused CHECK (category <> '{refused}') NOT VALID"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(refuse))
+            .execute(&db)
+            .await
+            .unwrap();
+        let new = json!({"customer_id": mill, "title": "Printer jams",
+                         "requester_email": "enid@brightfield.test"});
+        let (status, _) = api.call("POST", "/api/tickets", Some(new)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
+        // An e-mail that cannot open its ticket waits in the inbox instead.
+        let raw = format!(
+            "From: enid@brightfield.test\r\nMessage-ID: <{refused}@brightfield.test>\r\n\
+             Subject: Printer\r\n\r\nHi.\r\n"
+        );
+        receive(&db, &api.state.clock, &raw).await;
+        assert_eq!(there().await, before, "{refused}");
+        assert_eq!(new_ones().await, [], "{refused}");
+        sqlx::query("ALTER TABLE security_record DROP CONSTRAINT refused")
+            .execute(&db)
+            .await
+            .unwrap();
     }
 }
 

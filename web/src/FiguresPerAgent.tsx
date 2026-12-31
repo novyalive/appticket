@@ -24,7 +24,7 @@ export function FiguresPerAgentCard({ onSignedOut }: { onSignedOut: () => void }
         ? <p className="muted loading-line" role="status">{record.error === null ? t('figuresPerAgent.loading') : ''}</p>
         : (
           <>
-            <SwitchWithNotice on={on} turns turn={switchFiguresPerAgent} reload={record.reload} onSignedOut={onSignedOut}
+            <SwitchWithNotice on={on} maySwitch switchTo={switchFiguresPerAgent} reload={record.reload} onSignedOut={onSignedOut}
               since={last && t(on ? 'figuresPerAgent.onBy' : 'figuresPerAgent.offBy', { name: last.agent_name, date: formatTime(last.at) })}
               words={{
                 state: t(on ? 'figuresPerAgent.on' : 'figuresPerAgent.off'),
