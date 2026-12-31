@@ -23,7 +23,7 @@ interface Draft {
   host: string
   port: string
   /** Whether the certificate is checked against an authority given here, and not the public ones. */
-  own: boolean
+  ownAuthority: boolean
   authority: string
   lowest: SyslogSeverity
 }
@@ -31,7 +31,7 @@ interface Draft {
 const draftOf = (server: SyslogServer | null): Draft => ({
   host: server?.host ?? '',
   port: String(server?.port ?? defaultPort),
-  own: Boolean(server?.certificate_authority),
+  ownAuthority: Boolean(server?.certificate_authority),
   authority: server?.certificate_authority ?? '',
   lowest: server?.lowest_severity ?? 'informational',
 })
@@ -66,7 +66,7 @@ export function SyslogServerCard({ onChanged, onSignedOut }: { onChanged: () => 
     const request: SyslogServerRequest = {
       host: draft.host,
       port: Number(draft.port),
-      certificate_authority: draft.own ? draft.authority : null,
+      certificate_authority: draft.ownAuthority ? draft.authority : null,
       lowest_severity: draft.lowest,
     }
     const ok = await action.run(() => setSyslogServer(request))
@@ -83,6 +83,8 @@ export function SyslogServerCard({ onChanged, onSignedOut }: { onChanged: () => 
     setDraft((draft) => draft && { ...draft, ...change })
   }
   const close = (from: Element) => {
+    // What was written stays until the answer: it may be a refusal.
+    if (action.busy) return
     action.clear()
     setDraft(null)
     goTo(from, opener)
@@ -108,12 +110,13 @@ export function SyslogServerCard({ onChanged, onSignedOut }: { onChanged: () => 
             </label>
             <label>
               {t('syslogServer.authority')}
-              <select value={draft.own ? 'own' : 'public'} onChange={(e) => edit({ own: e.target.value === 'own' })}>
+              <select value={draft.ownAuthority ? 'own' : 'public'}
+                onChange={(e) => edit({ ownAuthority: e.target.value === 'own' })}>
                 <option value="public">{t('syslogServer.publicAuthorities')}</option>
                 <option value="own">{t('syslogServer.ownAuthority')}</option>
               </select>
             </label>
-            {draft.own && (
+            {draft.ownAuthority && (
               <label>
                 {t('syslogServer.certificate')}
                 <textarea required rows={6} className="pem" autoComplete="off" spellCheck={false} value={draft.authority}
@@ -121,7 +124,7 @@ export function SyslogServerCard({ onChanged, onSignedOut }: { onChanged: () => 
                   onChange={(e) => edit({ authority: e.target.value })} />
               </label>
             )}
-            {draft.own && <p className="hint" id={`${id}-certificate`}>{t('syslogServer.certificateHint')}</p>}
+            {draft.ownAuthority && <p className="hint" id={`${id}-certificate`}>{t('syslogServer.certificateHint')}</p>}
             <label>
               {t('syslogServer.lowest')}
               <select value={draft.lowest} aria-describedby={`${id}-lowest`}

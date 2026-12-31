@@ -2100,7 +2100,7 @@
   "syslogServer.certificate": "Certificato dell'autorità, in PEM",
   "syslogServer.certificateHint": "Il testo da BEGIN CERTIFICATE a END CERTIFICATE; più certificati uno dopo l'altro. Mai una chiave privata. Nessun'altra autorità viene accettata.",
   "syslogServer.lowest": "Gravità minima inviata",
-  "syslogServer.lowestHint": "Le voci meno gravi non vengono inviate e restano nel registro. Una modifica vale per le voci scritte da quel momento.",
+  "syslogServer.lowestHint": "Le voci meno gravi non vengono inviate e restano nel registro. Con Critica per ora non ne parte nessuna. Una modifica vale per le voci scritte da quel momento.",
   "syslogServer.severity.critical": "Critica",
   "syslogServer.severity.error": "Errore",
   "syslogServer.severity.warning": "Avviso",

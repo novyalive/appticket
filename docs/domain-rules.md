@@ -142,11 +142,10 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
   exporting the security record, changing how long the latter is kept and the syslog server it is sent
-  to, importing, asset kinds, topics, SLAs and
-  the inbox time limit, turning figures per agent on and off and reading the record of it, creating,
-  changing and removing services, creating, offboarding and bringing back customers, mapping a name
-  of an add-on's system that no customer has yet, registering a customer's mail domain, sending an
-  announcement from a parent ticket and resolving its children.
+  to, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
+  and reading the record of it, creating, changing and removing services, creating, offboarding and
+  bringing back customers, mapping a name of an add-on's system that no customer has yet, registering a
+  customer's mail domain, sending an announcement from a parent ticket and resolving its children.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -371,16 +370,19 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   other. A private key given in their place is refused, and nothing of it is kept.
 - Each kind of entry has one severity: critical, error, warning, notice or informational. Entries less
   severe than the lowest one chosen, which is informational unless changed, are not sent and do not wait:
-  a change of it holds for the entries made from then on.
+  a change of it holds for the entries made from then on. The entry of a change of the server is sent
+  when the lowest severity until then or the new one lets it, so that the server is told before it is sent
+  less.
 - Forwarding starts with the entry of the setting up. When the server is changed, the entries that wait
   go to the new one, and so does the entry of the change. When it is removed nothing more is sent, not the
   entries that wait nor the one of the removal, and a server set up later gets the entries from then on.
 - Entries are sent in the order of the record, one core at a time, and wait while the server does not
   take them, whatever becomes of the core meanwhile. One committed after a later one was sent goes after
-  it. An entry counts as sent once the server has closed the connection that carried it; one that may not
-  have arrived is sent again, so that a server may have an entry twice, with the same identifier. No
-  sign-in and no change waits for any of this. An entry whose retention time passes before it was sent is
-  removed as any other, and is not sent.
+  it. An entry counts as sent once the server has closed the connection that carried it, after the core
+  has; one that may not have arrived is sent again, so that a server may have an entry twice, with the
+  same identifier. One that the server never takes holds back those after it: none is left out. No sign-in
+  and no change waits for any of this. An entry whose retention time passes before it was sent is removed
+  as any other, and is not sent.
 - An entry too long for one message goes in several, numbered, that together have all of it: none is cut.
 
 ## Tickets

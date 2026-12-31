@@ -21,10 +21,10 @@ use tokio::time::{Instant, Sleep};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
-use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
 
 use crate::clock::Clock;
 use crate::mail::{self, HeadersOnly};
+use crate::tls;
 
 /// The largest message read whole unless HD_MAIL_MAX_MESSAGE_BYTES says otherwise: 25 MiB, what
 /// mail servers commonly accept.
@@ -191,7 +191,7 @@ pub async fn poll(
 
 /// Trusts the public web PKI plus, when given, the authorities in `ca_file`.
 fn tls_connector(ca_file: Option<&PathBuf>) -> anyhow::Result<TlsConnector> {
-    let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut roots = tls::public_authorities();
     if let Some(path) = ca_file {
         let mut added = 0;
         for cert in CertificateDer::pem_file_iter(path)
@@ -206,12 +206,7 @@ fn tls_connector(ca_file: Option<&PathBuf>) -> anyhow::Result<TlsConnector> {
             bail!("{} holds no PEM certificate", path.display());
         }
     }
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    Ok(TlsConnector::from(Arc::new(tls::client_config(roots)?)))
 }
 
 /// Reads the messages that arrived since the last run and routes them. Returns how many.
@@ -680,8 +675,8 @@ mod tests {
     #[ignore = "needs the local test mail server (podman compose up -d)"]
     async fn reads_over_tls_and_refuses_an_untrusted_certificate(db: PgPool) {
         use tokio_rustls::TlsAcceptor;
-        use tokio_rustls::rustls::ServerConfig;
         use tokio_rustls::rustls::pki_types::PrivateKeyDer;
+        use tokio_rustls::rustls::{self, ServerConfig};
 
         let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let ca = std::env::temp_dir().join(format!("hd-test-ca-{}.pem", uuid::Uuid::new_v4()));
