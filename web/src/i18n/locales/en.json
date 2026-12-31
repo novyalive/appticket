@@ -2054,7 +2054,7 @@
   "syslogServer.certificate": "Certificate of the authority, in PEM",
   "syslogServer.certificateHint": "The text from BEGIN CERTIFICATE to END CERTIFICATE; several certificates one after the other. Never a private key. No other authority is taken.",
   "syslogServer.lowest": "Lowest severity sent",
-  "syslogServer.lowestHint": "Less severe entries are not sent and stay in the record. A change holds for the entries made from then on.",
+  "syslogServer.lowestHint": "Less severe entries are not sent and stay in the record. With Critical alone none is sent for now. A change holds for the entries made from then on.",
   "syslogServer.severity.critical": "Critical",
   "syslogServer.severity.error": "Error",
   "syslogServer.severity.warning": "Warning",

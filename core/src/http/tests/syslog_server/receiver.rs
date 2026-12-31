@@ -7,12 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::PrivateKeyDer;
-use tokio_rustls::rustls::{ServerConfig, crypto};
+use tokio_rustls::rustls::server::WebPkiClientVerifier;
+use tokio_rustls::rustls::{RootCertStore, ServerConfig, crypto};
 
 /// A certificate authority of the tests' own.
 pub struct Authority(CertifiedIssuer<'static, KeyPair>);
@@ -37,24 +39,38 @@ impl Authority {
         self.0.key().serialize_pem()
     }
 
-    /// What a server for `names` presents, signed by this authority.
-    fn server_config(&self, names: &[&str]) -> Arc<ServerConfig> {
+    /// What a server for `names` presents, signed by this authority and good until `not_after`: to
+    /// whoever connects, and to those only who have a certificate of this authority too.
+    fn server_configs(&self, names: &[&str], not_after: OffsetDateTime) -> Configs {
         let key = KeyPair::generate().unwrap();
         let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-        let params = CertificateParams::new(names).unwrap();
+        let mut params = CertificateParams::new(names).unwrap();
+        params.not_after = not_after;
         let certificate = params.signed_by(&key, &self.0).unwrap();
         let provider = Arc::new(crypto::ring::default_provider());
-        let config = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![certificate.der().clone()],
-                PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
-            )
-            .unwrap();
-        Arc::new(config)
+        let mut roots = RootCertStore::empty();
+        roots.add(self.0.der().clone()).unwrap();
+        let asking = WebPkiClientVerifier::builder_with_provider(roots.into(), provider.clone());
+        let [open, asking] = [None, Some(asking.build().unwrap())].map(|asking| {
+            let config = ServerConfig::builder_with_provider(provider.clone())
+                .with_safe_default_protocol_versions()
+                .unwrap();
+            let config = match asking {
+                None => config.with_no_client_auth(),
+                Some(asking) => config.with_client_cert_verifier(asking),
+            };
+            let key = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
+            let chain = vec![certificate.der().clone()];
+            Arc::new(config.with_single_cert(chain, key).unwrap())
+        });
+        Configs { open, asking }
     }
+}
+
+#[derive(Clone)]
+struct Configs {
+    open: Arc<ServerConfig>,
+    asking: Arc<ServerConfig>,
 }
 
 /// What the server does with those who connect.
@@ -70,6 +86,14 @@ pub enum Behaviour {
     NeverCloses,
     /// Reads so many messages, then breaks the connection.
     BreaksAfter(usize),
+    /// Closes the connection as soon as there is one, having read nothing.
+    ClosesAtOnce,
+    /// The same, without a `close_notify`.
+    HangsUpAtOnce,
+    /// Refuses whoever has no certificate, which in TLS 1.3 they learn after their handshake.
+    WantsACertificate,
+    /// Reads all there is, then goes on talking and never closes.
+    TalksOnAndOn,
 }
 
 #[derive(Default)]
@@ -80,7 +104,7 @@ struct Received {
 
 pub struct Receiver {
     pub port: u16,
-    config: Arc<ServerConfig>,
+    configs: Configs,
     received: Arc<Mutex<Received>>,
     /// Holds the port and the connections; none while it is stopped.
     running: Option<JoinSet<()>>,
@@ -89,9 +113,20 @@ pub struct Receiver {
 impl Receiver {
     /// Starts one on a free port, with a certificate of `authority` for `names`.
     pub async fn start(authority: &Authority, names: &[&str], behaviour: Behaviour) -> Receiver {
+        let for_long = OffsetDateTime::now_utc() + time::Duration::days(30);
+        Receiver::start_until(for_long, authority, names, behaviour).await
+    }
+
+    /// The same, whose certificate is good until `not_after`.
+    pub async fn start_until(
+        not_after: OffsetDateTime,
+        authority: &Authority,
+        names: &[&str],
+        behaviour: Behaviour,
+    ) -> Receiver {
         let mut receiver = Receiver {
             port: 0,
-            config: authority.server_config(names),
+            configs: authority.server_configs(names, not_after),
             received: Arc::default(),
             running: None,
         };
@@ -104,15 +139,15 @@ impl Receiver {
         self.stop().await;
         let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
         self.port = listener.local_addr().unwrap().port();
-        let (config, received) = (self.config.clone(), self.received.clone());
+        let (configs, received) = (self.configs.clone(), self.received.clone());
         let mut running = JoinSet::new();
         running.spawn(async move {
             let mut connections = JoinSet::new();
             loop {
                 let (client, _) = listener.accept().await.unwrap();
                 received.lock().unwrap().connections += 1;
-                let (config, received) = (config.clone(), received.clone());
-                connections.spawn(serve(client, config, received, behaviour));
+                let (configs, received) = (configs.clone(), received.clone());
+                connections.spawn(serve(client, configs, received, behaviour));
             }
         });
         self.running = Some(running);
@@ -150,7 +185,7 @@ impl Receiver {
 
 async fn serve(
     client: TcpStream,
-    config: Arc<ServerConfig>,
+    configs: Configs,
     received: Arc<Mutex<Received>>,
     behaviour: Behaviour,
 ) {
@@ -158,9 +193,18 @@ async fn serve(
         let _held = client;
         return std::future::pending().await;
     }
+    let config = match behaviour {
+        Behaviour::WantsACertificate => configs.asking,
+        _ => configs.open,
+    };
     let Ok(mut tls) = TlsAcceptor::from(config).accept(client).await else {
         return;
     };
+    match behaviour {
+        Behaviour::ClosesAtOnce => return tls.shutdown().await.unwrap_or_default(),
+        Behaviour::HangsUpAtOnce => return,
+        _ => {}
+    }
     let mut unread = Vec::new();
     let mut messages = 0;
     loop {
@@ -183,6 +227,7 @@ async fn serve(
     match behaviour {
         Behaviour::Takes => tls.shutdown().await.unwrap_or_default(),
         Behaviour::NeverCloses => std::future::pending().await,
+        Behaviour::TalksOnAndOn => while tls.write_all(&[b'.'; 4096]).await.is_ok() {},
         _ => {}
     }
 }

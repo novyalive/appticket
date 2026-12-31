@@ -57,9 +57,11 @@
 //! it tells of is. Those whose retention time has passed are removed by one core at a time, which
 //! takes [`SECURITY_RECORD_REMOVAL`], without waiting for it, then a shared lock on the settings, which
 //! say that time, and nothing else. The syslog server they go to is set up, changed and removed by one
-//! agent at a time: the agent is taken first, then [`SYSLOG_SERVER`], then its row, and nothing after
-//! it. Writing an entry reads that row without a lock. The core that sends the entries takes its turn in
-//! the same row, in a statement of its own, and holds nothing while it sends them.
+//! agent at a time: the agent is taken first, then [`SYSLOG_SERVER`], then its row, then, by a removal,
+//! the entries that wait to be sent, which it deletes. Writing an entry reads that row without a lock
+//! and adds the entry to those. The core that sends them deletes them too, with that row taken first and
+//! nothing else, so that it and a removal wait for one another at the row alone. It takes its turn in the
+//! same row, in a statement of its own, and holds nothing while it sends.
 //!
 //! Writing a row that refers to another one locks that one too (`FOR KEY SHARE`), which waits only for
 //! whoever holds it `FOR UPDATE`: what is written after the tickets refers to rows taken before

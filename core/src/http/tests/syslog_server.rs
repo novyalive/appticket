@@ -19,6 +19,7 @@ use super::ticket_turns::instant;
 use super::{Client, Logs, addon, agent_with, role_with, sign_in_from};
 use crate::actor::Actor;
 use crate::addons::{TICKETS_READ, TICKETS_WRITE};
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::security_record::forwarding::Forwarder;
@@ -206,6 +207,87 @@ async fn an_entry_committed_after_a_later_one_is_still_sent(db: PgPool) {
     assert_eq!(second, record[earlier..later]);
 }
 
+/// Entries that wait together go by their time, whatever order they were committed in: also the first of
+/// them, which goes alone after a failure.
+#[sqlx::test]
+async fn entries_that_wait_go_by_their_time_and_not_as_they_were_committed(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    receiver.stop().await;
+    let by = &Actor::nobody(OFFICE.parse::<std::net::IpAddr>().unwrap());
+    // As when one core's transaction ends after another's that began later.
+    for seconds in [30, 10, 20] {
+        let clock = &Clock::shifted();
+        clock.advance(Duration::from_secs(seconds));
+        let what = What::SignInFailed(SignInMethod::Password);
+        let recording = Recording { by, clock };
+        let written = security_record::write(&db, recording, what, &Concerned::Unknown);
+        written.await.unwrap().log();
+    }
+    core.send_waiting().await;
+    receiver.come_back(Behaviour::Takes).await;
+    api.state.clock.advance(Duration::from_secs(300));
+    core.send_waiting().await;
+    let record = record(&api).await;
+    assert_eq!(record.len(), 4);
+    assert!(record.is_sorted_by_key(|entry| instant(&entry["at"])));
+    assert_eq!(entries_in(&receiver.take()), record);
+}
+
+/// A server that closes the connection of its own accord, or refuses it once the handshake is done here,
+/// has read nothing: the entries wait, and arrive once it takes them.
+#[sqlx::test]
+async fn a_server_that_closes_before_it_is_asked_to_has_nothing(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let (api, _, mut receiver) = set_up(&db).await;
+    fail_to_sign_in(&api).await;
+    let mut core = a_core(&api);
+    for (behaviour, why) in [
+        (Behaviour::ClosesAtOnce, "closed the connection"),
+        (Behaviour::HangsUpAtOnce, "closed the connection"),
+        (Behaviour::WantsACertificate, "CertificateRequired"),
+    ] {
+        // More than once, as what is known when the entries are written is a matter of moments.
+        for _ in 0..3 {
+            receiver.come_back(behaviour).await;
+            api.state.clock.advance(Duration::from_secs(300));
+            let connections = receiver.connections();
+            core.send_waiting().await;
+            assert_eq!(receiver.connections(), connections + 1, "{behaviour:?}");
+        }
+        let log = logs.text();
+        let last = log.lines().rfind(|line| line.contains("WARN")).unwrap();
+        assert!(last.contains(why), "{behaviour:?}: {last}");
+    }
+    assert_eq!(receiver.take(), []);
+    receiver.come_back(Behaviour::Takes).await;
+    api.state.clock.advance(Duration::from_secs(300));
+    core.send_waiting().await;
+    assert_eq!(entries_in(&receiver.take()), record(&api).await);
+}
+
+/// A server that goes on talking in the place of closing is given up on, whatever the clock says.
+#[sqlx::test]
+async fn a_server_that_goes_on_talking_is_given_up_on(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let (api, _, mut receiver) = set_up(&db).await;
+    receiver.come_back(Behaviour::TalksOnAndOn).await;
+    let mut core = a_core(&api);
+    tokio::time::timeout(Duration::from_secs(20), core.send_waiting())
+        .await
+        .expect("it does not listen for ever");
+    assert!(logs.text().contains("goes on talking"), "{}", logs.text());
+    let record = record(&api).await;
+    assert_eq!(entries_in(&receiver.take()), record);
+    receiver.come_back(Behaviour::Takes).await;
+    api.state.clock.advance(Duration::from_secs(300));
+    core.send_waiting().await;
+    assert_eq!(entries_in(&receiver.take()), record, "it did not count");
+}
+
 /// Entries wait while the server is down and all arrive, in order, once it is back: also those of before
 /// a restart of the core, and more than one connection carries.
 #[sqlx::test]
@@ -357,14 +439,6 @@ async fn entries_under_the_lowest_severity_are_neither_sent_nor_kept_waiting(db:
     fail_to_sign_in(&api).await;
     core.send_waiting().await;
     let received = entries_in(&receiver.take());
-    assert_eq!(
-        kinds(&received),
-        [
-            "agent.sign_in_failed",
-            "syslog_server.changed",
-            "agent.signed_in"
-        ]
-    );
     let record = record(&api).await;
     assert_eq!(
         kinds(&record),
@@ -378,12 +452,44 @@ async fn entries_under_the_lowest_severity_are_neither_sent_nor_kept_waiting(db:
             "agent.sign_in_failed",
         ]
     );
-    assert_eq!(received, [&record[2..5]].concat());
+    assert_eq!(received, record[2..6]);
     assert_eq!(record[3]["before"], json!({"lowest_severity": "warning"}));
     assert_eq!(
         record[3]["after"],
         json!({"lowest_severity": "informational"})
     );
+}
+
+/// The entry of a change of the server is sent when the lowest severity until then or the new one lets it:
+/// whoever watches the server is told before it goes quiet.
+#[sqlx::test]
+async fn a_change_of_the_lowest_severity_is_told_to_the_server_before_it_holds(db: PgPool) {
+    let api = Client::new(&db).await;
+    let authority = Authority::new();
+    let receiver = Receiver::start(&authority, HERE, Behaviour::Takes).await;
+    let server = server(&receiver, &authority);
+    set(&api, from("error", server.clone())).await;
+    let mut core = a_core(&api);
+    for (lowest, told) in [
+        ("critical", false),
+        ("warning", true),
+        ("error", true),
+        ("informational", true),
+        ("critical", true),
+        ("error", false),
+    ] {
+        set(&api, from(lowest, server.clone())).await;
+        core.send_waiting().await;
+        let received = entries_in(&receiver.take());
+        assert_eq!(received.len(), usize::from(told), "to {lowest}");
+        if told {
+            assert_eq!(received[0]["after"], json!({"lowest_severity": lowest}));
+        }
+        fail_to_sign_in(&api).await;
+        core.send_waiting().await;
+        let sent = matches!(lowest, "warning" | "informational");
+        assert_eq!(receiver.take().len(), usize::from(sent), "from {lowest}");
+    }
 }
 
 /// While the core waits for a server that says nothing, agents sign in and changes are made, that of the
@@ -420,7 +526,7 @@ async fn a_server_that_says_nothing_delays_neither_sign_ins_nor_changes(db: PgPo
     assert_eq!(receiver.take(), []);
 }
 
-/// A core that ends without giving its turn back holds the others up for two minutes.
+/// A core that ends without giving its turn back holds the others up for three minutes.
 #[sqlx::test]
 async fn another_core_goes_on_for_one_that_ended_at_it(db: PgPool) {
     let (api, _, mut receiver) = set_up(&db).await;
@@ -434,9 +540,37 @@ async fn another_core_goes_on_for_one_that_ended_at_it(db: PgPool) {
     let mut core = a_core(&api);
     core.send_waiting().await;
     assert_eq!(receiver.take(), []);
-    api.state.clock.advance(Duration::from_secs(121));
+    api.state.clock.advance(Duration::from_secs(181));
     core.send_waiting().await;
     assert_eq!(entries_in(&receiver.take()), record(&api).await);
+}
+
+/// The clocks of two cores are never quite the same: neither takes the other's turn for that.
+#[sqlx::test]
+async fn a_core_whose_clock_differs_a_little_has_the_same_turns(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    receiver.come_back(Behaviour::Silent).await;
+    let [ahead, behind] = [Clock::test(), Clock::test()];
+    ahead.advance(Duration::from_secs(50));
+    for (one, other, later) in [(&ahead, &behind, 0), (&behind, &ahead, 101)] {
+        let core = |clock: &Clock| Forwarder::new(db.clone(), clock.clone(), None);
+        let (mut sending, mut other_core) = (core(one), core(other));
+        let connections = receiver.connections();
+        tokio::select! {
+            () = sending.send_waiting() => panic!("it waits for the server"),
+            () = receiver.connected(connections + 1) => {}
+        }
+        // As long after as sending may take.
+        other.advance(Duration::from_secs(later));
+        tokio::select! {
+            () = other_core.send_waiting() => {}
+            () = receiver.connected(connections + 2) => panic!("the turn is the first one's"),
+        }
+        for clock in [&ahead, &behind] {
+            clock.advance(Duration::from_secs(1000));
+        }
+    }
+    drop(api);
 }
 
 /// The core tries a server that fails less and less often, up to every five minutes, and its log says why
@@ -460,6 +594,33 @@ async fn a_server_that_fails_is_tried_less_and_less_often(db: PgPool) {
     }
     let said = logs.text().matches("did not take the entries").count();
     assert_eq!(said, 1, "{}", logs.text());
+}
+
+/// A certificate that is out of date is said once, though each attempt finds it so at another time.
+#[sqlx::test]
+async fn an_expired_certificate_is_said_once_with_when_it_ended(db: PgPool) {
+    let logs = Logs::default();
+    let _capture = logs.capture();
+    let api = Client::new(&db).await;
+    let authority = Authority::new();
+    let ended = instant(&json!("2026-03-01T12:30:00Z"));
+    let receiver = Receiver::start_until(ended, &authority, HERE, Behaviour::Takes).await;
+    set(&api, server(&receiver, &authority)).await;
+    let mut core = a_core(&api);
+    for attempt in 1..=2 {
+        core.send_waiting().await;
+        assert_eq!(receiver.connections(), attempt);
+        api.state.clock.advance(Duration::from_secs(300));
+        // The library reads the system's clock, in seconds.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    let log = logs.text();
+    let said: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("did not take"))
+        .collect();
+    assert_eq!(said.len(), 1, "{log}");
+    assert!(said[0].contains("2026-03-01T12:30:00Z"), "{log}");
 }
 
 /// Names with quotes, line breaks, brackets, backslashes, other control characters, frames and headers of
@@ -595,7 +756,7 @@ async fn after_a_removal_nothing_is_sent_until_a_server_is_set_up_again(db: PgPo
 #[sqlx::test]
 async fn an_entry_removed_before_it_was_sent_holds_nothing_up(db: PgPool) {
     let (mut api, _, receiver) = set_up(&db).await;
-    let of_today = std::mem::replace(&mut api.state.clock, crate::clock::Clock::test());
+    let of_today = std::mem::replace(&mut api.state.clock, Clock::test());
     api.state
         .clock
         .set_back(Duration::from_secs(3 * 366 * 24 * 60 * 60));
@@ -610,6 +771,69 @@ async fn an_entry_removed_before_it_was_sent_holds_nothing_up(db: PgPool) {
         ["syslog_server.set_up", "agent.sign_in_failed"]
     );
     assert_eq!(received, record(&api).await);
+}
+
+/// After a long outage, what waits and is no longer in the record is cleared in one go, before the server
+/// is tried again; so is what a setting up that is over left.
+#[sqlx::test]
+async fn what_can_no_longer_be_sent_is_cleared_without_the_server(db: PgPool) {
+    let (api, authority, mut receiver) = set_up(&db).await;
+    receiver.stop().await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    let there_are = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM security_record_to_send")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(there_are().await, 1);
+    // Older than the entry that waits, and newer: entries gone, then a setting up that is over.
+    for (from, days, setup) in [
+        ("(SELECT setup_id FROM syslog_server)", -1, 250),
+        ("(SELECT setup_id FROM syslog_server)", 1, 50),
+        ("gen_random_uuid()", -2, 150),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO security_record_to_send (at, entry_id, setup_id)
+             SELECT $1 + n * interval '1 second', gen_random_uuid(), {from}
+             FROM generate_series(1, $2) n"
+        )))
+        .bind(api.state.clock.now() + time::Duration::days(days))
+        .bind(setup)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    receiver.come_back(Behaviour::Silent).await;
+    api.state.clock.advance(Duration::from_secs(300));
+    tokio::select! {
+        () = core.send_waiting() => panic!("it waits for the server"),
+        () = receiver.connected(1) => {}
+    }
+    assert_eq!(there_are().await, 1, "all that can still be sent");
+
+    // One written while there was a server and committed once it was removed: it stays until another is
+    // set up, whose entries it is not among.
+    receiver.come_back(Behaviour::Takes).await;
+    let left = Uuid::new_v4();
+    remove(&api).await;
+    sqlx::query("INSERT INTO security_record_to_send VALUES ($1, $2, $2)")
+        .bind(api.state.clock.now())
+        .bind(left)
+        .execute(&db)
+        .await
+        .unwrap();
+    set(&api, server(&receiver, &authority)).await;
+    let mut core = a_core(&api);
+    core.send_waiting().await;
+    api.state.clock.advance(Duration::from_secs(200));
+    core.send_waiting().await;
+    assert_eq!(there_are().await, 0);
+    assert_eq!(
+        kinds(&entries_in(&receiver.take())),
+        ["syslog_server.set_up"]
+    );
 }
 
 /// Setting up, changing and removing the server each have their entry, with what it was before and after,

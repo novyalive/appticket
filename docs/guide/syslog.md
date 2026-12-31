@@ -28,7 +28,8 @@ arrive, the core's log says why, on a line that begins with `the syslog server d
 the new one. **Remove** stops the sending, also of the entries that still wait; they stay in the record.
 Set up again, a server gets the entries made from then on. Setting up, changing and removing the server
 are in the record, with what it was before and after and the authority's certificate by its SHA-256
-fingerprint.
+fingerprint. The entry of a change is sent when the lowest severity until then or the new one lets it: so
+a server that is to be sent less is told so first.
 
 ## What to expect
 
@@ -42,10 +43,23 @@ fingerprint.
   closes each connection once it has sent what waits, and counts it as sent when the server closes its
   side too; when the connection breaks before that, it sends the same entries again. Both copies have the
   same `id`.
-- **What cannot be told**: a server that is stopped at the very moment entries are on their way to it, or
-  that loses what it has received before it writes it to its disk, may miss some that count as sent. So
-  may one whose connection somebody in the network closes at that moment in its place. The record has
-  them.
+- **One entry can hold back those after it.** The order is kept and no entry is left out: when the server
+  never takes one, that one is sent again and again and all the others wait behind it. The core's log has
+  why. As a rule the server takes no message of that length, or does not close the connection when the
+  help desk has: [what the server needs](#what-the-server-needs) says what to set. Once it takes the
+  entry the others follow.
+- **What cannot be told**: entries count as sent when the connection is closed after the help desk has asked
+  for it. One that closes before is a failure, and they are sent again. Entries can count as sent and not
+  be on the server, though the record has them all,
+  - when a **proxy in front of the server ends the TLS connection itself**, and closes it when asked while
+    the server behind it does not answer. Then **every entry of that outage is missing** on the server, and
+    the core's log has no warning. Let the syslog server itself end the TLS connection, with a proxy that
+    only passes it on, or have in its place one that keeps what it takes until the server has it, such as
+    another syslog server that writes to its disk;
+  - when the server is stopped, or somebody in the network closes the connection in its place, while the
+    help desk waits for it to close: up to 10 seconds, if the server is stalled. That is at most the 100
+    entries of one connection;
+  - when the server loses what it has received before it writes it to its disk.
 - **An entry that waits longer than the record's [retention time](administration.md#how-long-it-is-kept)**
   is removed from it, and is not sent.
 - **The retention time does not touch the copies**: how long they are kept is for whoever runs the server
@@ -53,19 +67,21 @@ fingerprint.
 
 ## What the server needs
 
-- To receive **syslog over TLS** ([RFC 5425](https://www.rfc-editor.org/rfc/rfc5425)), with TLS 1.2 or
-  later and the length before each message ("octet counting"), and to read messages as
-  [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) has them.
+- To receive **syslog over TLS**, with TLS 1.2 or later and the length before each message ("octet
+  counting") as [RFC 5425](https://www.rfc-editor.org/rfc/rfc5425) frames them, and to read messages as
+  [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) has them. Of RFC 5425 the help desk does not have
+  the choice of a server by the fingerprint of its certificate.
 - A **certificate for the name or the IP address** you write in the help desk, among its subject
   alternative names; a common name alone is not looked at. The server must send the intermediate
   certificates too, if there are any. The help desk has no certificate of its own: do not have the server
   ask for one, and let only the help desk's address reach the port.
-- To take **messages of 8000 octets**, as rsyslog and syslog-ng do unless you set them to take less. An entry that needs more, such as a customer access with hundreds
-  of customers, goes in several, each with everything but the values before and after, and with `part` and
-  `parts`: the pieces of `before`, put together in the order of the parts, are the whole of it, and so are
-  those of `after`.
-- To **close the connection** once the help desk has, as the RFC asks and as rsyslog and syslog-ng do.
-  Until it does, the entries are sent to it again and again, one at a time.
+- To take **messages of 8000 octets**, as rsyslog and syslog-ng do unless you set them to take less
+  (`maxMessageSize` in rsyslog, `log-msg-size()` in syslog-ng). An entry that needs more, such as a
+  customer access with hundreds of customers, goes in several, each with everything but the values before
+  and after, and with `part` and `parts`: the pieces of `before`, put together in the order of the parts,
+  are the whole of it, and so are those of `after`.
+- To **close the connection** once the help desk has, and not before, as RFC 5425 asks in section 4.4 and
+  as rsyslog and syslog-ng do. Until it does, the entries are sent to it again and again, one at a time.
 
 The connection starts from the core: a firewall between the two must let it out
 ([Outgoing connections](../deploy.md#outgoing-connections)).
@@ -122,7 +138,8 @@ The entry of an agent given another role, on one line:
 ## The severities
 
 An entry has the severity of its kind. The lowest severity you choose is sent with all the more severe
-ones: with `warning`, those that are critical, errors and warnings.
+ones: with `warning`, those that are critical, errors and warnings. With `critical` nothing is sent for
+now: the only critical entry is that of a removal, which has no server left to go to.
 
 | Entry | `kind` | Severity |
 |---|---|---|

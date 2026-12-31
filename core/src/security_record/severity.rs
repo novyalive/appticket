@@ -19,6 +19,13 @@ pub enum SyslogSeverity {
     Informational = 6,
 }
 
+impl SyslogSeverity {
+    /// Whether what is sent from this severity up includes all that is from `other` up.
+    pub(super) fn lets_as_much_as(self, other: SyslogSeverity) -> bool {
+        self as i16 >= other as i16
+    }
+}
+
 impl Kind {
     /// Every kind is here by its name, never by a `_`: one added without its severity does not compile.
     pub fn severity(self) -> SyslogSeverity {

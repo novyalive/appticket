@@ -169,32 +169,63 @@ fn fingerprints(certificates: Option<&str>) -> Vec<String> {
 
 /// The server there is now, if one is set up.
 pub async fn current(db: impl PgExecutor<'_>) -> Result<SecurityRecordForwarding> {
-    let server: Option<(String, i32, Option<String>, SyslogSeverity)> = sqlx::query_as(
-        "SELECT host, port, certificate_authority, lowest_severity FROM syslog_server",
+    let syslog_server = set_up_now(db).await?.map(|(_, server)| server);
+    Ok(SecurityRecordForwarding { syslog_server })
+}
+
+/// The server there is now, if one is set up, after which setting up it is of.
+pub(super) async fn set_up_now(
+    db: impl PgExecutor<'_>,
+) -> sqlx::Result<Option<(Uuid, SyslogServer)>> {
+    let server: Option<(Uuid, String, i32, Option<String>, SyslogSeverity)> = sqlx::query_as(
+        "SELECT setup_id, host, port, certificate_authority, lowest_severity FROM syslog_server",
     )
     .fetch_optional(db)
     .await?;
-    let syslog_server = server.map(|(host, port, certificate_authority, lowest_severity)| {
-        SyslogServer {
-            host,
-            // The database holds the limits of a port.
-            port: port as u16,
-            authority_fingerprints: fingerprints(certificate_authority.as_deref()),
-            certificate_authority,
-            lowest_severity,
-        }
-    });
-    Ok(SecurityRecordForwarding { syslog_server })
+    Ok(server.map(
+        |(setup_id, host, port, certificate_authority, lowest_severity)| {
+            let server = SyslogServer {
+                host,
+                // The database holds the limits of a port.
+                port: port as u16,
+                authority_fingerprints: fingerprints(certificate_authority.as_deref()),
+                certificate_authority,
+                lowest_severity,
+            };
+            (setup_id, server)
+        },
+    ))
 }
 
 /// Has the entries sent to `server` from now on, with the entry of the change: the first one sent, when
 /// there was no server. When there was another, those it was not sent yet go to the new one. The same
 /// server as before changes nothing and has none. The caller checks the agent's role and access.
+///
+/// The entry of a change is sent when the lowest severity until then or the new one lets it, so that whoever
+/// watches the server is told that it will be sent less.
 pub async fn set(db: &PgPool, recording: Recording<'_>, server: &SyslogServer) -> Result<()> {
     let mut tx = db.begin().await?;
     let before = locked(&mut tx, recording).await?;
     if before.as_ref() == Some(server) {
         return Ok(());
+    }
+    let what = match &before {
+        None => What::SyslogServerSetUp(server),
+        Some(before) => What::SyslogServerChanged {
+            before,
+            after: server,
+        },
+    };
+    // Writing it goes by the severity there is: that until now when it lets more, or as much.
+    let by_the_one_before = before.as_ref().is_some_and(|before| {
+        before
+            .lowest_severity
+            .lets_as_much_as(server.lowest_severity)
+    });
+    let mut entry = None;
+    if by_the_one_before {
+        let written = super::write(&mut *tx, recording, what, &Concerned::SyslogServer);
+        entry = Some(written.await?);
     }
     // The same setting up while it is changed, so that what waits for the one before is still sent.
     sqlx::query(
@@ -211,14 +242,10 @@ pub async fn set(db: &PgPool, recording: Recording<'_>, server: &SyslogServer) -
     .bind(server.lowest_severity)
     .execute(&mut *tx)
     .await?;
-    let what = match &before {
-        None => What::SyslogServerSetUp(server),
-        Some(before) => What::SyslogServerChanged {
-            before,
-            after: server,
-        },
+    let entry = match entry {
+        Some(entry) => entry,
+        None => super::write(&mut *tx, recording, what, &Concerned::SyslogServer).await?,
     };
-    let entry = super::write(&mut *tx, recording, what, &Concerned::SyslogServer).await?;
     tx.commit().await?;
     entry.log();
     Ok(())

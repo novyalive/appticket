@@ -27,7 +27,7 @@ CREATE TABLE syslog_server (
 --
 -- It refers to its entry and to its setting up without a foreign key, so that whoever signs in or
 -- changes something waits for nobody here. A row whose entry is gone, removed at the end of its
--- retention time, is deleted when its turn comes; a row of a setting up that is over is never sent.
+-- retention time, or whose setting up is over is never sent, and is deleted once it is among the first.
 CREATE TABLE security_record_to_send (
     at       timestamptz NOT NULL,
     entry_id uuid NOT NULL,
