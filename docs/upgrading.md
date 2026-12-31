@@ -50,13 +50,15 @@ the one before may not run on the database they leave: going back then means res
   was removed at the end of its time, and one entry when reading or sending mail, an add-on, the syslog
   server or the database stops working and one when it works again
   ([the guide](guide/administration.md#of-operation)).
-  **Tickets** has no entry in this version. The record starts empty: nothing from before
+  **Tickets** has [the work on tickets](guide/administration.md#the-work-on-tickets), act by act, only once an
+  agent with the Administrator role turns that on: it is off after the upgrade. Every agent reads in **Your
+  account** whether it is on. The record starts empty: nothing from before
   the upgrade is in it. The permission to read it (`security_record.view`) goes to no role
-  there before; the Administrator role allows it, as it allows every other. Each entry also goes to
-  the core's log, at the level `info` that `HD_LOG` has unless you set it. Its line `security record`
-  takes the place of `signed in through the identity provider`, and the one of a sign-in refused there
-  keeps the reason but no longer says who the identity provider named. An `hd` command that makes
-  one of these changes writes such a line on standard error; what it prints on standard output is as
+  there before; the Administrator role allows it, as it allows every other. Each entry, but for those of
+  tickets, also goes to the core's log, at the level `info` that `HD_LOG` has unless you set it. Its line
+  `security record` takes the place of `signed in through the identity provider`, and the one of a sign-in
+  refused there keeps the reason but no longer says who the identity provider named. An `hd` command that
+  makes one of these changes writes such a line on standard error; what it prints on standard output is as
   before.
 - An entry of the activity record is removed by itself after its retention time: 12 months for those of
   security, 3 for the others. An agent with the Administrator role changes the two in Administration, from 6
@@ -152,6 +154,12 @@ the one before may not run on the database they leave: going back then means res
 - `hd sign-in local off` and `hd sign-in email-link off` take the limits of a session as `serve` does,
   `HD_SESSION_IDLE_MINUTES` and `HD_SESSION_MAX_HOURS`, and refuse those out of bounds. The sessions they say
   ended are those still open by them.
+- In the activity record `by_whom` is `agent`, `command_line`, `core`, `addon`, `message` (a message received
+  on a ticket) or `nobody`. `by_name` is also there for an add-on that worked on a ticket.
+- `GET /api/ticket-work-recording` says to every agent whether the work on tickets is in the activity record,
+  in `on`, and since when, in `since`. `PUT` there switches it, for an agent with the Administrator role:
+  `{"on": true, "acknowledged": true}`, which is refused (409) without `acknowledged`, or `{"on": false}`. A 409
+  that says to try again found work on tickets under way: nothing was changed.
 - `GET /api/admin/security-record/retention` reads how many months its entries are kept, with the same
   permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`
   for the entries of security, and `{"entries": "others", "months": 6}` for the others, which the answer of

@@ -1,7 +1,7 @@
 // How an entry of the activity record reads in Administration; what a setting was before and after is in
 // recordedSettingWords.ts, what happened to customers, requesters, sites, assets and services in
-// recordedChangeWords.ts, and how the product runs in operationWords.ts. The API and this code go on calling the
-// whole record by its first category, security.
+// recordedChangeWords.ts, what was done on a ticket in ticketWorkWords.ts, and how the product runs in
+// operationWords.ts. The API and this code go on calling the whole record by its first category, security.
 import type { RecordCategory, SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
@@ -55,6 +55,8 @@ const subjects = {
   'portal_email_link.sessions_ended': 'settings',
   'figures_per_agent.turned_on': 'settings',
   'figures_per_agent.turned_off': 'settings',
+  'ticket_work_recording.turned_on': 'record',
+  'ticket_work_recording.turned_off': 'record',
   'security_record.retention_changed': 'record',
   'sla.created': 'slas',
   'sla.renamed': 'slas',
@@ -115,6 +117,15 @@ const subjects = {
   'syslog_server.removed': 'record',
   'security_record.exported': 'exports',
   'statistics.exported': 'exports',
+  'ticket.opened': 'tickets',
+  'ticket.state_changed': 'tickets',
+  'ticket.waiting_reason_changed': 'tickets',
+  'ticket.priority_changed': 'tickets',
+  'ticket.topic_changed': 'tickets',
+  'ticket.assignee_changed': 'tickets',
+  'ticket.customer_changed': 'tickets',
+  'ticket.reply_sent': 'tickets',
+  'ticket.note_added': 'tickets',
   'core.started': 'operation',
   'core.stopped': 'operation',
   'core.stopped_unexpectedly': 'operation',
@@ -138,7 +149,7 @@ const subjects = {
 /** The kinds of entry to filter on, by what they are about. */
 export const securityRecordKinds = ([
   'signIns', 'agents', 'roles', 'addons', 'slas', 'topics', 'assetKinds', 'settings',
-  'customers', 'requesters', 'sites', 'assets', 'services', 'imports', 'personalData', 'exports', 'record', 'operation',
+  'customers', 'requesters', 'sites', 'assets', 'services', 'imports', 'personalData', 'exports', 'record', 'tickets', 'operation',
 ] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
@@ -182,7 +193,7 @@ type Detailed = Pick<SecurityRecordEntry,
  * What stands under it, a line each: for which limits attempts began to be refused, or how the
  * sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
  * says whole, for an export, which {@link exportWords} tells of, and for the other categories, which
- * `settingWords` and `operationWords` do.
+ * `settingWords`, `ticketWorkWords` and `operationWords` do.
  */
 export function detailWords(t: T, entry: Detailed): string[] {
   const { refused_for, sign_in_method } = entry
@@ -388,11 +399,11 @@ export function customerWords(t: T, ids: string[], customers: SecurityRecordEntr
 
 /** The words that filter on whoever acted of a sort, and on whatever an entry can concern of one; a new one does not compile until it is here. */
 export const byWhom = Object.keys({
-  agent: true, command_line: true, core: true, addon: true, nobody: true,
+  agent: true, command_line: true, core: true, addon: true, message: true, nobody: true,
 } satisfies Record<Schemas['ByWhom'], true>) as Schemas['ByWhom'][]
 export const concerned = Object.keys({
   agent: true, unknown_account: true, role: true, new_agents: true, addon: true, local_sign_in: true,
-  portal_email_link: true, figures_per_agent: true, security_record: true, statistics: true, syslog_server: true,
+  portal_email_link: true, figures_per_agent: true, ticket_work_recording: true, security_record: true, statistics: true, syslog_server: true,
   sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
   core: true, database: true, mail_reading: true, mail_sending: true, setting: true,
   ticket: true, customer: true, requester: true, site: true, asset: true, service: true, import: true,
@@ -408,9 +419,9 @@ export const severities: SyslogSeverity[] = ['critical', 'error', 'warning', 'no
 export const categoriesWords = (t: T, some: readonly RecordCategory[]): string =>
   categories.filter((category) => some.includes(category)).map((category) => t(`securityRecord.category.${category}`)).join(', ')
 
-/** Who did it: an agent by the name they had, or whoever was no agent. */
+/** Who did it: an agent, or the add-on that worked on a ticket, by the name they had, or whoever else it was. */
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>
-  by_name ?? t(`securityRecord.by.${by_whom}`)
+  by_name ?? t(by_whom === 'addon' ? 'securityRecord.addonItself' : `securityRecord.by.${by_whom}`)
 
 /** What it concerns, by the name it had, a ticket by its number; an account that no agent has, and what there is one of, are only said to be so. */
 export const concernsWords = (

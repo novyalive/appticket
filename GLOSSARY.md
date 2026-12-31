@@ -409,15 +409,21 @@ The one record of what happened in the help desk and in the product: who did wha
 change, what it was before and after. Nobody can change an entry in the product, and each ends only with
 its retention time. Every entry is of one Category. The API, the database and the syslog messages call it by
 its first category, `security_record`.
-Not the Ticket history, which tells the work on a ticket.
+Not the Ticket history, which tells the work on one ticket to whoever can read it.
 _Avoid_: Audit log, audit trail, event log, activity log
 
 **Category** (of the Activity record):
 Which part of the Activity record an entry is of: **security** (the Security record), **configuration**
 (changes to the settings of the installation and to customers, requesters, sites, assets and services),
-**tickets** (the work on tickets) or **operation** (how the product itself runs). It decides how long the
-entry is kept and whether it goes to the Syslog server.
+**tickets** (the Recorded work on tickets) or **operation** (how the product itself runs). It decides how long
+the entry is kept and whether it goes to the Syslog server.
 _Avoid_: Type, class, area
+
+**Recorded work on tickets**:
+What is done on tickets, act by act, as entries of the Activity record in the category tickets: who did what,
+when, on which number, never a title, a text or a requester. There only while the help desk has it recorded.
+Neither the Ticket history, which is always there, nor Figures per agent, which are totals.
+_Avoid_: Ticket log, agent monitoring, activity tracking
 
 **Fault**:
 Something of the product that has not worked for longer than a moment: reading mail, sending it, an add-on,

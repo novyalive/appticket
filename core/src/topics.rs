@@ -314,14 +314,17 @@ async fn hold(tx: &mut PgConnection, id: Uuid) -> Result<Row> {
 }
 
 /// The topic `id` by its place in the list now, as an entry of the activity record names it.
-async fn named(tx: &mut PgConnection, id: Uuid) -> Result<NamedTopic> {
+async fn named(tx: &mut PgConnection, id: Uuid) -> sqlx::Result<NamedTopic> {
     let ancestors = ancestors(tx, Some(id)).await?;
     let levels: Vec<&str> = ancestors.iter().rev().map(|(_, name)| &**name).collect();
     Ok(NamedTopic::new(id, &levels))
 }
 
-/// [`named`], none for the top of the list.
-async fn named_parent(tx: &mut PgConnection, id: Option<Uuid>) -> Result<Option<NamedTopic>> {
+/// [`named`], none for no topic: as what a topic is under, the top of the list.
+pub(crate) async fn named_if_any(
+    tx: &mut PgConnection,
+    id: Option<Uuid>,
+) -> sqlx::Result<Option<NamedTopic>> {
     match id {
         Some(id) => Ok(Some(named(tx, id).await?)),
         None => Ok(None),
@@ -385,7 +388,7 @@ pub async fn create(
             };
         }
     };
-    let under = named_parent(&mut tx, parent).await?;
+    let under = named_if_any(&mut tx, parent).await?;
     let concerned = named(&mut tx, id).await?;
     let what = What::TopicCreated {
         names: &names,
@@ -461,7 +464,7 @@ pub async fn move_to(
         return Ok(());
     }
     let concerned = named(&mut tx, id).await?;
-    let before = named_parent(&mut tx, topic.parent_id).await?;
+    let before = named_if_any(&mut tx, topic.parent_id).await?;
     let moved = sqlx::query("UPDATE topics SET parent_id = $2 WHERE id = $1")
         .bind(id)
         .bind(parent)
@@ -469,7 +472,7 @@ pub async fn move_to(
         .await;
     let e = match refuse_if_crossed(moved)? {
         Ok(_) => {
-            let after = named_parent(&mut tx, parent).await?;
+            let after = named_if_any(&mut tx, parent).await?;
             let what = What::TopicMoved {
                 before: before.as_ref(),
                 after: after.as_ref(),
@@ -515,8 +518,8 @@ pub async fn move_to(
 /// The topic `id` and the topics above it, from it up to the top of the list, each with its
 /// English name; none when there is no such topic or `id` is none. Walking up stops past three
 /// levels, so that it ends even on a list the database would refuse.
-async fn ancestors(db: impl PgExecutor<'_>, id: Option<Uuid>) -> Result<Vec<(Uuid, String)>> {
-    Ok(sqlx::query_as(
+async fn ancestors(db: impl PgExecutor<'_>, id: Option<Uuid>) -> sqlx::Result<Vec<(Uuid, String)>> {
+    sqlx::query_as(
         "WITH RECURSIVE up (id, parent_id, name, depth) AS (
              SELECT id, parent_id, names ->> 'en', 0 FROM topics WHERE id = $1
              UNION ALL
@@ -527,7 +530,7 @@ async fn ancestors(db: impl PgExecutor<'_>, id: Option<Uuid>) -> Result<Vec<(Uui
     )
     .bind(id)
     .fetch_all(db)
-    .await?)
+    .await
 }
 
 /// The English path of the topic whose `ancestors` these are, such as Account › Unlock.

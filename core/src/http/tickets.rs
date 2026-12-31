@@ -1557,7 +1557,8 @@ async fn set_topic(
 ) -> Result<StatusCode, ApiError> {
     tickets::require_within(&state.db, number, &agent.customer_access).await?;
     agent.grant.require(Permission::WorkTickets)?;
-    tickets::set_topic(&state.db, number, change.topic_id).await?;
+    let topic = change.topic_id;
+    tickets::set_topic(&state.db, &state.clock, number, topic, agent.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

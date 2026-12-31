@@ -171,10 +171,11 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
   exporting the activity record, changing how long the latter is kept and the syslog server it is sent
   to, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
-  and reading the record of it, creating, changing and removing services, creating, offboarding and
-  bringing back customers, mapping a name of an add-on's system that no customer has yet, registering a
-  customer's mail domain, sending an announcement from a parent ticket, resolving its children and
-  removing a passage from a message or a note, which goes from its copies on other tickets too.
+  and reading the record of it, turning the recording of the work on tickets on and off, creating, changing
+  and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
+  system that no customer has yet, registering a customer's mail domain, sending an announcement from a parent
+  ticket, resolving its children and removing a passage from a message or a note, which goes from its copies
+  on other tickets too.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -317,8 +318,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 - There is one record, the activity record, and each of its entries is of one category: security,
   configuration, tickets or operation. The security record is the category security; the rules here hold
-  for every entry unless they name a category. No entry of tickets is written yet. The entries from
-  before there were categories are security.
+  for every entry unless they name a category. The entries from before there were categories are security.
 - Every kind of entry has one category and one severity (critical, error, warning, notice, informational),
   the same for all its entries.
 - Every change to a setting of the installation has an entry of configuration, unless it is one of security
@@ -355,7 +355,27 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - A requester whom the core makes, for an incoming e-mail or at a first sign-in to the portal, is made by
   the core: the entry says for which, and has no address, which would be the requester's. When work on a
   ticket or on a message in the inbox makes, names or moves a requester, the agent who does it has the entry
-  of that, and of nothing else done to the ticket.
+  of that; what is done to the ticket has entries of its own only while the work on tickets is recorded.
+- The work on tickets has entries of tickets only while the help desk has it recorded, which it has not in a
+  new installation nor after an upgrade. While it is off that work leaves nothing in the record nor in what
+  waits for the syslog server. While it is on, one entry is there for each ticket opened, each change of state,
+  waiting reason, priority, topic, assignee and customer, each reply sent, to however many people, and each
+  note added, whoever does it: an agent, an add-on, a received message, the command line or the core. A change
+  of many tickets has one for each. Announcements, drafts, and the assets, services and parents of a ticket
+  have none.
+- An entry of tickets is written with what it tells of, from where the ticket's history is written: a change
+  that the history has is in both, at the same instant, by the same agent or add-on and with the same values.
+  It names the ticket by its number, agents and topics as every entry does, a customer by its internal
+  identifier, and an add-on by the name it is registered with. Of a received message it says only that it was
+  one. It has no network address, and does not go to the core's own log.
+- Only an agent with the Administrator role turns the recording on, once they confirm having read what it
+  does: it shows each agent's work act by act, whoever reads the record or the syslog server sees it, and rules
+  on monitoring at work may ask for more, which the help desk checks with its own adviser. The same agents turn
+  it off. Both have an entry of security, and neither changes which categories the syslog server is sent. What
+  is under way as it is switched is waited for, a moment at most: then nothing changes, and they try again.
+  Turned off, the entries there are stay until their retention time ends.
+- Every agent can read whether the work on tickets is recorded, and since when. A ticket's history and the
+  figures per agent do not depend on it.
 - The names a help desk gives to its SLAs, topics and asset kinds, and add-ons to themselves, are in these
   entries, with the times, the days and the thresholds. Never in any entry: a password, a token or a secret, a
   text or a title of a ticket, a message or a note, the name or an address of a requester, nor the values of
@@ -469,12 +489,13 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   does its line in the core's own log: the name is looked up as the entry is read, so it is the name of that
   day, and what is no longer there has none. Entries never change, while a name may.
 - An entry holds its category, its kind, its time by the core's clock, who did it (an agent, the command line,
-  the core by itself, an add-on, which is the one the entry concerns, or nobody known), the address the
-  request came from, what it concerns, and the values before and after a change. The names of agents and roles
-  are those of that moment, whatever becomes of who has them, and those from before the change when it is a
-  new name. Whoever fails to sign in is nobody known, and the entry concerns the account they tried,
-  deactivated agents' too; an account that no agent has is recorded as unknown, without what was typed or what
-  the identity provider said. No entry ever holds a password, a token or a secret.
+  the core by itself, an add-on, which is the one the entry concerns unless it has its name, a received
+  message, or nobody known), the address the request came from, what it concerns, and the values before and
+  after a change. The names of agents and roles are those of that moment, whatever becomes of who has them,
+  and those from before the change when it is a new name. Whoever fails to sign in is nobody known, and the
+  entry concerns the account they tried, deactivated agents' too; an account that no agent has is recorded as
+  unknown, without what was typed or what the identity provider said. No entry ever holds a password, a token
+  or a secret.
 - An entry holds at most the first 255 characters of a name, an address, an issuer or an add-on's
   URL, and `…` when there are more.
 - An entry is written together with what it tells of: when it cannot be written, there is no
@@ -489,8 +510,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - The record is filtered by period, by who acted, by whom or what an entry concerns, by category, by severity
   (that one alone) and by kind, all together. The period is of whole days of the installation's time zone,
   both ends included, and may be open on either. Who acted is one agent, any agent, the command line, the
-  core, an add-on or nobody known. Agents and roles are chosen by the name they have now, deactivated and
-  removed ones too, and filtered on by identifier, so also when they were called something else.
+  core, an add-on, a received message or nobody known. Agents and roles are chosen by the name they have now,
+  deactivated and removed ones too, and filtered on by identifier, so also when they were called something
+  else.
 - An export of the record has every entry of the filters, not only those the page shows, under the
   limits and the rules of the other exports: its size, its turns, how long it may take, and texts that
   a spreadsheet would take for a formula (see Statistics). It names a customer in the
@@ -514,7 +536,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   removes more by then, or nothing was confirmed, nothing changes and they are told how many. A longer
   time takes no confirmation, and brings back nothing. The change has an entry, with the time before and
   after; setting the same retention time changes nothing and has no entry.
-- Each entry goes to the core's own log too. That of a change made with an `hd` command goes to the
+- Each entry goes to the core's own log too, but for those of tickets. That of a change made with an `hd` command goes to the
   command's standard error, as all it logs.
 - The entries are also sent to one syslog server, if one is set up: as RFC 5424 messages over TLS (RFC
   5425), with the entry as structured data. They go over plain TCP (RFC 6587) only when whoever sets the

@@ -2706,6 +2706,8 @@
                 "portal_email_link.sessions_ended",
                 "figures_per_agent.turned_on",
                 "figures_per_agent.turned_off",
+                "ticket_work_recording.turned_on",
+                "ticket_work_recording.turned_off",
                 "security_record.retention_changed",
                 "security_record.exported",
                 "statistics.exported",
@@ -2783,7 +2785,16 @@
                 "service.asset_added",
                 "service.asset_removed",
                 "import.applied",
-                "addon.assets_changed"
+                "addon.assets_changed",
+                "ticket.opened",
+                "ticket.state_changed",
+                "ticket.waiting_reason_changed",
+                "ticket.priority_changed",
+                "ticket.topic_changed",
+                "ticket.assignee_changed",
+                "ticket.customer_changed",
+                "ticket.reply_sent",
+                "ticket.note_added"
               ]
             }
           },
@@ -3007,6 +3018,8 @@
                 "portal_email_link.sessions_ended",
                 "figures_per_agent.turned_on",
                 "figures_per_agent.turned_off",
+                "ticket_work_recording.turned_on",
+                "ticket_work_recording.turned_off",
                 "security_record.retention_changed",
                 "security_record.exported",
                 "statistics.exported",
@@ -3084,7 +3097,16 @@
                 "service.asset_added",
                 "service.asset_removed",
                 "import.applied",
-                "addon.assets_changed"
+                "addon.assets_changed",
+                "ticket.opened",
+                "ticket.state_changed",
+                "ticket.waiting_reason_changed",
+                "ticket.priority_changed",
+                "ticket.topic_changed",
+                "ticket.assignee_changed",
+                "ticket.customer_changed",
+                "ticket.reply_sent",
+                "ticket.note_added"
               ]
             }
           },
@@ -10430,6 +10452,82 @@
         }
       }
     },
+    "/api/ticket-work-recording": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Whether the work on tickets is in the activity record, act by act, and since when. Every agent reads it.\nIt is off after installing and after upgrading.",
+        "operationId": "ticket_work_recording",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketWorkRecording"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Turns the recording of the work on tickets on or off, and records it. Only an Administrator can, and\nturning it on needs the acknowledgement. From then on each ticket opened, each change of its state, its\npriority, its topic, its assignee and its customer, each reply sent and each note added leaves an entry\nof the category `tickets`, or none any more; the entries there are stay until their retention time ends.\nIt does not send them to the syslog server: the categories of that say so. Where it is so already\nnothing changes and nothing is recorded. The history of each ticket does not depend on it.",
+        "operationId": "switch_ticket_work_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchTicketWorkRecording"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tickets": {
       "get": {
         "tags": [
@@ -14282,7 +14380,8 @@
           "command_line",
           "core",
           "nobody",
-          "addon"
+          "addon",
+          "message"
         ]
       },
       "Category": {
@@ -14404,6 +14503,7 @@
           "local_sign_in",
           "portal_email_link",
           "figures_per_agent",
+          "ticket_work_recording",
           "security_record",
           "statistics",
           "syslog_server",
@@ -16240,6 +16340,8 @@
           "portal_email_link.sessions_ended",
           "figures_per_agent.turned_on",
           "figures_per_agent.turned_off",
+          "ticket_work_recording.turned_on",
+          "ticket_work_recording.turned_off",
           "security_record.retention_changed",
           "security_record.exported",
           "statistics.exported",
@@ -16317,7 +16419,16 @@
           "service.asset_added",
           "service.asset_removed",
           "import.applied",
-          "addon.assets_changed"
+          "addon.assets_changed",
+          "ticket.opened",
+          "ticket.state_changed",
+          "ticket.waiting_reason_changed",
+          "ticket.priority_changed",
+          "ticket.topic_changed",
+          "ticket.assignee_changed",
+          "ticket.customer_changed",
+          "ticket.reply_sent",
+          "ticket.note_added"
         ]
       },
       "KnownUnit": {
@@ -19160,7 +19271,7 @@
               "string",
               "null"
             ],
-            "description": "The address the request came from, which failed sign-ins are counted under; null for what no\nrequest asked for."
+            "description": "The address the request came from, which failed sign-ins are counted under; null for what no\nrequest asked for and for the work on tickets."
           },
           "after": {
             "type": [
@@ -19201,7 +19312,7 @@
               "string",
               "null"
             ],
-            "description": "The agent's name then."
+            "description": "The agent's name then, or that of the add-on that worked on a ticket, the one it is registered with."
           },
           "by_whom": {
             "$ref": "#/components/schemas/ByWhom"
@@ -22087,6 +22198,22 @@
           }
         }
       },
+      "SwitchTicketWorkRecording": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "acknowledged": {
+            "type": "boolean",
+            "description": "True to turn it on: whoever asks knows that the record then shows each agent's work act by act to\nthose who read it, and on the syslog server if it is sent there, that rules on monitoring at work\nmay ask for more, such as telling the agents, and that the help desk must check its own\nobligations, which the product cannot do for it. Not needed to turn it off."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether to turn it on, or off."
+          }
+        }
+      },
       "SyslogFailure": {
         "type": "string",
         "description": "Why a connection to a server did not come about or broke, for whoever set it up to act on.",
@@ -23136,6 +23263,27 @@
             ],
             "format": "date-time",
             "description": "When it was retired: a ticket keeps a retired topic, but it is given to no other."
+          }
+        }
+      },
+      "TicketWorkRecording": {
+        "type": "object",
+        "description": "Whether the work on tickets is in the activity record, as every agent reads it.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Off until an Administrator turns it on; while off no work on a ticket leaves an entry."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is on; empty while it is off."
           }
         }
       },

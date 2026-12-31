@@ -261,7 +261,7 @@ pub async fn senders_needing_all_customers(
     crate::requesters::outside_domains(db, &senders, &customers, access).await
 }
 
-/// Opens a ticket of `customer` for the message, as an agent with `access`, which holds both the
+/// Opens a ticket of `customer` for the message, as `agent` with `access`, which holds both the
 /// message and the customer, or neither is found. The sender becomes the ticket's requester,
 /// registered with that customer if new, by the rule of `requesters::source_of`; a message without a readable sender gets no requester.
 /// A departed requester gets no ticket, but an address of one who departed from another customer
@@ -273,6 +273,7 @@ pub async fn open_ticket(
     recording: Recording<'_>,
     message: Uuid,
     customer: Uuid,
+    agent: Uuid,
     access: &CustomerAccess,
 ) -> Result<i64> {
     let mut tx = db.begin().await?;
@@ -322,7 +323,9 @@ pub async fn open_ticket(
         &mut tx,
         Opening {
             id: ticket,
-            opener: Opener::Mail,
+            opener: Opener::Mail {
+                sorted_by: Some(agent),
+            },
             customer,
             requester,
             title,
@@ -402,9 +405,10 @@ mod tests {
 
     #[sqlx::test]
     async fn opening_a_ticket_registers_the_sender_with_the_customer(db: PgPool) {
+        let desk = testing::desk(&db).await;
         let c = testing::customer(&db, "Brightfield").await;
         let m = testing::inbox_message(&db, "new.person@mail.test").await;
-        let n = open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, c, desk, &CustomerAccess::All)
             .await
             .unwrap();
         let (customer, email): (Uuid, String) = sqlx::query_as(
@@ -426,6 +430,7 @@ mod tests {
 
     #[sqlx::test]
     async fn the_sender_s_name_is_kept(db: PgPool) {
+        let desk = testing::desk(&db).await;
         let c = testing::customer(&db, "Brightfield").await;
         let m = Uuid::new_v4();
         sqlx::query(
@@ -436,7 +441,7 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let n = open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, c, desk, &CustomerAccess::All)
             .await
             .unwrap();
         let ticket = crate::tickets::detail_without_remote_sessions(&db, n)
@@ -447,18 +452,26 @@ mod tests {
 
     #[sqlx::test]
     async fn a_requester_of_another_customer_is_refused(db: PgPool) {
+        let desk = testing::desk(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            open_ticket(&db, testing::cli(), m, harbor, &CustomerAccess::All).await,
+            open_ticket(&db, testing::cli(), m, harbor, desk, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
         assert!(
-            open_ticket(&db, testing::cli(), m, brightfield, &CustomerAccess::All)
-                .await
-                .is_ok()
+            open_ticket(
+                &db,
+                testing::cli(),
+                m,
+                brightfield,
+                desk,
+                &CustomerAccess::All
+            )
+            .await
+            .is_ok()
         );
     }
 
@@ -466,6 +479,7 @@ mod tests {
     /// new requester of that customer.
     #[sqlx::test]
     async fn a_departed_requester_gets_no_ticket(db: PgPool) {
+        let desk = testing::desk(&db).await;
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -474,14 +488,21 @@ mod tests {
             .unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
 
-        let Err(Error::Rule(why)) =
-            open_ticket(&db, testing::cli(), m, brightfield, &CustomerAccess::All).await
+        let Err(Error::Rule(why)) = open_ticket(
+            &db,
+            testing::cli(),
+            m,
+            brightfield,
+            desk,
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("a ticket opened for a departed requester");
         };
         assert!(why.contains("departed"), "{why}");
 
-        let n = open_ticket(&db, testing::cli(), m, harbor, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, harbor, desk, &CustomerAccess::All)
             .await
             .unwrap();
         let requester = crate::tickets::detail_without_remote_sessions(&db, n)
@@ -496,9 +517,10 @@ mod tests {
 
     #[sqlx::test]
     async fn an_unreadable_sender_gets_a_ticket_without_requester(db: PgPool) {
+        let desk = testing::desk(&db).await;
         let c = testing::customer(&db, "Brightfield").await;
         let m = testing::inbox_message(&db, "(unreadable)").await;
-        let n = open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All)
+        let n = open_ticket(&db, testing::cli(), m, c, desk, &CustomerAccess::All)
             .await
             .unwrap();
         let requester: Option<Uuid> =
@@ -512,6 +534,7 @@ mod tests {
 
     #[sqlx::test]
     async fn offboarded_customers_get_no_new_tickets(db: PgPool) {
+        let desk = testing::desk(&db).await;
         let c = testing::customer(&db, "Brightfield").await;
         sqlx::query("UPDATE customers SET offboarded_at = now() WHERE id = $1")
             .bind(c)
@@ -520,7 +543,7 @@ mod tests {
             .unwrap();
         let m = testing::inbox_message(&db, "ada@brightfield.test").await;
         assert!(matches!(
-            open_ticket(&db, testing::cli(), m, c, &CustomerAccess::All).await,
+            open_ticket(&db, testing::cli(), m, c, desk, &CustomerAccess::All).await,
             Err(Error::Rule(_))
         ));
     }

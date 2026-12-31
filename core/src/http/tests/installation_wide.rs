@@ -44,6 +44,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         ("POST" | "PUT", path) if path.starts_with("/api/slas") => Some("manage SLAs"),
         ("PUT", "/api/sla-settings" | "/api/inbox-time-limit") => Some("manage SLAs"),
         ("PUT", "/api/figures-per-agent") => Some("turn figures per agent on or off"),
+        ("PUT", "/api/ticket-work-recording") => {
+            Some("turn the recording of the work on tickets on or off")
+        }
         ("GET", "/api/figures-per-agent/record") => Some("read the record of figures per agent"),
         // Exact paths: linking a service to a customer or an asset is not installation-wide.
         ("POST", "/api/services") => Some("add services"),
@@ -74,7 +77,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 11] {
+async fn installation(admin: &Client) -> [Value; 12] {
     [
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
@@ -83,6 +86,7 @@ async fn installation(admin: &Client) -> [Value; 11] {
         admin.get("/api/sla-settings").await,
         admin.get("/api/inbox-time-limit").await,
         admin.get("/api/figures-per-agent/record").await,
+        admin.get("/api/ticket-work-recording").await,
         admin.get("/api/admin/security-record/retention").await,
         admin.get("/api/admin/security-record/syslog-server").await,
         admin.get("/api/services").await,
@@ -279,6 +283,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/services/{id}",
             "PUT /api/sla-settings",
             "PUT /api/slas/{id}/name",
+            "PUT /api/ticket-work-recording",
             "PUT /api/topics/{id}/names",
             "PUT /api/topics/{id}/parent",
             "PUT /api/topics/{id}/seen-by-requesters",

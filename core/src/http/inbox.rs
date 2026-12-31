@@ -275,6 +275,7 @@ async fn open_ticket(
             core.recording(&actor),
             id,
             request.customer_id,
+            agent.id,
             &agent.customer_access,
         )
         .await

@@ -26,7 +26,8 @@ any page, and runs commands such as opening a ticket. **?** lists the keyboard s
 Those that are a single key can be [switched off](#your-single-key-shortcuts).
 
 Your menu, at the end of the bar, has the language, **Your account**, where you change your
-password and switch the single-key shortcuts, this guide, and **Sign out**.
+password, switch the single-key shortcuts and read whether the help desk records what you do on tickets,
+this guide, and **Sign out**.
 
 ## What you see and what you may do
 
@@ -62,6 +63,13 @@ together is easy to remember and hard to guess. The lists of common passwords an
 English: a word of another language with a year after it may be taken, and is still a poor choice.
 Nothing of a password leaves the help desk's core to be checked. A password you had from before this
 rule goes on working until you change it.
+
+## Whether your work on tickets is recorded
+
+A help desk can have the work on tickets in its activity record: who opened, changed or replied on which
+ticket, and when, without titles and texts. **Your account** says whether yours does, and since when.
+[What it has, and who sees it](administration.md#the-work-on-tickets). The history of each ticket is there
+either way.
 
 ## Your single-key shortcuts
 

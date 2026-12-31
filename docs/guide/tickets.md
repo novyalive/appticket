@@ -147,6 +147,10 @@ Nobody can change or delete this history. Every agent who can read the ticket re
 it and when, whether or not [figures per agent](administration.md#figures-per-agent) are on. Changes
 older than the version that began to record them stay unknown ([Upgrading](../upgrading.md)).
 
+A help desk may also have [the work on tickets](administration.md#the-work-on-tickets) in its activity record,
+which some roles read and which has no titles and no texts. **Your account** says whether yours does. The
+history of a ticket is the same either way.
+
 ## Attachments and originals
 
 The conversation shows the text of an e-mail. Its attachments, its pictures and the way it was laid out are

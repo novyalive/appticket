@@ -718,7 +718,8 @@ pub async fn accept(
         (Content::Triage(triage), Some(message), _) => match triage {
             Triage::OpenTicket { customer_id } => {
                 accepted.ticket_number = Some(
-                    crate::triage::open_ticket(db, recording, message, customer_id, access).await?,
+                    crate::triage::open_ticket(db, recording, message, customer_id, agent, access)
+                        .await?,
                 );
             }
             Triage::Attach { ticket_number } => {
@@ -753,11 +754,7 @@ pub async fn accept(
         }
         (Content::Topic { topic_id }, _, Some(number)) => {
             // Recorded as accepted with the topic it gives.
-            let accepting = crate::tickets::Accepting {
-                proposal: id,
-                agent,
-            };
-            crate::tickets::accept_topic(db, number, topic_id, accepting).await?;
+            crate::tickets::accept_topic(db, clock, number, topic_id, id, agent).await?;
             accepted.ticket_number = Some(number);
             return Ok(accepted);
         }

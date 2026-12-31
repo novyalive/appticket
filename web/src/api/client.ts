@@ -397,6 +397,17 @@ export async function switchFiguresPerAgent(on: boolean): Promise<void> {
   await call('PUT', '/api/figures-per-agent', request)
 }
 
+/** Whether the work on tickets is in the activity record, and since when: every agent reads it. */
+export function ticketWorkRecording(): Promise<Schemas['TicketWorkRecording']> {
+  return json('GET', '/api/ticket-work-recording')
+}
+
+/** Has the work on tickets recorded, as an Administrator who has read the notice, or no longer. */
+export async function switchTicketWorkRecording(on: boolean): Promise<void> {
+  const request: Schemas['SwitchTicketWorkRecording'] = { on, acknowledged: on }
+  await call('PUT', '/api/ticket-work-recording', request)
+}
+
 /** The period, the filters and the hours of the statistics; a filter left out does not narrow. */
 export type StatisticsQuery = {
   /** `7d`, `30d`, `90d` or `12m`, which end today; or else both `from` and `to`. */
