@@ -249,8 +249,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   window, unless the installation says otherwise, and holds for the next four attempts. Attempts
   after those are refused, without checking the password, until a window has passed since the last
   failure. A refused attempt is answered the same way whether or not the account exists, and is not
-  counted. A password that could not be checked is no failure. Signing in clears the account's
-  failures, not the address's. The account is what was typed in, trimmed and in lower case, whether
+  counted. A password that could not be checked is no failure, but an attempt whose client goes away
+  while it waits is not checked and stays counted. Signing in clears the account's failures, not the
+  address's. The account is what was typed in, trimmed and in lower case, whether
   or not an agent has it; a password for the directory counts also for the person it finds, by their
   stable identifier, so that their username and their e-mail share one count. An IPv6 address counts
   by its /64 network.
@@ -263,18 +264,19 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   failure.
 - A password set for an agent from now on, by themselves, by another agent or from the command line, has 12
   to 128 characters and is not easily guessed. It is refused, saying why, when a library that estimates how
-  easily a password is guessed, with its own list of common ones, does not give its first 32 characters its
-  highest score; when
-  it contains the agent's name or what comes before the `@` of their e-mail address, whole or a part of
-  four letters or more, or the help desk's name, which is that of its own organization and the one it
-  writes with. Capitals, accents and the signs between the words of a name make no difference; a name of
-  three letters counts only as a word of its own, and a shorter one is not looked for. Nothing asks for
-  signs or capitals: a long phrase of ordinary words is taken. No request leaves the core for this. The
-  passwords the core generates are always taken, and those there already go on working.
+  easily a password is guessed, with its own lists of common passwords and words, mostly English ones, does
+  not give its first 32 characters its highest score; when it contains the agent's name or what comes
+  before the `@` of their e-mail address, whole or a part of four letters or more, or the whole address; and
+  when it contains the help desk's name, which is that of its own organization and the one it writes with.
+  Capitals, accents and the signs between the words of a name make no difference; a name of three letters
+  counts only as a word of its own, and a shorter one is not looked for. Nothing asks for signs or
+  capitals: a long phrase of ordinary words is taken. No request leaves the core for this. The passwords
+  the core generates are always taken, and those there already go on working.
 - Agents' passwords are checked and hashed apart from the threads that serve requests, a few at a time:
   the others wait for their turn, and none is refused for it. A password checked for an account that does
   not exist, or that has none, takes the same time and the same turn. One that was changed while it was
-  being checked opens no session.
+  being checked opens no session. Whoever adds an agent or resets a password must still be signed in and
+  allowed to when its turn has come.
 - Unlinking an agent's identity or removing their local password follows the rules for acting on
   an agent above, and is done by another agent: nobody changes how they sign in themselves.
   Neither leaves an agent without a sure way to sign in: an identity is unlinked only from an

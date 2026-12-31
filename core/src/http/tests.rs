@@ -1887,7 +1887,7 @@ async fn a_linked_agents_name_and_email_are_not_edited_through_the_api(db: PgPoo
     let admin = Client::new(&db).await;
     let bo = crate::agents::add(
         &db,
-        &crate::passwords::Passwords::for_tests(),
+        crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
         "bo@example.com",
         "Bo",
@@ -3517,7 +3517,7 @@ async fn sign_in_is_administered_through_the_api(db: PgPool) {
         .in_state(with_identity_provider(&db, ISSUER));
     let lena = crate::agents::add(
         &db,
-        &crate::passwords::Passwords::for_tests(),
+        crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
         "lena.marsh@example.com",
         "Lena",

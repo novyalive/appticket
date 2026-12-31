@@ -42,7 +42,7 @@ pub(super) async fn another_session(api: &Client, email: &str, password: &str) -
 pub(super) async fn add_ada(db: &PgPool) -> Uuid {
     crate::agents::add(
         db,
-        &crate::passwords::Passwords::for_tests(),
+        crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
         ADA,
         "Ada",
@@ -259,7 +259,7 @@ async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
 
     crate::agents::reset_password(
         &db,
-        &crate::passwords::Passwords::for_tests(),
+        crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
         api.agent,
         Some(NEW),

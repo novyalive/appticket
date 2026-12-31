@@ -95,10 +95,6 @@ pub struct Registered {
     pub event_secret: String,
 }
 
-fn random() -> String {
-    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-
 pub fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
@@ -198,8 +194,8 @@ pub async fn register(
     }
     let registered = Registered {
         id: Uuid::new_v4(),
-        token: random(),
-        event_secret: random(),
+        token: crate::secret::random(),
+        event_secret: crate::secret::random(),
     };
     sqlx::query(
         "INSERT INTO addons (id, name, url, event_secret, token_hash, events, scopes)
@@ -451,8 +447,8 @@ pub async fn new_token(db: &PgPool, recording: Recording<'_>, name: &str) -> Res
     by.grant()
         .require_administrator("issue an add-on a new token")?;
     let mut tx = db.begin().await?;
-    let token = random();
-    let event_secret = random();
+    let token = crate::secret::random();
+    let event_secret = crate::secret::random();
     let id: Uuid = sqlx::query_scalar(
         "UPDATE addons SET token_hash = $2, event_secret = $3 WHERE name = $1 RETURNING id",
     )

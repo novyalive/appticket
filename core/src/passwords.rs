@@ -11,10 +11,9 @@ use argon2::{
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
-use uuid::Uuid;
 
 use crate::error::{Error, Result};
 
@@ -28,8 +27,8 @@ pub const MAX_CHARS: usize = 128;
 const MOST_AT_ONCE: usize = 4;
 
 /// How much of a password the estimator reads, in characters. Its time grows with the square of the
-/// length, and many times over with the signs that can stand for letters: with this many it is under a
-/// tenth of a second at worst, and a phrase has long shown what it is worth.
+/// length, and many times over with the signs that can stand for letters: this many take about a tenth of a
+/// second at worst and usually a thousandth, and a phrase has long shown what it is worth.
 const ESTIMATED_CHARS: usize = 32;
 
 /// The shortest part of a name that is looked for in a password.
@@ -46,7 +45,7 @@ pub enum PasswordRefused {
     TooLong,
     /// The agent's name is in it, or a part of the name.
     HasName,
-    /// What comes before the `@` of the agent's e-mail address is in it, or a part of that.
+    /// The agent's e-mail address is in it, or what comes before its `@`, or a part of that.
     HasEmail,
     /// The help desk's name is in it.
     HasHelpDeskName,
@@ -95,20 +94,22 @@ pub struct Owner<'a> {
     pub email: &'a str,
 }
 
-/// A password made by the core: 244 random bits from the operating system's generator, as two v4
-/// UUIDs. The tokens of sessions are made the same way.
-pub fn generate() -> String {
-    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-
-/// The one place that judges, hashes and checks passwords. Those over how many are worked out at once
-/// wait for their turn, in the order they came, and none is refused for it. Whoever calls holds no
-/// connection to the database meanwhile, so that waiting keeps none from the other requests.
+/// The one place that judges, hashes and checks passwords, each with a [`Turn`]. Those over how many are
+/// worked out at once wait for theirs, in the order they came, and none is refused for it.
 #[derive(Clone)]
 pub struct Passwords {
     turns: Arc<Semaphore>,
     /// The name the help desk writes with; its own organization's is read from the database.
-    help_desk: String,
+    help_desk: Arc<str>,
+    #[cfg(test)]
+    waiting: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// A turn to work out passwords, which lasts until this is dropped and the work begun with it ends. Whoever
+/// has one drops it before waiting for what another request holds, such as a lock on an agent.
+pub struct Turn {
+    turn: Arc<OwnedSemaphorePermit>,
+    help_desk: Arc<str>,
 }
 
 impl Passwords {
@@ -119,10 +120,25 @@ impl Passwords {
         let at_once = processors.div_ceil(2).min(MOST_AT_ONCE);
         Passwords {
             turns: Arc::new(Semaphore::new(at_once)),
-            help_desk: help_desk.to_owned(),
+            help_desk: help_desk.into(),
+            #[cfg(test)]
+            waiting: Arc::default(),
         }
     }
 
+    /// Waits for a turn. Whoever waits holds no connection to the database and no lock, so that waiting
+    /// keeps nothing from the other requests; whoever stops waiting gives up their place.
+    pub async fn turn(&self) -> anyhow::Result<Turn> {
+        #[cfg(test)]
+        let _waiting = Waiting::new(&self.waiting);
+        Ok(Turn {
+            turn: Arc::new(self.turns.clone().acquire_owned().await?),
+            help_desk: self.help_desk.clone(),
+        })
+    }
+}
+
+impl Turn {
     /// The hash to keep of `password`, set for `owner`; refused when the rule does not take it.
     pub async fn hash(&self, db: &PgPool, owner: Owner<'_>, password: &str) -> Result<String> {
         // Before anything that takes time.
@@ -140,13 +156,14 @@ impl Passwords {
         let names = Names {
             agent: words(owner.name),
             email: words(owner.email.rsplit_once('@').map_or(owner.email, |at| at.0)),
-            help_desk: std::iter::once(self.help_desk.as_str())
+            whole_email: words(owner.email),
+            help_desk: std::iter::once(&*self.help_desk)
                 .chain(organization.as_deref())
                 .map(words)
                 .collect(),
         };
         let password = password.to_owned();
-        self.in_turn(move || {
+        self.work(move || {
             judge(&password, &names)?;
             Ok(hash(&password)?)
         })
@@ -155,31 +172,31 @@ impl Passwords {
 
     /// A new password with the hash to keep of it. It is not judged: it is random, whatever it spells.
     pub async fn generated(&self) -> Result<(String, String)> {
-        let password = generate();
+        let password = crate::secret::random();
         let hashed = password.clone();
-        let hash = self.in_turn(move || hash(&hashed)).await??;
+        let hash = self.work(move || hash(&hashed)).await??;
         Ok((password, hash))
     }
 
     /// Whether `password` is the one kept as `hash`, whatever the rule says of it now. Without a hash it
     /// is not, and that takes as long to say, so that the time tells nobody whether an account exists.
-    pub async fn is(&self, password: &str, hash: Option<&str>) -> anyhow::Result<bool> {
+    pub async fn matches(&self, password: &str, hash: Option<&str>) -> anyhow::Result<bool> {
         let password = password.to_owned();
         let kept = hash.map(str::to_owned);
-        self.in_turn(move || {
+        self.work(move || {
             let matches = verify(&password, kept.as_deref().unwrap_or(NOBODYS_HASH));
             matches && kept.is_some()
         })
         .await
     }
 
-    /// Does `work` on a thread that serves no request, once it has a turn. Whoever stops waiting gives up
-    /// their place; work begun keeps its turn until it ends, also when nobody waits for it.
-    async fn in_turn<T: Send + 'static>(
+    /// Does `work` on a thread that serves no request. Once begun it keeps the turn until it ends, also
+    /// when nobody waits for it.
+    async fn work<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> anyhow::Result<T> {
-        let turn = self.turns.clone().acquire_owned().await?;
+        let turn = self.turn.clone();
         let worked = tokio::task::spawn_blocking(move || {
             let _turn = turn;
             work()
@@ -212,7 +229,9 @@ fn verify(password: &str, hash: &str) -> bool {
 /// The names a password must not tell, each as its [`words`].
 struct Names {
     agent: Vec<String>,
+    /// What comes before the `@` of the e-mail address.
     email: Vec<String>,
+    whole_email: Vec<String>,
     help_desk: Vec<Vec<String>>,
 }
 
@@ -222,7 +241,8 @@ fn judge(password: &str, names: &Names) -> std::result::Result<(), PasswordRefus
     if contains_name(&folded, &names.agent) {
         return Err(PasswordRefused::HasName);
     }
-    if contains_name(&folded, &names.email) {
+    // The whole address too, for one with little before the `@`.
+    if contains_name(&folded, &names.email) || contains(&folded, &names.whole_email) {
         return Err(PasswordRefused::HasEmail);
     }
     // Whole only: its parts are words anyone uses, such as `desk`.
@@ -342,18 +362,55 @@ impl Passwords {
         for _ in 0..self.turns.available_permits() {
             let (end, ended) = std::sync::mpsc::channel::<()>();
             let (begin, begun) = tokio::sync::oneshot::channel();
-            let passwords = self.clone();
+            let turn = self.turn().await.unwrap();
             tokio::spawn(async move {
                 let work = move || {
                     let _ = begin.send(());
                     let _ = ended.recv();
                 };
-                passwords.in_turn(work).await
+                turn.work(work).await
             });
             begun.await.unwrap();
             ends.push(end);
         }
         Busy { _ends: ends }
+    }
+
+    /// Returns once exactly `many` wait for a turn.
+    pub async fn waiting_are(&self, many: usize) {
+        let come = async {
+            while self.waiting.load(std::sync::atomic::Ordering::SeqCst) != many {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), come)
+            .await
+            .expect("as many wait for a turn");
+    }
+}
+
+/// A turn of its own, for the tests of what is done with one.
+#[cfg(test)]
+pub async fn turn_for_tests() -> Turn {
+    Passwords::for_tests().turn().await.unwrap()
+}
+
+/// One who waits for a turn, until this is dropped.
+#[cfg(test)]
+struct Waiting(Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(test)]
+impl Waiting {
+    fn new(waiting: &Arc<std::sync::atomic::AtomicUsize>) -> Waiting {
+        waiting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Waiting(waiting.clone())
+    }
+}
+
+#[cfg(test)]
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -383,18 +440,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_password_is_the_one_its_hash_was_made_of() {
-        let passwords = Passwords::for_tests();
+    async fn a_password_matches_the_hash_made_of_it() {
+        let turn = turn_for_tests().await;
         let hash = hash_of("correct horse");
-        assert!(passwords.is("correct horse", Some(&hash)).await.unwrap());
-        assert!(!passwords.is("wrong horse", Some(&hash)).await.unwrap());
-        assert!(!passwords.is("correct horse", None).await.unwrap());
-        assert!(
-            !passwords
-                .is("correct horse", Some("no hash"))
-                .await
-                .unwrap()
-        );
+        for (password, kept, expected) in [
+            ("correct horse", Some(hash.as_str()), true),
+            ("wrong horse", Some(&hash), false),
+            ("correct horse", None, false),
+            ("correct horse", Some("no hash"), false),
+        ] {
+            assert_eq!(turn.matches(password, kept).await.unwrap(), expected);
+        }
     }
 
     /// Generated passwords are not judged; the estimator would take them all.
@@ -403,41 +459,36 @@ mod tests {
         let nobody = Names {
             agent: Vec::new(),
             email: Vec::new(),
+            whole_email: Vec::new(),
             help_desk: Vec::new(),
         };
         for _ in 0..500 {
-            let password = generate();
+            let password = crate::secret::random();
             assert!((MIN_CHARS..=MAX_CHARS).contains(&password.len()));
             assert_eq!(judge(&password, &nobody), Ok(()));
         }
     }
 
-    /// One who stops waiting leaves their place to the next, and work begun gives its turn back.
+    /// One who stops waiting leaves their place to the next, and work that breaks off gives its turn
+    /// back without saying what it was on.
     #[tokio::test]
-    async fn whoever_stops_waiting_holds_back_nobody() {
+    async fn every_turn_comes_back() {
         let passwords = Passwords::for_tests();
         let turns = passwords.turns.available_permits();
         let busy = passwords.keep_busy().await;
         for _ in 0..3 {
-            let gave_up =
-                tokio::time::timeout(Duration::from_millis(1), passwords.is("guess", None));
+            let gave_up = tokio::time::timeout(Duration::from_millis(1), passwords.turn());
             assert!(gave_up.await.is_err());
         }
+        passwords.waiting_are(0).await;
         drop(busy);
-        let next = tokio::time::timeout(Duration::from_secs(60), passwords.is("guess", None));
-        assert!(!next.await.expect("the turns came free").unwrap());
+        let next = tokio::time::timeout(Duration::from_secs(60), passwords.turn());
+        let turn = next.await.expect("the turns came free").unwrap();
+        let broken: anyhow::Result<()> = turn.work(|| panic!("a lantern")).await;
+        assert!(!format!("{:?}", broken.unwrap_err()).contains("lantern"));
+        drop(turn);
         let all = passwords.turns.acquire_many(turns as u32);
         let all = tokio::time::timeout(Duration::from_secs(60), all);
         assert!(all.await.is_ok(), "every turn came back");
-    }
-
-    /// Work that breaks off gives its turn back too, and its error does not say what it was on.
-    #[tokio::test]
-    async fn work_that_breaks_off_gives_its_turn_back() {
-        let passwords = Passwords::for_tests();
-        let turns = passwords.turns.available_permits();
-        let broken: anyhow::Result<()> = passwords.in_turn(|| panic!("a lantern")).await;
-        assert!(!format!("{:?}", broken.unwrap_err()).contains("lantern"));
-        assert_eq!(passwords.turns.available_permits(), turns);
     }
 }

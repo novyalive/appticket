@@ -134,7 +134,7 @@ the one before may not run on the database they leave: going back then means res
   `PUT /api/session/password` answers 409 with a `code`, one of `password_too_short`, `password_too_long`,
   `password_has_name`, `password_has_email`, `password_has_help_desk_name` and `password_easily_guessed`;
   `hd agent add` and `hd agent set-password` fail and say why, and nothing changes. The requests that
-  carry a password, those to `/api/session` and `/api/session/password`, are at most 64 KiB.
+  carry a password, those to `/api/session` and `/api/session/password`, are at most 4 KiB.
 - **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
   (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
   the URL, switches add-ons on and off and sets their order for live details as before. In Administration

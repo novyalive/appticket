@@ -190,9 +190,9 @@ cargo run -p hd-core -- serve
 ```
 
 As the first agent, Marco gets the Administrator role (`hd role list` and `hd agent --help` show
-the rest). The password follows the rule for
-agents' passwords ([Your password](guide/README.md#your-password)), as every one that a guide, a script
-or an example gives an agent must: a test of the core reads them.
+the rest). The password follows the rule for agents' passwords
+([Your password](guide/README.md#your-password)), as every one that a guide, a script or an example
+gives an agent must: a test of the core reads them.
 
 In another terminal, the UI:
 

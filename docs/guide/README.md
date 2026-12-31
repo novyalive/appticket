@@ -52,15 +52,16 @@ If you sign in with a password of the help desk's, you change it in **Your accou
 current one. The new one has from 12 to 128 characters and is hard to guess. It is refused, and the
 page says why, when it is:
 
-- a common password or close to one, such as a word with a year and a sign after it, or made of few
-  words, repetitions, sequences or dates;
-- one that contains your name, a part of it of four letters or more, or what comes before the `@` of
-  your e-mail address, whatever the capitals and the accents;
+- a common password or close to one, or made of few common words, repetitions, sequences or dates;
+- one that contains your name or your e-mail address, whatever the capitals and the accents. What comes
+  before the `@` is enough, and so is a part of it, or of your name, of four letters or more;
 - one that contains the help desk's name.
 
 Capitals, numbers and signs are not asked for. A phrase of four or more words that do not usually go
-together is easy to remember and hard to guess. Nothing of a password leaves the help desk's core to be
-checked. A password you had from before this rule goes on working until you change it.
+together is easy to remember and hard to guess. The lists of common passwords and words are mostly
+English: a word of another language with a year after it may be taken, and is still a poor choice.
+Nothing of a password leaves the help desk's core to be checked. A password you had from before this
+rule goes on working until you change it.
 
 ## Your single-key shortcuts
 
