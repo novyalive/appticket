@@ -181,14 +181,9 @@ async fn waiting(
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(
-        &mut tx,
-        &crate::clock::Clock::system(),
-        &incoming,
-        &mut None,
-    )
-    .await
-    .unwrap();
+    let (routed, _) = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(routed, crate::mail::Routed::Inbox, "{subject}");
     let inbox = agent.get("/api/inbox").await;

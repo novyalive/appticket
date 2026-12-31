@@ -12,7 +12,7 @@ use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::linked_addons::LinkedAddon;
 use crate::requesters::SiteRef;
-use crate::security_record::{Concerned, Recording, What, record_and_commit};
+use crate::security_record::{Concerned, Recording, What, differing, record_and_commit};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Asset {
@@ -517,20 +517,15 @@ pub(crate) async fn lock_stored(
     )
 }
 
-/// The names of the details whose values differ, as an import's report and the activity record give them,
-/// in the order of the columns of an assets file.
+/// The names of the details that differ, in the order of the columns of an assets file.
 pub(crate) fn changes(before: &AssetFields, after: &AssetFields) -> Vec<&'static str> {
-    [
+    differing([
         ("name", before.name == after.name),
         ("serial_number", before.serial_number == after.serial_number),
         ("kind", before.kind_id == after.kind_id),
         ("site", before.site_id == after.site_id),
         ("holder", before.holder_id == after.holder_id),
-    ]
-    .into_iter()
-    .filter(|(_, same)| !same)
-    .map(|(name, _)| name)
-    .collect()
+    ])
 }
 
 /// Adds an asset the customer owns, with its details (see [`update_asset`]).
@@ -927,13 +922,10 @@ pub async fn update_service(
             .fetch_optional(&mut *tx)
             .await?;
     let before = before.ok_or(Error::NotFound("service"))?;
-    let mut changed = Vec::new();
-    if before.0 != name {
-        changed.push("name");
-    }
-    if before.1 != description {
-        changed.push("description");
-    }
+    let changed = differing([
+        ("name", before.0 == name),
+        ("description", before.1 == description),
+    ]);
     if changed.is_empty() {
         return Ok(());
     }
@@ -1427,15 +1419,7 @@ mod tests {
     #[sqlx::test]
     async fn an_asset_has_a_serial_number_a_site_and_a_holder(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let printer = testing::asset_kind(&db, "Printer").await;
         let id = create_asset(
@@ -1597,15 +1581,7 @@ mod tests {
     #[sqlx::test]
     async fn an_asset_is_where_its_kind_says(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let lab =
             crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
                 .await
@@ -1699,15 +1675,7 @@ mod tests {
     #[sqlx::test]
     async fn a_retired_asset_loses_its_holder(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = testing::asset_kind(&db, "Laptop").await;
         let pc = create_asset(
@@ -1748,15 +1716,7 @@ mod tests {
         db: PgPool,
     ) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = testing::asset_kind(&db, "Laptop").await;
         let printer = testing::asset_kind(&db, "Printer").await;
@@ -1906,15 +1866,7 @@ mod tests {
     async fn the_database_keeps_the_asset_rules(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let quay = crate::sites::create(
             &db,
             testing::cli(),
@@ -2040,15 +1992,7 @@ mod tests {
 
     async fn asset_rules_at_the_same_time(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let pc = testing::asset(&db, brightfield, "Laptop", "PC-0042").await;
         for (first, second, value, refusal) in [

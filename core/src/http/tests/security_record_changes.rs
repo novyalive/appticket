@@ -84,9 +84,12 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "a requester's own choice of the portal's language, which the page of a requester does not show",
+        &["PUT /api/portal/language"],
+    ),
+    (
         "what requesters do in the portal: they are no agents, whose record this is",
         &[
-            "PUT /api/portal/language",
             "DELETE /api/portal/session",
             "POST /api/portal/sign-in-link",
             "POST /api/portal/tickets",
@@ -238,7 +241,7 @@ const TESTED_APART: &[(&str, &[&str])] = &[
     ),
     (
         "work on tickets, which leaves the entry of the requester it makes, names or moves: \
-         `a_ticket_that_makes_names_or_moves_a_requester_leaves_the_entry_of_that`",
+         `a_ticket_that_makes_or_moves_a_requester_leaves_the_entry_of_that`",
         &[
             "POST /api/inbox/{id}/ticket",
             "POST /api/proposals/{id}/accept",
@@ -309,7 +312,8 @@ pub(super) fn once(change: Change<'_>) -> Change<'_> {
 }
 
 /// What agents, roles, customer access, add-ons, the settings of the installation, the notes on tickets,
-/// customers and all that is theirs are in the database, passwords, sessions and tokens included, which the API does not show.
+/// customers, requesters, sites, assets and services are in the database, passwords, sessions and tokens
+/// included, which the API does not show.
 pub(super) async fn access(db: &PgPool) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(

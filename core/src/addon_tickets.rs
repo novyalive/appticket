@@ -275,15 +275,7 @@ mod tests {
     #[sqlx::test]
     async fn an_addon_opens_a_ticket_without_a_requester(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let data_centre = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Data centre",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let data_centre = testing::site(&db, brightfield, "Data centre").await;
         let server = testing::asset_kind(&db, "Server").await;
         let pc = crate::catalog::create_asset(
             &db,

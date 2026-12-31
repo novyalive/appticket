@@ -44,9 +44,7 @@ async fn customer_fixture(
     crate::customers::add_domain(db, testing::cli(), id, domain, &CustomerAccess::All)
         .await
         .unwrap();
-    let site = crate::sites::create(db, testing::cli(), id, site, "Via dei Tigli 1")
-        .await
-        .unwrap();
+    let site = testing::site(db, id, site).await;
     let requester = testing::requester(db, id, address).await;
     let at_site = crate::requesters::RequesterDetails {
         site_id: Some(site),

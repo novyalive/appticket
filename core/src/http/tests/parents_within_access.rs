@@ -504,7 +504,7 @@ async fn on_a_parent_a_limited_agent_sees_only_the_messages_of_their_customers_r
         };
         o.omar.moves(o.parent, "waiting").await;
         let mut tx = db.begin().await.unwrap();
-        crate::mail::route(&mut tx, &crate::clock::Clock::system(), &answer, &mut None)
+        crate::mail::route(&mut tx, &crate::clock::Clock::system(), &answer)
             .await
             .unwrap();
         tx.commit().await.unwrap();

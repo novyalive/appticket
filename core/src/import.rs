@@ -1970,15 +1970,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let office = crate::testing::site(&db, brightfield, "Head office").await;
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
         crate::testing::asset_kind(&db, "Desktop").await;
@@ -2416,15 +2408,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let office = crate::testing::site(&db, brightfield, "Head office").await;
         let ada = requester_with(
             &db,
             brightfield,
@@ -2597,15 +2581,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let office = crate::testing::site(&db, brightfield, "Head office").await;
         let old = crate::sites::create(
             &db,
             crate::testing::cli(),
@@ -2813,15 +2789,7 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::sites::create(
-            db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        crate::testing::site(db, brightfield, "Head office").await;
         let sites_file = format!(
             "customer,customer_external_system,customer_external_name,name,address\n{site_row}\n"
         );
@@ -2897,15 +2865,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        crate::testing::site(&db, brightfield, "Head office").await;
         crate::sites::create(
             &db,
             crate::testing::cli(),
@@ -3603,15 +3563,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let old = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let old = crate::testing::site(&db, brightfield, "Head office").await;
         crate::sites::retire(&db, crate::testing::cli(), old)
             .await
             .unwrap();
@@ -3644,6 +3596,18 @@ mod tests {
         assert_eq!(report.files[0].rows[0].outcome, Outcome::Update);
     }
 
+    /// The agent `id`, whose role allows `permissions`.
+    fn allowed(id: Uuid, permissions: &[Permission]) -> Actor {
+        let (administrator, permissions) = (false, permissions.to_vec());
+        Actor::for_tests(
+            id,
+            Grant {
+                administrator,
+                permissions,
+            },
+        )
+    }
+
     #[sqlx::test]
     async fn importing_needs_managing_customers(db: PgPool) {
         let others: Vec<Permission> = Permission::ALL
@@ -3651,17 +3615,7 @@ mod tests {
             .filter(|p| *p != Permission::ManageCustomers)
             .collect();
         let ada = crate::testing::agent(&db, "ada@helpdesk.test").await;
-        let allowed = |permissions| {
-            let administrator = false;
-            Actor::for_tests(
-                ada,
-                Grant {
-                    administrator,
-                    permissions,
-                },
-            )
-        };
-        let without = allowed(others);
+        let without = allowed(ada, &others);
         for mode in [Mode::Preview, Mode::Apply] {
             for file in [
                 customers("name\nBrightfield\n"),
@@ -3678,7 +3632,7 @@ mod tests {
                 );
             }
         }
-        let with = allowed(vec![Permission::ManageCustomers]);
+        let with = allowed(ada, &[Permission::ManageCustomers]);
         run(
             &db,
             recording(&with),
@@ -3702,18 +3656,8 @@ mod tests {
             ]
         };
         let ada = crate::testing::agent(&db, "ada@helpdesk.test").await;
-        let allowed = |permissions: &[Permission]| {
-            let (administrator, permissions) = (false, permissions.to_vec());
-            Actor::for_tests(
-                ada,
-                Grant {
-                    administrator,
-                    permissions,
-                },
-            )
-        };
         for mode in [Mode::Preview, Mode::Apply] {
-            let customers_only = allowed(&[Permission::ManageCustomers]);
+            let customers_only = allowed(ada, &[Permission::ManageCustomers]);
             assert!(
                 matches!(
                     run(&db, recording(&customers_only), files(), mode).await,
@@ -3724,7 +3668,10 @@ mod tests {
         }
         assert!(names(&db).await.is_empty());
 
-        let both = allowed(&[Permission::ManageCustomers, Permission::ManageCatalog]);
+        let both = allowed(
+            ada,
+            &[Permission::ManageCustomers, Permission::ManageCatalog],
+        );
         let report = run(&db, recording(&both), files(), Mode::Apply)
             .await
             .unwrap();
@@ -3827,15 +3774,7 @@ mod tests {
         crate::customers::update(&db, crate::testing::cli(), brightfield, &details)
             .await
             .unwrap();
-        crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        crate::testing::site(&db, brightfield, "Head office").await;
 
         // An agent is changing the customer and its site meanwhile.
         let mut agent = db.begin().await.unwrap();
@@ -3875,15 +3814,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let office = crate::testing::site(&db, brightfield, "Head office").await;
         let ada = requester_with(
             &db,
             brightfield,
@@ -3922,15 +3853,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let office = crate::testing::site(&db, brightfield, "Head office").await;
         let bo = crate::testing::requester(&db, brightfield, "bo@brightfield.test").await;
         // Retiring locks the customer first, as every change to its sites and requesters does.
         let mut agent = db.begin().await.unwrap();
@@ -4130,15 +4053,7 @@ mod tests {
         let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(
-            &db,
-            crate::testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let office = crate::testing::site(&db, brightfield, "Head office").await;
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = crate::testing::asset_kind(&db, "Laptop").await;
         let details = crate::testing::asset_details;

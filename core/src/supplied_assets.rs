@@ -545,15 +545,7 @@ mod tests {
     #[sqlx::test]
     async fn an_addon_supplies_an_asset_and_supplying_it_again_updates_it(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         testing::asset_kind(&db, "Laptop").await;
         let server = testing::asset_kind(&db, "Server").await;
         testing::addon(&db, "watchtower").await;

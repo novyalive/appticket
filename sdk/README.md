@@ -656,6 +656,12 @@ customer's asset list (`GET /api/addon/customers/{id}/assets`, telling the two a
   included; a reference that contains the name changes with it, and gives new assets;
 - replaces its list of conflicts at the end.
 
+What a round changes of the add-on's assets is in the help desk's activity record as one entry of
+the add-on, with how many it created, updated, retired, brought back and unlinked, and never
+which. The core takes the calls that come less than 30 seconds apart for one run: the entry is
+written once none has come for that long, or after an hour when they never pause. Calls that
+change nothing leave none.
+
 When a read fails, of its system or of the core, the round stops before it supplies or retires
 anything, and the next round tries again; a call the core refuses is counted, and the round goes
 on. What the add-on no longer wants is what it did not find in its system, so a read of its

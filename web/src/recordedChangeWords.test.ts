@@ -6,7 +6,7 @@ import type { SecurityRecordEntry } from './api/client'
 import en from './i18n/locales/en.json'
 import itCatalog from './i18n/locales/it.json'
 import { createI18n, type I18n } from './i18n/translate'
-import { cardWords, concernedNowWords } from './recordedCardWords'
+import { changeWords, concernedNowWords } from './recordedChangeWords'
 import { concernsWords, kindWords } from './securityRecordWords'
 
 let words: I18n
@@ -33,42 +33,57 @@ describe('a change to what the help desk serves', () => {
   it('names the fields and not what they hold', () => {
     const edited = entry('customer.edited', { concerns: 'customer', after: { fields: ['phone', 'tax_id'] } })
     expect(kindWords(words.t, edited)).toBe('Customer edited')
-    expect(cardWords(words, edited)).toEqual(['Fields: phone number, tax identifier'])
-    expect(cardWords(inItalian, edited)).toEqual(['Campi: numero di telefono, identificativo fiscale'])
+    expect(changeWords(words, edited)).toEqual(['Fields: phone number, tax identifier'])
+    expect(changeWords(inItalian, edited)).toEqual(['Campi: numero di telefono, identificativo fiscale'])
     // A field that a later core names, read by a page still open.
-    expect(cardWords(words, entry('site.edited', { concerns: 'site', after: { fields: ['floor'] } }))).toEqual(['Fields: floor'])
+    expect(changeWords(words, entry('site.edited', { concerns: 'site', after: { fields: ['floor'] } }))).toEqual(['Fields: floor'])
   })
 
   it('says for what the core made a requester', () => {
-    const made = (from: string) =>
-      entry('requester.created', { by_whom: 'core', after: { customer_id: 'c-1', from }, customers: [brightfield], mentioned: [ada] })
-    expect(cardWords(words, made('incoming_mail'))).toEqual(['Customer: Brightfield', 'For an incoming e-mail'])
-    expect(cardWords(words, made('portal'))).toEqual(['Customer: Brightfield', 'At a first sign-in to the portal'])
+    const made = (madeFor: string) =>
+      entry('requester.created', { by_whom: 'core', after: { customer_id: 'c-1', made_for: madeFor }, customers: [brightfield], mentioned: [ada] })
+    expect(changeWords(words, made('incoming_mail'))).toEqual(['Customer: Brightfield', 'For an incoming e-mail'])
+    expect(changeWords(words, made('portal'))).toEqual(['Customer: Brightfield', 'At a first sign-in to the portal'])
   })
 
   it('names the customers of a requester who was moved', () => {
     const moved = entry('requester.moved', {
       before: { customer_id: 'c-1' }, after: { customer_id: 'c-2' }, customers: [brightfield, oakmont],
     })
-    expect(cardWords(words, moved)).toEqual(['Customer: from Brightfield to Oakmont'])
+    expect(changeWords(words, moved)).toEqual(['Customer: from Brightfield to Oakmont'])
   })
 
   it('names the departed requester whose address it was, and the asset linked into', () => {
     const cleo = { id: 'r-9', name: 'Cleo Marsh', customer_name: 'Oakmont', became: 'departed' as const }
     const added = entry('requester.address_added', { after: { address_from_requester_id: 'r-9' }, mentioned: [ada, cleo] })
-    expect(cardWords(words, added)).toEqual(['The address was of Cleo Marsh, Departed'])
+    expect(changeWords(words, added)).toEqual(['The address was of Cleo Marsh, departed'])
+    expect(changeWords(inItalian, added)).toEqual(["L'indirizzo era di Cleo Marsh, uscito"])
+    // Their only address passed on, and they never had a name.
+    const nameless = { ...added, mentioned: [ada, { ...cleo, name: null }] }
+    expect(changeWords(words, nameless)).toEqual(['The address was of a requester without a name'])
+    expect(changeWords(inItalian, nameless)).toEqual(["L'indirizzo era di un richiedente senza nome"])
     const server = { id: 'x-2', name: 'SRV-01', customer_name: 'Brightfield', became: null }
     const linked = entry('asset.linked_into', {
       concerns: 'asset', concerns_id: 'x-1', after: { into_asset_id: 'x-2', addon: 'scanner' }, mentioned: [server],
     })
-    expect(cardWords(words, linked)).toEqual(['Asset: SRV-01', 'Add-on: scanner'])
+    expect(changeWords(words, linked)).toEqual(['Asset: SRV-01', 'Add-on: scanner'])
+    const retired = { ...linked, mentioned: [{ ...server, became: 'retired' as const }] }
+    expect(changeWords(words, retired)).toEqual(['Asset: SRV-01, retired', 'Add-on: scanner'])
+  })
+
+  it('says of what is no longer there that it is not', () => {
+    const added = entry('requester.address_added', { after: { address_from_requester_id: 'r-9' }, mentioned: [ada] })
+    expect(changeWords(words, added)).toEqual(['The address was of a requester no longer there'])
+    const running = entry('service.asset_added', { concerns: 'service', concerns_id: 's-1', after: { asset_id: 'x-2' } })
+    expect(changeWords(words, running)).toEqual(['Asset: no longer there'])
+    expect(changeWords(inItalian, running)).toEqual(["Asset: non c'è più"])
   })
 
   it('counts what an import did', () => {
     const after = { customers: { created: 2, edited: 1 }, requesters: { created: 1, edited: 0 } }
     const applied = entry('import.applied', { concerns: 'import', concerns_id: null, after })
-    expect(cardWords(words, applied)).toEqual(['Added: 2 customers, 1 requester', 'Edited: 1 customer'])
-    expect(cardWords(inItalian, applied)).toEqual(['Aggiunte: 2 clienti, 1 richiedente', 'Modifiche: 1 cliente'])
+    expect(changeWords(words, applied)).toEqual(['Added: 2 customers, 1 requester', 'Edited: 1 customer'])
+    expect(changeWords(inItalian, applied)).toEqual(['Aggiunte: 2 clienti, 1 richiedente', 'Modifiche: 1 cliente'])
     expect(concernsWords(words.t, applied)).toBe('An import')
   })
 
@@ -77,32 +92,43 @@ describe('a change to what the help desk serves', () => {
     const run = entry('addon.assets_changed', {
       by_whom: 'addon', concerns: 'addon', concerns_name: 'scanner', after: { assets: { created: 3, retired: 1 }, from, until },
     })
-    expect(cardWords(words, run)).toEqual([
+    expect(changeWords(words, run)).toEqual([
       'Added: 3 assets', 'Retired: 1 asset', `From ${words.formatTime(from)} to ${words.formatTime(until)}`,
     ])
   })
 
   it('leaves the other entries to the others', () => {
-    expect(cardWords(words, entry('sla.renamed', { concerns: 'sla', before: { name: 'A' }, after: { name: 'B' } }))).toEqual([])
+    expect(changeWords(words, entry('sla.renamed', { concerns: 'sla', before: { name: 'A' }, after: { name: 'B' } }))).toEqual([])
   })
 })
 
 describe('what an entry concerns', () => {
-  const concerned = (became: 'departed' | 'merged' | 'retired' | 'offboarded' | null, of: string | null = 'Brightfield') =>
-    concernedNowWords(words.t, { concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: 'Ada', customer_name: of, became }] })
+  type Became = 'departed' | 'merged' | 'retired' | 'offboarded' | null
+  const concerned = (became: Became, of: string | null = 'Brightfield', concerns: SecurityRecordEntry['concerns'] = 'requester', { t } = words) =>
+    concernedNowWords(t, { concerns, concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: 'Ada', customer_name: of, became }] })
 
   it('has the name of now, whose it is and what became of it', () => {
     expect(concerned(null)).toEqual({ name: 'Ada', about: ['Of Brightfield'] })
     expect(concerned('departed')).toEqual({ name: 'Ada', about: ['Of Brightfield', 'Departed'] })
     expect(concerned('merged')).toEqual({ name: 'Ada', about: ['Of Brightfield', 'Merged since into the requester shown'] })
-    expect(concerned('retired')).toEqual({ name: 'Ada', about: ['Of Brightfield', 'Retired'] })
-    expect(concerned('offboarded', null)).toEqual({ name: 'Ada', about: ['Offboarded'] })
+    expect(concerned('retired', 'Brightfield', 'site')).toEqual({ name: 'Ada', about: ['Of Brightfield', 'Retired'] })
+    expect(concerned('offboarded', null, 'customer')).toEqual({ name: 'Ada', about: ['Offboarded'] })
+    // A site is feminine in Italian, an asset and a service are not.
+    expect(concerned('retired', null, 'site', inItalian).about).toEqual(['Dismessa'])
+    expect(concerned('retired', null, 'asset', inItalian).about).toEqual(['Dismesso'])
   })
 
   it('is only said to be a requester without a name and an address, and an agent has the name of then', () => {
-    const nameless = { concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: null, customer_name: 'Brightfield', became: 'departed' as const }] }
+    const nameless = { concerns: 'requester' as const, concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: null, customer_name: 'Brightfield', became: 'departed' as const }] }
     expect(concernedNowWords(words.t, nameless)).toEqual({ name: null, about: ['Of Brightfield', 'Departed'] })
     expect(concernsWords(words.t, { concerns: 'requester', concerns_name: null })).toBe('A requester')
-    expect(concernedNowWords(words.t, { concerns_id: 'b', mentioned: [] })).toEqual({ name: null, about: [] })
+    expect(concernedNowWords(words.t, { concerns: 'agent', concerns_id: 'b', mentioned: [] })).toEqual({ name: null, about: [] })
+    expect(concernedNowWords(words.t, { concerns: 'import', concerns_id: null, mentioned: [] })).toEqual({ name: null, about: [] })
+  })
+
+  it('is said to be no longer there when nothing has its identifier', () => {
+    const gone = { concerns: 'asset' as const, concerns_id: 'x-1', mentioned: [] }
+    expect(concernedNowWords(words.t, gone)).toEqual({ name: null, about: ['No longer there'] })
+    expect(concernedNowWords(inItalian.t, gone).about).toEqual(["Non c'è più"])
   })
 })

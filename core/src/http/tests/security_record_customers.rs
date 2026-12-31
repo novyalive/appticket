@@ -1,4 +1,4 @@
-//! What the security record tells of changes to customers, requesters, sites, assets and services
+//! What the activity record tells of changes to customers, requesters, sites, assets and services
 //! (docs/domain-rules.md, "Security record"), whoever makes them: agents, the core, an add-on or an
 //! import. The routes that agents change them with are walked by `security_record_changes`.
 
@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::security_record::{all_entries, go_away_while_it_waits};
 use super::security_record_changes::{Change, change, changes, once, since};
+use super::security_record_commands::run;
 use super::syslog_server::receiver::entries_in;
 use super::syslog_server::{a_core, set_up};
 use super::{Client, Logs, addon};
@@ -417,13 +418,51 @@ async fn enter_the_portal(db: &PgPool, clock: &Clock, email: &str, name: &str) {
         .unwrap();
 }
 
-/// Nothing of what the cards of customers, requesters, sites, assets and services hold is in the
-/// record, in the core's log or in what the syslog server receives, whichever way it is changed: by every
-/// route of the agents, an add-on, an incoming e-mail or the portal.
+/// Does each kind of work on tickets that can make a requester or move one, of `customer`: a ticket opened
+/// for the address `opened`, one from a message of `sorted`, one as the add-on `assistant` proposes for a
+/// message of `proposed`, and the first one moved to the customer `to` with its requester.
+async fn work_on_tickets(
+    api: &Client,
+    assistant: &Client,
+    (customer, to): (Uuid, Uuid),
+    [opened, sorted, proposed]: [&str; 3],
+) {
+    let db = &api.state.db;
+    let ticket = json!({"customer_id": customer, "title": "Printer jams",
+                        "requester_email": opened});
+    let ticket = api
+        .does("POST", "/api/tickets", ticket, StatusCode::CREATED)
+        .await;
+
+    let message = testing::inbox_message(db, sorted).await;
+    let uri = format!("/api/inbox/{message}/ticket");
+    let of = json!({"customer_id": customer});
+    api.does("POST", &uri, of, StatusCode::CREATED).await;
+
+    let message = testing::inbox_message(db, proposed).await;
+    let content = json!({"kind": "triage", "action": "open_ticket", "customer_id": customer});
+    let proposal = json!({"message_id": message, "content": content, "rationale": "Seen."});
+    let uri = "/api/addon/proposals";
+    let proposal = assistant
+        .does("POST", uri, proposal, StatusCode::CREATED)
+        .await;
+    let uri = format!("/api/proposals/{}/accept", proposal["id"].as_str().unwrap());
+    let (status, answer) = api.call("POST", &uri, None).await;
+    assert!(status.is_success(), "{status} {answer}");
+
+    let to = json!({"customer_id": to, "requester": "move"});
+    let uri = format!("/api/tickets/{}/customer", ticket["number"]);
+    api.does("PUT", &uri, to, StatusCode::OK).await;
+}
+
+/// Nothing that customers, requesters, sites, assets and services have of their own is in the record, in
+/// the core's log or in what the syslog server receives, whichever way it is changed: by every route of
+/// the agents, those of tickets included, a command, an add-on, an incoming e-mail or the portal.
 #[sqlx::test]
-async fn no_value_of_a_card_is_in_the_record_the_log_or_what_is_sent(db: PgPool) {
+async fn no_value_of_a_field_is_in_the_record_the_log_or_what_is_sent(db: PgPool) {
     let (api, _authority, receiver) = set_up(&db).await;
     let tracker = addon(&db, &api, "tracker", &[CATALOG_WRITE]).await;
+    let assistant = addon(&db, &api, "assistant", &[PROPOSALS_WRITE]).await;
     let walked = walked(&api).await;
     let logs = Logs::default();
     let _capture = logs.capture();
@@ -433,6 +472,23 @@ async fn no_value_of_a_card_is_in_the_record_the_log_or_what_is_sent(db: PgPool)
     }
 
     let port = testing::customer(&db, "Quenby Port").await;
+    let pier = testing::customer(&db, "Quenby Pier").await;
+    let addresses = ["amy@quenby.test", "ben@quenby.test", "cat@quenby.test"];
+    work_on_tickets(&api, &assistant, (port, pier), addresses).await;
+    let add = [
+        "customer",
+        "add",
+        "Quenby Bridge",
+        "--domain",
+        "bridge.quenby.test",
+    ];
+    run(&db, &add).await.unwrap();
+    let file = std::env::temp_dir().join(format!("hd-customers-{}.csv", Uuid::new_v4()));
+    std::fs::write(&file, format!("name,phone\nQuenby Lock,{PHONE}\n")).unwrap();
+    let import = ["import", "--customers", file.to_str().unwrap(), "--apply"];
+    let imported = run(&db, &import).await;
+    std::fs::remove_file(&file).unwrap();
+    imported.unwrap();
     let domain = json!({"domain": "port.quenby.test"});
     let domains = format!("/api/customers/{port}/domains");
     api.does("POST", &domains, domain, StatusCode::NO_CONTENT)
@@ -468,6 +524,11 @@ async fn no_value_of_a_card_is_in_the_record_the_log_or_what_is_sent(db: PgPool)
         }
     }
     assert_eq!(told("addon.assets_changed"), 1);
+    for kind in ["customer.created", "import.applied"] {
+        let by_command =
+            |entry: &&Value| entry["kind"] == kind && entry["by_whom"] == "command_line";
+        assert_eq!(received.iter().filter(by_command).count(), 1, "{kind}");
+    }
     // As the database holds them: the API adds the names of now.
     let stored: String =
         sqlx::query_scalar("SELECT string_agg(to_jsonb(r)::text, E'\\n') FROM security_record r")
@@ -738,6 +799,24 @@ async fn a_change_whose_client_goes_away_has_its_entry(db: PgPool) {
     assert_eq!(kinds, ["customer.offboarded", "import.applied"]);
 }
 
+/// A preview changes nothing: one that nobody waits for any more ends there, with the locks it holds.
+#[sqlx::test]
+async fn a_preview_whose_client_goes_away_ends(db: PgPool) {
+    let api = Client::new(&db).await;
+    let files = json!({"files": [{"kind": "customers", "content": "name\nOakmont\n"}]});
+    let mut holder = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE customers IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    tokio::select! {
+        _ = api.call("POST", "/api/imports/preview", Some(files)) => panic!("it waits for nothing"),
+        waits = testing::some_statement_waits_for_a_lock(&db) => assert!(waits),
+    }
+    assert_eq!(api.state.after_answer.len(), 0, "it goes on");
+    holder.commit().await.unwrap();
+}
+
 /// A core on the test clock, an Administrator and an add-on that supplies assets.
 async fn with_an_add_on(db: &PgPool) -> (Client, Client) {
     let state = AppState {
@@ -908,7 +987,7 @@ async fn a_requester_made_by_an_incoming_e_mail_is_made_by_the_core(db: PgPool) 
         since(&api, written).await
     };
     let entries = sent("bea@brightfield.test", 1).await;
-    let of = json!({"customer_id": mill, "from": "incoming_mail"});
+    let of = json!({"customer_id": mill, "made_for": "incoming_mail"});
     assert_eq!(
         changes(&entries),
         [("requester.created", &Value::Null, &of)]
@@ -921,6 +1000,47 @@ async fn a_requester_made_by_an_incoming_e_mail_is_made_by_the_core(db: PgPool) 
         assert_eq!(entry["address"], Value::Null);
         assert_eq!(entry["by_agent_id"], Value::Null);
     }
+}
+
+/// A message that cannot be routed waits in the inbox and makes no requester, so it leaves no entry, and one
+/// that is read again, as the database could not take it, leaves one in all.
+#[sqlx::test]
+async fn a_message_that_makes_no_requester_leaves_no_entry(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mill = testing::customer(&db, "Brightfield").await;
+    let domains = format!("/api/customers/{mill}/domains");
+    let domain = json!({"domain": "brightfield.test"});
+    api.does("POST", &domains, domain, StatusCode::NO_CONTENT)
+        .await;
+    let written = all_entries(&api).await.len();
+    let clock = &api.state.clock;
+    let raw = |id: u32| {
+        format!(
+            "From: bea@brightfield.test\r\nMessage-ID: <{id}@brightfield.test>\r\n\
+             Subject: Printer\r\n\r\nHi.\r\n"
+        )
+    };
+    testing::fails_to_open_tickets(&db, "22000").await;
+    receive(&db, clock, &raw(1)).await;
+    assert_eq!(api.get("/api/inbox").await.as_array().unwrap().len(), 1);
+    testing::fails_to_open_tickets(&db, "53100").await;
+    let mut tx = db.begin().await.unwrap();
+    let stored = crate::mail::store(&mut tx, clock, 2, raw(2).as_bytes()).await;
+    assert!(stored.is_err(), "it is read again");
+    tx.rollback().await.unwrap();
+    assert_eq!(since(&api, written).await, [] as [Value; 0]);
+
+    sqlx::query("DROP TRIGGER refuses ON tickets")
+        .execute(&db)
+        .await
+        .unwrap();
+    receive(&db, clock, &raw(2)).await;
+    let entries = since(&api, written).await;
+    let of = json!({"customer_id": mill, "made_for": "incoming_mail"});
+    assert_eq!(
+        changes(&entries),
+        [("requester.created", &Value::Null, &of)]
+    );
 }
 
 /// A requester whom their first sign-in to the portal makes is made by the core, from no address: the
@@ -941,7 +1061,7 @@ async fn a_requester_made_by_the_portal_is_made_by_the_core(db: PgPool) {
         enter_the_portal(&db, clock, super::ADA, "Ada Fenwright").await;
     }
     let entries = since(&api, written).await;
-    let of = json!({"customer_id": mill, "from": "portal"});
+    let of = json!({"customer_id": mill, "made_for": "portal"});
     assert_eq!(
         changes(&entries),
         [("requester.created", &Value::Null, &of)]
@@ -964,45 +1084,18 @@ async fn a_requester_made_by_the_portal_is_made_by_the_core(db: PgPool) {
 /// ticket opened for a new address, or from a message by hand or as a proposal says, and one moved with
 /// its requester. What it does to the ticket is no part of it.
 #[sqlx::test]
-async fn a_ticket_that_makes_names_or_moves_a_requester_leaves_the_entry_of_that(db: PgPool) {
+async fn a_ticket_that_makes_or_moves_a_requester_leaves_the_entry_of_that(db: PgPool) {
     let api = Client::new(&db).await;
     let mill = testing::customer(&db, "Brightfield").await;
     let yard = testing::customer(&db, "Oakmont").await;
     let assistant = addon(&db, &api, "assistant", &[PROPOSALS_WRITE]).await;
     let written = all_entries(&api).await.len();
-    let ticket = json!({"customer_id": mill, "title": "Printer jams",
-                        "requester_email": super::ADA});
-    let number = api
-        .does("POST", "/api/tickets", ticket.clone(), StatusCode::CREATED)
-        .await["number"]
-        .clone();
-    api.does("POST", "/api/tickets", ticket, StatusCode::CREATED)
+    let addresses = [super::ADA, "bea@brightfield.test", "cleo@brightfield.test"];
+    work_on_tickets(&api, &assistant, (mill, yard), addresses).await;
+    let again = json!({"customer_id": yard, "title": "Printer jams",
+                       "requester_email": super::ADA});
+    api.does("POST", "/api/tickets", again, StatusCode::CREATED)
         .await;
-
-    let customer = json!({"customer_id": mill});
-    let message = testing::inbox_message(&db, "bea@brightfield.test").await;
-    let uri = format!("/api/inbox/{message}/ticket");
-    api.does("POST", &uri, customer, StatusCode::CREATED).await;
-
-    let message = testing::inbox_message(&db, "cleo@brightfield.test").await;
-    let content = json!({"kind": "triage", "action": "open_ticket", "customer_id": mill});
-    let proposal = json!({"message_id": message, "content": content, "rationale": "Seen."});
-    let proposal = assistant
-        .does(
-            "POST",
-            "/api/addon/proposals",
-            proposal,
-            StatusCode::CREATED,
-        )
-        .await["id"]
-        .clone();
-    let uri = format!("/api/proposals/{}/accept", proposal.as_str().unwrap());
-    let (status, answer) = api.call("POST", &uri, None).await;
-    assert!(status.is_success(), "{status} {answer}");
-
-    let to = json!({"customer_id": yard, "requester": "move"});
-    let uri = format!("/api/tickets/{number}/customer");
-    api.does("PUT", &uri, to, StatusCode::OK).await;
 
     let entries = since(&api, written).await;
     let mill = json!({"customer_id": mill});
@@ -1016,4 +1109,94 @@ async fn a_ticket_that_makes_names_or_moves_a_requester_leaves_the_entry_of_that
         assert_eq!(entry["by_agent_id"], json!(api.agent));
         assert_eq!(entry["address"], "192.0.2.1");
     }
+}
+
+/// A ticket from a message that says the name of a requester who had none leaves the entry of that; the
+/// next one, whatever name it says, leaves none.
+#[sqlx::test]
+async fn a_message_that_names_a_requester_leaves_the_entry_of_that(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mill = testing::customer(&db, "Brightfield").await;
+    // Nobody the help desk knows yet: the messages wait in the inbox.
+    for (n, name) in ["Dina Reed", "Dina Marsh"].into_iter().enumerate() {
+        let raw = format!(
+            "From: {name} <dina@example.com>\r\nMessage-ID: <{n}@example.com>\r\n\
+             Subject: Printer\r\n\r\nHi.\r\n"
+        );
+        receive(&db, &api.state.clock, &raw).await;
+    }
+    let dina = testing::requester(&db, mill, "dina@example.com").await;
+    let written = all_entries(&api).await.len();
+    let inbox = api.get("/api/inbox").await;
+    let inbox = inbox.as_array().unwrap();
+    assert_eq!(inbox.len(), 2);
+    for message in inbox {
+        let uri = format!("/api/inbox/{}/ticket", message["id"].as_str().unwrap());
+        let of = json!({"customer_id": mill});
+        api.does("POST", &uri, of, StatusCode::CREATED).await;
+    }
+    let entries = since(&api, written).await;
+    let named = json!({"fields": ["name"]});
+    assert_eq!(
+        changes(&entries),
+        [("requester.edited", &Value::Null, &named)]
+    );
+    assert_eq!(entries[0]["concerns_id"], json!(dina));
+    assert_eq!(entries[0]["by_agent_id"], json!(api.agent));
+}
+
+/// When an address passes from a departed requester, to one who is added with it or to one there is, the
+/// entry says from whom, and the page names them as they are now.
+#[sqlx::test]
+async fn an_address_that_was_of_a_departed_requester_says_of_whom(db: PgPool) {
+    let api = Client::new(&db).await;
+    let mill = testing::customer(&db, "Brightfield").await;
+    let yard = testing::customer(&db, "Oakmont").await;
+    let left = async |address: &str| {
+        let requester = testing::requester(&db, yard, address).await;
+        crate::requesters::depart(&db, testing::cli(), requester)
+            .await
+            .unwrap();
+        requester
+    };
+    let one = left("cleo@example.com").await;
+    crate::requesters::update(
+        &db,
+        testing::cli(),
+        one,
+        &crate::requesters::RequesterDetails {
+            name: Some("Cleo Marsh".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    // Without a name, and without an address once it has passed.
+    let two = left("otto@example.com").await;
+    let written = all_entries(&api).await.len();
+
+    let uri = format!("/api/customers/{mill}/requesters");
+    let ada = json!({"email": "cleo@example.com", "name": "Ada Fenwright"});
+    let ada = api.does("POST", &uri, ada, StatusCode::CREATED).await["id"].clone();
+    let uri = format!("/api/requesters/{}/addresses", ada.as_str().unwrap());
+    let address = json!({"address": "otto@example.com"});
+    let (status, answer) = api.call("POST", &uri, Some(address)).await;
+    assert!(status.is_success(), "{status} {answer}");
+
+    let entries = since(&api, written).await;
+    let made = json!({"customer_id": mill, "address_from_requester_id": one});
+    let added = json!({"address_from_requester_id": two});
+    assert_eq!(
+        changes(&entries),
+        [
+            ("requester.created", &Value::Null, &made),
+            ("requester.address_added", &Value::Null, &added),
+        ]
+    );
+    let ada = ("Ada Fenwright", "Brightfield", "-");
+    assert_eq!(
+        mentioned(&entries[0]),
+        [ada, ("Cleo Marsh", "Oakmont", "departed")]
+    );
+    assert_eq!(mentioned(&entries[1]), [ada, ("-", "Oakmont", "departed")]);
 }

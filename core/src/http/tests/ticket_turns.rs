@@ -53,15 +53,7 @@ impl Desk {
 
     /// Puts Ada at a site of Brightfield's, the Depot, where her tickets then are. Its id.
     async fn ada_is_at_the_depot(&self) -> Uuid {
-        let depot = crate::sites::create(
-            &self.db,
-            testing::cli(),
-            self.brightfield,
-            "Depot",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let depot = testing::site(&self.db, self.brightfield, "Depot").await;
         let ticket = self.ticket().await;
         let ada = ticket["requester"]["id"].as_str().unwrap();
         let there = crate::requesters::RequesterDetails {
@@ -160,14 +152,9 @@ impl Desk {
         );
         let mut tx = self.db.begin().await.unwrap();
         let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-        let routed = crate::mail::route(
-            &mut tx,
-            &crate::clock::Clock::system(),
-            &incoming,
-            &mut None,
-        )
-        .await
-        .unwrap();
+        let (routed, _) = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         assert!(
             matches!(routed, crate::mail::Routed::Reply { .. }),

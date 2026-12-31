@@ -14,15 +14,7 @@ use crate::testing;
 async fn an_addon_supplies_updates_and_retires_its_assets_through_the_api(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let head = crate::sites::create(
-        &db,
-        testing::cli(),
-        brightfield,
-        "Head office",
-        "Via dei Tigli 1",
-    )
-    .await
-    .unwrap();
+    let head = testing::site(&db, brightfield, "Head office").await;
     testing::asset_kind(&db, "Laptop").await;
     let watchtower = addon(&db, &api, "watchtower", &[CATALOG_WRITE, DIRECTORY_READ]).await;
     let asset = json!({"reference": "host-1042", "customer_id": brightfield, "kind": "laptop",

@@ -81,9 +81,7 @@ pub(super) async fn e_mail_by(
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(&mut tx, clock, &incoming, &mut None)
-        .await
-        .unwrap();
+    let (routed, _) = crate::mail::route(&mut tx, clock, &incoming).await.unwrap();
     tx.commit().await.unwrap();
     let ticket = match routed {
         crate::mail::Routed::NewTicket { ticket_id } | crate::mail::Routed::Reply { ticket_id } => {

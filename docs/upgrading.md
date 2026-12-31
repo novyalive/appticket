@@ -43,9 +43,9 @@ the one before may not run on the database they leave: going back then means res
   link and figures per agent, also from the command line, and every export agents make.
   **Configuration** has every change to the other settings, with the values before and after: SLAs, the
   inbox time limit, topics, asset kinds, the display names of add-ons and their order for live details. It
-  also has every change to customers, requesters, sites, assets and services, which card and which fields and
-  never what they hold, with one entry for each import and one for each round of an add-on that changes assets
-  ([the guide](guide/administration.md#of-customers-and-what-is-theirs)).
+  also has every change to customers, requesters, sites, assets and services, which one and which fields and
+  never what they say, with one entry for each import and one for each run of an add-on that changes assets
+  ([the guide](guide/administration.md#of-customers-requesters-sites-assets-and-services)).
   **Operation** has how the product runs: the core's starts, stops and upgrades, the settings it lacks, what
   was removed at the end of its time, and one entry when reading or sending mail, an add-on, the syslog
   server or the database stops working and one when it works again

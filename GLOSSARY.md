@@ -414,8 +414,9 @@ _Avoid_: Audit log, audit trail, event log, activity log
 
 **Category** (of the Activity record):
 Which part of the Activity record an entry is of: **security** (the Security record), **configuration**
-(changes to the settings of the installation and to customers and what is theirs), **tickets** (the work on tickets) or **operation** (how the
-product itself runs). It decides how long the entry is kept and whether it goes to the Syslog server.
+(changes to the settings of the installation and to customers, requesters, sites, assets and services),
+**tickets** (the work on tickets) or **operation** (how the product itself runs). It decides how long the
+entry is kept and whether it goes to the Syslog server.
 _Avoid_: Type, class, area
 
 **Fault**:

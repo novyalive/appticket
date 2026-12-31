@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
-use crate::security_record::{Concerned, Recording, What, record_and_commit};
+use crate::security_record::{Concerned, Recording, What, differing, record_and_commit};
 
 /// Fails as the site not found unless it exists and its customer is within `access`: for an
 /// agent, a site of a customer outside their access does not exist. Checked before anything is
@@ -44,44 +44,41 @@ pub async fn update(
     name: &str,
     address: &str,
 ) -> Result<()> {
-    let (name, address) = clean(name, address)?;
     let mut tx = db.begin().await?;
-    lock(&mut tx, id).await?;
-    let before: (String, String) = sqlx::query_as("SELECT name, address FROM sites WHERE id = $1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let changed = changes((&before.0, &before.1), (name, address));
+    let changed = update_in(&mut tx, id, name, address).await?;
     if changed.is_empty() {
         return Ok(());
     }
-    update_in(&mut tx, id, name, address).await?;
     let edited = What::SiteEdited(&changed);
     record_and_commit(tx, recording, edited, &Concerned::Site(id)).await
 }
 
-/// The names of what differs between two names and addresses of a site, as an import's report and the
-/// activity record give them.
+/// The names of what differs between two names and addresses of a site.
 pub(crate) fn changes(before: (&str, &str), after: (&str, &str)) -> Vec<&'static str> {
-    let mut changed = Vec::new();
-    if before.0 != after.0 {
-        changed.push("name");
-    }
-    if before.1 != after.1 {
-        changed.push("address");
-    }
-    changed
+    differing([
+        ("name", before.0 == after.0),
+        ("address", before.1 == after.1),
+    ])
 }
 
-/// [`update`], inside the caller's transaction.
+/// [`update`], inside the caller's transaction. Returns the names of what changed; when nothing did,
+/// nothing is written.
 pub(crate) async fn update_in(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     name: &str,
     address: &str,
-) -> Result<()> {
+) -> Result<Vec<&'static str>> {
     let (name, address) = clean(name, address)?;
     let (customer, retired) = lock(tx, id).await?;
+    let before: (String, String) = sqlx::query_as("SELECT name, address FROM sites WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
+    let changed = changes((&before.0, &before.1), (name, address));
+    if changed.is_empty() {
+        return Ok(changed);
+    }
     // Only active sites need names of their own.
     if !retired {
         name_free(tx, customer, name, Some(id)).await?;
@@ -92,7 +89,7 @@ pub(crate) async fn update_in(
         .bind(address)
         .execute(&mut **tx)
         .await?;
-    Ok(())
+    Ok(changed)
 }
 
 /// The site's customer, locked and not offboarded, and whether the site is retired.

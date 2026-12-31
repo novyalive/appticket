@@ -118,8 +118,8 @@ pub async fn tell_of_those_over(db: &PgPool, clock: &Clock) -> sqlx::Result<()> 
     }
     let mut entries = Vec::with_capacity(over.len());
     for run in over {
-        let address = run.address.and_then(|address| address.parse().ok());
-        let by = Actor::addon(address as Option<IpAddr>);
+        let address: Option<IpAddr> = run.address.and_then(|address| address.parse().ok());
+        let by = Actor::addon(address);
         let what = What::AddonAssetsChanged {
             assets: &run.assets,
             from: run.began_at,

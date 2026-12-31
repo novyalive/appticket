@@ -2050,44 +2050,53 @@ export interface Messages {
   "securityRecord.setting.firstOf": { plural: false; placeholders: "number" | "values"; tags: never }
   "securityRecord.setting.displayName": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.order": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.fields": { plural: false; placeholders: "fields"; tags: never }
-  "securityRecord.card.field.name": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.legal_name": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.tax_id": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.tax_country": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.address": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.phone": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.website": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.notes": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.sla": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.deadlines_to_respect_percent": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.at_risk_below_percent": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.domains": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.phone_numbers": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.job_title": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.site": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.contact_address": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.serial_number": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.kind": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.holder": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.field.description": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.from.incoming_mail": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.from.portal": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.addressFrom": { plural: false; placeholders: "requester"; tags: never }
-  "securityRecord.card.asset": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.addon": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.added": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.edited": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.broughtBack": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.retired": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.unlinked": { plural: false; placeholders: never; tags: never }
-  "securityRecord.card.count.customers": { plural: true; placeholders: "count"; tags: never }
-  "securityRecord.card.count.sites": { plural: true; placeholders: "count"; tags: never }
-  "securityRecord.card.count.requesters": { plural: true; placeholders: "count"; tags: never }
-  "securityRecord.card.count.assets": { plural: true; placeholders: "count"; tags: never }
-  "securityRecord.card.period": { plural: false; placeholders: "from" | "until"; tags: never }
-  "securityRecord.card.of": { plural: false; placeholders: "customer"; tags: never }
-  "securityRecord.card.merged": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.fields": { plural: false; placeholders: "fields"; tags: never }
+  "securityRecord.changed.field.name": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.legal_name": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.tax_id": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.tax_country": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.address": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.phone": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.website": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.notes": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.sla": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.deadlines_to_respect_percent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.at_risk_below_percent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.domains": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.phone_numbers": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.job_title": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.site": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.contact_address": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.serial_number": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.kind": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.holder": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.field.description": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.madeFor.incoming_mail": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.madeFor.portal": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.addressFrom": { plural: false; placeholders: "requester"; tags: never }
+  "securityRecord.changed.addressFromNameless": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.addressFromGone": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.asset": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.addon": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.broughtBack": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.unlinked": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.count.customers": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.changed.count.sites": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.changed.count.requesters": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.changed.count.assets": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.changed.period": { plural: false; placeholders: "from" | "until"; tags: never }
+  "securityRecord.changed.of": { plural: false; placeholders: "customer"; tags: never }
+  "securityRecord.changed.merged": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.siteRetired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.gone": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.since.offboarded": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.since.departed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.since.merged": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.since.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.since.gone": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.field.security": { plural: false; placeholders: "months"; tags: never }

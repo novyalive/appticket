@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
-use crate::security_record::{Concerned, Recording, What, record_and_commit};
+use crate::security_record::{Concerned, Recording, What, differing, record_and_commit};
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct CustomerSummary {
@@ -281,7 +281,7 @@ pub async fn choose_sla(
 
 /// A customer's own values in place of the installation's standard ones. Both are required, so
 /// that a body that forgets one does not give it back to the standard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct CustomerSlaValues {
     /// The share of deadlines to respect, in hundredths, from 1 to 100; null for the
     /// installation's.
@@ -322,13 +322,16 @@ pub async fn set_sla_values(
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
     let before = sla_values(&mut *tx, id).await?;
-    let mut changed = Vec::new();
-    if before.deadlines_to_respect_percent != own.deadlines_to_respect_percent {
-        changed.push("deadlines_to_respect_percent");
-    }
-    if before.at_risk_below_percent != own.at_risk_below_percent {
-        changed.push("at_risk_below_percent");
-    }
+    let changed = differing([
+        (
+            "deadlines_to_respect_percent",
+            before.deadlines_to_respect_percent == own.deadlines_to_respect_percent,
+        ),
+        (
+            "at_risk_below_percent",
+            before.at_risk_below_percent == own.at_risk_below_percent,
+        ),
+    ]);
     if changed.is_empty() {
         return Ok(());
     }
@@ -598,26 +601,28 @@ pub async fn update(
     id: Uuid,
     details: &CustomerDetails,
 ) -> Result<()> {
-    let after = cleaned(details)?;
     let mut tx = db.begin().await?;
-    lock_active(&mut tx, id).await?;
-    let changed = changes(&stored(&mut tx, id).await?, &after);
+    let changed = update_in(&mut tx, id, details).await?;
     if changed.is_empty() {
         return Ok(());
     }
-    update_in(&mut tx, id, &after).await?;
     let edited = What::CustomerEdited(&changed);
     record_and_commit(tx, recording, edited, &Concerned::Customer(id)).await
 }
 
-/// [`update`], inside the caller's transaction.
+/// [`update`], inside the caller's transaction. Returns the names of the details that changed; when none
+/// did, nothing is written.
 pub(crate) async fn update_in(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     details: &CustomerDetails,
-) -> Result<()> {
+) -> Result<Vec<&'static str>> {
     let details = cleaned(details)?;
     lock_active(tx, id).await?;
+    let changed = changes(&stored(tx, id).await?, &details);
+    if changed.is_empty() {
+        return Ok(changed);
+    }
     sqlx::query(
         "UPDATE customers SET name = $2, legal_name = $3, tax_id = $4, tax_country = $5,
                 address = $6, phone = $7, website = $8, notes = $9
@@ -634,7 +639,7 @@ pub(crate) async fn update_in(
     .bind(&details.notes)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(changed)
 }
 
 /// The details as they are stored, or the rule they break: trimmed, blanks as none, the country
@@ -677,9 +682,9 @@ pub(crate) async fn stored(
     .await?)
 }
 
-/// The names of the details whose values differ, as an import's report and the activity record give them.
+/// The names of the details that differ.
 pub(crate) fn changes(before: &CustomerDetails, after: &CustomerDetails) -> Vec<&'static str> {
-    [
+    differing([
         ("name", before.name == after.name),
         ("legal_name", before.legal_name == after.legal_name),
         ("tax_id", before.tax_id == after.tax_id),
@@ -688,11 +693,7 @@ pub(crate) fn changes(before: &CustomerDetails, after: &CustomerDetails) -> Vec<
         ("phone", before.phone == after.phone),
         ("website", before.website == after.website),
         ("notes", before.notes == after.notes),
-    ]
-    .into_iter()
-    .filter(|(_, same)| !same)
-    .map(|(name, _)| name)
-    .collect()
+    ])
 }
 
 /// Registers a mail domain on the customer, which needs `access` to all customers: whose the
