@@ -14,11 +14,12 @@ use crate::http::{AppState, router};
 async fn ada(db: &PgPool) {
     crate::agents::add(
         db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         "ada@northgate.test",
         "Ada",
         None,
-        Some("ada's password"),
+        Some("nine quiet boats at dawn"),
     )
     .await
     .unwrap();
@@ -26,7 +27,8 @@ async fn ada(db: &PgPool) {
 
 /// Signs Ada in with her password through the API: the `Set-Cookie` line of the session.
 async fn sign_in(state: &AppState) -> String {
-    let body = serde_json::json!({"email": "ada@northgate.test", "password": "ada's password"});
+    let body =
+        serde_json::json!({"email": "ada@northgate.test", "password": "nine quiet boats at dawn"});
     let response = router(state.clone())
         .oneshot(
             Request::builder()
@@ -261,6 +263,7 @@ async fn ended_sessions_are_deleted_with_their_id_tokens(db: PgPool) {
     ada(&db).await;
     crate::agents::add(
         &db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         "lena.marsh@example.com",
         "Lena Marsh",

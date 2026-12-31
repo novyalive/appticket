@@ -37,6 +37,7 @@ async fn set_access(api: &Client, agent: Uuid, access: Value) -> (StatusCode, Va
 pub(super) async fn agent_named(db: &PgPool, email: &str, name: &str) -> Uuid {
     crate::agents::add(
         db,
+        &crate::passwords::Passwords::for_tests(),
         crate::security_record::Recording::command_line(),
         email,
         name,
@@ -315,7 +316,8 @@ async fn every_new_agent_has_access_to_all_customers(db: PgPool) {
             email: "omar@northgate.test".into(),
             name: "Omar".into(),
             role: None,
-            password: crate::secret::AgentPassword::given("omar's password"),
+            password: crate::secret::AgentPassword::given("the bakery on the corner"),
+            help_desk: crate::cli::HelpDeskName::for_tests(),
         },
     )
     .await
@@ -521,7 +523,8 @@ async fn omar_added_with_the_command_line(db: &PgPool, role: Option<&str>) -> Uu
             email: "omar@northgate.test".into(),
             name: "Omar".into(),
             role: role.map(str::to_owned),
-            password: crate::secret::AgentPassword::given("omar's password"),
+            password: crate::secret::AgentPassword::given("the bakery on the corner"),
+            help_desk: crate::cli::HelpDeskName::for_tests(),
         },
     )
     .await

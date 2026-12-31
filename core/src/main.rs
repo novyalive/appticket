@@ -52,6 +52,7 @@ mod oidc;
 mod outbound;
 mod pages;
 mod parents;
+mod passwords;
 mod portal;
 mod portal_tickets;
 mod postgres_version;
@@ -403,6 +404,7 @@ async fn main() -> anyhow::Result<()> {
                 db,
                 sender,
                 mail,
+                passwords: passwords::Passwords::new(&mail_from_name),
                 sign_in_limits: sign_in_limits::SignInLimits::new(
                     sign_in_failures,
                     Duration::from_secs(sign_in_window_seconds),

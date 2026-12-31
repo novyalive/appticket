@@ -37,6 +37,13 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   // Any screen that registers an address can be refused so: the customer's and the requester's
   // pages, a new ticket and the inbox.
   address_outside_domains: 'error.addressOutsideDomains',
+  // An agent's own password, as they change it.
+  password_too_short: 'error.passwordTooShort',
+  password_too_long: 'error.passwordTooLong',
+  password_has_name: 'error.passwordHasName',
+  password_has_email: 'error.passwordHasEmail',
+  password_has_help_desk_name: 'error.passwordHasHelpDeskName',
+  password_easily_guessed: 'error.passwordEasilyGuessed',
   // An SLA as it is made, renamed and edited.
   sla_name_missing: 'error.slaNameMissing',
   sla_name_too_long: 'error.slaNameTooLong',

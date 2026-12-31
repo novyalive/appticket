@@ -20,7 +20,7 @@ macro_rules! secret {
         help: $help:literal $(,
         global: $global:literal)? $(,)?
     }) => {
-        #[derive(clap::Args, Debug, Clone, Default)]
+        #[derive(clap::Args, Clone, Default)]
         pub struct $name {
             #[arg(id = $env, long = $long, env = $env, hide_env_values = true,
                 value_name = $value_name, help = $help $(, global = $global)?)]
@@ -30,6 +30,16 @@ macro_rules! secret {
                 help = concat!("A file holding ", $env, ", such as a mounted secret")
                 $(, global = $global)?)]
             file: Option<PathBuf>,
+        }
+
+        // Without the secret, wherever the settings it is one of are written out.
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field("value", &self.value.as_ref().map(|_| "***"))
+                    .field("file", &self.file)
+                    .finish()
+            }
         }
 
         impl $name {
@@ -159,6 +169,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hd-secret-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_secret_is_not_written_out_with_its_settings() {
+        let shown = format!("{:?}", AgentPassword::given("four tall lamps"));
+        assert_eq!(shown, r#"AgentPassword { value: Some("***"), file: None }"#);
     }
 
     #[test]

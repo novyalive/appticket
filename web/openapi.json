@@ -8296,7 +8296,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent\nwithout a local password.",
+        "summary": "Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent\nwithout a local password, and for a new password that is too short, too long or easily guessed, or\nthat contains the agent's name, their e-mail or the help desk's name: `code` says which.",
         "description": "A wrong current password (403) counts as a failed sign-in of the agent's account and from the\naddress, and failed sign-ins count here: past the limits the change is slowed, then refused for\na while (`Retry-After` says how long) without the password being checked.",
         "operationId": "change_password",
         "requestBody": {
@@ -17552,6 +17552,12 @@
           "unknown_time_zone",
           "share_to_respect_out_of_range",
           "at_risk_out_of_range",
+          "password_too_short",
+          "password_too_long",
+          "password_has_name",
+          "password_has_email",
+          "password_has_help_desk_name",
+          "password_easily_guessed",
           "retention_not_confirmed",
           "unencrypted_not_acknowledged",
           "not_from_own_pages",

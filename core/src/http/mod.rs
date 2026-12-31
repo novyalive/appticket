@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, State},
+    extract::{DefaultBodyLimit, FromRequestParts, State},
     http::{HeaderValue, StatusCode, header, request::Parts},
     middleware::from_fn_with_state,
     response::{IntoResponse, Response},
@@ -26,6 +26,7 @@ use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::pages::Before;
+use crate::passwords::{PasswordRefused, Passwords};
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::sign_in_limits::{Guarded, SignInLimits};
@@ -355,6 +356,8 @@ pub struct AppState {
     pub sender: Option<Sender>,
     /// What reading and sending mail last did.
     pub mail: MailStatus,
+    /// What judges, hashes and checks agents' passwords.
+    pub passwords: Passwords,
     /// The limits on failed sign-ins.
     pub sign_in_limits: SignInLimits,
     /// How long agents' sessions last.
@@ -429,6 +432,7 @@ impl AppState {
             db: db.clone(),
             sender: Some(crate::testing::sender()),
             mail: MailStatus::default(),
+            passwords: Passwords::for_tests(),
             sign_in_limits: SignInLimits::for_tests(5, std::time::Duration::from_secs(15 * 60)),
             session_limits: SessionLimits::for_tests(),
             trusted_proxies: TrustedProxies::default(),
@@ -546,12 +550,20 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     api_router().split_for_parts().1
 }
 
+/// The largest request that carries an agent's password, which is held in memory while the password waits
+/// for its turn: far more than a password from before there was a longest one takes.
+const PASSWORD_BODY_LIMIT: usize = 64 * 1024;
+
 fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(with_events(ApiDoc::openapi()))
         .routes(routes!(health))
-        .routes(routes!(current_session, sign_in, sign_out))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(current_session, sign_in, sign_out))
+                .routes(routes!(change_password))
+                .layer(DefaultBodyLimit::max(PASSWORD_BODY_LIMIT)),
+        )
         .routes(routes!(time_left))
-        .routes(routes!(change_password))
         .routes(routes!(switch_single_key_shortcuts))
         .routes(routes!(sign_in_options))
         .merge(identity_provider::routes())
@@ -624,6 +636,8 @@ pub enum ApiError {
     /// An SLA, a value of the settings that go with the SLAs or a customer's own value does not
     /// change as asked.
     Sla(SlaRefused),
+    /// A password for an agent that the rule does not take.
+    Password(PasswordRefused),
     /// A shorter retention time of the activity record that does not say how many entries it removes,
     /// or says fewer.
     RetentionNotConfirmed(RetentionNotConfirmed),
@@ -712,6 +726,17 @@ impl IntoResponse for ApiError {
                 let (what, about) = sla_refusal(&why);
                 code = Some(what);
                 field = about;
+                (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::Password(why) => {
+                code = Some(match why {
+                    PasswordRefused::TooShort => ProblemCode::PasswordTooShort,
+                    PasswordRefused::TooLong => ProblemCode::PasswordTooLong,
+                    PasswordRefused::HasName => ProblemCode::PasswordHasName,
+                    PasswordRefused::HasEmail => ProblemCode::PasswordHasEmail,
+                    PasswordRefused::HasHelpDeskName => ProblemCode::PasswordHasHelpDeskName,
+                    PasswordRefused::EasilyGuessed => ProblemCode::PasswordEasilyGuessed,
+                });
                 (StatusCode::CONFLICT, why.to_string())
             }
             ApiError::RetentionNotConfirmed(why) => {
@@ -1028,6 +1053,20 @@ pub enum ProblemCode {
     ShareToRespectOutOfRange,
     /// A threshold for at risk, the installation's or a customer's own, not from 0 to 100.
     AtRiskOutOfRange,
+    /// A password for an agent of less than 12 characters.
+    PasswordTooShort,
+    /// A password for an agent of more than 128 characters.
+    PasswordTooLong,
+    /// A password with the agent's name in it, or a part of it of four letters or more.
+    PasswordHasName,
+    /// A password with what comes before the `@` of the agent's e-mail address in it, or a part of
+    /// that of four letters or more.
+    PasswordHasEmail,
+    /// A password with the help desk's name in it.
+    PasswordHasHelpDeskName,
+    /// A password that is a common one or close to it, or made of few words, repetitions, sequences or
+    /// dates.
+    PasswordEasilyGuessed,
     /// A shorter retention time of the activity record sent without the number of entries it removes,
     /// or with a smaller one.
     RetentionNotConfirmed,
@@ -1225,7 +1264,8 @@ struct PasswordChange {
 }
 
 /// Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
-/// without a local password.
+/// without a local password, and for a new password that is too short, too long or easily guessed, or
+/// that contains the agent's name, their e-mail or the help desk's name: `code` says which.
 ///
 /// A wrong current password (403) counts as a failed sign-in of the agent's account and from the
 /// address, and failed sign-ins count here: past the limits the change is slowed, then refused for
@@ -1251,6 +1291,7 @@ async fn change_password(
         let check = async {
             crate::agents::change_own_password(
                 &core.db,
+                &core.passwords,
                 recording,
                 &agent.token,
                 &change.current_password,
@@ -1326,7 +1367,7 @@ async fn sign_in(
             clock: &core.clock,
         };
         let SignInRequest { email, password } = &request;
-        let check = auth::sign_in(&core.db, recording, email, password, now);
+        let check = auth::sign_in(&core.db, &core.passwords, recording, email, password, now);
         core.sign_in_limits
             .guard(&core.db, recording, email, address, check)
             .await
@@ -1409,6 +1450,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Waiting(why) => ApiError::Waiting(why),
             crate::error::Error::Solution(why) => ApiError::Solution(why),
             crate::error::Error::Sla(why) => ApiError::Sla(why),
+            crate::error::Error::Password(why) => ApiError::Password(why),
             crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::SessionEnded => ApiError::Unauthorized,

@@ -108,6 +108,7 @@ async fn add_agent(
         let recording = core.recording(&actor);
         agents::add(
             &core.db,
+            &core.passwords,
             recording,
             &new.email,
             &new.name,
@@ -259,7 +260,7 @@ async fn reset_password(
     agent.customer_access.require_all("manage agents")?;
     let core = state.clone();
     let reset = state.to_its_end(async move {
-        agents::reset_password(&core.db, core.recording(&actor), id, None).await
+        agents::reset_password(&core.db, &core.passwords, core.recording(&actor), id, None).await
     });
     let password = reset.await??;
     Ok(Json(GeneratedPassword {

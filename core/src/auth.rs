@@ -1,12 +1,6 @@
-//! Agents' passwords and sessions.
+//! Agents' sign-ins with a password, and sessions.
 
-use std::sync::LazyLock;
-
-use anyhow::{anyhow, bail};
-use argon2::{
-    Argon2,
-    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
-};
+use anyhow::bail;
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use time::{Duration, OffsetDateTime};
@@ -14,6 +8,7 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
+use crate::passwords::Passwords;
 use crate::roles::Grant;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
 
@@ -205,7 +200,7 @@ pub async fn open_session_of(
     id_token: Option<&IdToken>,
     now: OffsetDateTime,
 ) -> sqlx::Result<String> {
-    let token = crate::agents::generate_password();
+    let token = crate::passwords::generate();
     let (store, id, address) = match owner {
         SessionOwner::Agent(id) => (SessionStore::Agents, id, None),
         SessionOwner::Requester { id, address } => (SessionStore::Requesters, id, Some(address)),
@@ -439,32 +434,17 @@ pub async fn forget_ended_every(db: PgPool, limits: SessionLimits, every: std::t
     }
 }
 
-pub fn hash_password(password: &str) -> anyhow::Result<String> {
-    Argon2::default()
-        .hash_password(password.as_bytes())
-        .map(|hash| hash.to_string())
-        .map_err(|error| anyhow!("hashing the password: {error}"))
-}
-
-pub fn verify_password(password: &str, hash: &str) -> bool {
-    PasswordHash::new(hash)
-        .map(|parsed| {
-            Argon2::default()
-                .verify_password(password.as_bytes(), &parsed)
-                .is_ok()
-        })
-        .unwrap_or(false)
-}
-
 pub(crate) fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
 /// Checks the credentials and opens a session at `now`, with its entry in the security record.
-/// Returns the session token. An agent without a local password is answered as a wrong password is;
-/// whoever limits the attempts records those that fail.
+/// Returns the session token. An agent without a local password is answered as a wrong password is, and
+/// so is one whose password was changed, or who was deactivated, while it was being checked; whoever
+/// limits the attempts records those that fail.
 pub async fn sign_in(
     db: &PgPool,
+    passwords: &Passwords,
     recording: Recording<'_>,
     email: &str,
     password: &str,
@@ -476,16 +456,28 @@ pub async fn sign_in(
     .bind(email.trim().to_lowercase())
     .fetch_optional(db)
     .await?;
-    let Some((agent_id, Some(hash))) = agent else {
-        // Spend the same time as a wrong password, so that timing does not reveal addresses, or
-        // which agents have no local password.
-        let _ = verify_password(password, &DUMMY_HASH);
+    let (agent, hash) = agent.unzip();
+    let hash = hash.flatten();
+    // Also without a hash, for the same time as a wrong password: it reveals neither addresses, nor which
+    // agents have no local password.
+    let right = passwords.is(password, hash.as_deref()).await?;
+    let (true, Some(agent_id)) = (right, agent) else {
         return Ok(None);
     };
-    if !verify_password(password, &hash) {
+    let mut tx = db.begin().await?;
+    // The lock that opening the session takes, taken before: a change of the password made meanwhile is
+    // seen here, and one that comes later ends the session.
+    let still_theirs = sqlx::query(
+        "SELECT 1 FROM agents WHERE id = $1 AND password_hash = $2 AND deactivated_at IS NULL
+         FOR NO KEY UPDATE",
+    )
+    .bind(agent_id)
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if still_theirs.is_none() {
         return Ok(None);
     }
-    let mut tx = db.begin().await?;
     let method = SignInMethod::Password;
     let (token, entry) = open_session(&mut tx, recording, agent_id, method, None, now).await?;
     tx.commit().await?;
@@ -636,26 +628,10 @@ pub struct SignedIn {
     pub time_left: Remaining,
 }
 
-/// A hash with the same cost as real ones, checked when the e-mail is unknown.
-static DUMMY_HASH: LazyLock<String> =
-    LazyLock::new(|| hash_password("no agent has this password").expect("hashing a constant"));
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::actor::Actor;
-
-    #[test]
-    fn a_hashed_password_verifies_and_a_wrong_one_does_not() {
-        let hash = hash_password("correct horse").unwrap();
-        assert!(verify_password("correct horse", &hash));
-        assert!(!verify_password("wrong horse", &hash));
-    }
-
-    #[test]
-    fn the_dummy_hash_parses() {
-        assert!(PasswordHash::new(&DUMMY_HASH).is_ok());
-    }
 
     /// Signs in with a local password as [`super::sign_in`] does, from an address of the
     /// documentation.
@@ -669,7 +645,7 @@ pub(crate) mod tests {
             by: &Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1])),
             clock: &Clock::system(),
         };
-        super::sign_in(db, recording, email, password, now).await
+        super::sign_in(db, &Passwords::for_tests(), recording, email, password, now).await
     }
 
     /// Opens a session for the agent without its entry in the security record, for tests of
@@ -758,15 +734,16 @@ pub(crate) mod tests {
     async fn a_local_password_opens_a_session_opened_with_it(db: PgPool) {
         crate::agents::add(
             &db,
+            &crate::passwords::Passwords::for_tests(),
             Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,
-            Some("ada's password"),
+            Some("nine quiet boats at dawn"),
         )
         .await
         .unwrap();
-        let token = sign_in(&db, "ada@helpdesk.test", "ada's password", now())
+        let token = sign_in(&db, "ada@helpdesk.test", "nine quiet boats at dawn", now())
             .await
             .unwrap()
             .unwrap();
@@ -779,11 +756,12 @@ pub(crate) mod tests {
     async fn a_local_password_opens_no_session_once_local_sign_in_is_off(db: PgPool) {
         crate::agents::add(
             &db,
+            &crate::passwords::Passwords::for_tests(),
             Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
             None,
-            Some("ada's password"),
+            Some("nine quiet boats at dawn"),
         )
         .await
         .unwrap();
@@ -792,7 +770,7 @@ pub(crate) mod tests {
             .execute(&db)
             .await
             .unwrap();
-        let refused = sign_in(&db, "ada@helpdesk.test", "ada's password", now()).await;
+        let refused = sign_in(&db, "ada@helpdesk.test", "nine quiet boats at dawn", now()).await;
         assert!(
             matches!(&refused, Err(e) if e.is::<crate::local_sign_in::Off>()),
             "{refused:?}"

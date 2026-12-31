@@ -149,7 +149,7 @@ pub async fn send_link(
     .bind(requester)
     .execute(&mut *tx)
     .await?;
-    let token = LinkToken(crate::agents::generate_password());
+    let token = LinkToken(crate::passwords::generate());
     let hash = token_hash(&token.0);
     sqlx::query(
         "INSERT INTO portal_sign_in_links (token_hash, requester_id, address, created_at, ends_at)

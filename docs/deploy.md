@@ -210,8 +210,10 @@ kubectl -n helpdesk exec deploy/hd-core -- hd agent add agent@example.com --name
 
 After [The first sign-in](kubernetes.md#the-first-sign-in) the first agent is there already.
 To choose the password yourself instead, pass it through the environment of the command:
-`kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …` (at least 12
-characters), or name a file holding it with `HD_AGENT_PASSWORD_FILE` or `--password-file`.
+`kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …`, or name a file
+holding it with `HD_AGENT_PASSWORD_FILE` or `--password-file`. It follows
+[the rule for agents' passwords](guide/README.md#your-password); when it does not, the command says why
+and changes nothing. One the command generates is always taken.
 Customers, their domains, assets and services can then be managed in the UI, and so can agents and
 roles, under Administration: [the guide for agents and administrators](guide/README.md) says how to
 work with the help desk, and this page how to run it.

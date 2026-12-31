@@ -15,6 +15,12 @@
   "error.mailNotConfigured": "The help desk sends no mail: whoever installs it sets HD_MAIL_FROM and HD_SMTP_URL. Until then a ticket is resolved with an internal note.",
   "error.mailConfigured": "Nothing was changed: the help desk sends mail now, so the solution goes to the requesters in a message. Read the text again before sending it.",
   "error.ticketNotResolved": "Only a resolved ticket can be closed: resolve it first, with its solution.",
+  "error.passwordTooShort": "A password needs at least 12 characters.",
+  "error.passwordTooLong": "A password has at most 128 characters.",
+  "error.passwordHasName": "The new password contains your name, or a part of it: choose one without.",
+  "error.passwordHasEmail": "The new password contains what comes before the @ of your e-mail address, or a part of it: choose one without.",
+  "error.passwordHasHelpDeskName": "The new password contains the help desk's name: choose one without.",
+  "error.passwordEasilyGuessed": "The new password is easily guessed: it is a common one or close to it, or made of few words, repetitions, sequences or dates. Choose another, such as a phrase of four or more words that do not usually go together.",
   "error.slaNameMissing": "Give the SLA a name.",
   "error.slaNameTooLong": "The name of an SLA is at most 100 characters long.",
   "error.slaNameNotOnOneLine": "The name of an SLA is on one line.",
@@ -1888,8 +1894,8 @@
   "account.newPassword": "New password",
   "account.repeatPassword": "Repeat the new password",
   "account.passwordHint": {
-    "one": "At least {count} character. Your other sessions end; this one stays.",
-    "other": "At least {count} characters. Your other sessions end; this one stays."
+    "one": "At least {count} character, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess. Your other sessions end; this one stays.",
+    "other": "At least {count} characters, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess. Your other sessions end; this one stays."
   },
   "account.tooShort": {
     "one": "The new password needs at least {count} character.",

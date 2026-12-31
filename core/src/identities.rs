@@ -354,10 +354,18 @@ pub(crate) mod tests {
     }
 
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
-        crate::agents::add(db, Recording::command_line(), email, name, None, None)
-            .await
-            .unwrap()
-            .id
+        crate::agents::add(
+            db,
+            &crate::passwords::Passwords::for_tests(),
+            Recording::command_line(),
+            email,
+            name,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id
     }
 
     fn identity(subject: &str, email: &str, verified: bool, name: &str) -> Identity {
