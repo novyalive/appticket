@@ -3,8 +3,15 @@
 # goes with it by hand, what is not proposed and what to switch on in the repository's settings.
 #
 # A version is proposed once it has been out for seven days, so that a tampered one has time to be
-# found. Fixes of vulnerabilities do not wait, nor for the day of the week, and each has a pull
-# request of its own: `cooldown`, `schedule` and `groups` as they are here are for versions only.
+# found. For crates and npm packages the fix of a vulnerability does not wait, nor for the day of the
+# week, and has a pull request of its own: `cooldown`, `schedule` and `groups` as they are here are
+# for versions only. GitHub does not do so for an action fixed to a commit, which it raises no alert
+# for, nor for a base image: a fix of theirs comes as any other version, and the maintainer takes it
+# sooner by hand.
+#
+# A directory added here is added to the files that the check on commits takes from Dependabot
+# (update_re in scripts/scan-clean.sh); scripts/test-scan-clean.sh fails while either lacks one that
+# has dependencies.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -33,6 +40,27 @@ updates:
     groups:
       ui-packages:
         patterns: ["*"]
+    ignore:
+      # The types of the Node.js in use: see its image, at the end.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  # openapi-typescript, which writes the UI's API types (npm run api).
+  - package-ecosystem: npm
+    directory: /web/api-types
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    cooldown:
+      default-days: 7
+    groups:
+      api-types-packages:
+        patterns: ["*"]
+    ignore:
+      # It does not support the TypeScript after 5: docs/development.md (API specification).
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /site
@@ -69,3 +97,8 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+    ignore:
+      # The major version of Node.js is chosen by hand, among those with long-term support, and is
+      # the same in the workflows and in the UI's types, which an update of the image leaves behind.
+      - dependency-name: library/node
+        update-types: ["version-update:semver-major"]

@@ -258,6 +258,7 @@ jobs:
           for commit in $commits; do bash scripts/scan-clean.sh --commit "$commit"; done
         env:
           SCAN_DENYLIST: none
+          SCAN_PULL_REQUEST_AUTHOR: ${{ github.event.pull_request.user.login }}
       - name: The check on commits, tested
         run: bash scripts/test-scan-clean.sh
       # Every action is fixed to a commit and every base image to a digest.
@@ -296,6 +297,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
       # What the chart renders, lints and refuses in each database mode (postgresql.mode), the
       # default values and the staging example included.
       - name: The chart's database modes
@@ -319,6 +322,8 @@ jobs:
       - name: The add-ons' registrations in the guides
         run: bash scripts/guide-addons.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -369,8 +374,8 @@ jobs:
       - name: Upgrade from the released charts, with --reuse-values too, and the guard's refusals
         run: bash scripts/test-upgrade-guard.sh hd-core:ci
 
-  # The values schema with Helm 3, which users may still run: the deploy job's Helm is the latest,
-  # 4 or later. A schema Helm 3 cannot read would fail every install there.
+  # The values schema with Helm 3, which users may still run: the deploy job's Helm is a 4. A
+  # schema Helm 3 cannot read would fail every install there.
   chart-helm3:
     runs-on: ubuntu-latest
     steps:
@@ -395,8 +400,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -469,6 +477,8 @@ jobs:
       - name: The release archive's script, tested
         run: bash scripts/test-package-compose.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -529,6 +539,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
       - name: Start a throwaway registry
         run: docker run -d -p 127.0.0.1:25466:5000 docker.io/library/registry:3.0.0
       - run: bash scripts/test-publish-chart.sh 127.0.0.1:25466

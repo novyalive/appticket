@@ -12,7 +12,7 @@
     "i18n": "node scripts/i18n.mjs",
     "contrast": "node scripts/contrast.mjs",
     "preview": "vite preview",
-    "api": "cargo run -q -p hd-core -- openapi > openapi.json && npx --yes -p typescript@5.9.3 -p openapi-typescript@7.13.0 openapi-typescript openapi.json -o src/api/schema.d.ts"
+    "api": "cargo run -q -p hd-core -- openapi > openapi.json && npm ci --prefix api-types --ignore-scripts --no-audit --no-fund && node api-types/node_modules/openapi-typescript/bin/cli.js openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
