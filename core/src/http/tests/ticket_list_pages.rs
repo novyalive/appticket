@@ -517,9 +517,15 @@ async fn a_customer_taken_away_between_pages_is_on_no_later_page(db: PgPool) {
 async fn the_filters_work_with_the_cursor(db: PgPool) {
     let t = two_customers(&db).await;
     let ada = testing::requester(&db, t.brightfield, ADA).await;
-    let site = crate::sites::create(&db, t.brightfield, "Head office", "Via dei Tigli 1")
-        .await
-        .unwrap();
+    let site = crate::sites::create(
+        &db,
+        testing::cli(),
+        t.brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    )
+    .await
+    .unwrap();
     let printers = json!({"names": {"en": "Printers", "it": "Stampanti"}});
     let topic = t
         .admin
@@ -533,7 +539,9 @@ async fn the_filters_work_with_the_cursor(db: PgPool) {
         site_id: Some(site),
         ..Default::default()
     };
-    crate::requesters::update(&db, ada, &at_site).await.unwrap();
+    crate::requesters::update(&db, testing::cli(), ada, &at_site)
+        .await
+        .unwrap();
     testing::let_tickets_change_past_the_core(&db).await;
     sqlx::query(
         "UPDATE tickets SET requester_id = $2, assignee_id = $3, topic_id = $4 WHERE number = ANY($1)",

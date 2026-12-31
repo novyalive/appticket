@@ -30,9 +30,16 @@ impl Desk {
         let brightfield = testing::customer(db, "Brightfield").await;
         let mut tx = db.begin().await.unwrap();
         let name = Some("Ada Fenwright");
-        crate::requesters::create(&mut tx, brightfield, ADA, name, &CustomerAccess::All)
-            .await
-            .unwrap();
+        let _made = crate::requesters::create(
+            &mut tx,
+            testing::cli(),
+            brightfield,
+            ADA,
+            name,
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let number = e_mail(db, ADA, "Ada Fenwright", "Printer jams", None).await;
         Desk {
@@ -46,16 +53,22 @@ impl Desk {
 
     /// Puts Ada at a site of Brightfield's, the Depot, where her tickets then are. Its id.
     async fn ada_is_at_the_depot(&self) -> Uuid {
-        let depot = crate::sites::create(&self.db, self.brightfield, "Depot", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let depot = crate::sites::create(
+            &self.db,
+            testing::cli(),
+            self.brightfield,
+            "Depot",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ticket = self.ticket().await;
         let ada = ticket["requester"]["id"].as_str().unwrap();
         let there = crate::requesters::RequesterDetails {
             site_id: Some(depot),
             ..Default::default()
         };
-        crate::requesters::update(&self.db, ada.parse().unwrap(), &there)
+        crate::requesters::update(&self.db, testing::cli(), ada.parse().unwrap(), &there)
             .await
             .unwrap();
         depot
@@ -147,9 +160,14 @@ impl Desk {
         );
         let mut tx = self.db.begin().await.unwrap();
         let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-        let routed = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
-            .await
-            .unwrap();
+        let routed = crate::mail::route(
+            &mut tx,
+            &crate::clock::Clock::system(),
+            &incoming,
+            &mut None,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         assert!(
             matches!(routed, crate::mail::Routed::Reply { .. }),
@@ -489,7 +507,7 @@ async fn an_addon_reads_neither_the_turn_of_a_ticket_nor_its_sites(db: PgPool) {
     let depot = desk.ada_is_at_the_depot().await;
     let server = testing::asset_kind(&db, "Server").await;
     let details = testing::asset_details(server, "SRV-01", None, Some(depot), None);
-    let srv = crate::catalog::create_asset(&db, desk.brightfield, &details)
+    let srv = crate::catalog::create_asset(&db, testing::cli(), desk.brightfield, &details)
         .await
         .unwrap();
     let scopes = ["tickets:read", "tickets:write"];
@@ -675,26 +693,17 @@ async fn the_upgrade_changes_nothing_else_of_the_tickets_there_are(db: PgPool) {
     let otto = testing::requester(&db, oakmont, "otto@oakmont.test").await;
     let mut sites = Vec::new();
     for name in ["Head office", "Depot"] {
-        let site = crate::sites::create(&db, brightfield, name, "Via dei Tigli 1");
-        sites.push(site.await.unwrap());
+        sites.push(testing::site(&db, brightfield, name).await);
     }
-    let ada_is_at = async |site: Uuid| {
-        let at_site = crate::requesters::RequesterDetails {
-            site_id: Some(site),
-            ..Default::default()
-        };
-        crate::requesters::update(&db, ada, &at_site).await.unwrap();
-    };
 
     // Closed while Ada was at the head office; she is at the depot since.
-    ada_is_at(sites[0]).await;
+    testing::put_at_before_the_record(&db, ada, sites[0]).await;
     let closed = ticket_there_was(&db, brightfield, Some(ada), "Printer jams", "closed", 10).await;
-    ada_is_at(sites[1]).await;
+    testing::put_at_before_the_record(&db, ada, sites[1]).await;
     let departed =
         ticket_there_was(&db, brightfield, Some(ben), "Printer jams", "waiting", 11).await;
-    crate::requesters::depart(&db, ben).await.unwrap();
     let offboarded = ticket_there_was(&db, oakmont, Some(otto), "Printer jams", "open", 12).await;
-    crate::customers::offboard(&db, oakmont).await.unwrap();
+    testing::leave_before_the_record(&db, ben, oakmont).await;
     let parent = ticket_there_was(&db, brightfield, None, "Printer jams", "open", 13).await;
     let child = ticket_there_was(&db, brightfield, Some(ada), "Printer jams", "resolved", 14).await;
     sqlx::query(

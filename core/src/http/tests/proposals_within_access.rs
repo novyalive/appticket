@@ -95,11 +95,13 @@ async fn desk(db: &PgPool) -> Desk {
         (brightfield, "brightfield.test", "ada@brightfield.test"),
         (oakmont, "oakmont.test", "otto@oakmont.test"),
     ] {
-        crate::customers::add_domain(db, customer, domain, &CustomerAccess::All)
+        crate::customers::add_domain(db, testing::cli(), customer, domain, &CustomerAccess::All)
             .await
             .unwrap();
         let requester = testing::requester(db, customer, departed).await;
-        crate::requesters::depart(db, requester).await.unwrap();
+        crate::requesters::depart(db, testing::cli(), requester)
+            .await
+            .unwrap();
     }
     let brightfield_ticket = testing::ticket(db, brightfield, None, "<b@brightfield.test>").await;
     let oakmont_ticket = testing::ticket(db, oakmont, None, "<o@oakmont.test>").await;

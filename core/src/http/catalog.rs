@@ -290,13 +290,17 @@ async fn customer_assets(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn create_asset(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(fields): Json<AssetFields>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    let id = catalog::create_asset(&state.db, id, &fields).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::create_asset(&core.db, core.recording(&actor), id, &fields).await
+    });
+    let id = done.await??;
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
@@ -394,12 +398,16 @@ async fn customer_asset_link_proposals(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn accept_asset_link_proposal(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     asset_link_proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    asset_link_proposals::accept(&state.db, id, agent.id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        asset_link_proposals::accept(&core.db, core.recording(&actor), id, agent.id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -412,12 +420,16 @@ async fn accept_asset_link_proposal(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn discard_asset_link_proposal(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     asset_link_proposals::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    asset_link_proposals::discard(&state.db, id, agent.id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        asset_link_proposals::discard(&core.db, core.recording(&actor), id, agent.id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -447,13 +459,17 @@ async fn customer_services(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn update_asset(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(fields): Json<AssetFields>,
 ) -> Result<StatusCode, ApiError> {
     catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::update_asset(&state.db, id, &fields).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::update_asset(&core.db, core.recording(&actor), id, &fields).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -464,12 +480,16 @@ async fn update_asset(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn retire_asset(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::retire_asset(&state.db, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::retire_asset(&core.db, core.recording(&actor), id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -501,14 +521,25 @@ pub struct LinkInto {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn link_asset_into(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(link): Json<LinkInto>,
 ) -> Result<StatusCode, ApiError> {
     catalog::require_asset_within(&state.db, id, &agent.customer_access).await?;
     catalog::require_asset_within(&state.db, link.asset_id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    crate::linked_addons::link_into(&state.db, id, link.asset_id, agent.id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        crate::linked_addons::link_into(
+            &core.db,
+            core.recording(&actor),
+            id,
+            link.asset_id,
+            agent.id,
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -539,12 +570,22 @@ pub struct NewService {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn create_service(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(new): Json<NewService>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
     agent.customer_access.require_all("add services")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    let id = catalog::create_service(&state.db, &new.name, &new.description).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::create_service(
+            &core.db,
+            core.recording(&actor),
+            &new.name,
+            &new.description,
+        )
+        .await
+    });
+    let id = done.await??;
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
@@ -573,14 +614,18 @@ async fn get_service(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn use_service(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path((id, customer)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     agent
         .customer_access
         .require_customer(customer, "customer")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::use_service(&state.db, id, customer).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::use_service(&core.db, core.recording(&actor), id, customer).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -593,14 +638,18 @@ async fn use_service(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn stop_using_service(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path((id, customer)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     agent
         .customer_access
         .require_customer(customer, "customer")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::stop_using_service(&state.db, id, customer).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::stop_using_service(&core.db, core.recording(&actor), id, customer).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -613,12 +662,16 @@ async fn stop_using_service(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn runs_on(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path((id, asset)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::runs_on(&state.db, id, asset, true).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::runs_on(&core.db, core.recording(&actor), id, asset, true).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -631,12 +684,16 @@ async fn runs_on(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn stops_running_on(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path((id, asset)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     catalog::require_asset_within(&state.db, asset, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::runs_on(&state.db, id, asset, false).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::runs_on(&core.db, core.recording(&actor), id, asset, false).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -719,13 +776,24 @@ async fn unlink_ticket_service(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn update_service(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(fields): Json<NewService>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("change services")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::update_service(&state.db, id, &fields.name, &fields.description).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::update_service(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &fields.name,
+            &fields.description,
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -737,11 +805,15 @@ async fn update_service(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn retire_service(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("retire services")?;
     agent.grant.require(Permission::ManageCatalog)?;
-    catalog::retire_service(&state.db, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        catalog::retire_service(&core.db, core.recording(&actor), id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }

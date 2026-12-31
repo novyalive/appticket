@@ -55,15 +55,17 @@ async fn desk(db: &PgPool) -> Desk {
     let otto = testing::requester(db, oakmont, "otto@oakmont.test").await;
     let ada_ticket = testing::ticket(db, brightfield, Some(ada), "<ada@brightfield.test>").await;
     let otto_ticket = testing::ticket(db, oakmont, Some(otto), "<otto@oakmont.test>").await;
-    crate::key_requesters::mark(db, ada, None).await.unwrap();
+    crate::key_requesters::mark(db, testing::cli(), ada, None)
+        .await
+        .unwrap();
     let outage_parent = testing::ticket(db, help_desk, None, "<outage@northgate.test>").await;
     let brightfield_pc = testing::asset(db, brightfield, "Computer", "PC-BF-01").await;
     let oakmont_pc = testing::asset(db, oakmont, "Computer", "PC-OM-01").await;
-    let mail = crate::catalog::create_service(db, "Mail", "")
+    let mail = crate::catalog::create_service(db, testing::cli(), "Mail", "")
         .await
         .unwrap();
     for customer in [brightfield, oakmont] {
-        crate::catalog::use_service(db, mail, customer)
+        crate::catalog::use_service(db, testing::cli(), mail, customer)
             .await
             .unwrap();
     }
@@ -298,7 +300,9 @@ async fn opening_a_ticket_with_an_address_of_a_customer_outside_the_access_names
 ) {
     let d = desk(&db).await;
     let olga = testing::requester(&db, d.oakmont, "olga@oakmont.test").await;
-    crate::requesters::depart(&db, olga).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), olga)
+        .await
+        .unwrap();
     let with_oakmont = Client::with_access(
         &db,
         "ines@northgate.test",
@@ -547,9 +551,15 @@ async fn a_ticket_is_opened_by_hand_only_for_a_customer_within_the_access(db: Pg
 #[sqlx::test]
 async fn a_ticket_by_hand_registers_a_new_address_only_at_the_customer_s_domains(db: PgPool) {
     let d = desk(&db).await;
-    crate::customers::add_domain(&db, d.brightfield, "brightfield.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::customers::add_domain(
+        &db,
+        testing::cli(),
+        d.brightfield,
+        "brightfield.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     let open = async |agent: &Client, requester: &str| {
         agent
             .call(

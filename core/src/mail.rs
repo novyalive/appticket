@@ -17,6 +17,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{crossed_another_change, of_the_database_itself};
 use crate::requesters::Recognised;
+use crate::security_record::{MadeFrom, Recording, Written};
 use crate::tickets::{Opener, Opening, Priority, TicketState};
 
 /// The most text kept of a message, in bytes, the line saying that it was cut included.
@@ -220,11 +221,13 @@ pub enum Routed {
     Inbox,
 }
 
-/// Stores `incoming`, received now by `clock`, and routes it, inside `tx`.
+/// Stores `incoming`, received now by `clock`, and routes it, inside `tx`. When its sender is made a
+/// requester, `made` gets the entry of it, to be logged once `tx` is committed.
 pub async fn route(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     incoming: &Incoming,
+    made: &mut Option<Written>,
 ) -> anyhow::Result<Routed> {
     if let Some(id) = &incoming.rfc_message_id {
         let seen: bool =
@@ -279,8 +282,7 @@ pub async fn route(
     }
 
     // 4. Identify the sender: a registered requester, or a domain registered on a customer.
-    let Some((requester_id, customer_id)) =
-        identify_sender(tx, &incoming.from_address, incoming.from_name.as_deref()).await?
+    let Some((requester_id, customer_id)) = identify_sender(tx, clock, incoming, made).await?
     else {
         insert_message(tx, incoming, None, at).await?;
         return Ok(Routed::Inbox);
@@ -399,9 +401,11 @@ async fn waits_in_the_inbox(
 /// known. Departed requesters and senders of offboarded customers count as unidentified.
 async fn identify_sender(
     tx: &mut Transaction<'_, Postgres>,
-    address: &str,
-    name: Option<&str>,
+    clock: &Clock,
+    incoming: &Incoming,
+    made: &mut Option<Written>,
 ) -> anyhow::Result<Option<(Uuid, Uuid)>> {
+    let address = &incoming.from_address;
     let customer_id = match crate::requesters::recognise(tx, address).await? {
         Recognised::Requester { id, customer } => return Ok(Some((id, customer))),
         Recognised::Domain { customer } => customer,
@@ -409,10 +413,18 @@ async fn identify_sender(
         // domain: not identified.
         Recognised::Excluded | Recognised::Unknown => return Ok(None),
     };
-    let requester_id =
-        crate::requesters::create(tx, customer_id, address, name, &CustomerAccess::All)
-            .await
-            .map_err(crate::error::Error::into_anyhow)?;
+    let (requester_id, entry) = crate::requesters::find_or_create(
+        tx,
+        Recording::core(clock),
+        Some(MadeFrom::IncomingMail),
+        customer_id,
+        address,
+        incoming.from_name.as_deref(),
+        &CustomerAccess::All,
+    )
+    .await
+    .map_err(crate::error::Error::into_anyhow)?;
+    *made = entry;
     Ok(Some((requester_id, customer_id)))
 }
 
@@ -510,13 +522,14 @@ pub(crate) async fn emit_received(
 }
 
 /// Routes one fetched message. One that cannot be parsed or routed is parked in the inbox, so that one bad
-/// message never stops the ones after it.
+/// message never stops the ones after it. Returns the entry of the requester its sender is made, if they are
+/// made one, to be logged once `tx` is committed.
 pub async fn store(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     uid: i64,
     raw: &[u8],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<Written>> {
     route_or_park(
         tx,
         clock,
@@ -536,7 +549,7 @@ pub async fn store_headers(
     uid: i64,
     headers: &[u8],
     why: TextNotKept,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<Written>> {
     let incoming = Incoming::parse(headers).map(|incoming| Incoming {
         body_text: why.notice(),
         text_not_kept: Some(why),
@@ -556,20 +569,22 @@ async fn route_or_park(
     incoming: Option<Incoming>,
     raw: &[u8],
     why: TextNotKept,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<Written>> {
     let Some(incoming) = incoming else {
         tracing::warn!(
             uid,
             "a message without a usable sender; parked in the inbox"
         );
-        return park(tx, raw, why, clock.now()).await;
+        park(tx, raw, why, clock.now()).await?;
+        return Ok(None);
     };
     let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
-    let why_not_routed = match route(&mut attempt, clock, &incoming).await {
+    let mut made = None;
+    let why_not_routed = match route(&mut attempt, clock, &incoming, &mut made).await {
         Ok(routed) => {
             attempt.commit().await?;
             tracing::debug!(uid, ?routed, "routed message");
-            return Ok(());
+            return Ok(made);
         }
         Err(error) => {
             attempt.rollback().await?;
@@ -578,7 +593,7 @@ async fn route_or_park(
     };
     if stored_meanwhile(&why_not_routed) {
         tracing::debug!(uid, "another core stored the message at the same time");
-        return Ok(());
+        return Ok(None);
     }
     if would_pass(&why_not_routed) {
         return Err(why_not_routed);
@@ -589,7 +604,7 @@ async fn route_or_park(
         error = format!("{why_not_routed:#}"),
         "could not route a message; parked in the inbox"
     );
-    Ok(())
+    Ok(None)
 }
 
 /// Puts `incoming` in the inbox with as much of it as the database takes: its identifiers may be what it does
@@ -702,7 +717,9 @@ mod tests {
 
     async fn route_one(db: &PgPool, incoming: &Incoming) -> Routed {
         let mut tx = db.begin().await.unwrap();
-        let routed = route(&mut tx, &Clock::system(), incoming).await.unwrap();
+        let routed = route(&mut tx, &Clock::system(), incoming, &mut None)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         routed
     }
@@ -936,7 +953,9 @@ mod tests {
 
         let brightfield = customer(&db, "Brightfield", Some("brightfield.test")).await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        crate::key_requesters::mark(&db, crate::testing::cli(), lena, None)
+            .await
+            .unwrap();
         let number = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
         let agent = testing::agent(&db, "marco@northgate.test").await;
         tickets::reply(
@@ -1182,7 +1201,9 @@ mod tests {
         else {
             panic!("expected a new ticket");
         };
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, crate::testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert_eq!(
             route_one(
                 &db,
@@ -1192,7 +1213,7 @@ mod tests {
             Routed::Inbox
         );
 
-        crate::customers::bring_back(&db, brightfield)
+        crate::customers::bring_back(&db, crate::testing::cli(), brightfield)
             .await
             .unwrap();
         let reply = mail(
@@ -1226,9 +1247,15 @@ mod tests {
     async fn every_message_from_a_departed_requester_waits_in_the_inbox(db: PgPool) {
         let brightfield = customer(&db, "Brightfield", Some("brightfield.test")).await;
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            crate::testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let Routed::NewTicket { ticket_id } = route_one(
             &db,
             &mail("ada@brightfield.test", "a1@brightfield.test", None),
@@ -1238,7 +1265,9 @@ mod tests {
             panic!("expected a new ticket");
         };
 
-        crate::requesters::depart(&db, ada).await.unwrap();
+        crate::requesters::depart(&db, crate::testing::cli(), ada)
+            .await
+            .unwrap();
         for (from, id, reply_to) in [
             ("ada@brightfield.test", "a2@brightfield.test", None),
             ("ada@home.test", "h1@home.test", None),
@@ -1256,7 +1285,9 @@ mod tests {
             );
         }
 
-        crate::requesters::bring_back(&db, ada).await.unwrap();
+        crate::requesters::bring_back(&db, crate::testing::cli(), ada)
+            .await
+            .unwrap();
         assert_eq!(
             route_one(
                 &db,
@@ -1275,9 +1306,15 @@ mod tests {
     async fn any_address_of_a_requester_identifies_them(db: PgPool) {
         let brightfield = customer(&db, "Brightfield", None).await;
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada.ferrini@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            crate::testing::cli(),
+            ada,
+            "ada.ferrini@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let Routed::NewTicket { ticket_id } =
             route_one(&db, &mail("ada.ferrini@home.test", "h1@home.test", None)).await
         else {

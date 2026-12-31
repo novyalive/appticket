@@ -284,7 +284,7 @@ async fn a_ticket_has_one_row_however_it_came_and_went(db: PgPool) {
     let to_keys = desk.opens(desk.brightfield, "2026-03-04T08:00:00Z").await;
     for name in ["kim@brightfield.test", "noor@brightfield.test"] {
         let key = testing::requester(&desk.db, desk.brightfield, name).await;
-        crate::key_requesters::mark(&desk.db, key, None)
+        crate::key_requesters::mark(&desk.db, testing::cli(), key, None)
             .await
             .unwrap();
     }

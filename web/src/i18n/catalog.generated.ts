@@ -1809,6 +1809,7 @@ export interface Messages {
   "securityRecord.kinds.signIns": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.settings": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.personalData": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kinds.imports": { plural: false; placeholders: never; tags: never }
   "securityRecord.kinds.exports": { plural: false; placeholders: never; tags: never }
   "securityRecord.removedRoles": { plural: false; placeholders: never; tags: never }
   "securityRecord.at": { plural: false; placeholders: never; tags: never }
@@ -1884,6 +1885,42 @@ export interface Messages {
   "securityRecord.kind.asset_kind.edited": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.addon.display_name_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.live_details_order.changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.domain_added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.domain_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.reference_added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.reference_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.offboarded": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.brought_back": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.address_added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.address_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.made_key_requester": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.no_longer_key_requester": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.merged": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.moved": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.departed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.brought_back": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.site.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.site.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.site.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset.linked_into": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset.addon_linked": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset.link_proposal_discarded": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.customer_added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.customer_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.asset_added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.service.asset_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.import.applied": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.assets_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.core.started": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.core.stopped": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.core.stopped_unexpectedly": { plural: false; placeholders: never; tags: never }
@@ -1962,6 +1999,12 @@ export interface Messages {
   "securityRecord.about.mail_reading": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.mail_sending": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.setting": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.customer": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.requester": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.site": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.asset": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.service": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.import": { plural: false; placeholders: never; tags: never }
   "securityRecord.operation.version": { plural: false; placeholders: never; tags: never }
   "securityRecord.operation.lastSeen": { plural: false; placeholders: "time"; tags: never }
   "securityRecord.operation.migrations": { plural: true; placeholders: "count" | "first" | "last"; tags: never }
@@ -2007,6 +2050,44 @@ export interface Messages {
   "securityRecord.setting.firstOf": { plural: false; placeholders: "number" | "values"; tags: never }
   "securityRecord.setting.displayName": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.order": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.fields": { plural: false; placeholders: "fields"; tags: never }
+  "securityRecord.card.field.name": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.legal_name": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.tax_id": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.tax_country": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.address": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.phone": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.website": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.notes": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.sla": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.deadlines_to_respect_percent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.at_risk_below_percent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.domains": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.phone_numbers": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.job_title": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.site": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.contact_address": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.serial_number": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.kind": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.holder": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.field.description": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.from.incoming_mail": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.from.portal": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.addressFrom": { plural: false; placeholders: "requester"; tags: never }
+  "securityRecord.card.asset": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.addon": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.added": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.broughtBack": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.unlinked": { plural: false; placeholders: never; tags: never }
+  "securityRecord.card.count.customers": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.card.count.sites": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.card.count.requesters": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.card.count.assets": { plural: true; placeholders: "count"; tags: never }
+  "securityRecord.card.period": { plural: false; placeholders: "from" | "until"; tags: never }
+  "securityRecord.card.of": { plural: false; placeholders: "customer"; tags: never }
+  "securityRecord.card.merged": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.field.security": { plural: false; placeholders: "months"; tags: never }

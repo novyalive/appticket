@@ -46,9 +46,16 @@ async fn link_proposal(db: &PgPool, customer: Uuid, name: &str, reference: &str)
         hardware_uuid: None,
         site: None,
     };
-    match supply(db, "watchtower", customer, reference, &details)
-        .await
-        .unwrap()
+    match supply(
+        db,
+        testing::by_addon(),
+        "watchtower",
+        customer,
+        reference,
+        &details,
+    )
+    .await
+    .unwrap()
     {
         Supplied::LinkProposed(proposal) => proposal.id,
         other => panic!("not proposed: {other:?}"),
@@ -66,7 +73,7 @@ async fn catalog_fixture(
     prefix: &str,
 ) -> CatalogFixture {
     let customer = testing::customer(db, name).await;
-    let site = crate::sites::create(db, customer, site, "Via dei Tigli 1")
+    let site = crate::sites::create(db, testing::cli(), customer, site, "Via dei Tigli 1")
         .await
         .unwrap();
     let requester = testing::requester(db, customer, address).await;

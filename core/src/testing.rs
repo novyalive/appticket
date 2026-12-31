@@ -4,7 +4,6 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::clock::Clock;
-use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result};
 use crate::outbound::Sender;
 
@@ -91,12 +90,20 @@ pub async fn addon_before_the_record(db: &PgPool, name: &str) -> Uuid {
     .unwrap()
 }
 
+/// Adds an asset without an entry in the activity record, which the database of an earlier version lacks.
+pub async fn add_asset(db: &PgPool, customer: Uuid, fields: &crate::catalog::AssetFields) -> Uuid {
+    let mut tx = db.begin().await.unwrap();
+    let id = crate::catalog::create_asset_in(&mut tx, customer, fields)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
 /// An asset of the customer, of the named kind.
 pub async fn asset(db: &PgPool, customer: Uuid, kind: &str, name: &str) -> Uuid {
     let kind = asset_kind(db, kind).await;
-    crate::catalog::create_asset(db, customer, &asset_fields(kind, name))
-        .await
-        .unwrap()
+    add_asset(db, customer, &asset_fields(kind, name)).await
 }
 
 /// Whether some connection to the test's database comes to wait for a lock it has not been
@@ -131,9 +138,7 @@ pub async fn held_asset(db: &PgPool, customer: Uuid, kind: &str, name: &str, hol
         holder_id: Some(holder),
         ..asset_fields(kind, name)
     };
-    crate::catalog::create_asset(db, customer, &fields)
-        .await
-        .unwrap()
+    add_asset(db, customer, &fields).await
 }
 
 /// An asset of `kind` called `name`, with no serial number, site or holder.
@@ -158,10 +163,51 @@ pub fn asset_details(
     }
 }
 
-/// A requester with one address.
+/// A site of the customer, without an entry in the activity record.
+pub async fn site(db: &PgPool, customer: Uuid, name: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO sites (id, customer_id, name, address)
+         VALUES ($1, $2, $3, 'Via dei Tigli 1') RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(customer)
+    .bind(name)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Puts the requester at `site` in the database of an earlier version, which has no activity record.
+pub async fn put_at_before_the_record(db: &PgPool, requester: Uuid, site: Uuid) {
+    sqlx::query("UPDATE requesters SET site_id = $2 WHERE id = $1")
+        .bind(requester)
+        .bind(site)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// The requester departs and the customer is offboarded, in the database of an earlier version.
+pub async fn leave_before_the_record(db: &PgPool, requester: Uuid, customer: Uuid) {
+    for (statement, id) in [
+        (
+            "UPDATE requesters SET departed_at = now() WHERE id = $1",
+            requester,
+        ),
+        (
+            "UPDATE customers SET offboarded_at = now() WHERE id = $1",
+            customer,
+        ),
+    ] {
+        sqlx::query(statement).bind(id).execute(db).await.unwrap();
+    }
+}
+
+/// A requester with one address, without an entry in the activity record.
 pub async fn requester(db: &PgPool, customer: Uuid, email: &str) -> Uuid {
     let mut tx = db.begin().await.unwrap();
-    let id = crate::requesters::create(&mut tx, customer, email, None, &CustomerAccess::All)
+    let addresses = [email.to_owned()];
+    let id = crate::requesters::create_with_new_addresses(&mut tx, customer, None, &addresses)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -340,6 +386,27 @@ pub async fn deactivate(db: &PgPool, agent: Uuid) -> crate::error::Result<u64> {
 pub fn recording(by: &crate::actor::Actor) -> crate::security_record::Recording<'_> {
     static CLOCK: std::sync::LazyLock<Clock> = std::sync::LazyLock::new(Clock::system);
     crate::security_record::Recording { by, clock: &CLOCK }
+}
+
+/// A change that a test needs and is not about: by the command line, by the system's clock.
+pub fn cli() -> crate::security_record::Recording<'static> {
+    crate::security_record::Recording::command_line()
+}
+
+/// The same, by `clock`.
+pub fn by_cli(clock: &Clock) -> crate::security_record::Recording<'_> {
+    crate::security_record::Recording {
+        by: cli().by,
+        clock,
+    }
+}
+
+/// What an add-on does by itself, from an address of the documentation.
+pub fn by_addon() -> crate::security_record::Recording<'static> {
+    static ADDON: std::sync::LazyLock<crate::actor::Actor> = std::sync::LazyLock::new(|| {
+        crate::actor::Actor::addon(std::net::IpAddr::from([192, 0, 2, 60]))
+    });
+    recording(&ADDON)
 }
 
 /// Lets a test change a ticket's state, priority, customer or assignee in the database itself, past the
@@ -521,11 +588,16 @@ pub async fn link_addon(db: &PgPool, asset: Uuid, addon: &str, reference: &str) 
         hardware_uuid: None,
         site: None,
     };
-    let crate::supplied_assets::Supplied::LinkProposed(proposal) =
-        crate::supplied_assets::supply(db, addon, shown.customer_id, reference, &details)
-            .await
-            .unwrap()
-    else {
+    let crate::supplied_assets::Supplied::LinkProposed(proposal) = crate::supplied_assets::supply(
+        db,
+        by_addon(),
+        addon,
+        shown.customer_id,
+        reference,
+        &details,
+    )
+    .await
+    .unwrap() else {
         panic!("{addon} supplied an asset of its own instead of proposing a link");
     };
     let agent: Uuid = sqlx::query_scalar(
@@ -539,7 +611,7 @@ pub async fn link_addon(db: &PgPool, asset: Uuid, addon: &str, reference: &str) 
     .fetch_one(db)
     .await
     .unwrap();
-    crate::asset_link_proposals::accept(db, proposal.id, agent)
+    crate::asset_link_proposals::accept(db, cli(), proposal.id, agent)
         .await
         .unwrap();
 }

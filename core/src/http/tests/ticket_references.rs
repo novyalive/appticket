@@ -181,7 +181,9 @@ async fn an_open_racing_one_with_the_same_reference_answers_its_ticket_whatever_
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let gone = testing::customer(&db, "Old Mill").await;
-    crate::customers::offboard(&db, gone).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), gone)
+        .await
+        .unwrap();
     let watchtower = addon(&db, &api, "watchtower", &[TICKETS_WRITE]).await;
 
     let wrong = [

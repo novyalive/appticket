@@ -63,9 +63,15 @@ async fn desk(db: &PgPool) -> Desk {
     let brightfield = testing::customer(db, "Brightfield").await;
     let oakmont = testing::customer(db, "Oakmont").await;
     let ada = testing::requester(db, brightfield, "ada@brightfield.test").await;
-    crate::requesters::add_address(db, ada, SIGNED_IN_WITH, &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::requesters::add_address(
+        db,
+        testing::cli(),
+        ada,
+        SIGNED_IN_WITH,
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE requesters SET name = 'Ada Fenwright' WHERE id = $1")
         .bind(ada)
         .execute(db)
@@ -93,7 +99,7 @@ async fn desk(db: &PgPool) -> Desk {
 
     let ada_s_laptop = testing::held_asset(db, brightfield, "Laptop", "lap-ada", ada).await;
     let ada_s_tablet = testing::held_asset(db, brightfield, "Tablet", "tab-ada", ada).await;
-    crate::catalog::retire_asset(db, ada_s_tablet)
+    crate::catalog::retire_asset(db, testing::cli(), ada_s_tablet)
         .await
         .unwrap();
     let kim_s_laptop = testing::held_asset(db, brightfield, "Laptop", "lap-kim", kim).await;
@@ -659,9 +665,14 @@ async fn replies_go_to_the_address_signed_in_with_until_the_requester_writes_by_
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
-        .await
-        .unwrap();
+    let routed = crate::mail::route(
+        &mut tx,
+        &crate::clock::Clock::system(),
+        &incoming,
+        &mut None,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert!(
         matches!(routed, crate::mail::Routed::Reply { .. }),

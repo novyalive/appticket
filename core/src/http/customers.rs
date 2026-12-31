@@ -18,6 +18,7 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::customers::{
@@ -93,12 +94,16 @@ pub struct CreatedCustomer {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn create(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(new): Json<NewCustomer>,
 ) -> Result<(StatusCode, Json<CreatedCustomer>), ApiError> {
     agent.customer_access.require_all("add customers")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let id = customers::create(&state.db, &new.name, &new.domains).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::create(&core.db, core.recording(&actor), &new.name, &new.domains).await
+    });
+    let id = done.await??;
     Ok((StatusCode::CREATED, Json(CreatedCustomer { id })))
 }
 
@@ -125,13 +130,17 @@ async fn get_customer(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn update_customer(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(details): Json<CustomerDetails>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::update(&state.db, id, &details).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::update(&core.db, core.recording(&actor), id, &details).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -146,13 +155,17 @@ async fn update_customer(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn choose_sla(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(chosen): Json<ChosenSla>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::choose_sla(&state.db, id, chosen).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::choose_sla(&core.db, core.recording(&actor), id, chosen).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -169,13 +182,17 @@ async fn choose_sla(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn set_sla_values(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(own): Json<CustomerSlaValues>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::set_sla_values(&state.db, id, &own).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::set_sla_values(&core.db, core.recording(&actor), id, &own).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -193,13 +210,24 @@ pub struct NewDomain {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn add_domain(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(new): Json<NewDomain>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::add_domain(&state.db, id, &new.domain, &agent.customer_access).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::add_domain(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &new.domain,
+            &agent.customer_access,
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -211,12 +239,16 @@ async fn add_domain(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn remove_domain(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path((id, domain)): Path<(Uuid, String)>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::remove_domain(&state.db, id, &domain).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::remove_domain(&core.db, core.recording(&actor), id, &domain).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -241,20 +273,25 @@ pub struct CreatedRequester {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn add_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(new): Json<NewRequester>,
 ) -> Result<(StatusCode, Json<CreatedRequester>), ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let requester = customers::add_requester(
-        &state.db,
-        id,
-        &new.email,
-        new.name.as_deref(),
-        &agent.customer_access,
-    )
-    .await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::add_requester(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &new.email,
+            new.name.as_deref(),
+            &agent.customer_access,
+        )
+        .await
+    });
+    let requester = done.await??;
     Ok((
         StatusCode::CREATED,
         Json(CreatedRequester { id: requester }),
@@ -326,13 +363,17 @@ async fn get_requester(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn update_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(details): Json<requesters::RequesterDetails>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    requesters::update(&state.db, id, &details).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        requesters::update(&core.db, core.recording(&actor), id, &details).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -344,12 +385,15 @@ async fn update_requester(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn depart(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    requesters::depart(&state.db, id).await?;
+    let core = state.clone();
+    let done = state
+        .to_its_end(async move { requesters::depart(&core.db, core.recording(&actor), id).await });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -360,12 +404,16 @@ async fn depart(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn bring_back_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    requesters::bring_back(&state.db, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        requesters::bring_back(&core.db, core.recording(&actor), id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -386,14 +434,18 @@ pub struct MergedRequester {
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn merge_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(merged): Json<MergedRequester>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     requesters::require_within(&state.db, merged.requester_id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    requesters::merge(&state.db, id, merged.requester_id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        requesters::merge(&core.db, core.recording(&actor), id, merged.requester_id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -437,7 +489,7 @@ async fn preview_requester_move(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn move_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(target): Json<RequesterMoveTarget>,
 ) -> Result<Json<Moved>, ApiError> {
@@ -448,17 +500,19 @@ async fn move_requester(
         .customer_access
         .require_customer(target.customer_id, "customer")?;
     agent.grant.require(Permission::MoveTickets)?;
-    Ok(Json(
+    let core = state.clone();
+    let done = state.to_its_end(async move {
         requesters::move_to_customer(
-            &state.db,
-            &state.clock,
+            &core.db,
+            core.recording(&actor),
             id,
             target.customer_id,
             agent.id,
             &agent.customer_access,
         )
-        .await?,
-    ))
+        .await
+    });
+    Ok(Json(done.await??))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -477,13 +531,23 @@ pub struct KeyRequesterMark {
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn mark_key_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(mark): Json<KeyRequesterMark>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    key_requesters::mark(&state.db, id, mark.contact_address.as_deref()).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        key_requesters::mark(
+            &core.db,
+            core.recording(&actor),
+            id,
+            mark.contact_address.as_deref(),
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -494,12 +558,16 @@ async fn mark_key_requester(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn unmark_key_requester(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    key_requesters::unmark(&state.db, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        key_requesters::unmark(&core.db, core.recording(&actor), id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -519,13 +587,24 @@ pub struct NewAddress {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn add_address(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(new): Json<NewAddress>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    requesters::add_address(&state.db, id, &new.address, &agent.customer_access).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        requesters::add_address(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &new.address,
+            &agent.customer_access,
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -539,16 +618,27 @@ async fn add_address(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn remove_address(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path((id, address)): Path<(Uuid, String)>,
 ) -> Result<StatusCode, ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let portal_issuer = state
-        .portal_identity_provider
-        .as_deref()
-        .map(crate::oidc::Provider::issuer);
-    requesters::remove_address(&state.db, id, &address, portal_issuer).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        let portal_issuer = core
+            .portal_identity_provider
+            .as_deref()
+            .map(crate::oidc::Provider::issuer);
+        requesters::remove_address(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &address,
+            portal_issuer,
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -571,13 +661,24 @@ pub struct CreatedSite {
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn add_site(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(new): Json<SiteFields>,
 ) -> Result<(StatusCode, Json<CreatedSite>), ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let site = sites::create(&state.db, id, &new.name, &new.address).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        sites::create(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &new.name,
+            &new.address,
+        )
+        .await
+    });
+    let site = done.await??;
     Ok((StatusCode::CREATED, Json(CreatedSite { id: site })))
 }
 
@@ -588,13 +689,24 @@ async fn add_site(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn update_site(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(fields): Json<SiteFields>,
 ) -> Result<StatusCode, ApiError> {
     sites::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    sites::update(&state.db, id, &fields.name, &fields.address).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        sites::update(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &fields.name,
+            &fields.address,
+        )
+        .await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -606,12 +718,15 @@ async fn update_site(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn retire_site(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     sites::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    sites::retire(&state.db, id).await?;
+    let core = state.clone();
+    let done =
+        state.to_its_end(async move { sites::retire(&core.db, core.recording(&actor), id).await });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -641,20 +756,25 @@ pub struct CreatedExternalReference {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn add_external_reference(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(new): Json<NewExternalReference>,
 ) -> Result<(StatusCode, Json<CreatedExternalReference>), ApiError> {
     agent.customer_access.require_customer(id, "customer")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    let reference = external_references::add(
-        &state.db,
-        id,
-        &new.system,
-        &new.name,
-        &agent.customer_access,
-    )
-    .await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        external_references::add(
+            &core.db,
+            core.recording(&actor),
+            id,
+            &new.system,
+            &new.name,
+            &agent.customer_access,
+        )
+        .await
+    });
+    let reference = done.await??;
     Ok((
         StatusCode::CREATED,
         Json(CreatedExternalReference { id: reference }),
@@ -699,12 +819,16 @@ async fn listed_names(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn remove_external_reference(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     external_references::require_within(&state.db, id, &agent.customer_access).await?;
     agent.grant.require(Permission::ManageCustomers)?;
-    external_references::remove(&state.db, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        external_references::remove(&core.db, core.recording(&actor), id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -715,12 +839,15 @@ async fn remove_external_reference(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn offboard(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("offboard customers")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::offboard(&state.db, id).await?;
+    let core = state.clone();
+    let done = state
+        .to_its_end(async move { customers::offboard(&core.db, core.recording(&actor), id).await });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -732,13 +859,17 @@ async fn offboard(
         (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn bring_back(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     agent
         .customer_access
         .require_all("bring offboarded customers back")?;
     agent.grant.require(Permission::ManageCustomers)?;
-    customers::bring_back(&state.db, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        customers::bring_back(&core.db, core.recording(&actor), id).await
+    });
+    done.await??;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -72,6 +72,7 @@ mod requesters_within_access;
 mod security_record;
 mod security_record_changes;
 mod security_record_commands;
+mod security_record_customers;
 mod security_record_export;
 mod security_record_installation;
 mod security_record_retention;
@@ -890,10 +891,16 @@ async fn tickets_can_be_filtered(db: PgPool) {
 async fn tickets_are_listed_with_their_sites_and_filtered_by_site(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-        .await
-        .unwrap();
-    let lab = crate::sites::create(&db, brightfield, "Lab", "Via del Glicine 3")
+    let head = crate::sites::create(
+        &db,
+        testing::cli(),
+        brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    )
+    .await
+    .unwrap();
+    let lab = crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
         .await
         .unwrap();
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -901,10 +908,13 @@ async fn tickets_are_listed_with_their_sites_and_filtered_by_site(db: PgPool) {
         site_id: Some(head),
         ..Default::default()
     };
-    crate::requesters::update(&db, ada, &at_head).await.unwrap();
+    crate::requesters::update(&db, testing::cli(), ada, &at_head)
+        .await
+        .unwrap();
     let printer = testing::asset_kind(&db, "Printer").await;
     let printer_2f = crate::catalog::create_asset(
         &db,
+        testing::cli(),
         brightfield,
         &testing::asset_details(printer, "Printer 2F", None, Some(lab), None),
     )
@@ -920,7 +930,9 @@ async fn tickets_are_listed_with_their_sites_and_filtered_by_site(db: PgPool) {
     testing::set_state(&db, closed, crate::tickets::TicketState::Closed)
         .await
         .unwrap();
-    crate::sites::retire(&db, head).await.unwrap();
+    crate::sites::retire(&db, testing::cli(), head)
+        .await
+        .unwrap();
 
     let list = api.get("/api/tickets").await;
     let sites_of = |n: i64| -> Vec<String> {
@@ -1030,22 +1042,36 @@ async fn an_asset_s_details_are_set_through_the_api(db: PgPool) {
     let manager = Client::with_role(&db, "mara@northgate.test", manager).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let harbor = testing::customer(&db, "Harbor Lane").await;
-    let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
+    let head = crate::sites::create(
+        &db,
+        testing::cli(),
+        brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    )
+    .await
+    .unwrap();
+    let lab = crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
         .await
         .unwrap();
-    let lab = crate::sites::create(&db, brightfield, "Lab", "Via del Glicine 3")
-        .await
-        .unwrap();
-    let quay = crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
-        .await
-        .unwrap();
+    let quay = crate::sites::create(
+        &db,
+        testing::cli(),
+        harbor,
+        "Quay office",
+        "Molo delle Reti 2",
+    )
+    .await
+    .unwrap();
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
     let at_lab = crate::requesters::RequesterDetails {
         name: Some("Ada Ferrini".into()),
         site_id: Some(lab),
         ..Default::default()
     };
-    crate::requesters::update(&db, ada, &at_lab).await.unwrap();
+    crate::requesters::update(&db, testing::cli(), ada, &at_lab)
+        .await
+        .unwrap();
     let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
 
     let assets = format!("/api/customers/{brightfield}/assets");
@@ -1109,10 +1135,16 @@ async fn an_asset_s_details_are_set_through_the_api(db: PgPool) {
 async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-        .await
-        .unwrap();
-    let lab = crate::sites::create(&db, brightfield, "Lab", "Via del Glicine 3")
+    let head = crate::sites::create(
+        &db,
+        testing::cli(),
+        brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    )
+    .await
+    .unwrap();
+    let lab = crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
         .await
         .unwrap();
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -1120,7 +1152,9 @@ async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: P
         site_id: Some(lab),
         ..Default::default()
     };
-    crate::requesters::update(&db, ada, &at_lab).await.unwrap();
+    crate::requesters::update(&db, testing::cli(), ada, &at_lab)
+        .await
+        .unwrap();
     let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
     let fields = crate::catalog::AssetFields {
         serial_number: Some("SN-0042".into()),
@@ -1128,7 +1162,7 @@ async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: P
         holder_id: Some(ada),
         ..testing::asset_fields(laptop, "PC-0042")
     };
-    crate::catalog::create_asset(&db, brightfield, &fields)
+    crate::catalog::create_asset(&db, testing::cli(), brightfield, &fields)
         .await
         .unwrap();
     let reader = crate::addons::register(
@@ -2124,9 +2158,15 @@ async fn a_requester_s_page_through_the_api(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
     let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-    let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-        .await
-        .unwrap();
+    let head = crate::sites::create(
+        &db,
+        testing::cli(),
+        brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    )
+    .await
+    .unwrap();
     let mine = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
     testing::ticket(&db, brightfield, Some(lena), "l@brightfield.test").await;
 
@@ -2424,6 +2464,7 @@ async fn the_systems_in_use_are_offered_through_the_api(db: PgPool) {
     let harbor = testing::customer(&db, "Harbor Lane").await;
     crate::external_references::add(
         &db,
+        testing::cli(),
         brightfield,
         "Watchtower",
         "Brightfield/Offices",
@@ -2431,12 +2472,26 @@ async fn the_systems_in_use_are_offered_through_the_api(db: PgPool) {
     )
     .await
     .unwrap();
-    crate::external_references::add(&db, harbor, "WATCHTOWER", "Harbor", &CustomerAccess::All)
-        .await
-        .unwrap();
-    crate::external_references::add(&db, harbor, "Ledgerly", "HRB-0007", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::external_references::add(
+        &db,
+        testing::cli(),
+        harbor,
+        "WATCHTOWER",
+        "Harbor",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
+    crate::external_references::add(
+        &db,
+        testing::cli(),
+        harbor,
+        "Ledgerly",
+        "HRB-0007",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
 
     let systems = api.get("/api/external-references/systems").await;
     assert_eq!(systems, serde_json::json!(["Ledgerly", "Watchtower"]));
@@ -2446,14 +2501,22 @@ async fn the_systems_in_use_are_offered_through_the_api(db: PgPool) {
 #[sqlx::test]
 async fn an_offboarded_customer_s_external_references_are_refused_through_the_api(db: PgPool) {
     let api = Client::new(&db).await;
-    let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+    let harbor = crate::customers::create(&db, testing::cli(), "Harbor Lane", &[])
         .await
         .unwrap();
-    let reference =
-        crate::external_references::add(&db, harbor, "Watchtower", "Harbor", &CustomerAccess::All)
-            .await
-            .unwrap();
-    crate::customers::offboard(&db, harbor).await.unwrap();
+    let reference = crate::external_references::add(
+        &db,
+        testing::cli(),
+        harbor,
+        "Watchtower",
+        "Harbor",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
+    crate::customers::offboard(&db, testing::cli(), harbor)
+        .await
+        .unwrap();
 
     let (status, json) = api
         .call(
@@ -2481,11 +2544,12 @@ async fn an_offboarded_customer_s_external_references_are_refused_through_the_ap
 async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+    let harbor = crate::customers::create(&db, testing::cli(), "Harbor Lane", &[])
         .await
         .unwrap();
     crate::external_references::add(
         &db,
+        testing::cli(),
         brightfield,
         "Watchtower",
         "Brightfield/Offices",
@@ -2493,10 +2557,19 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
     )
     .await
     .unwrap();
-    crate::external_references::add(&db, harbor, "Watchtower", "Harbor", &CustomerAccess::All)
+    crate::external_references::add(
+        &db,
+        testing::cli(),
+        harbor,
+        "Watchtower",
+        "Harbor",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
+    crate::customers::offboard(&db, testing::cli(), harbor)
         .await
         .unwrap();
-    crate::customers::offboard(&db, harbor).await.unwrap();
 
     let directory = crate::addons::register(
         &db,
@@ -2655,12 +2728,20 @@ async fn key_requesters_are_marked_and_written_to_through_the_api(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let harbor = testing::customer(&db, "Harbor Lane").await;
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-    crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::requesters::add_address(
+        &db,
+        testing::cli(),
+        ada,
+        "ada@home.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
     let gone = testing::requester(&db, brightfield, "rino@brightfield.test").await;
-    crate::requesters::depart(&db, gone).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), gone)
+        .await
+        .unwrap();
     let n = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
     let other = testing::ticket(&db, harbor, None, "alert2@monitor.test").await;
     let key = |id: Uuid| format!("/api/requesters/{id}/key");
@@ -2748,7 +2829,9 @@ async fn a_reply_to_one_who_just_stopped_being_a_key_requester_names_their_addre
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-    crate::key_requesters::mark(&db, ada, None).await.unwrap();
+    crate::key_requesters::mark(&db, testing::cli(), ada, None)
+        .await
+        .unwrap();
     let n = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
     // Ada stops being a key requester after the core has read the key requesters, just before
     // the message to her is written.
@@ -2792,7 +2875,9 @@ async fn add_ons_do_not_read_key_requesters(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-    crate::key_requesters::mark(&db, lena, None).await.unwrap();
+    crate::key_requesters::mark(&db, testing::cli(), lena, None)
+        .await
+        .unwrap();
     let n = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
     let reader = crate::addons::register(
         &db,
@@ -2829,10 +2914,10 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
     let harbor = testing::customer(&db, "Harbor Lane").await;
     let server = testing::asset(&db, brightfield, "Server", "SRV-01").await;
     let theirs = testing::asset(&db, harbor, "Server", "HL-SRV-07").await;
-    let backup = crate::catalog::create_service(&db, "Backup", "")
+    let backup = crate::catalog::create_service(&db, testing::cli(), "Backup", "")
         .await
         .unwrap();
-    crate::catalog::use_service(&db, backup, brightfield)
+    crate::catalog::use_service(&db, testing::cli(), backup, brightfield)
         .await
         .unwrap();
     let watchtower = crate::addons::register(
@@ -3399,7 +3484,9 @@ async fn announcements_are_sent_and_listed_through_the_api(db: PgPool) {
     let own = testing::help_desk(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-    crate::key_requesters::mark(&db, ada, None).await.unwrap();
+    crate::key_requesters::mark(&db, testing::cli(), ada, None)
+        .await
+        .unwrap();
     let outage = testing::ticket(&db, own, None, "outage@northgate.test").await;
     let child = testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
     testing::attach(&db, child, outage).await.unwrap();

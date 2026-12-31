@@ -110,7 +110,9 @@ pub(super) async fn waits_answering(
     );
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
     let mut tx = db.begin().await.unwrap();
-    let routed = crate::mail::route(&mut tx, clock, &incoming).await.unwrap();
+    let routed = crate::mail::route(&mut tx, clock, &incoming, &mut None)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(routed, crate::mail::Routed::Inbox, "{sender}");
     sqlx::query_scalar("SELECT id FROM messages WHERE rfc_message_id = $1")
@@ -377,7 +379,9 @@ async fn a_limited_agent_has_the_limit_on_the_messages_they_see(db: PgPool) {
     let oakmont = testing::customer(&db, "Oakmont").await;
     for (customer, address) in [(brightfield, ADA), (oakmont, "otto@oakmont.test")] {
         let requester = testing::requester(&db, customer, address).await;
-        crate::requesters::depart(&db, requester).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), requester)
+            .await
+            .unwrap();
     }
     desk.limit(1, "hours").await;
     let otto_s = desk.receives("otto@oakmont.test").await;
@@ -426,7 +430,9 @@ async fn the_count_of_the_inbox_says_how_many_are_near_or_past_the_limit(db: PgP
     let oakmont = testing::customer(&db, "Oakmont").await;
     for (customer, address) in [(brightfield, ADA), (oakmont, "otto@oakmont.test")] {
         let requester = testing::requester(&db, customer, address).await;
-        crate::requesters::depart(&db, requester).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), requester)
+            .await
+            .unwrap();
     }
     let limited = async |address: &str, customers: Vec<Uuid>| {
         let only = CustomerAccess::Only(customers);

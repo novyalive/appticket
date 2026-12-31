@@ -482,7 +482,9 @@ async fn announcements_children_and_add_ons_do_not_go_back_either(db: PgPool) {
     let own = testing::help_desk(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, ADA).await;
-    crate::key_requesters::mark(&db, ada, None).await.unwrap();
+    crate::key_requesters::mark(&db, testing::cli(), ada, None)
+        .await
+        .unwrap();
     let clock = &ahead.state.clock;
     let child = e_mail_by(clock, &db, ADA, "Ada Fenwright", "No mail", None).await;
     let outage = json!({"customer_id": own, "title": "Mail is down"});

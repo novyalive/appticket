@@ -9,9 +9,9 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::Recording;
 use crate::tickets::{Priority, TicketState};
 
 /// The languages of the agents' UI; a rationale should be written in each of them. Kept equal to
@@ -689,11 +689,12 @@ type StoredProposal = (
 /// agent, `access`.
 pub async fn accept(
     db: &PgPool,
-    clock: &Clock,
+    recording: Recording<'_>,
     id: Uuid,
     agent: Uuid,
     access: &CustomerAccess,
 ) -> Result<Accepted> {
+    let clock = recording.clock;
     let row: Option<StoredProposal> = sqlx::query_as(
         "SELECT p.content, p.message_id, t.number, p.state
              FROM proposals p LEFT JOIN tickets t ON t.id = p.ticket_id
@@ -717,7 +718,7 @@ pub async fn accept(
         (Content::Triage(triage), Some(message), _) => match triage {
             Triage::OpenTicket { customer_id } => {
                 accepted.ticket_number = Some(
-                    crate::triage::open_ticket(db, clock, message, customer_id, access).await?,
+                    crate::triage::open_ticket(db, recording, message, customer_id, access).await?,
                 );
             }
             Triage::Attach { ticket_number } => {
@@ -927,7 +928,7 @@ mod tests {
         .unwrap();
         assert!(
             matches!(
-                accept(&db, &Clock::system(), first, agent, &CustomerAccess::All).await,
+                accept(&db, testing::cli(), first, agent, &CustomerAccess::All).await,
                 Err(Error::Rule(_))
             ),
             "superseded"
@@ -939,7 +940,7 @@ mod tests {
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].1.customer_name.as_deref(), Some("Brightfield"));
 
-        let done = accept(&db, &Clock::system(), second, agent, &CustomerAccess::All)
+        let done = accept(&db, testing::cli(), second, agent, &CustomerAccess::All)
             .await
             .unwrap();
         let number = done.ticket_number.unwrap();
@@ -971,13 +972,13 @@ mod tests {
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let n = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
-        let backup = crate::catalog::create_service(&db, "Backup", "")
+        let backup = crate::catalog::create_service(&db, testing::cli(), "Backup", "")
             .await
             .unwrap();
-        crate::catalog::use_service(&db, mail, brightfield)
+        crate::catalog::use_service(&db, testing::cli(), mail, brightfield)
             .await
             .unwrap();
         let t = Target::Ticket(n);
@@ -1018,7 +1019,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(views[0].services[0].name, "Hosted mail");
-        accept(&db, &Clock::system(), services, agent, &CustomerAccess::All)
+        accept(&db, testing::cli(), services, agent, &CustomerAccess::All)
             .await
             .unwrap();
         assert_eq!(
@@ -1041,7 +1042,7 @@ mod tests {
         )
         .await
         .unwrap();
-        accept(&db, &Clock::system(), reply, agent, &CustomerAccess::All)
+        accept(&db, testing::cli(), reply, agent, &CustomerAccess::All)
             .await
             .unwrap();
         let draft = crate::drafts::get(&db, n, agent).await.unwrap().unwrap();
@@ -1057,7 +1058,9 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), lena, None)
+            .await
+            .unwrap();
         let ours = testing::ticket(&db, brightfield, None, "b@monitor.test").await;
         let theirs = testing::ticket(&db, harbor, None, "h@monitor.test").await;
         let draft = || Content::Reply {
@@ -1146,13 +1149,13 @@ mod tests {
             3
         );
 
-        accept(&db, &Clock::system(), assets, agent, &CustomerAccess::All)
+        accept(&db, testing::cli(), assets, agent, &CustomerAccess::All)
             .await
             .unwrap();
-        accept(&db, &Clock::system(), priority, agent, &CustomerAccess::All)
+        accept(&db, testing::cli(), priority, agent, &CustomerAccess::All)
             .await
             .unwrap();
-        let drafted = accept(&db, &Clock::system(), reply, agent, &CustomerAccess::All)
+        let drafted = accept(&db, testing::cli(), reply, agent, &CustomerAccess::All)
             .await
             .unwrap();
         assert_eq!(drafted.reply_body.as_deref(), Some("Please restart."));

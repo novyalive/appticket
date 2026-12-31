@@ -351,7 +351,9 @@ async fn the_core_refuses_what_cannot_be_opened_and_records_why(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let gone = supplied_asset(&db, harbor, "PC-0002", "meshcentral", "gone").await;
-    crate::customers::offboard(&db, harbor).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), harbor)
+        .await
+        .unwrap();
     let off = supplied_asset(&db, brightfield, "PC-0003", "inventory", "off").await;
     let silent = supplied_asset(&db, brightfield, "PC-0004", "meshcentral", "silent").await;
     let plain = supplied_asset(&db, brightfield, "PC-0005", "meshcentral", "plain").await;

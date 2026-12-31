@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct CustomerSummary {
@@ -244,7 +245,12 @@ pub enum ChosenSla {
 
 /// Gives the customer another SLA, for the tickets opened for it, or moved to it, from then on; an
 /// offboarded customer's does not change.
-pub async fn choose_sla(db: &PgPool, id: Uuid, chosen: ChosenSla) -> Result<()> {
+pub async fn choose_sla(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    chosen: ChosenSla,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
     let (choice, sla) = match chosen {
@@ -255,19 +261,27 @@ pub async fn choose_sla(db: &PgPool, id: Uuid, chosen: ChosenSla) -> Result<()> 
         }
         ChosenSla::None => (SlaChoice::None, None),
     };
+    let current: (SlaChoice, Option<Uuid>) =
+        sqlx::query_as("SELECT sla_choice, sla_id FROM customers WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if current == (choice, sla) {
+        return Ok(());
+    }
     sqlx::query("UPDATE customers SET sla_choice = $2, sla_id = $3 WHERE id = $1")
         .bind(id)
         .bind(choice)
         .bind(sla)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    let edited = What::CustomerEdited(&["sla"]);
+    record_and_commit(tx, recording, edited, &Concerned::Customer(id)).await
 }
 
 /// A customer's own values in place of the installation's standard ones. Both are required, so
 /// that a body that forgets one does not give it back to the standard.
-#[derive(Debug, Clone, Copy, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct CustomerSlaValues {
     /// The share of deadlines to respect, in hundredths, from 1 to 100; null for the
     /// installation's.
@@ -281,7 +295,7 @@ pub struct CustomerSlaValues {
     pub at_risk_below_percent: Option<i16>,
 }
 
-async fn sla_values(db: &PgPool, id: Uuid) -> Result<CustomerSlaValues> {
+async fn sla_values(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> Result<CustomerSlaValues> {
     Ok(sqlx::query_as(
         "SELECT deadlines_to_respect_percent, at_risk_below_percent FROM customers WHERE id = $1",
     )
@@ -293,7 +307,12 @@ async fn sla_values(db: &PgPool, id: Uuid) -> Result<CustomerSlaValues> {
 /// Replaces the installation's standard values on the customer, or gives it back to them. Which
 /// SLA the customer has is not looked at, so that they change also when it is retired; an
 /// offboarded customer's do not change.
-pub async fn set_sla_values(db: &PgPool, id: Uuid, own: &CustomerSlaValues) -> Result<()> {
+pub async fn set_sla_values(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    own: &CustomerSlaValues,
+) -> Result<()> {
     if let Some(share) = own.deadlines_to_respect_percent {
         crate::slas::check_share(share)?;
     }
@@ -302,6 +321,17 @@ pub async fn set_sla_values(db: &PgPool, id: Uuid, own: &CustomerSlaValues) -> R
     }
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
+    let before = sla_values(&mut *tx, id).await?;
+    let mut changed = Vec::new();
+    if before.deadlines_to_respect_percent != own.deadlines_to_respect_percent {
+        changed.push("deadlines_to_respect_percent");
+    }
+    if before.at_risk_below_percent != own.at_risk_below_percent {
+        changed.push("at_risk_below_percent");
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
     sqlx::query(
         "UPDATE customers SET deadlines_to_respect_percent = $2, at_risk_below_percent = $3
          WHERE id = $1",
@@ -311,8 +341,8 @@ pub async fn set_sla_values(db: &PgPool, id: Uuid, own: &CustomerSlaValues) -> R
     .bind(own.at_risk_below_percent)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    Ok(())
+    let edited = What::CustomerEdited(&changed);
+    record_and_commit(tx, recording, edited, &Concerned::Customer(id)).await
 }
 
 fn clean_name(name: &str) -> Result<&str> {
@@ -451,11 +481,26 @@ pub(crate) async fn share_for_ticket_from_message(
 
 /// Adds a customer with the mail domains of its requesters. The help desk's own organization is
 /// created once, at setup, from the command line.
-pub async fn create(db: &PgPool, name: &str, domains: &[String]) -> Result<Uuid> {
+pub async fn create(
+    db: &PgPool,
+    recording: Recording<'_>,
+    name: &str,
+    domains: &[String],
+) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     let id = create_in(&mut tx, name, domains).await?;
-    tx.commit().await?;
+    let created = What::CustomerCreated(fields_given(domains));
+    record_and_commit(tx, recording, created, &Concerned::Customer(id)).await?;
     Ok(id)
+}
+
+/// The names of the fields a customer created with `domains` is given.
+pub(crate) fn fields_given(domains: &[String]) -> &'static [&'static str] {
+    if domains.is_empty() {
+        &["name"]
+    } else {
+        &["name", "domains"]
+    }
 }
 
 /// [`create`], inside the caller's transaction.
@@ -547,11 +592,22 @@ fn clean_website(website: &str) -> Result<String> {
 }
 
 /// Corrects a customer's name and details. An offboarded customer's do not change.
-pub async fn update(db: &PgPool, id: Uuid, details: &CustomerDetails) -> Result<()> {
+pub async fn update(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    details: &CustomerDetails,
+) -> Result<()> {
+    let after = cleaned(details)?;
     let mut tx = db.begin().await?;
-    update_in(&mut tx, id, details).await?;
-    tx.commit().await?;
-    Ok(())
+    lock_active(&mut tx, id).await?;
+    let changed = changes(&stored(&mut tx, id).await?, &after);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    update_in(&mut tx, id, &after).await?;
+    let edited = What::CustomerEdited(&changed);
+    record_and_commit(tx, recording, edited, &Concerned::Customer(id)).await
 }
 
 /// [`update`], inside the caller's transaction.
@@ -607,12 +663,45 @@ pub(crate) fn cleaned(details: &CustomerDetails) -> Result<CustomerDetails> {
     })
 }
 
+/// A customer's name and details, as they are stored.
+pub(crate) async fn stored(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<CustomerDetails> {
+    Ok(sqlx::query_as(
+        "SELECT name, legal_name, tax_id, tax_country, address, phone, website, notes
+         FROM customers WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// The names of the details whose values differ, as an import's report and the activity record give them.
+pub(crate) fn changes(before: &CustomerDetails, after: &CustomerDetails) -> Vec<&'static str> {
+    [
+        ("name", before.name == after.name),
+        ("legal_name", before.legal_name == after.legal_name),
+        ("tax_id", before.tax_id == after.tax_id),
+        ("tax_country", before.tax_country == after.tax_country),
+        ("address", before.address == after.address),
+        ("phone", before.phone == after.phone),
+        ("website", before.website == after.website),
+        ("notes", before.notes == after.notes),
+    ]
+    .into_iter()
+    .filter(|(_, same)| !same)
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// Registers a mail domain on the customer, which needs `access` to all customers: whose the
 /// messages of unknown senders are from then on is not for a limited agent to decide (ADR 0012),
 /// and is refused before the domain is looked at. One already registered is refused, naming its
 /// customer.
 pub async fn add_domain(
     db: &PgPool,
+    recording: Recording<'_>,
     id: Uuid,
     domain: &str,
     access: &CustomerAccess,
@@ -621,22 +710,29 @@ pub async fn add_domain(
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
     add_domain_in(&mut tx, id, domain).await?;
-    tx.commit().await?;
-    Ok(())
+    let added = What::CustomerDomainAdded;
+    record_and_commit(tx, recording, added, &Concerned::Customer(id)).await
 }
 
-pub async fn remove_domain(db: &PgPool, id: Uuid, domain: &str) -> Result<()> {
+pub async fn remove_domain(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    domain: &str,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
     let removed =
         sqlx::query("DELETE FROM customer_domains WHERE customer_id = $1 AND domain = $2")
             .bind(id)
             .bind(domain.trim().to_lowercase())
-            .execute(db)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
     if removed == 0 {
         return Err(Error::NotFound("domain"));
     }
-    Ok(())
+    let removed = What::CustomerDomainRemoved;
+    record_and_commit(tx, recording, removed, &Concerned::Customer(id)).await
 }
 
 /// Registers a requester with the customer, so that their mail opens tickets directly. An
@@ -646,6 +742,7 @@ pub async fn remove_domain(db: &PgPool, id: Uuid, domain: &str) -> Result<()> {
 /// follows the rule of `requesters::source_of`.
 pub async fn add_requester(
     db: &PgPool,
+    recording: Recording<'_>,
     id: Uuid,
     email: &str,
     name: Option<&str>,
@@ -655,15 +752,17 @@ pub async fn add_requester(
     let mut tx = db.begin().await?;
     lock_active(&mut tx, id).await?;
     let name = name.map(str::trim).filter(|n| !n.is_empty());
-    let requester = crate::requesters::create(&mut tx, id, &email, name, access).await?;
+    let (requester, entry) =
+        crate::requesters::create(&mut tx, recording, id, &email, name, access).await?;
     tx.commit().await?;
+    entry.log();
     Ok(requester)
 }
 
 /// Offboards a customer: it gets no new tickets, mail from its requesters and domains waits in
 /// the inbox, and its requesters' portal sessions end. Its history stays. The help desk's own
 /// organization cannot be offboarded.
-pub async fn offboard(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn offboard(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     if lock_active(&mut tx, id).await? {
         return rule("the help desk's own organization cannot be offboarded");
@@ -673,25 +772,26 @@ pub async fn offboard(db: &PgPool, id: Uuid) -> Result<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    let offboarded = What::CustomerOffboarded;
+    record_and_commit(tx, recording, offboarded, &Concerned::Customer(id)).await
 }
 
 /// Brings an offboarded customer back, with its history, requesters and assets: from then on mail
 /// from its requesters and domains opens tickets again, and it is offered for new tickets.
-pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn bring_back(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let mut tx = db.begin().await?;
     let brought_back = sqlx::query(
         "UPDATE customers SET offboarded_at = NULL WHERE id = $1 AND offboarded_at IS NOT NULL",
     )
     .bind(id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if brought_back == 0 {
         let exists: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM customers WHERE id = $1)")
                 .bind(id)
-                .fetch_one(db)
+                .fetch_one(&mut *tx)
                 .await?;
         return if exists {
             rule("the customer is not offboarded")
@@ -699,7 +799,8 @@ pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
             Err(Error::NotFound("customer"))
         };
     }
-    Ok(())
+    let brought_back = What::CustomerBroughtBack;
+    record_and_commit(tx, recording, brought_back, &Concerned::Customer(id)).await
 }
 
 #[cfg(test)]
@@ -734,7 +835,9 @@ mod tests {
 
     #[sqlx::test]
     async fn a_customer_s_details_are_corrected_and_cleared(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &[]).await.unwrap();
+        let brightfield = create(&db, testing::cli(), "Brightfield", &[])
+            .await
+            .unwrap();
         let filled = CustomerDetails {
             name: " Brightfield Labs ".into(),
             legal_name: Some(" Brightfield Labs S.r.l. ".into()),
@@ -745,7 +848,9 @@ mod tests {
             website: Some("brightfield.test".into()),
             notes: "  Ask for Ada first.\n".into(),
         };
-        update(&db, brightfield, &filled).await.unwrap();
+        update(&db, testing::cli(), brightfield, &filled)
+            .await
+            .unwrap();
         let shown = detail(&db, brightfield).await.unwrap();
         assert_eq!(shown.summary.name, "Brightfield Labs");
         assert_eq!(shown.legal_name.as_deref(), Some("Brightfield Labs S.r.l."));
@@ -768,7 +873,9 @@ mod tests {
             legal_name: Some("  ".into()),
             ..details("Brightfield Labs")
         };
-        update(&db, brightfield, &cleared).await.unwrap();
+        update(&db, testing::cli(), brightfield, &cleared)
+            .await
+            .unwrap();
         let shown = detail(&db, brightfield).await.unwrap();
         assert_eq!(
             (
@@ -783,21 +890,24 @@ mod tests {
             (None, None, None, None, None, None, String::new())
         );
         assert!(matches!(
-            update(&db, brightfield, &details(" ")).await,
+            update(&db, testing::cli(), brightfield, &details(" ")).await,
             Err(Error::Rule(_))
         ));
     }
 
     #[sqlx::test]
     async fn a_tax_identifier_comes_with_its_country(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &[]).await.unwrap();
+        let brightfield = create(&db, testing::cli(), "Brightfield", &[])
+            .await
+            .unwrap();
         for (tax_id, tax_country) in [(Some("00000000000"), None), (None, Some("IT"))] {
             let half = CustomerDetails {
                 tax_id: tax_id.map(Into::into),
                 tax_country: tax_country.map(Into::into),
                 ..details("Brightfield")
             };
-            let Err(Error::Rule(why)) = update(&db, brightfield, &half).await else {
+            let Err(Error::Rule(why)) = update(&db, testing::cli(), brightfield, &half).await
+            else {
                 panic!("{tax_id:?} {tax_country:?} accepted");
             };
             assert!(why.contains("country"), "{why}");
@@ -809,7 +919,10 @@ mod tests {
                 ..details("Brightfield")
             };
             assert!(
-                matches!(update(&db, brightfield, &wrong).await, Err(Error::Rule(_))),
+                matches!(
+                    update(&db, testing::cli(), brightfield, &wrong).await,
+                    Err(Error::Rule(_))
+                ),
                 "{country:?} accepted"
             );
         }
@@ -835,7 +948,9 @@ mod tests {
     /// The database holds the rules on its own, for whatever writes to it.
     #[sqlx::test]
     async fn the_database_keeps_customer_details_clean(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &[]).await.unwrap();
+        let brightfield = create(&db, testing::cli(), "Brightfield", &[])
+            .await
+            .unwrap();
         for (set, why) in [
             (
                 "tax_id = '00000000000'",
@@ -885,11 +1000,17 @@ mod tests {
 
     #[sqlx::test]
     async fn an_offboarded_customer_comes_back_with_its_history(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &["brightfield.test".into()])
-            .await
-            .unwrap();
+        let brightfield = create(
+            &db,
+            testing::cli(),
+            "Brightfield",
+            &["brightfield.test".into()],
+        )
+        .await
+        .unwrap();
         add_requester(
             &db,
+            testing::cli(),
             brightfield,
             "ada@brightfield.test",
             None,
@@ -900,16 +1021,19 @@ mod tests {
         testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
         let laptop = testing::asset(&db, brightfield, "Laptop", "BF-LT-01").await;
         assert!(
-            matches!(bring_back(&db, brightfield).await, Err(Error::Rule(_))),
+            matches!(
+                bring_back(&db, testing::cli(), brightfield).await,
+                Err(Error::Rule(_))
+            ),
             "a customer that is not offboarded cannot come back"
         );
         assert!(matches!(
-            bring_back(&db, Uuid::new_v4()).await,
+            bring_back(&db, testing::cli(), Uuid::new_v4()).await,
             Err(Error::NotFound(_))
         ));
 
-        offboard(&db, brightfield).await.unwrap();
-        bring_back(&db, brightfield).await.unwrap();
+        offboard(&db, testing::cli(), brightfield).await.unwrap();
+        bring_back(&db, testing::cli(), brightfield).await.unwrap();
         let back = detail(&db, brightfield).await.unwrap();
         assert_eq!(back.summary.offboarded_at, None);
         assert_eq!(
@@ -930,9 +1054,14 @@ mod tests {
             "its assets stay, not retired"
         );
         // It changes again and gets tickets again, by hand too.
-        update(&db, brightfield, &details("Brightfield Labs"))
-            .await
-            .unwrap();
+        update(
+            &db,
+            testing::cli(),
+            brightfield,
+            &details("Brightfield Labs"),
+        )
+        .await
+        .unwrap();
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let by_hand = crate::tickets::NewTicket {
             customer_id: brightfield,
@@ -943,35 +1072,48 @@ mod tests {
             topic_id: None,
             priority: None,
         };
-        crate::tickets::open(
-            &db,
-            &crate::clock::Clock::system(),
-            &by_hand,
-            agent,
-            &CustomerAccess::All,
-        )
-        .await
-        .unwrap();
+        crate::tickets::open(&db, testing::cli(), &by_hand, agent, &CustomerAccess::All)
+            .await
+            .unwrap();
     }
 
     #[sqlx::test]
     async fn a_domain_belongs_to_one_customer(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &["brightfield.test".into()])
+        let brightfield = create(
+            &db,
+            testing::cli(),
+            "Brightfield",
+            &["brightfield.test".into()],
+        )
+        .await
+        .unwrap();
+        let harbor = create(&db, testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        let harbor = create(&db, "Harbor Lane", &[]).await.unwrap();
-        let Err(Error::Rule(why)) =
-            add_domain(&db, harbor, "BRIGHTFIELD.test", &CustomerAccess::All).await
+        let Err(Error::Rule(why)) = add_domain(
+            &db,
+            testing::cli(),
+            harbor,
+            "BRIGHTFIELD.test",
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("a second owner was accepted");
         };
         assert!(why.contains("Brightfield"), "{why}");
-        remove_domain(&db, brightfield, "brightfield.test")
+        remove_domain(&db, testing::cli(), brightfield, "brightfield.test")
             .await
             .unwrap();
-        add_domain(&db, harbor, "brightfield.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_domain(
+            &db,
+            testing::cli(),
+            harbor,
+            "brightfield.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             detail(&db, harbor).await.unwrap().summary.domains,
             ["brightfield.test"]
@@ -980,10 +1122,15 @@ mod tests {
 
     #[sqlx::test]
     async fn an_address_is_a_requester_of_one_customer(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &[]).await.unwrap();
-        let harbor = create(&db, "Harbor Lane", &[]).await.unwrap();
+        let brightfield = create(&db, testing::cli(), "Brightfield", &[])
+            .await
+            .unwrap();
+        let harbor = create(&db, testing::cli(), "Harbor Lane", &[])
+            .await
+            .unwrap();
         add_requester(
             &db,
+            testing::cli(),
             brightfield,
             "Ada@Brightfield.test",
             Some("Ada Ferrini"),
@@ -994,6 +1141,7 @@ mod tests {
         assert!(matches!(
             add_requester(
                 &db,
+                testing::cli(),
                 harbor,
                 "ada@brightfield.test",
                 None,
@@ -1012,15 +1160,17 @@ mod tests {
 
     #[sqlx::test]
     async fn offboarding_keeps_history_and_spares_the_help_desk(db: PgPool) {
-        let brightfield = create(&db, "Brightfield", &[]).await.unwrap();
+        let brightfield = create(&db, testing::cli(), "Brightfield", &[])
+            .await
+            .unwrap();
         testing::ticket(&db, brightfield, None, "a@brightfield.test").await;
-        offboard(&db, brightfield).await.unwrap();
+        offboard(&db, testing::cli(), brightfield).await.unwrap();
         assert!(matches!(
-            offboard(&db, brightfield).await,
+            offboard(&db, testing::cli(), brightfield).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            update(&db, brightfield, &details("X")).await,
+            update(&db, testing::cli(), brightfield, &details("X")).await,
             Err(Error::Rule(_))
         ));
         assert_eq!(
@@ -1033,7 +1183,10 @@ mod tests {
         );
 
         let own = testing::help_desk(&db).await;
-        assert!(matches!(offboard(&db, own).await, Err(Error::Rule(_))));
+        assert!(matches!(
+            offboard(&db, testing::cli(), own).await,
+            Err(Error::Rule(_))
+        ));
         let names: Vec<String> = list(&db, &CustomerAccess::All)
             .await
             .unwrap()

@@ -275,21 +275,28 @@ mod tests {
     #[sqlx::test]
     async fn an_addon_opens_a_ticket_without_a_requester(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let data_centre = crate::sites::create(&db, brightfield, "Data centre", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let data_centre = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Data centre",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let server = testing::asset_kind(&db, "Server").await;
         let pc = crate::catalog::create_asset(
             &db,
+            testing::cli(),
             brightfield,
             &testing::asset_details(server, "SRV-01", None, Some(data_centre), None),
         )
         .await
         .unwrap();
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
-        crate::catalog::use_service(&db, mail, brightfield)
+        crate::catalog::use_service(&db, testing::cli(), mail, brightfield)
             .await
             .unwrap();
         let watchtower = addon(&db, "watchtower").await;
@@ -367,27 +374,33 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let gone = testing::customer(&db, "Old Mill").await;
-        crate::customers::offboard(&db, gone).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), gone)
+            .await
+            .unwrap();
         let ours = testing::asset(&db, brightfield, "Server", "SRV-01").await;
         let theirs = testing::asset(&db, harbor, "Server", "HL-SRV-07").await;
         let old = testing::asset(&db, brightfield, "Server", "SRV-00").await;
-        crate::catalog::retire_asset(&db, old).await.unwrap();
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        crate::catalog::retire_asset(&db, testing::cli(), old)
             .await
             .unwrap();
-        crate::catalog::use_service(&db, mail, brightfield)
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
-        let backup = crate::catalog::create_service(&db, "Backup", "")
+        crate::catalog::use_service(&db, testing::cli(), mail, brightfield)
             .await
             .unwrap();
-        let fax = crate::catalog::create_service(&db, "Fax gateway", "")
+        let backup = crate::catalog::create_service(&db, testing::cli(), "Backup", "")
             .await
             .unwrap();
-        crate::catalog::use_service(&db, fax, brightfield)
+        let fax = crate::catalog::create_service(&db, testing::cli(), "Fax gateway", "")
             .await
             .unwrap();
-        crate::catalog::retire_service(&db, fax).await.unwrap();
+        crate::catalog::use_service(&db, testing::cli(), fax, brightfield)
+            .await
+            .unwrap();
+        crate::catalog::retire_service(&db, testing::cli(), fax)
+            .await
+            .unwrap();
         let watchtower = addon(&db, "watchtower").await;
         let nowhere = Uuid::new_v4();
 
@@ -543,7 +556,9 @@ mod tests {
     async fn replies_on_an_addon_s_ticket_go_to_the_key_requesters(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), lena, None)
+            .await
+            .unwrap();
         testing::requester(&db, brightfield, "nora@brightfield.test").await;
         let marco = testing::agent(&db, "marco@northgate.test").await;
         let watchtower = addon(&db, "watchtower").await;
@@ -760,7 +775,7 @@ mod tests {
         };
         let by_hand = crate::tickets::open(
             &db,
-            &Clock::system(),
+            testing::cli(),
             &phone_call,
             marco,
             &crate::customer_access::CustomerAccess::All,
@@ -814,7 +829,9 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::key_requesters::mark(&db, lena, None).await.unwrap();
+        crate::key_requesters::mark(&db, testing::cli(), lena, None)
+            .await
+            .unwrap();
         let server = testing::asset(&db, brightfield, "Server", "SRV-01").await;
         let marco = testing::agent(&db, "marco@northgate.test").await;
         let watchtower = addon(&db, "watchtower").await;
@@ -931,10 +948,10 @@ mod tests {
             .unwrap();
         assert!(worked_on(linked).await, "an asset linked by hand");
 
-        let mail = crate::catalog::create_service(&db, "Hosted mail", "")
+        let mail = crate::catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
-        crate::catalog::use_service(&db, mail, brightfield)
+        crate::catalog::use_service(&db, testing::cli(), mail, brightfield)
             .await
             .unwrap();
         let served = opened("Mailbox full").await;
@@ -965,7 +982,7 @@ mod tests {
         let moved = opened("Printer offline").await;
         crate::tickets::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             moved,
             harbor,
             crate::tickets::RequesterMove::Remove,
@@ -1317,7 +1334,9 @@ mod tests {
         testing::set_state(&db, first.number, TicketState::Closed)
             .await
             .unwrap();
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         let events = event_count(&db).await;
 
         let again = open(

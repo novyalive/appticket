@@ -15,7 +15,9 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::addon::AddonAsset;
+use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem};
+use crate::actor::Actor;
 use crate::addons::{CATALOG_WRITE, Caller};
 use crate::asset_link_proposals::AssetLinkProposal;
 use crate::supplied_assets::{self, Supplied, SuppliedDetails};
@@ -115,19 +117,25 @@ async fn written(
 async fn supply_asset(
     State(state): State<AppState>,
     caller: Caller,
+    ClientAddress(address): ClientAddress,
     Json(asset): Json<SuppliedAsset>,
 ) -> Result<Response, ApiError> {
     caller.require(CATALOG_WRITE)?;
     asset.holder.refuse()?;
-    let supplied = supplied_assets::supply(
-        &state.db,
-        &caller.name,
-        asset.customer_id,
-        &asset.reference,
-        &asset.details,
-    )
-    .await?;
-    Ok(match supplied {
+    let (core, addon) = (state.clone(), caller.name.clone());
+    let supplied = state.to_its_end(async move {
+        let actor = Actor::addon(address);
+        supplied_assets::supply(
+            &core.db,
+            core.recording(&actor),
+            &addon,
+            asset.customer_id,
+            &asset.reference,
+            &asset.details,
+        )
+        .await
+    });
+    Ok(match supplied.await?? {
         Supplied::Asset { asset, created } => {
             let status = if created {
                 StatusCode::CREATED
@@ -152,12 +160,25 @@ async fn supply_asset(
 async fn update_supplied_asset(
     State(state): State<AppState>,
     caller: Caller,
+    ClientAddress(address): ClientAddress,
     Path(id): Path<Uuid>,
     Json(update): Json<SuppliedUpdate>,
 ) -> Result<Json<AddonAsset>, ApiError> {
     caller.require(CATALOG_WRITE)?;
     update.holder.refuse()?;
-    supplied_assets::update(&state.db, &caller.name, id, &update.details).await?;
+    let (core, addon) = (state.clone(), caller.name.clone());
+    let updated = state.to_its_end(async move {
+        let actor = Actor::addon(address);
+        supplied_assets::update(
+            &core.db,
+            core.recording(&actor),
+            &addon,
+            id,
+            &update.details,
+        )
+        .await
+    });
+    updated.await??;
     written(&state, &caller, id).await
 }
 
@@ -172,10 +193,16 @@ async fn update_supplied_asset(
 async fn retire_supplied_asset(
     State(state): State<AppState>,
     caller: Caller,
+    ClientAddress(address): ClientAddress,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     caller.require(CATALOG_WRITE)?;
-    supplied_assets::retire(&state.db, &caller.name, id).await?;
+    let (core, addon) = (state.clone(), caller.name.clone());
+    let retired = state.to_its_end(async move {
+        let actor = Actor::addon(address);
+        supplied_assets::retire(&core.db, core.recording(&actor), &addon, id).await
+    });
+    retired.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -191,9 +218,15 @@ async fn retire_supplied_asset(
 async fn unlink_asset(
     State(state): State<AppState>,
     caller: Caller,
+    ClientAddress(address): ClientAddress,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     caller.require(CATALOG_WRITE)?;
-    crate::linked_addons::unlink(&state.db, &caller.name, id).await?;
+    let (core, addon) = (state.clone(), caller.name.clone());
+    let unlinked = state.to_its_end(async move {
+        let actor = Actor::addon(address);
+        crate::linked_addons::unlink(&core.db, core.recording(&actor), &addon, id).await
+    });
+    unlinked.await??;
     Ok(StatusCode::NO_CONTENT)
 }

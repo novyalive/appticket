@@ -191,7 +191,7 @@ async fn a_filter_that_is_none_is_refused_with_a_sentence(db: PgPool) {
         ("from=yesterday", bad, day),
         ("to=2026-02-30", bad, day),
         ("by=Ada", bad, by),
-        ("concerns=customer", bad, concerns),
+        ("concerns=customers", bad, concerns),
         ("kind=signed_in", bad, kind),
         (
             "from=2026-03-02&to=2026-03-01",

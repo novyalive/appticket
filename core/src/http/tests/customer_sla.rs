@@ -346,7 +346,9 @@ async fn an_offboarded_customer_s_sla_does_not_change(db: PgPool) {
     assert_eq!(choose(&admin, customer, named(&premium)).await, done());
     let own = values(Some(95), None);
     assert_eq!(set_values(&admin, customer, own.clone()).await, done());
-    crate::customers::offboard(&db, customer).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), customer)
+        .await
+        .unwrap();
 
     let offboarded = conflict("The customer is offboarded.");
     assert_eq!(choose(&admin, customer, none()).await, offboarded);
@@ -357,7 +359,9 @@ async fn an_offboarded_customer_s_sla_does_not_change(db: PgPool) {
     assert_eq!(sla(&admin, customer).await, "named: Premium");
     assert_eq!(own_values(&admin, customer).await, own);
 
-    crate::customers::bring_back(&db, customer).await.unwrap();
+    crate::customers::bring_back(&db, testing::cli(), customer)
+        .await
+        .unwrap();
     assert_eq!(choose(&admin, customer, none()).await, done());
 }
 

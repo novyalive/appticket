@@ -519,9 +519,15 @@ async fn a_message_over_the_limit_is_kept_without_its_body_being_fetched(db: PgP
 async fn a_message_over_the_limit_is_routed_as_any_other(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    crate::customers::add_domain(&db, brightfield, "brightfield.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::customers::add_domain(
+        &db,
+        testing::cli(),
+        brightfield,
+        "brightfield.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     let ada = "Ada Ferrini <ada@brightfield.test>";
     let server = ScriptedServer::start(
         vec![
@@ -675,9 +681,15 @@ async fn a_ticket_opened_from_a_message_has_the_kept_subject_and_name(db: PgPool
     .await
     .unwrap();
     let brightfield = testing::customer(&db, "Brightfield").await;
-    crate::customers::add_domain(&db, brightfield, "brightfield.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::customers::add_domain(
+        &db,
+        testing::cli(),
+        brightfield,
+        "brightfield.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     let headers = format!("Subject: {}\r\n", "s".repeat(600));
     let name = "n".repeat(300);
     let server = ScriptedServer::start(
@@ -758,9 +770,15 @@ fn answer(address: &str, subject: &str, thread: &str, body_bytes: usize) -> Stri
 async fn an_answer_with_many_references_joins_its_ticket_by_the_last_or_in_reply_to(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    crate::customers::add_domain(&db, brightfield, "brightfield.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::customers::add_domain(
+        &db,
+        testing::cli(),
+        brightfield,
+        "brightfield.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
     let ada = "ada@brightfield.test";
     let first_read = references_with_ours_before(99);
     let too_far = references_with_ours_before(100);

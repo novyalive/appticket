@@ -697,12 +697,13 @@ mod tests {
     #[sqlx::test]
     async fn agents_read_which_customer_each_listed_name_names(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
         // Typed by hand before the add-on listed it, in another case.
         crate::external_references::add(
             &db,
+            testing::cli(),
             harbor,
             "WATCHTOWER",
             "harbor lane",
@@ -725,6 +726,7 @@ mod tests {
         .unwrap();
         crate::external_references::add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Brightfield",
@@ -733,7 +735,9 @@ mod tests {
         .await
         .unwrap();
         // Offboarded, it keeps its names.
-        crate::customers::offboard(&db, harbor).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), harbor)
+            .await
+            .unwrap();
 
         let named_customers: Vec<(String, Option<String>)> = all(&db, &CustomerAccess::All)
             .await
@@ -791,6 +795,7 @@ mod tests {
         ] {
             crate::external_references::add(
                 &db,
+                testing::cli(),
                 customer,
                 "Watchtower",
                 name,
@@ -799,7 +804,9 @@ mod tests {
             .await
             .unwrap();
         }
-        crate::customers::offboard(&db, old_quay).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), old_quay)
+            .await
+            .unwrap();
 
         let mut list = all(&db, &CustomerAccess::All).await.unwrap().remove(0);
         let covering = |names: &[ListedName]| -> Vec<(String, Option<String>)> {
@@ -866,6 +873,7 @@ mod tests {
         ] {
             crate::external_references::add(
                 &db,
+                testing::cli(),
                 customer,
                 "Watchtower",
                 name,
@@ -874,8 +882,12 @@ mod tests {
             .await
             .unwrap();
         }
-        crate::customers::offboard(&db, old_quay).await.unwrap();
-        crate::customers::offboard(&db, harbor).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), old_quay)
+            .await
+            .unwrap();
+        crate::customers::offboard(&db, testing::cli(), harbor)
+            .await
+            .unwrap();
         // Switched off, the add-on's latest list still counts.
         crate::addons::set_enabled(
             &db,

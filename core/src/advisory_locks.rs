@@ -82,7 +82,9 @@
 //! holds the whole table, after the add-on when it is of one: held shared, or by the change that switches it
 //! off, which has written its own entry by then. A core takes the version there was (`installed_version`)
 //! first, when the database was out of reach, as an upgrade takes it alone; then its run (`core_runs`), and
-//! those of the cores lost without waiting for one that another holds. How many entries were removed (`entries_removed`) is taken with the turn to remove
+//! those of the cores lost without waiting for one that another holds. What an add-on changes of its assets is
+//! counted in its row of `addon_runs` once the change is made; whoever tells of a run that is over passes by a
+//! row that another holds. How many entries were removed (`entries_removed`) is taken with the turn to remove
 //! them, as they are, and without it by whoever tells of them, alone. The fault of the syslog server is in
 //! the server's row.
 //!

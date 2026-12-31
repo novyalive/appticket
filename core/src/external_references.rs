@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 /// Fails as not found unless the external reference exists and its customer is within `access`:
 /// for an agent, a reference of a customer outside their access does not exist. Checked before
@@ -124,6 +125,7 @@ pub async fn systems(db: &PgPool, access: &CustomerAccess) -> Result<Vec<String>
 /// is mapped only with access to all customers.
 pub async fn add(
     db: &PgPool,
+    recording: Recording<'_>,
     customer: Uuid,
     system: &str,
     name: &str,
@@ -131,7 +133,8 @@ pub async fn add(
 ) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     let id = add_in(&mut tx, customer, system, name, access).await?;
-    tx.commit().await?;
+    let added = What::CustomerReferenceAdded;
+    record_and_commit(tx, recording, added, &Concerned::Customer(customer)).await?;
     Ok(id)
 }
 
@@ -225,7 +228,7 @@ async fn taken(
 }
 
 /// Takes an external reference from its customer; the name is free again in its system.
-pub async fn remove(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn remove(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     // A reference never changes customer, so its customer can be read before it is locked.
     let customer: Uuid =
@@ -243,8 +246,8 @@ pub async fn remove(db: &PgPool, id: Uuid) -> Result<()> {
     if removed == 0 {
         return Err(Error::NotFound("external reference"));
     }
-    tx.commit().await?;
-    Ok(())
+    let removed = What::CustomerReferenceRemoved;
+    record_and_commit(tx, recording, removed, &Concerned::Customer(customer)).await
 }
 
 #[cfg(test)]
@@ -259,6 +262,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         add(
             &db,
+            testing::cli(),
             brightfield,
             " Watchtower ",
             " Brightfield/Offices ",
@@ -268,6 +272,7 @@ mod tests {
         .unwrap();
         add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Brightfield/Lab",
@@ -277,6 +282,7 @@ mod tests {
         .unwrap();
         add(
             &db,
+            testing::cli(),
             brightfield,
             "Ledgerly",
             "BRF-0042",
@@ -308,6 +314,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Offices",
@@ -321,17 +328,31 @@ mod tests {
             (harbor, "WATCHTOWER", "offices"),
             (brightfield, "watchtower", "Offices"),
         ] {
-            let Err(Error::Rule(why)) =
-                add(&db, customer, system, name, &CustomerAccess::All).await
+            let Err(Error::Rule(why)) = add(
+                &db,
+                testing::cli(),
+                customer,
+                system,
+                name,
+                &CustomerAccess::All,
+            )
+            .await
             else {
                 panic!("{name} in {system} accepted a second time");
             };
             assert!(why.contains("Brightfield"), "{why}");
         }
         // The same name in another system is another reference.
-        add(&db, harbor, "Ledgerly", "Offices", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::cli(),
+            harbor,
+            "Ledgerly",
+            "Offices",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(of(&db, harbor).await.unwrap().len(), 1);
     }
 
@@ -342,6 +363,7 @@ mod tests {
         assert!(systems(&db, &CustomerAccess::All).await.unwrap().is_empty());
         add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Offices",
@@ -349,12 +371,26 @@ mod tests {
         )
         .await
         .unwrap();
-        add(&db, harbor, "watchtower", "Harbor", &CustomerAccess::All)
-            .await
-            .unwrap();
-        add(&db, harbor, "Ledgerly", "HRB-0007", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::cli(),
+            harbor,
+            "watchtower",
+            "Harbor",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        add(
+            &db,
+            testing::cli(),
+            harbor,
+            "Ledgerly",
+            "HRB-0007",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
 
         // One spelling per system, the first one given.
         assert_eq!(
@@ -369,7 +405,15 @@ mod tests {
         for (system, name) in [(" ", "Offices"), ("Watchtower", "\t"), ("", "")] {
             assert!(
                 matches!(
-                    add(&db, brightfield, system, name, &CustomerAccess::All).await,
+                    add(
+                        &db,
+                        testing::cli(),
+                        brightfield,
+                        system,
+                        name,
+                        &CustomerAccess::All
+                    )
+                    .await,
                     Err(Error::Rule(_))
                 ),
                 "{name:?} in {system:?} accepted"
@@ -378,6 +422,7 @@ mod tests {
         assert!(matches!(
             add(
                 &db,
+                testing::cli(),
                 Uuid::new_v4(),
                 "Watchtower",
                 "Offices",
@@ -394,6 +439,7 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let offices = add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Offices",
@@ -401,11 +447,18 @@ mod tests {
         )
         .await
         .unwrap();
-        add(&db, brightfield, "Watchtower", "Lab", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Watchtower",
+            "Lab",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
 
-        remove(&db, offices).await.unwrap();
+        remove(&db, testing::cli(), offices).await.unwrap();
         let left: Vec<String> = of(&db, brightfield)
             .await
             .unwrap()
@@ -413,23 +466,31 @@ mod tests {
             .map(|r| r.name)
             .collect();
         assert_eq!(left, ["Lab"]);
-        add(&db, harbor, "Watchtower", "Offices", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::cli(),
+            harbor,
+            "Watchtower",
+            "Offices",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert!(matches!(
-            remove(&db, offices).await,
+            remove(&db, testing::cli(), offices).await,
             Err(Error::NotFound(_))
         ));
     }
 
     #[sqlx::test]
     async fn an_offboarded_customer_s_external_references_do_not_change(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let offices = add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Offices",
@@ -437,17 +498,38 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
 
         assert!(matches!(
-            add(&db, brightfield, "Watchtower", "Lab", &CustomerAccess::All).await,
+            add(
+                &db,
+                testing::cli(),
+                brightfield,
+                "Watchtower",
+                "Lab",
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::Rule(_))
         ));
-        assert!(matches!(remove(&db, offices).await, Err(Error::Rule(_))));
+        assert!(matches!(
+            remove(&db, testing::cli(), offices).await,
+            Err(Error::Rule(_))
+        ));
         assert_eq!(of(&db, brightfield).await.unwrap().len(), 1);
         // Its names stay taken: the customer can come back with them.
         assert!(matches!(
-            add(&db, harbor, "Watchtower", "Offices", &CustomerAccess::All).await,
+            add(
+                &db,
+                testing::cli(),
+                harbor,
+                "Watchtower",
+                "Offices",
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::Rule(_))
         ));
     }
@@ -472,6 +554,7 @@ mod tests {
         // Picked in any case, it is spelled as the list spells it, system included.
         add(
             &db,
+            testing::cli(),
             brightfield,
             "watchtower",
             "brightfield/offices",
@@ -494,6 +577,7 @@ mod tests {
             testing::refusal(
                 add(
                     &db,
+                    testing::cli(),
                     brightfield,
                     "Watchtower",
                     "Brightfield/Lab",
@@ -508,6 +592,7 @@ mod tests {
             testing::refusal(
                 add(
                     &db,
+                    testing::cli(),
                     harbor,
                     "Watchtower",
                     "Brightfield/Offices",
@@ -519,6 +604,7 @@ mod tests {
         );
         add(
             &db,
+            testing::cli(),
             harbor,
             "Watchtower",
             "Brightfield",
@@ -527,9 +613,16 @@ mod tests {
         .await
         .unwrap();
         // A system no add-on lists takes any name.
-        add(&db, harbor, "Ledgerly", "HRB-0007", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add(
+            &db,
+            testing::cli(),
+            harbor,
+            "Ledgerly",
+            "HRB-0007",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
     }
 
     #[sqlx::test]
@@ -537,6 +630,7 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         add(
             &db,
+            testing::cli(),
             brightfield,
             "watchtower",
             "BF Offices",
@@ -555,6 +649,7 @@ mod tests {
         .unwrap();
         add(
             &db,
+            testing::cli(),
             brightfield,
             "Watchtower",
             "Brightfield",

@@ -156,7 +156,7 @@ describe('the activity record\'s address', () => {
   })
 
   it('drops what the core would refuse', () => {
-    expect(parseRoute('#/admin/security-record/?from=2026-02-30&to=x&by=Ada&concerns=customer&kind=signed_in&category=settings&severity=5'))
+    expect(parseRoute('#/admin/security-record/?from=2026-02-30&to=x&by=Ada&concerns=customers&kind=signed_in&category=settings&severity=5'))
       .toEqual({ view: 'admin', tab: 'security-record', filters: noSecurityRecordFilters })
   })
 

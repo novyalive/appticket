@@ -68,7 +68,9 @@ impl Tickets {
         let db = &api.state.db;
         let address = format!("ada@office{n}.test");
         let ada = testing::requester(db, customer, &address).await;
-        crate::key_requesters::mark(db, ada, None).await.unwrap();
+        crate::key_requesters::mark(db, testing::cli(), ada, None)
+            .await
+            .unwrap();
         let parent = testing::ticket(db, own, None, &format!("<outage@office{n}.test>")).await;
         let child =
             testing::ticket(db, customer, Some(ada), &format!("<one@office{n}.test>")).await;
@@ -482,7 +484,9 @@ impl Departed {
         let ([from, to], _) = two_customers(db, n).await;
         let address = format!("ada@office{n}.test");
         let ada = testing::requester(db, from, &address).await;
-        crate::requesters::depart(db, ada).await.unwrap();
+        crate::requesters::depart(db, testing::cli(), ada)
+            .await
+            .unwrap();
         let ivo = testing::requester(db, from, &format!("ivo@office{n}.test")).await;
         Departed {
             from,

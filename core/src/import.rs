@@ -9,10 +9,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::catalog::{AssetFields, AssetKey, StoredAsset};
-use crate::customers::CustomerDetails;
 use crate::error::{Error, Result, crossed_another_change, rule};
 use crate::requesters::RequesterDetails;
-use crate::roles::{Grant, Permission};
+use crate::roles::Permission;
+use crate::security_record::{
+    Concerned, CreatedAndEdited, Imported, Recording, What, record_and_commit,
+};
 use crate::spreadsheet::{BYTE_ORDER_MARK, as_text};
 
 /// What a file of an import holds, one kind per file. Files are taken in this order, so that a
@@ -467,13 +469,24 @@ fn line_at(content: &[u8], byte: usize) -> u64 {
 }
 
 /// Previews or applies an import of CSV files.
-pub async fn run(db: &PgPool, grant: &Grant, files: Vec<File>, mode: Mode) -> Result<Report> {
-    import(db, grant, files, mode)
+pub async fn run(
+    db: &PgPool,
+    recording: Recording<'_>,
+    files: Vec<File>,
+    mode: Mode,
+) -> Result<Report> {
+    import(db, recording, files, mode)
         .await
         .map_err(changed_meanwhile)
 }
 
-async fn import(db: &PgPool, grant: &Grant, mut files: Vec<File>, mode: Mode) -> Result<Report> {
+async fn import(
+    db: &PgPool,
+    recording: Recording<'_>,
+    mut files: Vec<File>,
+    mode: Mode,
+) -> Result<Report> {
+    let grant = recording.by.grant();
     // Importing needs managing customers, whatever the files, and managing the catalog for
     // assets.
     grant.require(Permission::ManageCustomers)?;
@@ -626,11 +639,39 @@ async fn import(db: &PgPool, grant: &Grant, mut files: Vec<File>, mode: Mode) ->
             left_out,
         });
     }
+    let done = report.done();
     match mode {
         Mode::Preview => tx.rollback().await?,
-        Mode::Apply => tx.commit().await?,
+        // One that changes nothing has no entry.
+        Mode::Apply if done == Imported::default() => tx.commit().await?,
+        // One entry, whatever the number of rows: what each did is in the report alone.
+        Mode::Apply => {
+            let applied = What::ImportApplied(&done);
+            record_and_commit(tx, recording, applied, &Concerned::Import).await?;
+        }
     }
     Ok(report)
+}
+
+impl Report {
+    /// How many of each kind were created and changed.
+    fn done(&self) -> Imported {
+        let mut done = Imported::default();
+        for file in &self.files {
+            let count = |of| file.rows.iter().filter(|row| row.outcome == of).count();
+            let of_file = CreatedAndEdited {
+                created: count(Outcome::Create),
+                edited: count(Outcome::Update),
+            };
+            match file.kind {
+                Kind::Customers => done.customers = of_file,
+                Kind::Sites => done.sites = of_file,
+                Kind::Requesters => done.requesters = of_file,
+                Kind::Assets => done.assets = of_file,
+            }
+        }
+        done
+    }
 }
 
 /// What a row did, or why it is left out: the rule it breaks. Anything else, the database
@@ -1017,34 +1058,6 @@ async fn not_offboarded(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<
     Ok(())
 }
 
-async fn customer_details(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<CustomerDetails> {
-    Ok(sqlx::query_as(
-        "SELECT name, legal_name, tax_id, tax_country, address, phone, website, notes
-         FROM customers WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_one(&mut **tx)
-    .await?)
-}
-
-/// The columns whose values differ.
-fn customer_changes(before: &CustomerDetails, after: &CustomerDetails) -> Vec<&'static str> {
-    [
-        ("name", before.name == after.name),
-        ("legal_name", before.legal_name == after.legal_name),
-        ("tax_id", before.tax_id == after.tax_id),
-        ("tax_country", before.tax_country == after.tax_country),
-        ("address", before.address == after.address),
-        ("phone", before.phone == after.phone),
-        ("website", before.website == after.website),
-        ("notes", before.notes == after.notes),
-    ]
-    .into_iter()
-    .filter(|(_, same)| !same)
-    .map(|(column, _)| column)
-    .collect()
-}
-
 async fn customer_row(
     tx: &mut Transaction<'_, Postgres>,
     table: &Table,
@@ -1062,7 +1075,7 @@ async fn customer_row(
         not_offboarded(tx, id).await?;
     }
     let (id, before) = match found {
-        Some(id) => (id, Some(customer_details(tx, id).await?)),
+        Some(id) => (id, Some(crate::customers::stored(tx, id).await?)),
         None => (
             crate::customers::create_in(tx, name.unwrap_or_default(), &[]).await?,
             None,
@@ -1071,7 +1084,7 @@ async fn customer_row(
     // Filled cells over the values the customer has.
     let mut details = match &before {
         Some(before) => before.clone(),
-        None => customer_details(tx, id).await?,
+        None => crate::customers::stored(tx, id).await?,
     };
     let cell = |column| table.cell(row, column).map(str::to_owned);
     let set = |value: &mut Option<String>, column| {
@@ -1094,7 +1107,7 @@ async fn customer_row(
     // Only a customer that changes is written, and locked.
     let after = crate::customers::cleaned(&details)?;
     let mut changes = match &before {
-        Some(before) => customer_changes(before, &after),
+        Some(before) => crate::customers::changes(before, &after),
         None => Vec::new(),
     };
     if before.is_none() || !changes.is_empty() {
@@ -1216,13 +1229,7 @@ async fn site_row(
         return rule(format!("line {line} already imports this site"));
     }
     let address = address.unwrap_or(&before_address);
-    let mut changes = Vec::new();
-    if before_name != name {
-        changes.push("name");
-    }
-    if before_address != address {
-        changes.push("address");
-    }
+    let changes = crate::sites::changes((&before_name, &before_address), (name, address));
     // Only a site that changes is written, and locked.
     if !changes.is_empty() {
         crate::sites::update_in(tx, id, name, address).await?;
@@ -1309,21 +1316,6 @@ fn requester_merged(
         after.notes = notes;
     }
     after
-}
-
-/// The columns whose values differ, in the order of the columns of a requesters file.
-fn requester_changes(before: &RequesterDetails, after: &RequesterDetails) -> Vec<&'static str> {
-    [
-        ("name", before.name == after.name),
-        ("phone_numbers", before.phone_numbers == after.phone_numbers),
-        ("job_title", before.job_title == after.job_title),
-        ("site", before.site_id == after.site_id),
-        ("notes", before.notes == after.notes),
-    ]
-    .into_iter()
-    .filter(|(_, same)| !same)
-    .map(|(column, _)| column)
-    .collect()
 }
 
 /// The site a requester or asset row names, by name within the row's customer: one that exists
@@ -1471,7 +1463,8 @@ async fn write_requester(
         return Ok(Done::created());
     };
     let changes = |before: &RequesterDetails| {
-        let mut changes = requester_changes(before, &requester_merged(before, table, row, site));
+        let mut changes =
+            crate::requesters::changes(before, &requester_merged(before, table, row, site));
         if !to_add.is_empty() {
             changes.insert(0, "email_addresses");
         }
@@ -1719,21 +1712,6 @@ impl AssetFound {
     }
 }
 
-/// The columns whose values differ, in the order of the columns of an assets file.
-fn asset_changes(before: &AssetFields, after: &AssetFields) -> Vec<&'static str> {
-    [
-        ("name", before.name == after.name),
-        ("serial_number", before.serial_number == after.serial_number),
-        ("kind", before.kind_id == after.kind_id),
-        ("site", before.site_id == after.site_id),
-        ("holder", before.holder_id == after.holder_id),
-    ]
-    .into_iter()
-    .filter(|(_, same)| !same)
-    .map(|(column, _)| column)
-    .collect()
-}
-
 /// An asset row: recognised, then written.
 async fn asset_row(
     tx: &mut Transaction<'_, Postgres>,
@@ -1822,7 +1800,7 @@ async fn write_asset(
         return Ok(Done::created());
     };
     let before = asset.fields();
-    let mut changes = asset_changes(&before, &found.merged(&before, table, row));
+    let mut changes = crate::catalog::changes(&before, &found.merged(&before, table, row));
     // Only an asset that changes is written, and locked; it is read again under the lock, so
     // that a change made meanwhile is kept and the report says what is written. Under its
     // customer's lock, which every change to the customer's sites, requesters and assets takes
@@ -1839,8 +1817,7 @@ async fn write_asset(
         )?;
         let before = stored.fields();
         let after = found.merged(&before, table, row);
-        changes = asset_changes(&before, &after);
-        crate::catalog::update_asset_in(tx, asset.id, customer, &after).await?;
+        changes = crate::catalog::update_asset_in(tx, asset.id, customer, &after).await?;
     }
     so_far.assets.insert(asset.id, row.line);
     Ok(Done::updated(changes))
@@ -1849,7 +1826,11 @@ async fn write_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor::Actor;
     use crate::customer_access::CustomerAccess;
+    use crate::customers::CustomerDetails;
+    use crate::roles::Grant;
+    use crate::testing::recording;
 
     /// The UI and the import's docs list the columns these files are read with.
     #[test]
@@ -1986,12 +1967,18 @@ mod tests {
 
     #[sqlx::test]
     async fn assets_are_created_and_updated_by_serial_number_else_by_name(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let office = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = crate::testing::asset_kind_that_moves(&db, "Laptop").await;
         crate::testing::asset_kind(&db, "Desktop").await;
@@ -2002,7 +1989,7 @@ mod tests {
             details(laptop, "PC-0043", None, None, None),
             details(laptop, "PC-0044", Some("SN-0044"), Some(office), Some(ada)),
         ] {
-            crate::catalog::create_asset(&db, brightfield, &fields)
+            crate::catalog::create_asset(&db, crate::testing::cli(), brightfield, &fields)
                 .await
                 .unwrap();
         }
@@ -2061,26 +2048,44 @@ mod tests {
 
     #[sqlx::test]
     async fn an_asset_needs_a_kind_a_site_and_a_holder_that_exist(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
+        crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            harbor,
+            "Quay office",
+            "Molo delle Reti 2",
+        )
+        .await
+        .unwrap();
+        let old = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Old lab",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, crate::testing::cli(), old)
             .await
             .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Old lab", "Via del Glicine 3")
-            .await
-            .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
         crate::testing::requester(&db, harbor, "cleo@harbor.test").await;
         let lena = crate::testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::depart(&db, lena).await.unwrap();
-        let gone = crate::customers::create(&db, "Ninefold", &[])
+        crate::requesters::depart(&db, crate::testing::cli(), lena)
             .await
             .unwrap();
-        crate::customers::offboard(&db, gone).await.unwrap();
+        let gone = crate::customers::create(&db, crate::testing::cli(), "Ninefold", &[])
+            .await
+            .unwrap();
+        crate::customers::offboard(&db, crate::testing::cli(), gone)
+            .await
+            .unwrap();
         crate::testing::asset_kind(&db, "Laptop").await;
         crate::testing::asset(&db, brightfield, "Laptop", "PC-0042").await;
 
@@ -2141,7 +2146,7 @@ mod tests {
     /// changes one an add-on is the source of, even to leave it as it is.
     #[sqlx::test]
     async fn a_row_is_about_one_active_asset_entered_by_hand(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let laptop = crate::testing::asset_kind(&db, "Laptop").await;
@@ -2151,6 +2156,7 @@ mod tests {
             async move {
                 crate::catalog::create_asset(
                     &db,
+                    crate::testing::cli(),
                     brightfield,
                     &details(laptop, name, serial_number, None, None),
                 )
@@ -2168,9 +2174,13 @@ mod tests {
         .await
         .unwrap();
         let old = add("PC-0001", Some("SN-0001")).await;
-        crate::catalog::retire_asset(&db, old).await.unwrap();
+        crate::catalog::retire_asset(&db, crate::testing::cli(), old)
+            .await
+            .unwrap();
         let replaced = add("PC-0002", Some("SN-0002")).await;
-        crate::catalog::retire_asset(&db, replaced).await.unwrap();
+        crate::catalog::retire_asset(&db, crate::testing::cli(), replaced)
+            .await
+            .unwrap();
         add("PC-0002", None).await;
         add("PC-0003", Some("SN-0003")).await;
         add("PC-0004", Some("sn-0003")).await;
@@ -2246,16 +2256,22 @@ mod tests {
     /// out, unless another row imported it.
     #[sqlx::test]
     async fn assets_follow_the_customers_sites_and_requesters_of_the_same_import(db: PgPool) {
-        crate::customers::create(&db, "Brightfield", &[])
+        crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let amberline = crate::customers::create(&db, "Amberline", &[])
+        let amberline = crate::customers::create(&db, crate::testing::cli(), "Amberline", &[])
             .await
             .unwrap();
         let ivo = crate::testing::requester(&db, amberline, "ivo@amberline.test").await;
-        crate::requesters::add_address(&db, ivo, "ivo.r@amberline.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            crate::testing::cli(),
+            ivo,
+            "ivo.r@amberline.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         crate::testing::requester(&db, amberline, "una@amberline.test").await;
         crate::testing::asset_kind(&db, "Laptop").await;
         let customers_file = "name,tax_country\n\
@@ -2379,22 +2395,36 @@ mod tests {
     ) -> Uuid {
         let id = crate::testing::requester(db, customer, addresses[0]).await;
         for address in &addresses[1..] {
-            crate::requesters::add_address(db, id, address, &CustomerAccess::All)
-                .await
-                .unwrap();
+            crate::requesters::add_address(
+                db,
+                crate::testing::cli(),
+                id,
+                address,
+                &CustomerAccess::All,
+            )
+            .await
+            .unwrap();
         }
-        crate::requesters::update(db, id, &details).await.unwrap();
+        crate::requesters::update(db, crate::testing::cli(), id, &details)
+            .await
+            .unwrap();
         id
     }
 
     #[sqlx::test]
     async fn requesters_are_created_and_updated_by_any_of_their_addresses(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let office = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = requester_with(
             &db,
             brightfield,
@@ -2496,19 +2526,23 @@ mod tests {
     /// merges and brings back no one, and takes no address from anyone.
     #[sqlx::test]
     async fn a_row_is_about_one_present_requester_of_its_customer(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
         let cleo = crate::testing::requester(&db, harbor, "cleo@harbor.test").await;
         let dan = crate::testing::requester(&db, harbor, "dan@harbor.test").await;
-        crate::requesters::depart(&db, dan).await.unwrap();
+        crate::requesters::depart(&db, crate::testing::cli(), dan)
+            .await
+            .unwrap();
         crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
         crate::testing::requester(&db, brightfield, "ada.f@brightfield.test").await;
         let eva = crate::testing::requester(&db, brightfield, "eva@brightfield.test").await;
-        crate::requesters::depart(&db, eva).await.unwrap();
+        crate::requesters::depart(&db, crate::testing::cli(), eva)
+            .await
+            .unwrap();
 
         let file = "customer,email_addresses,name\n\
             Brightfield,cleo@harbor.test,Cleo\n\
@@ -2560,20 +2594,36 @@ mod tests {
 
     #[sqlx::test]
     async fn a_requester_needs_a_customer_and_a_site_that_exist(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
+        let office = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        let old = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Old lab",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, crate::testing::cli(), old)
             .await
             .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Old lab", "Via del Glicine 3")
+        let gone = crate::customers::create(&db, crate::testing::cli(), "Ninefold", &[])
             .await
             .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
-        let gone = crate::customers::create(&db, "Ninefold", &[])
+        crate::customers::offboard(&db, crate::testing::cli(), gone)
             .await
             .unwrap();
-        crate::customers::offboard(&db, gone).await.unwrap();
 
         let file = "customer,email_addresses,site\n\
             Nowhere,a@nowhere.test,\n\
@@ -2613,7 +2663,7 @@ mod tests {
 
     #[sqlx::test]
     async fn requesters_follow_the_customers_and_sites_of_the_same_import(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let customers_file = "name,tax_country\n\
@@ -2687,13 +2737,19 @@ mod tests {
         db: &PgPool,
         requester_row: &str,
     ) -> Option<String> {
-        let amberline = crate::customers::create(db, "Amberline", &[])
+        let amberline = crate::customers::create(db, crate::testing::cli(), "Amberline", &[])
             .await
             .unwrap();
         let ivo = crate::testing::requester(db, amberline, "ivo@amberline.test").await;
-        crate::requesters::add_address(db, ivo, "ivo.r@amberline.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            db,
+            crate::testing::cli(),
+            ivo,
+            "ivo.r@amberline.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         crate::testing::asset_kind(db, "Laptop").await;
         let requesters_file = format!(
             "customer,customer_external_system,customer_external_name,email_addresses,name\n\
@@ -2744,11 +2800,12 @@ mod tests {
     /// A sites file with one row left out, about Brightfield's Head office, and a requester at that
     /// site naming Brightfield by its external reference: the reason the requester row gets.
     async fn requester_after_a_site_row_left_out(db: &PgPool, site_row: &str) -> Option<String> {
-        let brightfield = crate::customers::create(db, "Brightfield", &[])
+        let brightfield = crate::customers::create(db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         crate::external_references::add(
             db,
+            crate::testing::cli(),
             brightfield,
             "Watchtower",
             "BF-01",
@@ -2756,9 +2813,15 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::sites::create(db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        crate::sites::create(
+            db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let sites_file = format!(
             "customer,customer_external_system,customer_external_name,name,address\n{site_row}\n"
         );
@@ -2831,15 +2894,27 @@ mod tests {
 
     #[sqlx::test]
     async fn sites_are_created_and_updated_within_their_customer(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
-        crate::sites::create(&db, brightfield, "Warehouse", "Strada delle Gru 4")
-            .await
-            .unwrap();
+        crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Warehouse",
+            "Strada delle Gru 4",
+        )
+        .await
+        .unwrap();
         let customers_file = "name\nHarbor Lane\n";
         let sites_file = "customer,name,address\n\
             brightfield,head office,\"Via dei Tigli 1A\nValfiorita\"\n\
@@ -2888,7 +2963,7 @@ mod tests {
     }
 
     async fn import(db: &PgPool, files: Vec<File>, mode: Mode) -> Report {
-        run(db, &Grant::command_line(), files, mode).await.unwrap()
+        run(db, crate::testing::cli(), files, mode).await.unwrap()
     }
 
     fn outcomes(report: &Report) -> Vec<Vec<(u64, Outcome, &str)>> {
@@ -2960,7 +3035,7 @@ mod tests {
 
     #[sqlx::test]
     async fn customers_are_recognised_by_external_reference_else_by_name(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let details = CustomerDetails {
@@ -2969,11 +3044,12 @@ mod tests {
             phone: Some("000 000 0100".into()),
             ..CustomerDetails::default()
         };
-        crate::customers::update(&db, brightfield, &details)
+        crate::customers::update(&db, crate::testing::cli(), brightfield, &details)
             .await
             .unwrap();
         crate::external_references::add(
             &db,
+            crate::testing::cli(),
             brightfield,
             "Watchtower",
             "BF-01",
@@ -2981,10 +3057,10 @@ mod tests {
         )
         .await
         .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::customers::create(&db, "Ninefold", &[])
+        crate::customers::create(&db, crate::testing::cli(), "Ninefold", &[])
             .await
             .unwrap();
 
@@ -3031,19 +3107,26 @@ mod tests {
 
     #[sqlx::test]
     async fn a_row_that_could_be_two_customers_is_left_out(db: PgPool) {
-        crate::customers::create(&db, "Brightfield", &[])
+        crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        crate::customers::create(&db, "BRIGHTFIELD", &[])
+        crate::customers::create(&db, crate::testing::cli(), "BRIGHTFIELD", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::external_references::add(&db, harbor, "Watchtower", "HL", &CustomerAccess::All)
-            .await
-            .unwrap();
-        crate::customers::create(&db, "Copperleaf", &[])
+        crate::external_references::add(
+            &db,
+            crate::testing::cli(),
+            harbor,
+            "Watchtower",
+            "HL",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        crate::customers::create(&db, crate::testing::cli(), "Copperleaf", &[])
             .await
             .unwrap();
 
@@ -3081,7 +3164,7 @@ mod tests {
 
     #[sqlx::test]
     async fn a_customer_is_imported_once_per_file(db: PgPool) {
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
         let file = "name,external_system,external_name,phone\n\
@@ -3127,10 +3210,12 @@ mod tests {
     /// An import never brings an offboarded customer back, nor changes it.
     #[sqlx::test]
     async fn a_row_of_an_offboarded_customer_is_left_out(db: PgPool) {
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::customers::offboard(&db, harbor).await.unwrap();
+        crate::customers::offboard(&db, crate::testing::cli(), harbor)
+            .await
+            .unwrap();
 
         for file in [
             "name,phone\nHarbor Lane,000 000 0100\n",
@@ -3264,11 +3349,12 @@ mod tests {
         customer_row: &str,
         site_row: &str,
     ) -> Option<String> {
-        let brightfield = crate::customers::create(db, "Brightfield", &[])
+        let brightfield = crate::customers::create(db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         crate::external_references::add(
             db,
+            crate::testing::cli(),
             brightfield,
             "Watchtower",
             "BF-01",
@@ -3402,7 +3488,7 @@ mod tests {
     #[sqlx::test]
     async fn a_site_whose_customer_row_is_left_out_is_left_out_too(db: PgPool) {
         // Brightfield exists, but its row is left out: its sites wait for the corrected row.
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let customers_file = "name,external_system,external_name,tax_country\n\
@@ -3450,22 +3536,31 @@ mod tests {
 
     #[sqlx::test]
     async fn a_site_needs_a_customer_that_exists_and_is_served(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        crate::external_references::add(&db, harbor, "Watchtower", "HL", &CustomerAccess::All)
+        crate::external_references::add(
+            &db,
+            crate::testing::cli(),
+            harbor,
+            "Watchtower",
+            "HL",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        crate::customers::create(&db, crate::testing::cli(), "Copperleaf", &[])
             .await
             .unwrap();
-        crate::customers::create(&db, "Copperleaf", &[])
+        let gone = crate::customers::create(&db, crate::testing::cli(), "Ninefold", &[])
             .await
             .unwrap();
-        let gone = crate::customers::create(&db, "Ninefold", &[])
+        crate::customers::offboard(&db, crate::testing::cli(), gone)
             .await
             .unwrap();
-        crate::customers::offboard(&db, gone).await.unwrap();
 
         let file = "customer,customer_external_system,customer_external_name,name,address\n\
             Nowhere,,,Lab,Via del Glicine 3\n\
@@ -3505,13 +3600,21 @@ mod tests {
 
     #[sqlx::test]
     async fn a_site_named_like_a_retired_site_is_left_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
+        let old = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, crate::testing::cli(), old)
             .await
             .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
 
         let file = "customer,name,address\nBrightfield,head office,Corso dei Mulini 9\n";
         let report = import(&db, vec![sites(file)], Mode::Apply).await;
@@ -3527,9 +3630,15 @@ mod tests {
         );
 
         // Beside an active site with that name, it is that one.
-        crate::sites::create(&db, brightfield, "Head office", "Corso dei Mulini 9")
-            .await
-            .unwrap();
+        crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Corso dei Mulini 9",
+        )
+        .await
+        .unwrap();
         let file = "customer,name,address\nBrightfield,Head office,Corso dei Mulini 9A\n";
         let report = import(&db, vec![sites(file)], Mode::Apply).await;
         assert_eq!(report.files[0].rows[0].outcome, Outcome::Update);
@@ -3541,10 +3650,18 @@ mod tests {
             .into_iter()
             .filter(|p| *p != Permission::ManageCustomers)
             .collect();
-        let without = Grant {
-            administrator: false,
-            permissions: others,
+        let ada = crate::testing::agent(&db, "ada@helpdesk.test").await;
+        let allowed = |permissions| {
+            let administrator = false;
+            Actor::for_tests(
+                ada,
+                Grant {
+                    administrator,
+                    permissions,
+                },
+            )
         };
+        let without = allowed(others);
         for mode in [Mode::Preview, Mode::Apply] {
             for file in [
                 customers("name\nBrightfield\n"),
@@ -3554,20 +3671,17 @@ mod tests {
             ] {
                 assert!(
                     matches!(
-                        run(&db, &without, vec![file], mode).await,
+                        run(&db, recording(&without), vec![file], mode).await,
                         Err(Error::Forbidden(_))
                     ),
                     "{mode:?}"
                 );
             }
         }
-        let with = Grant {
-            administrator: false,
-            permissions: vec![Permission::ManageCustomers],
-        };
+        let with = allowed(vec![Permission::ManageCustomers]);
         run(
             &db,
-            &with,
+            recording(&with),
             vec![customers("name\nBrightfield\n")],
             Mode::Apply,
         )
@@ -3587,15 +3701,22 @@ mod tests {
                 assets("customer,name,kind\nBrightfield,PC-0042,Laptop\n"),
             ]
         };
-        let grant = |permissions: &[Permission]| Grant {
-            administrator: false,
-            permissions: permissions.to_vec(),
+        let ada = crate::testing::agent(&db, "ada@helpdesk.test").await;
+        let allowed = |permissions: &[Permission]| {
+            let (administrator, permissions) = (false, permissions.to_vec());
+            Actor::for_tests(
+                ada,
+                Grant {
+                    administrator,
+                    permissions,
+                },
+            )
         };
         for mode in [Mode::Preview, Mode::Apply] {
-            let customers_only = grant(&[Permission::ManageCustomers]);
+            let customers_only = allowed(&[Permission::ManageCustomers]);
             assert!(
                 matches!(
-                    run(&db, &customers_only, files(), mode).await,
+                    run(&db, recording(&customers_only), files(), mode).await,
                     Err(Error::Forbidden(_))
                 ),
                 "{mode:?}"
@@ -3603,8 +3724,10 @@ mod tests {
         }
         assert!(names(&db).await.is_empty());
 
-        let both = grant(&[Permission::ManageCustomers, Permission::ManageCatalog]);
-        let report = run(&db, &both, files(), Mode::Apply).await.unwrap();
+        let both = allowed(&[Permission::ManageCustomers, Permission::ManageCatalog]);
+        let report = run(&db, recording(&both), files(), Mode::Apply)
+            .await
+            .unwrap();
         assert_eq!(
             outcomes(&report)[1],
             [(2, Outcome::Create, "Brightfield / PC-0042")]
@@ -3622,8 +3745,12 @@ mod tests {
             "-Harbor Lane",
             "@Harbor Lane",
         ] {
-            let harbor = crate::customers::create(&db, name, &[]).await.unwrap();
-            crate::customers::offboard(&db, harbor).await.unwrap();
+            let harbor = crate::customers::create(&db, crate::testing::cli(), name, &[])
+                .await
+                .unwrap();
+            crate::customers::offboard(&db, crate::testing::cli(), harbor)
+                .await
+                .unwrap();
             let report = import(
                 &db,
                 vec![customers(&format!("name\n{name}\n"))],
@@ -3654,10 +3781,10 @@ mod tests {
     /// the second, and the import asks to be run again rather than failing on its own.
     #[sqlx::test]
     async fn an_import_overtaken_by_another_change_asks_to_try_again(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        crate::sites::create(&db, brightfield, "Old lab", "Via 1")
+        crate::sites::create(&db, crate::testing::cli(), brightfield, "Old lab", "Via 1")
             .await
             .unwrap();
         // Renamed straight in the database, without the core's lock on the customer.
@@ -3671,7 +3798,7 @@ mod tests {
         let file = sites("customer,name,address\nBrightfield,Lab,Via del Glicine 3\n");
         let importing = tokio::spawn({
             let db = db.clone();
-            async move { run(&db, &Grant::command_line(), vec![file], Mode::Apply).await }
+            async move { run(&db, crate::testing::cli(), vec![file], Mode::Apply).await }
         });
         // The import waits on the other session's new site, then finds the name taken.
         assert!(
@@ -3689,7 +3816,7 @@ mod tests {
     /// what it changes.
     #[sqlx::test]
     async fn rows_that_change_nothing_wait_for_no_one(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let details = CustomerDetails {
@@ -3697,12 +3824,18 @@ mod tests {
             website: Some("brightfield.test".into()),
             ..CustomerDetails::default()
         };
-        crate::customers::update(&db, brightfield, &details)
+        crate::customers::update(&db, crate::testing::cli(), brightfield, &details)
             .await
             .unwrap();
-        crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
 
         // An agent is changing the customer and its site meanwhile.
         let mut agent = db.begin().await.unwrap();
@@ -3739,12 +3872,18 @@ mod tests {
     /// A requester row that changes nothing locks neither the requester nor their customer.
     #[sqlx::test]
     async fn requester_rows_that_change_nothing_wait_for_no_one(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let office = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = requester_with(
             &db,
             brightfield,
@@ -3780,12 +3919,18 @@ mod tests {
     /// customer, then finds the site retired and leaves the requesters out.
     #[sqlx::test]
     async fn a_site_retired_during_the_import_leaves_its_requesters_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let office = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let bo = crate::testing::requester(&db, brightfield, "bo@brightfield.test").await;
         // Retiring locks the customer first, as every change to its sites and requesters does.
         let mut agent = db.begin().await.unwrap();
@@ -3805,7 +3950,7 @@ mod tests {
         );
         let importing = tokio::spawn({
             let db = db.clone();
-            async move { run(&db, &Grant::command_line(), vec![file], Mode::Apply).await }
+            async move { run(&db, crate::testing::cli(), vec![file], Mode::Apply).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         agent.commit().await.unwrap();
@@ -3824,7 +3969,7 @@ mod tests {
     /// them, then finds them departed and leaves the row out.
     #[sqlx::test]
     async fn a_requester_departing_during_the_import_is_left_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -3844,7 +3989,7 @@ mod tests {
         );
         let importing = tokio::spawn({
             let db = db.clone();
-            async move { run(&db, &Grant::command_line(), vec![file], Mode::Apply).await }
+            async move { run(&db, crate::testing::cli(), vec![file], Mode::Apply).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         agent.commit().await.unwrap();
@@ -3862,7 +4007,7 @@ mod tests {
     /// be run again on the data as it is now.
     #[sqlx::test]
     async fn a_requester_merged_during_the_import_asks_to_try_again(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -3889,7 +4034,7 @@ mod tests {
             requesters("customer,email_addresses,name\nBrightfield,ada.f@brightfield.test,Ada\n");
         let importing = tokio::spawn({
             let db = db.clone();
-            async move { run(&db, &Grant::command_line(), vec![file], Mode::Apply).await }
+            async move { run(&db, crate::testing::cli(), vec![file], Mode::Apply).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         agent.commit().await.unwrap();
@@ -3917,10 +4062,10 @@ mod tests {
     /// about a requester of another customer now, and is left out.
     #[sqlx::test]
     async fn a_requester_moved_after_being_recognised_is_left_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -3932,7 +4077,7 @@ mod tests {
 
         crate::requesters::move_to_customer(
             &db,
-            &crate::clock::Clock::system(),
+            crate::testing::cli(),
             ada,
             harbor,
             crate::testing::desk(&db).await,
@@ -3956,7 +4101,7 @@ mod tests {
     /// asks to be run again on the data as it is now.
     #[sqlx::test]
     async fn a_requester_merged_after_being_recognised_asks_to_try_again(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -3967,7 +4112,9 @@ mod tests {
         )
         .await;
 
-        crate::requesters::merge(&db, other, ada).await.unwrap();
+        crate::requesters::merge(&db, crate::testing::cli(), other, ada)
+            .await
+            .unwrap();
         let written = write_requester(&mut tx, &table, &table.rows[0], &mut so_far, found).await;
         match written.map_err(changed_meanwhile) {
             Err(Error::Rule(why)) => assert!(why.contains("try again"), "{why}"),
@@ -3980,17 +4127,24 @@ mod tests {
     /// row left out for matching an add-on's asset.
     #[sqlx::test]
     async fn asset_rows_that_change_nothing_wait_for_no_one(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let office = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let office = crate::sites::create(
+            &db,
+            crate::testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let laptop = crate::testing::asset_kind(&db, "Laptop").await;
         let details = crate::testing::asset_details;
         let pc = crate::catalog::create_asset(
             &db,
+            crate::testing::cli(),
             brightfield,
             &details(laptop, "PC-0042", Some("SN-0042"), Some(office), Some(ada)),
         )
@@ -4049,7 +4203,7 @@ mod tests {
     /// recognised: the row is left out, and the asset stays as it is.
     #[sqlx::test]
     async fn an_asset_retired_or_taken_by_an_add_on_after_being_recognised_is_left_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         crate::testing::addon(&db, "watchtower").await;
@@ -4090,7 +4244,7 @@ mod tests {
     /// replaces no serial number, and leaves the row out.
     #[sqlx::test]
     async fn an_asset_given_a_serial_number_after_being_recognised_is_left_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let laptop = crate::testing::asset_kind(&db, "Laptop").await;
@@ -4103,6 +4257,7 @@ mod tests {
 
         crate::catalog::update_asset(
             &db,
+            crate::testing::cli(),
             pc,
             &crate::testing::asset_details(laptop, "PC-0042", Some("SN-0099"), None, None),
         )
@@ -4124,7 +4279,7 @@ mod tests {
     /// the import asks to be run again on the data as it is now, rather than add it twice.
     #[sqlx::test]
     async fn an_asset_added_after_being_recognised_as_new_asks_to_try_again(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let laptop = crate::testing::asset_kind(&db, "Laptop").await;
@@ -4136,6 +4291,7 @@ mod tests {
 
         crate::catalog::create_asset(
             &db,
+            crate::testing::cli(),
             brightfield,
             &crate::testing::asset_details(laptop, "Laptop 7", Some("SN-0042"), None, None),
         )
@@ -4153,7 +4309,7 @@ mod tests {
     /// for the customer, then finds them departed and leaves the row out.
     #[sqlx::test]
     async fn a_holder_departing_during_the_import_is_left_out(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let ada = crate::testing::requester(&db, brightfield, "ada@brightfield.test").await;
@@ -4175,7 +4331,7 @@ mod tests {
         );
         let importing = tokio::spawn({
             let db = db.clone();
-            async move { run(&db, &Grant::command_line(), vec![file], Mode::Apply).await }
+            async move { run(&db, crate::testing::cli(), vec![file], Mode::Apply).await }
         });
         assert!(crate::testing::some_statement_waits_for_a_lock(&db).await);
         agent.commit().await.unwrap();
@@ -4202,10 +4358,10 @@ mod tests {
     }
 
     async fn import_in_a_deadlock(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, crate::testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
         // The agent waits longer before looking for a deadlock, so that the import finds it.
@@ -4225,7 +4381,7 @@ mod tests {
         );
         let importing = tokio::spawn({
             let db = db.clone();
-            async move { run(&db, &Grant::command_line(), vec![file], Mode::Apply).await }
+            async move { run(&db, crate::testing::cli(), vec![file], Mode::Apply).await }
         });
         // Once the import holds Brightfield and waits for Harbor Lane, the agent asks for
         // Brightfield.
@@ -4266,7 +4422,7 @@ mod tests {
         assert_eq!(outcomes(&preview), [[(2, Outcome::Create, "Brightfield")]]);
 
         // Meanwhile an agent adds the customer by hand.
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         let applied = import(&db, vec![customers(file)], Mode::Apply).await;
@@ -4345,7 +4501,7 @@ mod tests {
 
     /// Why `files` are refused as a whole.
     async fn refused(db: &PgPool, files: Vec<File>) -> String {
-        match run(db, &Grant::command_line(), files, Mode::Apply).await {
+        match run(db, crate::testing::cli(), files, Mode::Apply).await {
             Err(Error::Rule(why)) => why,
             other => panic!("not refused: {other:?}"),
         }
@@ -4394,11 +4550,12 @@ mod tests {
 
     #[sqlx::test]
     async fn a_sites_file_names_customers_by_name_or_by_reference(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, crate::testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
         crate::external_references::add(
             &db,
+            crate::testing::cli(),
             brightfield,
             "Watchtower",
             "BF-01",

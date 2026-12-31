@@ -10,9 +10,11 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
+use crate::security_record::{
+    self, Concerned, MadeFrom, Recording, What, Written, record_and_commit,
+};
 use crate::ticket_history::{Changer, NewValue};
 use crate::tickets::TicketState;
 
@@ -164,6 +166,16 @@ enum Source {
     Departed { requester: Uuid },
 }
 
+impl Source {
+    /// The departed requester the address passes from, if one does.
+    fn departed(self) -> Option<Uuid> {
+        match self {
+            Source::Free => None,
+            Source::Departed { requester } => Some(requester),
+        }
+    }
+}
+
 /// Where `address` would come from as an address of a requester of `customer` (`requester` when it
 /// is one already); refused when it belongs to someone it cannot be taken from, naming the
 /// customer of that someone as `access` lets the agent see it. An address passes from a departed
@@ -302,18 +314,40 @@ async fn insert(
 /// Adds a requester of `customer` with its first address, which must be clean and belong to
 /// nobody yet, or to a requester who departed from another customer within `access`. A refusal
 /// names the customer the address belongs to as `access` lets the agent see it. An address of
-/// nobody follows the rule of [`source_of`].
+/// nobody follows the rule of [`source_of`]. The entry of the activity record goes with the requester, for
+/// the caller to log once the transaction is committed.
 pub async fn create(
     tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
     customer: Uuid,
     address: &str,
     name: Option<&str>,
     access: &CustomerAccess,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Written)> {
+    create_from(tx, recording, None, customer, address, name, access).await
+}
+
+/// [`create`], for a requester whom the core makes by itself for what `from` says.
+async fn create_from(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    from: Option<MadeFrom>,
+    customer: Uuid,
+    address: &str,
+    name: Option<&str>,
+    access: &CustomerAccess,
+) -> Result<(Uuid, Written)> {
     let source = source_of(tx, customer, None, address, access).await?;
     let id = insert(tx, customer, name).await?;
     give_address(tx, id, address, source).await?;
-    Ok(id)
+    let created = What::RequesterCreated {
+        customer,
+        from,
+        address_from: source.departed(),
+    };
+    let entry =
+        security_record::write(&mut **tx, recording, created, &Concerned::Requester(id)).await?;
+    Ok((id, entry))
 }
 
 /// Adds a requester of `customer`, which the caller has locked, called `name`, with `addresses`:
@@ -380,25 +414,55 @@ pub(crate) async fn stored<'e>(
 /// The requester of `customer` the address belongs to, registered with `name` if new; an address
 /// of another customer's requester is refused unless they departed, and a departed requester of
 /// `customer` is refused too, naming the customer as `access` lets the agent see it. A new address
-/// follows the rule of [`source_of`]. A known requester without a name takes `name`.
+/// follows the rule of [`source_of`]. A known requester without a name takes `name`. With the requester
+/// goes the entry of the activity record of what was changed, if anything was, as for [`create`]; `from` is
+/// what the core does this for, when it is the core.
 pub async fn find_or_create(
     tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    from: Option<MadeFrom>,
     customer: Uuid,
     address: &str,
     name: Option<&str>,
     access: &CustomerAccess,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Option<Written>)> {
     match owner_of(tx, address).await? {
         Some(owner) if owner.customer_id == customer && !owner.departed => {
-            sqlx::query("UPDATE requesters SET name = $2 WHERE id = $1 AND name IS NULL")
-                .bind(owner.requester_id)
-                .bind(filled(name))
-                .execute(&mut **tx)
-                .await?;
-            Ok(owner.requester_id)
+            let id = owner.requester_id;
+            let entry = match filled(name) {
+                Some(name) => take_name(tx, recording, id, name).await?,
+                None => None,
+            };
+            Ok((id, entry))
         }
-        _ => create(tx, customer, address, name, access).await,
+        _ => {
+            let (id, entry) =
+                create_from(tx, recording, from, customer, address, name, access).await?;
+            Ok((id, Some(entry)))
+        }
     }
+}
+
+/// Gives the requester `name` when they have none, with the entry of it.
+async fn take_name(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    requester: Uuid,
+    name: &str,
+) -> Result<Option<Written>> {
+    let taken = sqlx::query("UPDATE requesters SET name = $2 WHERE id = $1 AND name IS NULL")
+        .bind(requester)
+        .bind(name)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    if taken == 0 {
+        return Ok(None);
+    }
+    let edited = What::RequesterEdited(&["name"]);
+    let concerned = Concerned::Requester(requester);
+    let entry = security_record::write(&mut **tx, recording, edited, &concerned).await?;
+    Ok(Some(entry))
 }
 
 /// Of `addresses`, which are clean, those that belong to nobody and that an agent with `access`
@@ -451,6 +515,7 @@ pub async fn addresses<'e>(db: impl sqlx::PgExecutor<'e>, requester: Uuid) -> Re
 /// An address of nobody follows the rule of [`source_of`].
 pub async fn add_address(
     db: &PgPool,
+    recording: Recording<'_>,
     requester: Uuid,
     address: &str,
     access: &CustomerAccess,
@@ -460,8 +525,10 @@ pub async fn add_address(
     let customer = lock_with_customer(&mut tx, requester).await?;
     let source = source_of(&mut tx, customer, Some(requester), &address, access).await?;
     give_address(&mut tx, requester, &address, source).await?;
-    tx.commit().await?;
-    Ok(())
+    let added = What::RequesterAddressAdded {
+        from: source.departed(),
+    };
+    record_and_commit(tx, recording, added, &Concerned::Requester(requester)).await
 }
 
 /// Takes an address from the requester, who keeps at least one. A key requester's contact address
@@ -470,6 +537,7 @@ pub async fn add_address(
 /// if any, whose linked identities keep their sessions ([`crate::portal::end_sign_ins_with`]).
 pub async fn remove_address(
     db: &PgPool,
+    recording: Recording<'_>,
     requester: Uuid,
     address: &str,
     portal_issuer: Option<&str>,
@@ -501,8 +569,8 @@ pub async fn remove_address(
         .execute(&mut *tx)
         .await?;
     crate::portal::end_sign_ins_with(&mut tx, requester, &[address], portal_issuer).await?;
-    tx.commit().await?;
-    Ok(())
+    let removed = What::RequesterAddressRemoved;
+    record_and_commit(tx, recording, removed, &Concerned::Requester(requester)).await
 }
 
 /// What agents who manage customers correct on a requester.
@@ -665,7 +733,7 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<RequesterDetail> {
 
 /// Marks a requester departed: they left their customer. Their history stays, they stop being a
 /// key requester, the assets they hold lose their holder, and their portal sessions end.
-pub async fn depart(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn depart(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     lock_with_customer(&mut tx, id).await?;
     crate::key_requesters::unmark_in(&mut tx, id).await?;
@@ -680,13 +748,13 @@ pub async fn depart(db: &PgPool, id: Uuid) -> Result<()> {
     if left.rows_affected() == 0 {
         return rule("the requester has already departed");
     }
-    tx.commit().await?;
-    Ok(())
+    let departed = What::RequesterDeparted;
+    record_and_commit(tx, recording, departed, &Concerned::Requester(id)).await
 }
 
 /// Brings a departed requester back to their customer. They need an address of their own again,
 /// since the ones they kept may have passed to the requester they became elsewhere.
-pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
+pub async fn bring_back(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     lock_with_customer(&mut tx, id).await?;
     let departed: bool =
@@ -706,8 +774,8 @@ pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    let brought_back = What::RequesterBroughtBack;
+    record_and_commit(tx, recording, brought_back, &Concerned::Requester(id)).await
 }
 
 /// Merges `merged` into `kept`: two requesters of the same customer who are one person. The
@@ -717,7 +785,7 @@ pub async fn bring_back(db: &PgPool, id: Uuid) -> Result<()> {
 /// when either was, written to where `merged` was if not already. A merge cannot be undone.
 /// Requesters of different customers are never merged, nor those of an offboarded customer.
 /// `merged` may have departed; `kept` may not, since tickets are not given to a departed requester.
-pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
+pub async fn merge(db: &PgPool, recording: Recording<'_>, kept: Uuid, merged: Uuid) -> Result<()> {
     if kept == merged {
         return rule("a requester cannot be merged with themselves");
     }
@@ -834,8 +902,8 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
         .bind(merged)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    let into_kept = What::RequesterMerged(merged);
+    record_and_commit(tx, recording, into_kept, &Concerned::Requester(kept)).await
 }
 
 /// Moves a requester identified with the wrong customer to `customer`, from their own page: under
@@ -845,7 +913,7 @@ pub async fn merge(db: &PgPool, kept: Uuid, merged: Uuid) -> Result<()> {
 /// customer is outside `access`, that of the agent `mover`, is not found ([`lock_for_move`]).
 pub async fn move_to_customer(
     db: &PgPool,
-    clock: &Clock,
+    recording: Recording<'_>,
     id: Uuid,
     customer: Uuid,
     mover: Uuid,
@@ -853,8 +921,9 @@ pub async fn move_to_customer(
 ) -> Result<crate::tickets::Moved> {
     let mut tx = db.begin().await?;
     lock_for_move(&mut tx, id, customer, mover, access, "requester").await?;
-    let moved = move_requester(&mut tx, clock, id, customer, mover).await?;
+    let (moved, entry) = move_requester(&mut tx, recording, id, customer, mover).await?;
     tx.commit().await?;
+    entry.log();
     Ok(moved)
 }
 
@@ -936,14 +1005,15 @@ pub(crate) async fn lock_for_move(
 /// history of each of them, made by `mover`. Each takes the SLA of the new customer, or none, and the
 /// times of those that are not closed start again (`ticket_deadlines::start_again`). Called with
 /// [`lock_for_move`] held. A parent ticket stays with the help desk's own organization, so a requester
-/// of one does not move.
+/// of one does not move. The entry of the activity record is for the caller to log once the transaction is
+/// committed.
 pub(crate) async fn move_requester(
     tx: &mut Transaction<'_, Postgres>,
-    clock: &Clock,
+    recording: Recording<'_>,
     requester: Uuid,
     customer: Uuid,
     mover: Uuid,
-) -> Result<crate::tickets::Moved> {
+) -> Result<(crate::tickets::Moved, Written)> {
     let tickets: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM tickets WHERE requester_id = $1")
         .bind(requester)
         .fetch_all(&mut **tx)
@@ -961,8 +1031,12 @@ pub(crate) async fn move_requester(
     crate::catalog::pass_held(tx, requester, None).await?;
     crate::portal::end_sessions(&mut **tx, requester).await?;
     let (to, by) = (NewValue::Customer(customer), Changer::Agent(mover));
-    let at = clock.now();
+    let at = recording.clock.now();
     let moved = crate::ticket_history::record(tx, &tickets, to, by, at).await?;
+    let left: Uuid = sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1")
+        .bind(requester)
+        .fetch_one(&mut **tx)
+        .await?;
     // The foreign key cascades the new customer to every ticket of the requester.
     sqlx::query("UPDATE requesters SET customer_id = $2, site_id = NULL WHERE id = $1")
         .bind(requester)
@@ -987,10 +1061,17 @@ pub(crate) async fn move_requester(
         }
     }
     crate::tickets::unassign_without_access(tx, &tickets, mover, at).await?;
-    Ok(crate::tickets::Moved {
+    let went = What::RequesterMoved {
+        before: left,
+        after: customer,
+    };
+    let concerned = Concerned::Requester(requester);
+    let entry = security_record::write(&mut **tx, recording, went, &concerned).await?;
+    let moved = crate::tickets::Moved {
         moved: tickets.len() as i64,
         unlinked,
-    })
+    };
+    Ok((moved, entry))
 }
 
 /// What moving a requester to another customer would do, for the agent to see before confirming.
@@ -1050,6 +1131,22 @@ pub async fn move_preview(db: &PgPool, id: Uuid, customer: Uuid) -> Result<MoveP
     })
 }
 
+/// The names of the details whose values differ, as an import's report and the activity record give them,
+/// in the order of the columns of a requesters file.
+pub(crate) fn changes(before: &RequesterDetails, after: &RequesterDetails) -> Vec<&'static str> {
+    [
+        ("name", before.name == after.name),
+        ("phone_numbers", before.phone_numbers == after.phone_numbers),
+        ("job_title", before.job_title == after.job_title),
+        ("site", before.site_id == after.site_id),
+        ("notes", before.notes == after.notes),
+    ]
+    .into_iter()
+    .filter(|(_, same)| !same)
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// Trimmed, or `None` when blank.
 fn filled(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|t| !t.is_empty())
@@ -1057,26 +1154,52 @@ fn filled(text: Option<&str>) -> Option<&str> {
 
 /// Corrects a requester's details. Their site must be one of their customer's that is not
 /// retired.
-pub async fn update(db: &PgPool, id: Uuid, details: &RequesterDetails) -> Result<()> {
+pub async fn update(
+    db: &PgPool,
+    recording: Recording<'_>,
+    id: Uuid,
+    details: &RequesterDetails,
+) -> Result<()> {
+    let after = cleaned(details)?;
     let mut tx = db.begin().await?;
-    update_in(&mut tx, id, details).await?;
-    tx.commit().await?;
-    Ok(())
+    lock_with_customer(&mut tx, id).await?;
+    let before = stored(&mut *tx, id).await?;
+    let (before, _) = before.ok_or(Error::NotFound("requester"))?;
+    let changed = changes(&before, &after);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    update_in(&mut tx, id, &after).await?;
+    let edited = What::RequesterEdited(&changed);
+    record_and_commit(tx, recording, edited, &Concerned::Requester(id)).await
 }
 
-/// [`update`], inside the caller's transaction.
+/// The details as they are stored, or the rule they break: trimmed, and blanks as none.
+fn cleaned(details: &RequesterDetails) -> Result<RequesterDetails> {
+    let owned = |text: &str| text.to_owned();
+    let mut phone_numbers = Vec::new();
+    for number in &details.phone_numbers {
+        match filled(Some(number)) {
+            Some(number) => phone_numbers.push(owned(number)),
+            None => return rule("a phone number cannot be blank"),
+        }
+    }
+    Ok(RequesterDetails {
+        name: filled(details.name.as_deref()).map(owned),
+        phone_numbers,
+        job_title: filled(details.job_title.as_deref()).map(owned),
+        notes: owned(details.notes.trim()),
+        site_id: details.site_id,
+    })
+}
+
+/// [`update`], inside the caller's transaction, whatever the requester has.
 pub(crate) async fn update_in(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     details: &RequesterDetails,
 ) -> Result<()> {
-    let mut phone_numbers = Vec::new();
-    for number in &details.phone_numbers {
-        match filled(Some(number)) {
-            Some(number) => phone_numbers.push(number),
-            None => return rule("a phone number cannot be blank"),
-        }
-    }
+    let details = cleaned(details)?;
     let customer = lock_with_customer(tx, id).await?;
     if let Some(site) = details.site_id {
         let retired: Option<bool> = sqlx::query_scalar(
@@ -1098,10 +1221,10 @@ pub(crate) async fn update_in(
          WHERE id = $1",
     )
     .bind(id)
-    .bind(filled(details.name.as_deref()))
-    .bind(&phone_numbers)
-    .bind(filled(details.job_title.as_deref()))
-    .bind(details.notes.trim())
+    .bind(&details.name)
+    .bind(&details.phone_numbers)
+    .bind(&details.job_title)
+    .bind(&details.notes)
     .bind(details.site_id)
     .execute(&mut **tx)
     .await?;
@@ -1209,6 +1332,7 @@ fn taken(error: &sqlx::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::Clock;
     use crate::testing;
 
     fn recipient(wrote_from: Option<&str>, addresses: &[&str]) -> Recipient {
@@ -1292,25 +1416,51 @@ mod tests {
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
 
-        add_address(&db, ada, " Ada@Home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            " Ada@Home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             addresses(&db, ada).await.unwrap(),
             ["ada@brightfield.test", "ada@home.test"]
         );
-        let Err(Error::Rule(why)) =
-            add_address(&db, ivo, "ada@home.test", &CustomerAccess::All).await
+        let Err(Error::Rule(why)) = add_address(
+            &db,
+            testing::cli(),
+            ivo,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("a second owner was accepted");
         };
         assert!(why.contains("Brightfield"), "{why}");
         assert!(matches!(
-            add_address(&db, ada, "ada@home.test", &CustomerAccess::All).await,
+            add_address(
+                &db,
+                testing::cli(),
+                ada,
+                "ada@home.test",
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            add_address(&db, Uuid::new_v4(), "x@home.test", &CustomerAccess::All).await,
+            add_address(
+                &db,
+                testing::cli(),
+                Uuid::new_v4(),
+                "x@home.test",
+                &CustomerAccess::All
+            )
+            .await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1319,20 +1469,26 @@ mod tests {
     async fn a_requester_keeps_at_least_one_address(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
 
-        remove_address(&db, ada, "ADA@brightfield.test", None)
+        remove_address(&db, testing::cli(), ada, "ADA@brightfield.test", None)
             .await
             .unwrap();
         assert_eq!(addresses(&db, ada).await.unwrap(), ["ada@home.test"]);
         assert!(matches!(
-            remove_address(&db, ada, "ada@home.test", None).await,
+            remove_address(&db, testing::cli(), ada, "ada@home.test", None).await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            remove_address(&db, ada, "ada@brightfield.test", None).await,
+            remove_address(&db, testing::cli(), ada, "ada@brightfield.test", None).await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1343,12 +1499,24 @@ mod tests {
         use crate::tickets::{self, TicketState};
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
-        add_address(&db, ada, "ada@studio.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@studio.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let agent = testing::agent(&db, "marco@northgate.test").await;
         let n = testing::ticket(&db, brightfield, Some(ada), "h@home.test").await;
         testing::message_from(&db, n, "ada@home.test").await;
@@ -1369,7 +1537,7 @@ mod tests {
         .await
         .unwrap();
 
-        remove_address(&db, ada, "ada@home.test", None)
+        remove_address(&db, testing::cli(), ada, "ada@home.test", None)
             .await
             .unwrap();
         let requester = tickets::detail_without_remote_sessions(&db, n)
@@ -1415,7 +1583,7 @@ mod tests {
             notes: "Prefers phone calls in the morning.".into(),
             site_id: None,
         };
-        update(&db, ada, &details).await.unwrap();
+        update(&db, testing::cli(), ada, &details).await.unwrap();
         let seen = detail(&db, ada).await.unwrap();
         assert_eq!(seen.name.as_deref(), Some("Ada Ferrini"));
         assert_eq!(seen.phone_numbers, ["000 000 0101", "000 000 0102"]);
@@ -1428,6 +1596,7 @@ mod tests {
         // Emptied details are forgotten; a blank phone number is refused.
         update(
             &db,
+            testing::cli(),
             ada,
             &RequesterDetails {
                 name: Some("  ".into()),
@@ -1443,6 +1612,7 @@ mod tests {
         assert!(matches!(
             update(
                 &db,
+                testing::cli(),
                 ada,
                 &RequesterDetails {
                     phone_numbers: vec!["  ".into()],
@@ -1460,47 +1630,78 @@ mod tests {
 
     #[sqlx::test]
     async fn a_requester_is_at_an_active_site_of_their_customer(db: PgPool) {
-        let brightfield = crate::customers::create(&db, "Brightfield", &[])
+        let brightfield = crate::customers::create(&db, testing::cli(), "Brightfield", &[])
             .await
             .unwrap();
-        let harbor = crate::customers::create(&db, "Harbor Lane", &[])
+        let harbor = crate::customers::create(&db, testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        let old = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Old office",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        let quay = crate::sites::create(
+            &db,
+            testing::cli(),
+            harbor,
+            "Quay office",
+            "Molo delle Reti 2",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, testing::cli(), old)
             .await
             .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Old office", "Via del Glicine 3")
-            .await
-            .unwrap();
-        let quay = crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
-            .await
-            .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let at = |site| RequesterDetails {
             site_id: Some(site),
             ..RequesterDetails::default()
         };
 
-        update(&db, ada, &at(head)).await.unwrap();
+        update(&db, testing::cli(), ada, &at(head)).await.unwrap();
         let site = detail(&db, ada).await.unwrap().site.unwrap();
         assert_eq!((site.id, site.name.as_str()), (head, "Head office"));
         assert!(
-            matches!(update(&db, ada, &at(quay)).await, Err(Error::Rule(_))),
+            matches!(
+                update(&db, testing::cli(), ada, &at(quay)).await,
+                Err(Error::Rule(_))
+            ),
             "another customer's"
         );
         assert!(
-            matches!(update(&db, ada, &at(old)).await, Err(Error::Rule(_))),
+            matches!(
+                update(&db, testing::cli(), ada, &at(old)).await,
+                Err(Error::Rule(_))
+            ),
             "retired"
         );
-        update(&db, ada, &RequesterDetails::default())
+        update(&db, testing::cli(), ada, &RequesterDetails::default())
             .await
             .unwrap();
         assert!(detail(&db, ada).await.unwrap().site.is_none());
 
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert!(
-            matches!(update(&db, ada, &at(head)).await, Err(Error::Rule(_))),
+            matches!(
+                update(&db, testing::cli(), ada, &at(head)).await,
+                Err(Error::Rule(_))
+            ),
             "offboarded"
         );
     }
@@ -1538,12 +1739,12 @@ mod tests {
         testing::held_asset(&db, brightfield, "Laptop", "PC-0042", ada).await;
         testing::held_asset(&db, brightfield, "Laptop", "PC-0043", lena).await;
 
-        depart(&db, ada).await.unwrap();
+        depart(&db, testing::cli(), ada).await.unwrap();
         assert!(held(&db, ada).await.is_empty());
         let assets = crate::catalog::assets_of(&db, brightfield).await.unwrap();
         assert_eq!(assets.len(), 2, "the assets stay with the customer");
         assert_eq!(held(&db, lena).await, ["PC-0043"], "others keep theirs");
-        bring_back(&db, ada).await.unwrap();
+        bring_back(&db, testing::cli(), ada).await.unwrap();
         assert!(
             held(&db, ada).await.is_empty(),
             "coming back gives none back"
@@ -1559,7 +1760,7 @@ mod tests {
         testing::held_asset(&db, brightfield, "Phone", "Phone 12", twin).await;
         testing::held_asset(&db, brightfield, "Laptop", "PC-0043", twin).await;
 
-        merge(&db, ada, twin).await.unwrap();
+        merge(&db, testing::cli(), ada, twin).await.unwrap();
         assert_eq!(held(&db, ada).await, ["PC-0042", "PC-0043", "Phone 12"]);
     }
 
@@ -1587,7 +1788,7 @@ mod tests {
         let clock = Clock::system();
         let moving = tickets::move_to_customer(
             &db,
-            &clock,
+            testing::by_cli(&clock),
             hers,
             harbor,
             RequesterMove::Move,
@@ -1632,7 +1833,7 @@ mod tests {
         assert_eq!(names, ["PC-0042", "Phone 12"]);
         move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             ada,
             harbor,
             testing::desk(&db).await,
@@ -1644,7 +1845,7 @@ mod tests {
 
         tickets::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             n,
             harbor,
             RequesterMove::Move,
@@ -1662,12 +1863,19 @@ mod tests {
     #[sqlx::test]
     async fn retiring_a_site_leaves_its_requesters_without_one(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         update(
             &db,
+            testing::cli(),
             ada,
             &RequesterDetails {
                 site_id: Some(head),
@@ -1677,7 +1885,9 @@ mod tests {
         .await
         .unwrap();
 
-        crate::sites::retire(&db, head).await.unwrap();
+        crate::sites::retire(&db, testing::cli(), head)
+            .await
+            .unwrap();
         assert!(detail(&db, ada).await.unwrap().site.is_none());
     }
 
@@ -1690,11 +1900,11 @@ mod tests {
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let n = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
         testing::ticket(&db, brightfield, Some(ada), "b@brightfield.test").await;
-        depart(&db, ada).await.unwrap();
+        depart(&db, testing::cli(), ada).await.unwrap();
 
         let moved = tickets::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             n,
             harbor,
             RequesterMove::Move,
@@ -1713,12 +1923,19 @@ mod tests {
         use crate::tickets::{self, RequesterMove};
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         update(
             &db,
+            testing::cli(),
             ada,
             &RequesterDetails {
                 site_id: Some(head),
@@ -1731,7 +1948,7 @@ mod tests {
 
         tickets::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             n,
             harbor,
             RequesterMove::Move,
@@ -1751,7 +1968,7 @@ mod tests {
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let n = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
 
-        depart(&db, ada).await.unwrap();
+        depart(&db, testing::cli(), ada).await.unwrap();
         let seen = detail(&db, ada).await.unwrap();
         assert!(seen.departed_at.is_some());
         assert_eq!(
@@ -1769,24 +1986,29 @@ mod tests {
             "their tickets stay theirs"
         );
         assert!(
-            matches!(depart(&db, ada).await, Err(Error::Rule(_))),
+            matches!(depart(&db, testing::cli(), ada).await, Err(Error::Rule(_))),
             "departed twice"
         );
 
-        bring_back(&db, ada).await.unwrap();
+        bring_back(&db, testing::cli(), ada).await.unwrap();
         assert!(detail(&db, ada).await.unwrap().departed_at.is_none());
         assert!(
-            matches!(bring_back(&db, ada).await, Err(Error::Rule(_))),
+            matches!(
+                bring_back(&db, testing::cli(), ada).await,
+                Err(Error::Rule(_))
+            ),
             "back without having left"
         );
         assert!(matches!(
-            depart(&db, Uuid::new_v4()).await,
+            depart(&db, testing::cli(), Uuid::new_v4()).await,
             Err(Error::NotFound(_))
         ));
 
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert!(
-            matches!(depart(&db, ada).await, Err(Error::Rule(_))),
+            matches!(depart(&db, testing::cli(), ada).await, Err(Error::Rule(_))),
             "an offboarded customer's requesters do not change"
         );
     }
@@ -1798,24 +2020,40 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let n = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
 
         let mut tx = db.begin().await.unwrap();
-        let Err(Error::Rule(why)) =
-            find_or_create(&mut tx, harbor, "ada@home.test", None, &CustomerAccess::All).await
+        let Err(Error::Rule(why)) = find_or_create(
+            &mut tx,
+            testing::cli(),
+            None,
+            harbor,
+            "ada@home.test",
+            None,
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("an address taken from a requester who has not departed");
         };
         assert!(why.contains("Brightfield"), "{why}");
         drop(tx);
 
-        depart(&db, ada).await.unwrap();
+        depart(&db, testing::cli(), ada).await.unwrap();
         let mut tx = db.begin().await.unwrap();
         let Err(Error::Rule(why)) = find_or_create(
             &mut tx,
+            testing::cli(),
+            None,
             brightfield,
             "ada@home.test",
             None,
@@ -1829,8 +2067,10 @@ mod tests {
         drop(tx);
 
         let mut tx = db.begin().await.unwrap();
-        let ada_at_harbor = find_or_create(
+        let (ada_at_harbor, _) = find_or_create(
             &mut tx,
+            testing::cli(),
+            None,
             harbor,
             "ada@home.test",
             Some("Ada Ferrini"),
@@ -1849,6 +2089,7 @@ mod tests {
         // Her last address passes too, from the customer's page; her history stays.
         let ada_again = crate::customers::add_requester(
             &db,
+            testing::cli(),
             harbor,
             "ada@brightfield.test",
             None,
@@ -1865,11 +2106,20 @@ mod tests {
         assert_eq!(ticket.requester.map(|r| r.id), Some(ada));
 
         // Without an address of her own she cannot come back, until she gets one.
-        assert!(matches!(bring_back(&db, ada).await, Err(Error::Rule(_))));
-        add_address(&db, ada, "a.ferrini@brightfield.test", &CustomerAccess::All)
-            .await
-            .unwrap();
-        bring_back(&db, ada).await.unwrap();
+        assert!(matches!(
+            bring_back(&db, testing::cli(), ada).await,
+            Err(Error::Rule(_))
+        ));
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "a.ferrini@brightfield.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+        bring_back(&db, testing::cli(), ada).await.unwrap();
     }
 
     /// An existing requester of another customer can be given a departed requester's address too;
@@ -1879,22 +2129,40 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let ada_at_harbor = testing::requester(&db, harbor, "ada@harbor.test").await;
-        depart(&db, ada).await.unwrap();
+        depart(&db, testing::cli(), ada).await.unwrap();
 
-        let Err(Error::Rule(why)) =
-            add_address(&db, lena, "ada@home.test", &CustomerAccess::All).await
+        let Err(Error::Rule(why)) = add_address(
+            &db,
+            testing::cli(),
+            lena,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
         else {
             panic!("a departed requester's address given within their customer");
         };
         assert!(why.contains("departed"), "{why}");
-        add_address(&db, ada_at_harbor, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada_at_harbor,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             addresses(&db, ada_at_harbor).await.unwrap(),
             ["ada@harbor.test", "ada@home.test"]
@@ -1909,9 +2177,15 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let ivo = testing::requester(&db, harbor, "ivo@harbor.test").await;
         let pass = |to: Uuid| {
@@ -1926,7 +2200,7 @@ mod tests {
             }
         };
         assert!(pass(ivo).await.is_err(), "taken from a present requester");
-        depart(&db, ada).await.unwrap();
+        depart(&db, testing::cli(), ada).await.unwrap();
         assert!(pass(lena).await.is_err(), "given within their own customer");
         assert!(pass(ivo).await.is_ok());
     }
@@ -1939,14 +2213,20 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let twin = testing::requester(&db, brightfield, "a.ferrini@home.test").await;
-        add_address(&db, twin, "ada.f@studio.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        add_address(
+            &db,
+            testing::cli(),
+            twin,
+            "ada.f@studio.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let hers = testing::ticket(&db, brightfield, Some(ada), "a1@brightfield.test").await;
         let twins = testing::ticket(&db, brightfield, Some(twin), "t1@home.test").await;
         testing::message_from(&db, twins, "ada.f@studio.test").await;
 
-        merge(&db, ada, twin).await.unwrap();
+        merge(&db, testing::cli(), ada, twin).await.unwrap();
         assert_eq!(
             detail(&db, ada).await.unwrap().addresses,
             [
@@ -1982,15 +2262,21 @@ mod tests {
         use crate::tickets::{self, TicketState};
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let at_head = RequesterDetails {
             site_id: Some(head),
             ..RequesterDetails::default()
         };
-        update(&db, ada, &at_head).await.unwrap();
+        update(&db, testing::cli(), ada, &at_head).await.unwrap();
         let open = testing::ticket(&db, brightfield, Some(ada), "a1@brightfield.test").await;
         let closed = testing::ticket(&db, brightfield, Some(ada), "a2@brightfield.test").await;
         let laptop = testing::asset(&db, brightfield, "Laptop", "BF-LT-07").await;
@@ -2004,7 +2290,7 @@ mod tests {
 
         let moved = move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             ada,
             harbor,
             testing::desk(&db).await,
@@ -2049,16 +2335,20 @@ mod tests {
         let second = testing::ticket(&db, brightfield, Some(ada), "a2@brightfield.test").await;
         let laptop = testing::asset(&db, brightfield, "Laptop", "BF-LT-07").await;
         let printer = testing::asset(&db, brightfield, "Printer", "BF-PR-02").await;
-        let mail = catalog::create_service(&db, "Hosted mail", "")
+        let mail = catalog::create_service(&db, testing::cli(), "Hosted mail", "")
             .await
             .unwrap();
-        let backup = catalog::create_service(&db, "Backup", "").await.unwrap();
+        let backup = catalog::create_service(&db, testing::cli(), "Backup", "")
+            .await
+            .unwrap();
         for service in [mail, backup] {
-            catalog::use_service(&db, service, brightfield)
+            catalog::use_service(&db, testing::cli(), service, brightfield)
                 .await
                 .unwrap();
         }
-        catalog::use_service(&db, mail, harbor).await.unwrap();
+        catalog::use_service(&db, testing::cli(), mail, harbor)
+            .await
+            .unwrap();
         catalog::link_asset(&db, first, laptop, true).await.unwrap();
         catalog::link_asset(&db, second, laptop, true)
             .await
@@ -2073,14 +2363,20 @@ mod tests {
 
         let preview = move_preview(&db, ada, harbor).await.unwrap();
         assert!(preview.site.is_none());
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let at_head = RequesterDetails {
             site_id: Some(head),
             ..RequesterDetails::default()
         };
-        update(&db, ada, &at_head).await.unwrap();
+        update(&db, testing::cli(), ada, &at_head).await.unwrap();
 
         let preview = move_preview(&db, ada, harbor).await.unwrap();
         assert_eq!(
@@ -2108,7 +2404,7 @@ mod tests {
         );
         let moved = move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             ada,
             harbor,
             testing::desk(&db).await,
@@ -2137,7 +2433,7 @@ mod tests {
         assert_eq!(
             move_to_customer(
                 &db,
-                &Clock::system(),
+                testing::cli(),
                 ada,
                 harbor,
                 testing::desk(&db).await,
@@ -2152,7 +2448,7 @@ mod tests {
         assert_eq!(
             move_to_customer(
                 &db,
-                &Clock::system(),
+                testing::cli(),
                 lena,
                 harbor,
                 testing::desk(&db).await,
@@ -2175,7 +2471,7 @@ mod tests {
     #[sqlx::test]
     async fn moving_a_requester_is_refused_where_their_tickets_cannot_go(db: PgPool) {
         use crate::tickets::{self, RequesterMove};
-        let northgate = crate::customers::create(&db, "Northgate Studio", &[])
+        let northgate = crate::customers::create(&db, testing::cli(), "Northgate Studio", &[])
             .await
             .unwrap();
         sqlx::query("UPDATE customers SET is_help_desk = true WHERE id = $1")
@@ -2186,14 +2482,16 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let gone = testing::customer(&db, "Old Mill").await;
-        crate::customers::offboard(&db, gone).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), gone)
+            .await
+            .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let refused = |requester: Uuid, customer: Uuid| {
             let db = db.clone();
             async move {
                 match move_to_customer(
                     &db,
-                    &Clock::system(),
+                    testing::cli(),
                     requester,
                     customer,
                     testing::desk(&db).await,
@@ -2211,7 +2509,7 @@ mod tests {
         assert!(matches!(
             move_to_customer(
                 &db,
-                &Clock::system(),
+                testing::cli(),
                 ada,
                 Uuid::new_v4(),
                 testing::desk(&db).await,
@@ -2230,7 +2528,7 @@ mod tests {
         assert!(refused(marco, harbor).await.contains("parent"));
         let Err(Error::Rule(why)) = tickets::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             report,
             harbor,
             RequesterMove::Move,
@@ -2246,11 +2544,13 @@ mod tests {
         // An offboarded customer's requesters do not change: neither from the page nor by moving
         // one of their tickets with them.
         let hers = testing::ticket(&db, brightfield, Some(ada), "a1@brightfield.test").await;
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert!(refused(ada, harbor).await.contains("offboarded"));
         let Err(Error::Rule(why)) = tickets::move_to_customer(
             &db,
-            &Clock::system(),
+            testing::cli(),
             hers,
             harbor,
             RequesterMove::Move,
@@ -2345,8 +2645,8 @@ mod tests {
         let third = testing::requester(&db, brightfield, "ada.f@studio.test").await;
         let n = testing::ticket(&db, brightfield, Some(twin), "t1@home.test").await;
 
-        merge(&db, ada, twin).await.unwrap();
-        merge(&db, third, ada).await.unwrap();
+        merge(&db, testing::cli(), ada, twin).await.unwrap();
+        merge(&db, testing::cli(), third, ada).await.unwrap();
         assert_eq!(
             addresses(&db, third).await.unwrap(),
             [
@@ -2370,9 +2670,15 @@ mod tests {
     #[sqlx::test]
     async fn merging_keeps_the_details_of_both(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let twin = testing::requester(&db, brightfield, "a.ferrini@home.test").await;
         let details =
@@ -2385,6 +2691,7 @@ mod tests {
             };
         update(
             &db,
+            testing::cli(),
             ada,
             &details(
                 "Ada Ferrini",
@@ -2398,6 +2705,7 @@ mod tests {
         .unwrap();
         update(
             &db,
+            testing::cli(),
             twin,
             &details(
                 "A. Ferrini",
@@ -2410,7 +2718,7 @@ mod tests {
         .await
         .unwrap();
 
-        merge(&db, ada, twin).await.unwrap();
+        merge(&db, testing::cli(), ada, twin).await.unwrap();
         let seen = detail(&db, ada).await.unwrap();
         assert_eq!(seen.name.as_deref(), Some("Ada Ferrini"));
         assert_eq!(seen.phone_numbers, ["000 000 0101", "000 000 0102"]);
@@ -2432,9 +2740,9 @@ Prefers phone calls."
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let twin = testing::requester(&db, brightfield, "a.ferrini@home.test").await;
         let n = testing::ticket(&db, brightfield, Some(twin), "t1@home.test").await;
-        depart(&db, twin).await.unwrap();
+        depart(&db, testing::cli(), twin).await.unwrap();
 
-        merge(&db, ada, twin).await.unwrap();
+        merge(&db, testing::cli(), ada, twin).await.unwrap();
         let seen = detail(&db, ada).await.unwrap();
         assert!(seen.departed_at.is_none());
         assert_eq!(
@@ -2461,7 +2769,7 @@ Prefers phone calls."
         let refused = |kept: Uuid, merged: Uuid| {
             let db = db.clone();
             async move {
-                match merge(&db, kept, merged).await {
+                match merge(&db, testing::cli(), kept, merged).await {
                     Err(Error::Rule(why)) => why,
                     other => panic!("merge accepted: {other:?}"),
                 }
@@ -2472,16 +2780,18 @@ Prefers phone calls."
         assert!(refused(ivo, ada).await.contains("different customers"));
         assert!(refused(ada, ada).await.contains("themselves"));
         assert!(matches!(
-            merge(&db, ada, Uuid::new_v4()).await,
+            merge(&db, testing::cli(), ada, Uuid::new_v4()).await,
             Err(Error::NotFound(_))
         ));
-        depart(&db, twin).await.unwrap();
+        depart(&db, testing::cli(), twin).await.unwrap();
         assert!(
             refused(twin, ada).await.contains("departed"),
             "kept a departed requester"
         );
-        bring_back(&db, twin).await.unwrap();
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        bring_back(&db, testing::cli(), twin).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert!(refused(ada, twin).await.contains("offboarded"));
         for (requester, address) in [(ada, "ada@brightfield.test"), (twin, "a.ferrini@home.test")] {
             assert_eq!(addresses(&db, requester).await.unwrap(), [address]);
@@ -2547,17 +2857,19 @@ Prefers phone calls."
             pass.is_err(),
             "an address passed within the customer without a merge"
         );
-        depart(&db, twin).await.unwrap();
+        depart(&db, testing::cli(), twin).await.unwrap();
         assert!(
             by_hand(twin, ada, true).await.is_err(),
             "kept a departed requester"
         );
-        crate::customers::offboard(&db, brightfield).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), brightfield)
+            .await
+            .unwrap();
         assert!(
             by_hand(ada, twin, true).await.is_err(),
             "an offboarded customer"
         );
-        crate::customers::bring_back(&db, brightfield)
+        crate::customers::bring_back(&db, testing::cli(), brightfield)
             .await
             .unwrap();
         let merged = by_hand(ada, twin, true).await;
@@ -2636,12 +2948,24 @@ Prefers phone calls."
     async fn the_database_keeps_the_details_rules(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
-        let quay = crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
+        let quay = crate::sites::create(
+            &db,
+            testing::cli(),
+            harbor,
+            "Quay office",
+            "Molo delle Reti 2",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let set = |column: &'static str, value: &'static str| {
             let db = db.clone();
@@ -2675,8 +2999,9 @@ Prefers phone calls."
 
         // A name taken from a message is kept trimmed.
         let mut tx = db.begin().await.unwrap();
-        let lena = create(
+        let (lena, _) = create(
             &mut tx,
+            testing::cli(),
             brightfield,
             "lena@brightfield.test",
             Some(" Lena Moro "),
@@ -2707,10 +3032,18 @@ Prefers phone calls."
             .await;
         assert!(retire.is_err(), "a site retired with a requester at it");
 
-        let old = crate::sites::create(&db, brightfield, "Old office", "Via del Glicine 3")
+        let old = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Old office",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, testing::cli(), old)
             .await
             .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
         assert!(at(old).await.is_err(), "a retired site");
     }
 
@@ -2729,9 +3062,15 @@ Prefers phone calls."
 
     async fn requester_put_at_a_site_being_retired(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
 
         let mut retiring = db.begin().await.unwrap();

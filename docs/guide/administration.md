@@ -154,7 +154,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 | Category | What it has |
 |---|---|
 | **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note |
-| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details |
+| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-and-what-is-theirs), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | Nothing yet: this version writes no entry of them |
 
@@ -228,8 +228,40 @@ Each change to a setting has an entry, with who made it, from where, and the val
 The names of SLAs, topics, asset kinds and add-ons are in the entries, which stay when a name is changed: do
 not name one after a person.
 
-Changes to customers, the SLA they have included, sites, requesters, assets, services and links leave no
-entry.
+#### Of customers and what is theirs
+
+Of these the entry never says what was written, not even a name: only which card it is, by its internal
+identifier, and which fields changed. The page shows the name that the customer, the requester, the site, the
+asset or the service has now, with the customer it is of, and says when it was offboarded, has departed or was
+retired since. A requester without a name is shown by their first address, and one merged into another by the
+name of the one who remained.
+
+- **Customers**: added, with the names of the fields given; edited, their SLA and their own thresholds
+  included; given a mail domain or an external reference, or without one of them any more; offboarded and
+  brought back.
+- **Requesters**: added; edited, a key requester's contact address included; given an e-mail address, or without
+  one any more; made a key requester, or no longer one; merged, with the entry on the one who remains; moved to
+  another customer, which the entry says; departed and brought back. When an address was of a departed requester,
+  the entry says of whom.
+- **Sites**: added, edited, retired.
+- **Assets**: added, edited, retired; linked into another; linked to an add-on, or not, when a link proposal is
+  accepted or discarded.
+- **Services**: added, edited, retired; given to a customer or taken from one; set to run on an asset, or no
+  longer.
+- **Imports**: one entry for each, with how many customers, sites, requesters and assets it added and edited,
+  whichever they were. A preview has none, nor has an import that changes nothing.
+- **What an add-on changes of its assets**: one entry for each round, with how many it added, edited, retired,
+  brought back and unlinked, and from when to when. A round is over when the add-on has sent nothing for 30
+  seconds, so its entry comes a little later; one that goes on has an entry every hour. An add-on that sends
+  the same assets again and again leaves none.
+
+**The core** makes requesters too: for an e-mail from a new address of a customer's mail domain, and at a first
+sign-in to the portal. Their entries say for which of the two and have no address, as it would be the
+requester's own. When an agent opens a ticket for a new address, or from a message in the inbox, or moves a
+ticket with its requester, what that does to the requester has its entry, by the agent.
+
+What follows from a change has no entry of its own: a requester who departs or is moved is no longer a key
+requester and holds no assets, and a site that is retired is no longer that of anyone.
 
 ### Of operation
 
@@ -291,8 +323,9 @@ starts.
 
 **An account no agent has** is shown as such, without what was typed: it may have been a password typed in
 the wrong field. The names of agents and roles are those of that moment, also when they have changed
-since; of a very long one, as of a very long URL, the entry has the beginning. Customers are shown by
-their current name, as the record does not keep it; one that is no longer there is only said to be so.
+since; of a very long one, as of a very long URL, the entry has the beginning. Customers,
+requesters, sites, assets and services are shown by their current name, as the record does not keep it; one
+that is no longer there is only said to be so.
 Requesters' sign-ins to the portal are not in the record. No entry holds a
 password, a token, what a ticket says or who its requester is. Three cases leave no entry: a password typed
 while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
@@ -318,8 +351,8 @@ Above the entries, choose what to look for. The filters work together:
   severe ones too.
 - **Who did it**: an agent, deactivated ones included, any agent, the command line, the core itself, the
   add-on itself, or nobody known, as for a failed sign-in.
-- **What it concerns**: an agent, a role, also one removed since, or something else, such as any add-on or
-  the accounts no agent has.
+- **What it concerns**: an agent, a role, also one removed since, or something else, such as any add-on,
+  any customer or the accounts no agent has.
 - **What happened**: one kind of entry.
 
 The list has the names agents and roles have now, and finds their entries under earlier names too. The
@@ -338,8 +371,9 @@ the most recent first. It takes the same permission as reading the record.
 - The columns `before` and `after` have the values of a change as `name: value`, and `after` has what an
   export was asked for. A value that has names of its own, such as the times of an SLA, is in brackets, as in
   `limit: (amount: 4, unit: hours)`. Customers have the name they have as you make the file; one that is no
-  longer there has its internal identifier. Semicolons stand between the values and commas between the items
-  of a list, such as permissions. A name with either in it, with a bracket, or that could be read as something
+  longer there has its internal identifier. So have a requester, a site, an asset and a service, always, and
+  the customer an entry concerns, in `concerns_id`: the file has no name of a requester.
+  Semicolons stand between the values and commas between the items of a list, such as permissions. A name with either in it, with a bracket, or that could be read as something
   else, is in quotation marks.
 - `id` tells each entry from the others, and is `entry` in its line in the core's own log.
 - An apostrophe stands before each `=`, `+`, `-` or `@` that would start a cell in a name or a value, so

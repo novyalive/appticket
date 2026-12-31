@@ -181,9 +181,14 @@ async fn waiting(
     );
     let mut tx = db.begin().await.unwrap();
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
-    let routed = crate::mail::route(&mut tx, &crate::clock::Clock::system(), &incoming)
-        .await
-        .unwrap();
+    let routed = crate::mail::route(
+        &mut tx,
+        &crate::clock::Clock::system(),
+        &incoming,
+        &mut None,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(routed, crate::mail::Routed::Inbox, "{subject}");
     let inbox = agent.get("/api/inbox").await;
@@ -220,7 +225,9 @@ async fn a_ticket_opened_from_an_inbox_message_on_a_closed_ticket_follows_it(db:
         Some(&reply),
     )
     .await;
-    crate::requesters::depart(&db, desk.ada).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), desk.ada)
+        .await
+        .unwrap();
     let from_ada_departed = waiting(
         &db,
         &desk.agent,
@@ -303,7 +310,9 @@ async fn an_inbox_message_gives_the_closed_ticket_that_a_ticket_opened_from_it_f
     ticket("open@brightfield.test").await;
     let closed_later = ticket("later@brightfield.test").await;
     // Everything from a departed requester waits in the inbox, answers to an open ticket too.
-    crate::requesters::depart(&db, desk.ada).await.unwrap();
+    crate::requesters::depart(&db, testing::cli(), desk.ada)
+        .await
+        .unwrap();
 
     // Of the tickets named, the last has the latest message.
     let closed_then_open = format!("{printer}\r\nReferences: {printer} <open@brightfield.test>");
@@ -375,7 +384,9 @@ async fn tickets_opened_from_the_inbox_by_a_limited_agent_follow_a_closed_ticket
     let coldwater = testing::customer(&db, "Coldwater").await;
     let olga = testing::requester(&db, desk.oakmont, "olga@oakmont.test").await;
     for departed in [desk.otto, olga] {
-        crate::requesters::depart(&db, departed).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), departed)
+            .await
+            .unwrap();
     }
     let reply = format!("<{PRINTER_JAMS}>");
     let by_hand = waiting(

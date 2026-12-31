@@ -37,21 +37,26 @@ async fn shared_services(db: &PgPool) -> SharedServices {
     let brightfield_spare = testing::asset(db, brightfield, "Computer", "PC-BF-02").await;
     let oakmont_computer = testing::asset(db, oakmont, "Computer", "PC-OM-01").await;
     let oakmont_spare = testing::asset(db, oakmont, "Computer", "PC-OM-02").await;
-    let mail = catalog::create_service(db, "Hosted mail", "Mailboxes and calendars")
-        .await
-        .unwrap();
-    let backup = catalog::create_service(db, "Backup", "Nightly copies")
+    let mail =
+        catalog::create_service(db, testing::cli(), "Hosted mail", "Mailboxes and calendars")
+            .await
+            .unwrap();
+    let backup = catalog::create_service(db, testing::cli(), "Backup", "Nightly copies")
         .await
         .unwrap();
     for (service, customer) in [(mail, brightfield), (mail, oakmont), (backup, oakmont)] {
-        catalog::use_service(db, service, customer).await.unwrap();
+        catalog::use_service(db, testing::cli(), service, customer)
+            .await
+            .unwrap();
     }
     for (service, asset) in [
         (mail, brightfield_computer),
         (mail, oakmont_computer),
         (backup, oakmont_spare),
     ] {
-        catalog::runs_on(db, service, asset, true).await.unwrap();
+        catalog::runs_on(db, testing::cli(), service, asset, true)
+            .await
+            .unwrap();
     }
     SharedServices {
         brightfield,

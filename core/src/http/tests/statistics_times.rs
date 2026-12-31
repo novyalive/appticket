@@ -416,7 +416,7 @@ async fn an_announcement_is_no_first_response(db: PgPool) {
     let sam = "sam@northgate.test";
     testing::requester(&desk.db, help_desk, sam).await;
     let kim = testing::requester(&desk.db, desk.brightfield, "kim@brightfield.test").await;
-    crate::key_requesters::mark(&desk.db, kim, None)
+    crate::key_requesters::mark(&desk.db, testing::cli(), kim, None)
         .await
         .unwrap();
     let parent = desk.writes(sam, "2026-03-03T08:00:00Z").await;
@@ -516,7 +516,7 @@ async fn the_tickets_resolved_with_a_single_reply_are_counted(db: PgPool) {
     let to_keys = desk.opens(desk.brightfield, "2026-03-04T08:00:00Z").await;
     for name in ["kim@brightfield.test", "noor@brightfield.test"] {
         let key = testing::requester(&desk.db, desk.brightfield, name).await;
-        crate::key_requesters::mark(&desk.db, key, None)
+        crate::key_requesters::mark(&desk.db, testing::cli(), key, None)
             .await
             .unwrap();
     }
@@ -689,7 +689,7 @@ async fn a_ticket_closed_unresolved_has_no_solution_nor_an_add_on_s_a_first_resp
 
     desk.at("2026-03-04T08:00:00Z");
     let kim = testing::requester(&desk.db, desk.brightfield, "kim@brightfield.test").await;
-    crate::key_requesters::mark(&desk.db, kim, None)
+    crate::key_requesters::mark(&desk.db, testing::cli(), kim, None)
         .await
         .unwrap();
     let watchtower = addon(

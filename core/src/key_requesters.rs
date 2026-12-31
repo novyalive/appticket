@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Result, rule};
+use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 /// A requester who speaks for their customer.
 #[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
@@ -89,7 +90,12 @@ pub(crate) fn someone_to_reply_to(keys: Vec<KeyRequester>) -> Result<Vec<KeyRequ
 /// of their addresses; for a key requester already, it changes their contact address. Without
 /// one, a requester with a single address is written to there, and a key requester keeps theirs.
 /// A departed requester cannot be one, and an offboarded customer's requesters do not change.
-pub async fn mark(db: &PgPool, requester: Uuid, contact_address: Option<&str>) -> Result<()> {
+pub async fn mark(
+    db: &PgPool,
+    recording: Recording<'_>,
+    requester: Uuid,
+    contact_address: Option<&str>,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     let customer = crate::requesters::lock_with_customer(&mut tx, requester).await?;
     let (departed, current): (bool, Option<String>) = sqlx::query_as(
@@ -107,7 +113,7 @@ pub async fn mark(db: &PgPool, requester: Uuid, contact_address: Option<&str>) -
     let picked = contact_address
         .map(|a| a.trim().to_lowercase())
         .filter(|a| !a.is_empty());
-    let contact = match (picked, current, addresses.as_slice()) {
+    let contact = match (picked, current.clone(), addresses.as_slice()) {
         (Some(picked), _, addresses) if addresses.contains(&picked) => picked,
         (Some(picked), _, _) => {
             return rule(format!(
@@ -122,6 +128,11 @@ pub async fn mark(db: &PgPool, requester: Uuid, contact_address: Option<&str>) -
             );
         }
     };
+    let done = match current {
+        Some(current) if current == contact => return Ok(()),
+        Some(_) => What::RequesterEdited(&["contact_address"]),
+        None => What::RequesterMadeKeyRequester,
+    };
     sqlx::query(
         "INSERT INTO key_requesters (requester_id, customer_id, contact_address)
          VALUES ($1, $2, $3)
@@ -132,19 +143,18 @@ pub async fn mark(db: &PgPool, requester: Uuid, contact_address: Option<&str>) -
     .bind(&contact)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    Ok(())
+    record_and_commit(tx, recording, done, &Concerned::Requester(requester)).await
 }
 
 /// Makes a key requester a plain requester of their customer again.
-pub async fn unmark(db: &PgPool, requester: Uuid) -> Result<()> {
+pub async fn unmark(db: &PgPool, recording: Recording<'_>, requester: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     crate::requesters::lock_with_customer(&mut tx, requester).await?;
     if unmark_in(&mut tx, requester).await?.is_none() {
         return rule("the requester is not a key requester");
     }
-    tx.commit().await?;
-    Ok(())
+    let ended = What::RequesterNoLongerKeyRequester;
+    record_and_commit(tx, recording, ended, &Concerned::Requester(requester)).await
 }
 
 /// Removes the requester from their customer's key requesters, with the requester locked; returns
@@ -185,12 +195,20 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
+
+        mark(&db, testing::cli(), ada, Some(" ADA@home.test "))
             .await
             .unwrap();
-
-        mark(&db, ada, Some(" ADA@home.test ")).await.unwrap();
-        mark(&db, lena, None).await.unwrap();
+        mark(&db, testing::cli(), lena, None).await.unwrap();
         assert_eq!(
             contacts(&db, brightfield).await,
             [
@@ -200,13 +218,18 @@ mod tests {
         );
 
         // Marking again changes the contact address; unmarking leaves a plain requester.
-        mark(&db, ada, Some("ada@brightfield.test")).await.unwrap();
-        unmark(&db, lena).await.unwrap();
+        mark(&db, testing::cli(), ada, Some("ada@brightfield.test"))
+            .await
+            .unwrap();
+        unmark(&db, testing::cli(), lena).await.unwrap();
         assert_eq!(
             contacts(&db, brightfield).await,
             [(ada, Some("ada@brightfield.test".to_owned())), (lena, None)]
         );
-        assert!(matches!(unmark(&db, lena).await, Err(Error::Rule(_))));
+        assert!(matches!(
+            unmark(&db, testing::cli(), lena).await,
+            Err(Error::Rule(_))
+        ));
     }
 
     /// A key requester is written to at one of their own addresses, picked when they have several,
@@ -216,13 +239,19 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
         let refused = |requester: Uuid, contact: Option<&'static str>| {
             let db = db.clone();
             async move {
-                match mark(&db, requester, contact).await {
+                match mark(&db, testing::cli(), requester, contact).await {
                     Err(Error::Rule(why)) => why,
                     other => panic!("marked: {other:?}"),
                 }
@@ -235,7 +264,9 @@ mod tests {
                 .await
                 .contains("not one of")
         );
-        crate::requesters::depart(&db, lena).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), lena)
+            .await
+            .unwrap();
         assert!(refused(lena, None).await.contains("departed"));
         assert_eq!(
             contacts(&db, brightfield).await,
@@ -249,11 +280,15 @@ mod tests {
     async fn departing_ends_being_a_key_requester(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
-        mark(&db, ada, None).await.unwrap();
+        mark(&db, testing::cli(), ada, None).await.unwrap();
 
-        crate::requesters::depart(&db, ada).await.unwrap();
+        crate::requesters::depart(&db, testing::cli(), ada)
+            .await
+            .unwrap();
         assert_eq!(contacts(&db, brightfield).await, [(ada, None)]);
-        crate::requesters::bring_back(&db, ada).await.unwrap();
+        crate::requesters::bring_back(&db, testing::cli(), ada)
+            .await
+            .unwrap();
         assert_eq!(contacts(&db, brightfield).await, [(ada, None)]);
     }
 
@@ -267,8 +302,8 @@ mod tests {
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let hers = testing::ticket(&db, brightfield, Some(lena), "l1@brightfield.test").await;
-        mark(&db, ada, None).await.unwrap();
-        mark(&db, lena, None).await.unwrap();
+        mark(&db, testing::cli(), ada, None).await.unwrap();
+        mark(&db, testing::cli(), lena, None).await.unwrap();
         // The agent is told before moving.
         let preview = crate::requesters::move_preview(&db, ada, harbor)
             .await
@@ -277,7 +312,7 @@ mod tests {
 
         crate::requesters::move_to_customer(
             &db,
-            &crate::clock::Clock::system(),
+            testing::cli(),
             ada,
             harbor,
             testing::desk(&db).await,
@@ -287,7 +322,7 @@ mod tests {
         .unwrap();
         tickets::move_to_customer(
             &db,
-            &crate::clock::Clock::system(),
+            testing::cli(),
             hers,
             harbor,
             RequesterMove::Move,
@@ -310,14 +345,14 @@ mod tests {
     async fn key_requesters_being_written_to_are_not_unmarked_meanwhile(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        mark(&db, lena, None).await.unwrap();
+        mark(&db, testing::cli(), lena, None).await.unwrap();
 
         let mut writing = db.begin().await.unwrap();
         let keys = to_reply_to(&mut writing, brightfield).await.unwrap();
         assert_eq!(keys[0].contact_address, "lena@brightfield.test");
         let unmarking = tokio::spawn({
             let db = db.clone();
-            async move { unmark(&db, lena).await }
+            async move { unmark(&db, testing::cli(), lena).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(!unmarking.is_finished(), "unmarked while being written to");
@@ -336,7 +371,7 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        mark(&db, lena, None).await.unwrap();
+        mark(&db, testing::cli(), lena, None).await.unwrap();
         let hers = testing::ticket(&db, brightfield, Some(lena), "l1@brightfield.test").await;
 
         // As resolving the children does: the key requesters first, then the tickets.
@@ -349,7 +384,7 @@ mod tests {
             async move {
                 tickets::move_to_customer(
                     &db,
-                    &crate::clock::Clock::system(),
+                    testing::cli(),
                     hers,
                     harbor,
                     RequesterMove::Move,
@@ -384,12 +419,16 @@ mod tests {
         let twin = testing::requester(&db, brightfield, "a.ferrini@home.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
         let third = testing::requester(&db, brightfield, "lena.r@studio.test").await;
-        mark(&db, twin, None).await.unwrap();
-        mark(&db, lena, None).await.unwrap();
-        mark(&db, third, None).await.unwrap();
+        mark(&db, testing::cli(), twin, None).await.unwrap();
+        mark(&db, testing::cli(), lena, None).await.unwrap();
+        mark(&db, testing::cli(), third, None).await.unwrap();
 
-        crate::requesters::merge(&db, ada, twin).await.unwrap();
-        crate::requesters::merge(&db, lena, third).await.unwrap();
+        crate::requesters::merge(&db, testing::cli(), ada, twin)
+            .await
+            .unwrap();
+        crate::requesters::merge(&db, testing::cli(), lena, third)
+            .await
+            .unwrap();
         assert_eq!(
             contacts(&db, brightfield).await,
             [
@@ -406,23 +445,28 @@ mod tests {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         for address in ["ada@home.test", "ada.f@studio.test"] {
-            crate::requesters::add_address(&db, ada, address, &CustomerAccess::All)
+            crate::requesters::add_address(&db, testing::cli(), ada, address, &CustomerAccess::All)
                 .await
                 .unwrap();
         }
-        mark(&db, ada, Some("ada@home.test")).await.unwrap();
+        mark(&db, testing::cli(), ada, Some("ada@home.test"))
+            .await
+            .unwrap();
 
         let Err(Error::Rule(why)) =
-            crate::requesters::remove_address(&db, ada, "ada@home.test", None).await
+            crate::requesters::remove_address(&db, testing::cli(), ada, "ada@home.test", None)
+                .await
         else {
             panic!("the contact address was removed");
         };
         assert!(why.contains("contact address"), "{why}");
-        crate::requesters::remove_address(&db, ada, "ada.f@studio.test", None)
+        crate::requesters::remove_address(&db, testing::cli(), ada, "ada.f@studio.test", None)
             .await
             .unwrap();
-        mark(&db, ada, Some("ada@brightfield.test")).await.unwrap();
-        crate::requesters::remove_address(&db, ada, "ada@home.test", None)
+        mark(&db, testing::cli(), ada, Some("ada@brightfield.test"))
+            .await
+            .unwrap();
+        crate::requesters::remove_address(&db, testing::cli(), ada, "ada@home.test", None)
             .await
             .unwrap();
         assert_eq!(
@@ -484,9 +528,15 @@ mod tests {
         let harbor = testing::customer(&db, "Harbor Lane").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-        crate::requesters::add_address(&db, ada, "ada@home.test", &CustomerAccess::All)
-            .await
-            .unwrap();
+        crate::requesters::add_address(
+            &db,
+            testing::cli(),
+            ada,
+            "ada@home.test",
+            &CustomerAccess::All,
+        )
+        .await
+        .unwrap();
 
         // Written to at another requester's address, or at an address of nobody.
         for address in ["lena@brightfield.test", "ada@elsewhere.test"] {

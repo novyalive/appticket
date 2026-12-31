@@ -2747,7 +2747,43 @@
                 "security_record.entries_removed",
                 "setting.missing",
                 "setting.given",
-                "ticket.passage_removed"
+                "ticket.passage_removed",
+                "customer.created",
+                "customer.edited",
+                "customer.domain_added",
+                "customer.domain_removed",
+                "customer.reference_added",
+                "customer.reference_removed",
+                "customer.offboarded",
+                "customer.brought_back",
+                "requester.created",
+                "requester.edited",
+                "requester.address_added",
+                "requester.address_removed",
+                "requester.made_key_requester",
+                "requester.no_longer_key_requester",
+                "requester.merged",
+                "requester.moved",
+                "requester.departed",
+                "requester.brought_back",
+                "site.created",
+                "site.edited",
+                "site.retired",
+                "asset.created",
+                "asset.edited",
+                "asset.retired",
+                "asset.linked_into",
+                "asset.addon_linked",
+                "asset.link_proposal_discarded",
+                "service.created",
+                "service.edited",
+                "service.retired",
+                "service.customer_added",
+                "service.customer_removed",
+                "service.asset_added",
+                "service.asset_removed",
+                "import.applied",
+                "addon.assets_changed"
               ]
             }
           },
@@ -3012,7 +3048,43 @@
                 "security_record.entries_removed",
                 "setting.missing",
                 "setting.given",
-                "ticket.passage_removed"
+                "ticket.passage_removed",
+                "customer.created",
+                "customer.edited",
+                "customer.domain_added",
+                "customer.domain_removed",
+                "customer.reference_added",
+                "customer.reference_removed",
+                "customer.offboarded",
+                "customer.brought_back",
+                "requester.created",
+                "requester.edited",
+                "requester.address_added",
+                "requester.address_removed",
+                "requester.made_key_requester",
+                "requester.no_longer_key_requester",
+                "requester.merged",
+                "requester.moved",
+                "requester.departed",
+                "requester.brought_back",
+                "site.created",
+                "site.edited",
+                "site.retired",
+                "asset.created",
+                "asset.edited",
+                "asset.retired",
+                "asset.linked_into",
+                "asset.addon_linked",
+                "asset.link_proposal_discarded",
+                "service.created",
+                "service.edited",
+                "service.retired",
+                "service.customer_added",
+                "service.customer_removed",
+                "service.asset_added",
+                "service.asset_removed",
+                "import.applied",
+                "addon.assets_changed"
               ]
             }
           },
@@ -14192,6 +14264,16 @@
           "type": "string"
         }
       },
+      "Became": {
+        "type": "string",
+        "description": "What became of a customer, a requester, a site, an asset or a service.",
+        "enum": [
+          "offboarded",
+          "departed",
+          "merged",
+          "retired"
+        ]
+      },
       "ByWhom": {
         "type": "string",
         "description": "Who an entry says did it.",
@@ -14336,7 +14418,13 @@
           "mail_reading",
           "mail_sending",
           "setting",
-          "ticket"
+          "ticket",
+          "customer",
+          "requester",
+          "site",
+          "asset",
+          "service",
+          "import"
         ]
       },
       "Conflict": {
@@ -16193,7 +16281,43 @@
           "security_record.entries_removed",
           "setting.missing",
           "setting.given",
-          "ticket.passage_removed"
+          "ticket.passage_removed",
+          "customer.created",
+          "customer.edited",
+          "customer.domain_added",
+          "customer.domain_removed",
+          "customer.reference_added",
+          "customer.reference_removed",
+          "customer.offboarded",
+          "customer.brought_back",
+          "requester.created",
+          "requester.edited",
+          "requester.address_added",
+          "requester.address_removed",
+          "requester.made_key_requester",
+          "requester.no_longer_key_requester",
+          "requester.merged",
+          "requester.moved",
+          "requester.departed",
+          "requester.brought_back",
+          "site.created",
+          "site.edited",
+          "site.retired",
+          "asset.created",
+          "asset.edited",
+          "asset.retired",
+          "asset.linked_into",
+          "asset.addon_linked",
+          "asset.link_proposal_discarded",
+          "service.created",
+          "service.edited",
+          "service.retired",
+          "service.customer_added",
+          "service.customer_removed",
+          "service.asset_added",
+          "service.asset_removed",
+          "import.applied",
+          "addon.assets_changed"
         ]
       },
       "KnownUnit": {
@@ -16524,6 +16648,45 @@
           }
         ],
         "description": "The unit of a measure: one the core formats, or a text shown as the add-on gave it."
+      },
+      "Mentioned": {
+        "type": "object",
+        "description": "What an entry has by its identifier alone, as it is when the entry is read.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "became": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Became",
+                "description": "What became of it; null while it is in use."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The customer a requester, a site or an asset is of now; null for the others."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "As the entry has it."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it has now. A requester without a name has their first address, and is null when they have\nnone left either. One merged into another since has the name of that one."
+          }
+        }
       },
       "MergedRequester": {
         "type": "object",
@@ -18988,7 +19151,8 @@
           "at",
           "by_whom",
           "concerns",
-          "customers"
+          "customers",
+          "mentioned"
         ],
         "properties": {
           "address": {
@@ -19054,14 +19218,14 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The agent, the role, the add-on, the SLA, the topic, the asset kind or the ticket it concerns; null\nfor all else, which there is one of, and for an account that no agent has."
+            "description": "The agent, the role, the add-on, the SLA, the topic, the asset kind, the ticket, the customer, the\nrequester, the site, the asset or the service it concerns; null for all else, which there is one of,\nand for an account that no agent has."
           },
           "concerns_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A topic has\nits place in the list, in English, such as `Account › Unlock`, and a ticket its number.\nA name, an address or the URL of an identity provider or an add-on of more than 255 characters is\ncut in the entry, `…` in the place of the rest. An account that no agent has is only said to be\nunknown, without what was typed for it. Null for what `concerns_id` is null for."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A topic has\nits place in the list, in English, such as `Account › Unlock`, and a ticket its number.\nA name, an address or the URL of an identity provider or an add-on of more than 255 characters is\ncut in the entry, `…` in the place of the rest. An account that no agent has is only said to be\nunknown, without what was typed for it. Null for what `concerns_id` is null for, and for a customer,\na requester, a site, an asset or a service: the entry does not hold their names, and `mentioned` has\nthe one of now."
           },
           "customers": {
             "type": "array",
@@ -19076,6 +19240,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/Kind"
+          },
+          "mentioned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mentioned"
+            },
+            "description": "The customer, the requester, the site, the asset or the service the entry concerns, and the\nrequesters and assets in `before` and `after`, as they are now: the entry has their identifiers alone."
           },
           "refused_for": {
             "type": [

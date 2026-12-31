@@ -24,12 +24,24 @@ async fn customers(db: &PgPool) -> Customers {
     let brightfield = testing::customer(db, "Brightfield").await;
     let oakmont = testing::customer(db, "Oakmont").await;
     let help_desk = testing::help_desk(db).await;
-    crate::customers::add_domain(db, brightfield, "brightfield.test", &CustomerAccess::All)
-        .await
-        .unwrap();
-    crate::customers::add_domain(db, oakmont, "oakmont.test", &CustomerAccess::All)
-        .await
-        .unwrap();
+    crate::customers::add_domain(
+        db,
+        testing::cli(),
+        brightfield,
+        "brightfield.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
+    crate::customers::add_domain(
+        db,
+        testing::cli(),
+        oakmont,
+        "oakmont.test",
+        &CustomerAccess::All,
+    )
+    .await
+    .unwrap();
 
     let ada = testing::requester(db, brightfield, "ada@brightfield.test").await;
     testing::ticket(db, brightfield, Some(ada), "<b1@brightfield.test>").await;
@@ -119,7 +131,9 @@ async fn the_list_of_all_customers_holds_only_those_within_the_access(db: PgPool
 async fn the_list_of_active_customers_holds_only_those_within_the_access(db: PgPool) {
     let c = customers(&db).await;
     let fernhill = testing::customer(&db, "Fernhill").await;
-    crate::customers::offboard(&db, fernhill).await.unwrap();
+    crate::customers::offboard(&db, testing::cli(), fernhill)
+        .await
+        .unwrap();
     let lena = agent_with(
         &db,
         "lena@northgate.test",

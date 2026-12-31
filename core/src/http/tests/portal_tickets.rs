@@ -63,11 +63,13 @@ async fn desk(db: &PgPool) -> Desk {
     let ada = testing::requester(db, brightfield, "ada@brightfield.test").await;
     let kim = testing::requester(db, brightfield, "kim@brightfield.test").await;
     let otto = testing::requester(db, oakmont, "otto@oakmont.test").await;
-    crate::key_requesters::mark(db, kim, None).await.unwrap();
-    let mail = crate::catalog::create_service(db, "Hosted mail", "")
+    crate::key_requesters::mark(db, testing::cli(), kim, None)
         .await
         .unwrap();
-    crate::catalog::use_service(db, mail, brightfield)
+    let mail = crate::catalog::create_service(db, testing::cli(), "Hosted mail", "")
+        .await
+        .unwrap();
+    crate::catalog::use_service(db, testing::cli(), mail, brightfield)
         .await
         .unwrap();
 

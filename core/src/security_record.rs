@@ -4,7 +4,7 @@
 //! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
 //! are on, of how long the record itself is kept and of the syslog server it is sent to, the passages
 //! removed from messages and notes, and what agents export; of configuration, the changes to the
-//! installation's other settings; of operation, how the product runs: the core's starts and stops
+//! installation's other settings and to customers, requesters, sites, assets and services; of operation, how the product runs: the core's starts and stops
 //! ([`crate::core_runs`]) and what fails and works again ([`crate::faults`]). Nobody changes an entry, and
 //! only the core removes it, once its retention time has passed ([`retention`]).
 //!
@@ -20,12 +20,14 @@
 //! a PDF, which the browser prints, is written when the page is about to.
 //!
 //! An entry never holds a password, a token, a secret, what in a URL may be one ([`without_secrets`]), or
-//! what was typed for an account that no agent has, and has a customer by its identifier only: entries
-//! never change, while a customer's name may have to.
+//! what was typed for an account that no agent has, and has a customer, a requester, a site, an asset or a
+//! service by its identifier only, with the names of the fields that changed and never what they
+//! say: entries never change, while who these are may have to. Their names are looked up as the
+//! entry is read ([`Mentioned`]).
 //! Each goes to the core's own log too, once it is committed, and to the syslog server if there is one
 //! ([`forwarding`]).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -426,6 +428,167 @@ pub enum Kind {
     #[serde(rename = "ticket.passage_removed")]
     #[sqlx(rename = "ticket.passage_removed")]
     PassageRemoved,
+    /// A customer was created: `after` has the names of the fields it was given in `fields`.
+    #[serde(rename = "customer.created")]
+    #[sqlx(rename = "customer.created")]
+    CustomerCreated,
+    /// A customer was edited, the SLA it has included: `after` has the names of the fields that changed
+    /// in `fields`, never what they say.
+    #[serde(rename = "customer.edited")]
+    #[sqlx(rename = "customer.edited")]
+    CustomerEdited,
+    /// A mail domain was registered on a customer. The entry does not say which.
+    #[serde(rename = "customer.domain_added")]
+    #[sqlx(rename = "customer.domain_added")]
+    CustomerDomainAdded,
+    /// A mail domain was taken from a customer. The entry does not say which.
+    #[serde(rename = "customer.domain_removed")]
+    #[sqlx(rename = "customer.domain_removed")]
+    CustomerDomainRemoved,
+    /// A customer was given an external reference. The entry does not say which.
+    #[serde(rename = "customer.reference_added")]
+    #[sqlx(rename = "customer.reference_added")]
+    CustomerReferenceAdded,
+    /// An external reference was taken from a customer. The entry does not say which.
+    #[serde(rename = "customer.reference_removed")]
+    #[sqlx(rename = "customer.reference_removed")]
+    CustomerReferenceRemoved,
+    /// A customer was offboarded.
+    #[serde(rename = "customer.offboarded")]
+    #[sqlx(rename = "customer.offboarded")]
+    CustomerOffboarded,
+    /// An offboarded customer was brought back.
+    #[serde(rename = "customer.brought_back")]
+    #[sqlx(rename = "customer.brought_back")]
+    CustomerBroughtBack,
+    /// A requester was created: `after` has their customer in `customer_id`; in `from`, `incoming_mail`
+    /// or `portal` when the core made them for an e-mail or a sign-in to the portal; and in
+    /// `address_from_requester_id` the departed requester whose address passed to them, if one did.
+    #[serde(rename = "requester.created")]
+    #[sqlx(rename = "requester.created")]
+    RequesterCreated,
+    /// A requester was edited, the contact address of a key requester included: `after` has the names
+    /// of the fields that changed in `fields`, never what they say.
+    #[serde(rename = "requester.edited")]
+    #[sqlx(rename = "requester.edited")]
+    RequesterEdited,
+    /// A requester was given one more e-mail address: `after` has, in `address_from_requester_id`, the
+    /// departed requester it passed from, and is null when it was nobody's.
+    #[serde(rename = "requester.address_added")]
+    #[sqlx(rename = "requester.address_added")]
+    RequesterAddressAdded,
+    /// An e-mail address was taken from a requester.
+    #[serde(rename = "requester.address_removed")]
+    #[sqlx(rename = "requester.address_removed")]
+    RequesterAddressRemoved,
+    /// A requester was made a key requester of their customer.
+    #[serde(rename = "requester.made_key_requester")]
+    #[sqlx(rename = "requester.made_key_requester")]
+    RequesterMadeKeyRequester,
+    /// A key requester was made a plain requester again. One who departs or is moved stops being one
+    /// with that entry alone.
+    #[serde(rename = "requester.no_longer_key_requester")]
+    #[sqlx(rename = "requester.no_longer_key_requester")]
+    RequesterNoLongerKeyRequester,
+    /// A requester was merged into the one the entry concerns, who remains: `after` has the one merged
+    /// in `merged_requester_id`.
+    #[serde(rename = "requester.merged")]
+    #[sqlx(rename = "requester.merged")]
+    RequesterMerged,
+    /// A requester was moved to another customer, with their tickets: `before` and `after` have the two
+    /// in `customer_id`.
+    #[serde(rename = "requester.moved")]
+    #[sqlx(rename = "requester.moved")]
+    RequesterMoved,
+    /// A requester was marked as departed from their customer.
+    #[serde(rename = "requester.departed")]
+    #[sqlx(rename = "requester.departed")]
+    RequesterDeparted,
+    /// A departed requester was brought back.
+    #[serde(rename = "requester.brought_back")]
+    #[sqlx(rename = "requester.brought_back")]
+    RequesterBroughtBack,
+    /// A site was created: `after` has its customer in `customer_id`.
+    #[serde(rename = "site.created")]
+    #[sqlx(rename = "site.created")]
+    SiteCreated,
+    /// A site was edited: `after` has the names of the fields that changed in `fields`, never what they
+    /// say.
+    #[serde(rename = "site.edited")]
+    #[sqlx(rename = "site.edited")]
+    SiteEdited,
+    /// A site was retired.
+    #[serde(rename = "site.retired")]
+    #[sqlx(rename = "site.retired")]
+    SiteRetired,
+    /// An asset was created by hand: `after` has its customer in `customer_id`.
+    #[serde(rename = "asset.created")]
+    #[sqlx(rename = "asset.created")]
+    AssetCreated,
+    /// An asset was edited by hand: `after` has the names of the fields that changed in `fields`, never
+    /// what they say.
+    #[serde(rename = "asset.edited")]
+    #[sqlx(rename = "asset.edited")]
+    AssetEdited,
+    /// An asset was retired by hand.
+    #[serde(rename = "asset.retired")]
+    #[sqlx(rename = "asset.retired")]
+    AssetRetired,
+    /// An asset an add-on supplied was linked by hand into another, and retired: `after` has the other
+    /// in `into_asset_id` and the add-on in `addon`.
+    #[serde(rename = "asset.linked_into")]
+    #[sqlx(rename = "asset.linked_into")]
+    AssetLinkedInto,
+    /// An add-on's link proposal was accepted: the asset is linked to the `addon` that `after` has.
+    #[serde(rename = "asset.addon_linked")]
+    #[sqlx(rename = "asset.addon_linked")]
+    AssetAddonLinked,
+    /// The link proposal of an add-on, in `addon`, for an asset was discarded.
+    #[serde(rename = "asset.link_proposal_discarded")]
+    #[sqlx(rename = "asset.link_proposal_discarded")]
+    AssetLinkProposalDiscarded,
+    /// A service was created.
+    #[serde(rename = "service.created")]
+    #[sqlx(rename = "service.created")]
+    ServiceCreated,
+    /// A service was edited: `after` has the names of the fields that changed in `fields`, never what
+    /// they say.
+    #[serde(rename = "service.edited")]
+    #[sqlx(rename = "service.edited")]
+    ServiceEdited,
+    /// A service was retired.
+    #[serde(rename = "service.retired")]
+    #[sqlx(rename = "service.retired")]
+    ServiceRetired,
+    /// A customer began to use a service: `after` has it in `customer_id`.
+    #[serde(rename = "service.customer_added")]
+    #[sqlx(rename = "service.customer_added")]
+    ServiceCustomerAdded,
+    /// A customer stopped using a service: `after` has it in `customer_id`.
+    #[serde(rename = "service.customer_removed")]
+    #[sqlx(rename = "service.customer_removed")]
+    ServiceCustomerRemoved,
+    /// A service was recorded as running on an asset: `after` has it in `asset_id`.
+    #[serde(rename = "service.asset_added")]
+    #[sqlx(rename = "service.asset_added")]
+    ServiceAssetAdded,
+    /// A service was recorded as no longer running on an asset: `after` has it in `asset_id`.
+    #[serde(rename = "service.asset_removed")]
+    #[sqlx(rename = "service.asset_removed")]
+    ServiceAssetRemoved,
+    /// CSV files were imported: `after` has, for `customers`, `sites`, `requesters` and `assets`, how
+    /// many were `created` and `edited`, where any was. There is no other entry of what an import
+    /// changed.
+    #[serde(rename = "import.applied")]
+    #[sqlx(rename = "import.applied")]
+    ImportApplied,
+    /// An add-on changed the assets it supplies: one entry for all it changed in one run, which is what
+    /// it sent without a pause. `after` has, in `assets`, how many it `created`, `edited`,
+    /// `brought_back`, `retired` and `unlinked` itself from, where any was; the first change in `from`
+    /// and the last one it was at work in `until`.
+    #[serde(rename = "addon.assets_changed")]
+    #[sqlx(rename = "addon.assets_changed")]
+    AddonAssetsChanged,
 }
 
 /// How an agent signs in.
@@ -667,6 +830,128 @@ pub enum What<'a> {
         /// The numbers of the other tickets it went from.
         also_on: &'a [i64],
     },
+    /// The names of the fields given.
+    CustomerCreated(&'a [&'a str]),
+    /// The names of the fields that changed, as for all that are edited.
+    CustomerEdited(&'a [&'a str]),
+    CustomerDomainAdded,
+    CustomerDomainRemoved,
+    CustomerReferenceAdded,
+    CustomerReferenceRemoved,
+    CustomerOffboarded,
+    CustomerBroughtBack,
+    RequesterCreated {
+        customer: Uuid,
+        /// What the core made them for, when it was the core.
+        from: Option<MadeFrom>,
+        /// The departed requester their address passed from.
+        address_from: Option<Uuid>,
+    },
+    RequesterEdited(&'a [&'a str]),
+    RequesterAddressAdded {
+        /// The departed requester it passed from.
+        from: Option<Uuid>,
+    },
+    RequesterAddressRemoved,
+    RequesterMadeKeyRequester,
+    RequesterNoLongerKeyRequester,
+    /// The requester merged into the one it concerns.
+    RequesterMerged(Uuid),
+    /// Their customers before and after.
+    RequesterMoved {
+        before: Uuid,
+        after: Uuid,
+    },
+    RequesterDeparted,
+    RequesterBroughtBack,
+    SiteCreated {
+        customer: Uuid,
+    },
+    SiteEdited(&'a [&'a str]),
+    SiteRetired,
+    AssetCreated {
+        customer: Uuid,
+    },
+    AssetEdited(&'a [&'a str]),
+    AssetRetired,
+    AssetLinkedInto {
+        into: Uuid,
+        /// The add-on it came from, by the name it is registered with, as in the two below.
+        addon: &'a str,
+    },
+    AssetAddonLinked {
+        addon: &'a str,
+    },
+    AssetLinkProposalDiscarded {
+        addon: &'a str,
+    },
+    ServiceCreated,
+    ServiceEdited(&'a [&'a str]),
+    ServiceRetired,
+    /// The customer that begins to use the service.
+    ServiceCustomerAdded(Uuid),
+    ServiceCustomerRemoved(Uuid),
+    /// The asset the service runs on.
+    ServiceAssetAdded(Uuid),
+    ServiceAssetRemoved(Uuid),
+    ImportApplied(&'a Imported),
+    AddonAssetsChanged {
+        assets: &'a AssetsChanged,
+        from: OffsetDateTime,
+        until: OffsetDateTime,
+    },
+}
+
+/// What the core makes a requester for, by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeFrom {
+    IncomingMail,
+    Portal,
+}
+
+/// How many customers, sites, requesters and assets an import created and edited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Imported {
+    #[serde(skip_serializing_if = "CreatedAndEdited::is_none")]
+    pub customers: CreatedAndEdited,
+    #[serde(skip_serializing_if = "CreatedAndEdited::is_none")]
+    pub sites: CreatedAndEdited,
+    #[serde(skip_serializing_if = "CreatedAndEdited::is_none")]
+    pub requesters: CreatedAndEdited,
+    #[serde(skip_serializing_if = "CreatedAndEdited::is_none")]
+    pub assets: CreatedAndEdited,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct CreatedAndEdited {
+    pub created: usize,
+    pub edited: usize,
+}
+
+impl CreatedAndEdited {
+    fn is_none(&self) -> bool {
+        *self == CreatedAndEdited::default()
+    }
+}
+
+/// How many of its assets an add-on changed, by what it did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct AssetsChanged {
+    #[serde(skip_serializing_if = "none")]
+    pub created: i64,
+    #[serde(skip_serializing_if = "none")]
+    pub edited: i64,
+    #[serde(skip_serializing_if = "none")]
+    pub brought_back: i64,
+    #[serde(skip_serializing_if = "none")]
+    pub retired: i64,
+    #[serde(skip_serializing_if = "none")]
+    pub unlinked: i64,
+}
+
+fn none(count: &i64) -> bool {
+    *count == 0
 }
 
 /// A core at work, from its start to its stop.
@@ -911,6 +1196,42 @@ impl What<'_> {
             What::SettingMissing(_) => Kind::SettingMissing,
             What::SettingGiven(_) => Kind::SettingGiven,
             What::PassageRemoved { .. } => Kind::PassageRemoved,
+            What::CustomerCreated(_) => Kind::CustomerCreated,
+            What::CustomerEdited(_) => Kind::CustomerEdited,
+            What::CustomerDomainAdded => Kind::CustomerDomainAdded,
+            What::CustomerDomainRemoved => Kind::CustomerDomainRemoved,
+            What::CustomerReferenceAdded => Kind::CustomerReferenceAdded,
+            What::CustomerReferenceRemoved => Kind::CustomerReferenceRemoved,
+            What::CustomerOffboarded => Kind::CustomerOffboarded,
+            What::CustomerBroughtBack => Kind::CustomerBroughtBack,
+            What::RequesterCreated { .. } => Kind::RequesterCreated,
+            What::RequesterEdited(_) => Kind::RequesterEdited,
+            What::RequesterAddressAdded { .. } => Kind::RequesterAddressAdded,
+            What::RequesterAddressRemoved => Kind::RequesterAddressRemoved,
+            What::RequesterMadeKeyRequester => Kind::RequesterMadeKeyRequester,
+            What::RequesterNoLongerKeyRequester => Kind::RequesterNoLongerKeyRequester,
+            What::RequesterMerged(_) => Kind::RequesterMerged,
+            What::RequesterMoved { .. } => Kind::RequesterMoved,
+            What::RequesterDeparted => Kind::RequesterDeparted,
+            What::RequesterBroughtBack => Kind::RequesterBroughtBack,
+            What::SiteCreated { .. } => Kind::SiteCreated,
+            What::SiteEdited(_) => Kind::SiteEdited,
+            What::SiteRetired => Kind::SiteRetired,
+            What::AssetCreated { .. } => Kind::AssetCreated,
+            What::AssetEdited(_) => Kind::AssetEdited,
+            What::AssetRetired => Kind::AssetRetired,
+            What::AssetLinkedInto { .. } => Kind::AssetLinkedInto,
+            What::AssetAddonLinked { .. } => Kind::AssetAddonLinked,
+            What::AssetLinkProposalDiscarded { .. } => Kind::AssetLinkProposalDiscarded,
+            What::ServiceCreated => Kind::ServiceCreated,
+            What::ServiceEdited(_) => Kind::ServiceEdited,
+            What::ServiceRetired => Kind::ServiceRetired,
+            What::ServiceCustomerAdded(_) => Kind::ServiceCustomerAdded,
+            What::ServiceCustomerRemoved(_) => Kind::ServiceCustomerRemoved,
+            What::ServiceAssetAdded(_) => Kind::ServiceAssetAdded,
+            What::ServiceAssetRemoved(_) => Kind::ServiceAssetRemoved,
+            What::ImportApplied(_) => Kind::ImportApplied,
+            What::AddonAssetsChanged { .. } => Kind::AddonAssetsChanged,
         }
     }
 
@@ -962,11 +1283,30 @@ impl What<'_> {
             }
             server
         };
+        let customer = |id: Uuid| json!({"customer_id": id});
+        let asset = |id: Uuid| json!({"asset_id": id});
         match *self {
             What::SignedIn(_)
             | What::SignInFailed(_)
             | What::SignInRefused(_)
-            | What::SignedOut => (None, None),
+            | What::SignedOut
+            // Their kind says it all.
+            | What::CustomerDomainAdded
+            | What::CustomerDomainRemoved
+            | What::CustomerReferenceAdded
+            | What::CustomerReferenceRemoved
+            | What::CustomerOffboarded
+            | What::CustomerBroughtBack
+            | What::RequesterAddressAdded { from: None }
+            | What::RequesterAddressRemoved
+            | What::RequesterMadeKeyRequester
+            | What::RequesterNoLongerKeyRequester
+            | What::RequesterDeparted
+            | What::RequesterBroughtBack
+            | What::SiteRetired
+            | What::AssetRetired
+            | What::ServiceCreated
+            | What::ServiceRetired => (None, None),
             What::AgentAdded {
                 email,
                 role,
@@ -1180,6 +1520,59 @@ impl What<'_> {
                 }
                 (None, Some(removed))
             }
+            What::CustomerCreated(fields)
+            | What::CustomerEdited(fields)
+            | What::RequesterEdited(fields)
+            | What::SiteEdited(fields)
+            | What::AssetEdited(fields)
+            | What::ServiceEdited(fields) => (None, Some(json!({"fields": fields}))),
+            What::RequesterCreated {
+                customer: of,
+                from,
+                address_from,
+            } => {
+                let mut created = customer(of);
+                if let Some(from) = from {
+                    created["from"] = json!(from);
+                }
+                if let Some(departed) = address_from {
+                    created["address_from_requester_id"] = json!(departed);
+                }
+                (None, Some(created))
+            }
+            What::RequesterAddressAdded {
+                from: Some(departed),
+            } => (None, Some(json!({"address_from_requester_id": departed}))),
+            What::RequesterMerged(merged) => {
+                (None, Some(json!({"merged_requester_id": merged})))
+            }
+            What::RequesterMoved { before, after } => both(customer(before), customer(after)),
+            What::SiteCreated { customer: of } | What::AssetCreated { customer: of } => {
+                (None, Some(customer(of)))
+            }
+            What::AssetLinkedInto { into, addon } => {
+                (None, Some(json!({"into_asset_id": into, "addon": addon})))
+            }
+            What::AssetAddonLinked { addon } | What::AssetLinkProposalDiscarded { addon } => {
+                (None, Some(json!({"addon": addon})))
+            }
+            What::ServiceCustomerAdded(user) | What::ServiceCustomerRemoved(user) => {
+                (None, Some(customer(user)))
+            }
+            What::ServiceAssetAdded(id) | What::ServiceAssetRemoved(id) => (None, Some(asset(id))),
+            What::ImportApplied(imported) => (None, Some(json!(imported))),
+            What::AddonAssetsChanged {
+                assets,
+                from,
+                until,
+            } => (
+                None,
+                Some(json!({
+                    "assets": assets,
+                    "from": instant(from),
+                    "until": instant(until),
+                })),
+            ),
         }
     }
 
@@ -1195,7 +1588,10 @@ impl What<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Concerned {
     /// An agent, deactivated or not.
-    Agent { id: Uuid, name: String },
+    Agent {
+        id: Uuid,
+        name: String,
+    },
     /// An account no agent has. What was typed or claimed for it is not kept: it may be a password.
     Unknown,
     /// A role, by the name it had before the change; when it is renamed and given other permissions at
@@ -1204,7 +1600,10 @@ pub enum Concerned {
     /// The agents to come, for what they get when nobody says otherwise.
     NewAgents,
     /// An add-on, by the name it is registered with.
-    Addon { id: Uuid, name: String },
+    Addon {
+        id: Uuid,
+        name: String,
+    },
     /// Whether agents can sign in with a local password.
     LocalSignIn,
     /// Whether requesters can sign in to the portal with a link sent by e-mail.
@@ -1226,7 +1625,10 @@ pub enum Concerned {
     /// A topic, by its place in the list before the change.
     Topic(NamedTopic),
     /// An asset kind, by the name it had before the change.
-    AssetKind { id: Uuid, name: String },
+    AssetKind {
+        id: Uuid,
+        name: String,
+    },
     /// Which add-on's live details agents read when several give the same.
     LiveDetailsOrder,
     /// The core itself.
@@ -1240,7 +1642,18 @@ pub enum Concerned {
     /// A setting of the installation, which the values name.
     Setting,
     /// A ticket, by its number. Never by its title, which a requester may have written.
-    Ticket { id: Uuid, number: String },
+    Ticket {
+        id: Uuid,
+        number: String,
+    },
+    /// A customer, by its identifier alone as the four below: its name is looked up as the entry is read.
+    Customer(Uuid),
+    Requester(Uuid),
+    Site(Uuid),
+    Asset(Uuid),
+    Service(Uuid),
+    /// The importing of CSV files.
+    Import,
 }
 
 impl Concerned {
@@ -1267,31 +1680,39 @@ impl Concerned {
     }
 
     /// What it is, with its identifier and its name when it has them.
-    fn stored(&self) -> (Concerns, Option<(Uuid, &str)>) {
+    fn stored(&self) -> (Concerns, Option<Uuid>, Option<&str>) {
+        let by_id = |concerns, id: &Uuid| (concerns, Some(*id), None);
+        let only_one = |concerns| (concerns, None, None);
         match self {
-            Concerned::Agent { id, name } => (Concerns::Agent, Some((*id, name))),
-            Concerned::Unknown => (Concerns::UnknownAccount, None),
-            Concerned::Role(role) => (Concerns::Role, Some((role.id, &role.name))),
-            Concerned::NewAgents => (Concerns::NewAgents, None),
-            Concerned::Addon { id, name } => (Concerns::Addon, Some((*id, name))),
-            Concerned::LocalSignIn => (Concerns::LocalSignIn, None),
-            Concerned::PortalEmailLink => (Concerns::PortalEmailLink, None),
-            Concerned::FiguresPerAgent => (Concerns::FiguresPerAgent, None),
-            Concerned::SecurityRecord => (Concerns::SecurityRecord, None),
-            Concerned::Statistics => (Concerns::Statistics, None),
-            Concerned::SyslogServer => (Concerns::SyslogServer, None),
-            Concerned::Sla(sla) => (Concerns::Sla, Some((sla.id, &sla.name))),
-            Concerned::SlaSettings => (Concerns::SlaSettings, None),
-            Concerned::InboxTimeLimit => (Concerns::InboxTimeLimit, None),
-            Concerned::Topic(topic) => (Concerns::Topic, Some((topic.id, &topic.path))),
-            Concerned::AssetKind { id, name } => (Concerns::AssetKind, Some((*id, name))),
-            Concerned::LiveDetailsOrder => (Concerns::LiveDetailsOrder, None),
-            Concerned::Core => (Concerns::Core, None),
-            Concerned::Database => (Concerns::Database, None),
-            Concerned::MailReading => (Concerns::MailReading, None),
-            Concerned::MailSending => (Concerns::MailSending, None),
-            Concerned::Setting => (Concerns::Setting, None),
-            Concerned::Ticket { id, number } => (Concerns::Ticket, Some((*id, number))),
+            Concerned::Agent { id, name } => (Concerns::Agent, Some(*id), Some(name)),
+            Concerned::Unknown => only_one(Concerns::UnknownAccount),
+            Concerned::Role(role) => (Concerns::Role, Some(role.id), Some(&role.name)),
+            Concerned::NewAgents => only_one(Concerns::NewAgents),
+            Concerned::Addon { id, name } => (Concerns::Addon, Some(*id), Some(name)),
+            Concerned::LocalSignIn => only_one(Concerns::LocalSignIn),
+            Concerned::PortalEmailLink => only_one(Concerns::PortalEmailLink),
+            Concerned::FiguresPerAgent => only_one(Concerns::FiguresPerAgent),
+            Concerned::SecurityRecord => only_one(Concerns::SecurityRecord),
+            Concerned::Statistics => only_one(Concerns::Statistics),
+            Concerned::SyslogServer => only_one(Concerns::SyslogServer),
+            Concerned::Sla(sla) => (Concerns::Sla, Some(sla.id), Some(&sla.name)),
+            Concerned::SlaSettings => only_one(Concerns::SlaSettings),
+            Concerned::InboxTimeLimit => only_one(Concerns::InboxTimeLimit),
+            Concerned::Topic(topic) => (Concerns::Topic, Some(topic.id), Some(&topic.path)),
+            Concerned::AssetKind { id, name } => (Concerns::AssetKind, Some(*id), Some(name)),
+            Concerned::LiveDetailsOrder => only_one(Concerns::LiveDetailsOrder),
+            Concerned::Core => only_one(Concerns::Core),
+            Concerned::Database => only_one(Concerns::Database),
+            Concerned::MailReading => only_one(Concerns::MailReading),
+            Concerned::MailSending => only_one(Concerns::MailSending),
+            Concerned::Setting => only_one(Concerns::Setting),
+            Concerned::Ticket { id, number } => (Concerns::Ticket, Some(*id), Some(number)),
+            Concerned::Customer(id) => by_id(Concerns::Customer, id),
+            Concerned::Requester(id) => by_id(Concerns::Requester, id),
+            Concerned::Site(id) => by_id(Concerns::Site, id),
+            Concerned::Asset(id) => by_id(Concerns::Asset, id),
+            Concerned::Service(id) => by_id(Concerns::Service, id),
+            Concerned::Import => only_one(Concerns::Import),
         }
     }
 }
@@ -1356,6 +1777,13 @@ pub enum Concerns {
     /// A setting of the installation, in the server's configuration.
     Setting,
     Ticket,
+    Customer,
+    Requester,
+    Site,
+    Asset,
+    Service,
+    /// The importing of CSV files.
+    Import,
 }
 
 /// An entry of the activity record.
@@ -1378,14 +1806,17 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent, the role, the add-on, the SLA, the topic, the asset kind or the ticket it concerns; null
-    /// for all else, which there is one of, and for an account that no agent has.
+    /// The agent, the role, the add-on, the SLA, the topic, the asset kind, the ticket, the customer, the
+    /// requester, the site, the asset or the service it concerns; null for all else, which there is one of,
+    /// and for an account that no agent has.
     pub concerns_id: Option<Uuid>,
     /// The name, then, of what it concerns: the one before the change, when it is renamed. A topic has
     /// its place in the list, in English, such as `Account › Unlock`, and a ticket its number.
     /// A name, an address or the URL of an identity provider or an add-on of more than 255 characters is
     /// cut in the entry, `…` in the place of the rest. An account that no agent has is only said to be
-    /// unknown, without what was typed for it. Null for what `concerns_id` is null for.
+    /// unknown, without what was typed for it. Null for what `concerns_id` is null for, and for a customer,
+    /// a requester, a site, an asset or a service: the entry does not hold their names, and `mentioned` has
+    /// the one of now.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
@@ -1408,6 +1839,39 @@ pub struct SecurityRecordEntry {
     /// One that is no longer there is left out.
     #[sqlx(skip)]
     pub customers: Vec<CustomerRef>,
+    /// The customer, the requester, the site, the asset or the service the entry concerns, and the
+    /// requesters and assets in `before` and `after`, as they are now: the entry has their identifiers alone.
+    #[sqlx(skip)]
+    pub mentioned: Vec<Mentioned>,
+}
+
+/// What an entry has by its identifier alone, as it is when the entry is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema, sqlx::FromRow)]
+pub struct Mentioned {
+    /// As the entry has it.
+    pub id: Uuid,
+    /// The name it has now. A requester without a name has their first address, and is null when they have
+    /// none left either. One merged into another since has the name of that one.
+    pub name: Option<String>,
+    /// The customer a requester, a site or an asset is of now; null for the others.
+    pub customer_name: Option<String>,
+    /// What became of it; null while it is in use.
+    pub became: Option<Became>,
+}
+
+/// What became of a customer, a requester, a site, an asset or a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Became {
+    /// A customer offboarded.
+    Offboarded,
+    /// A requester who left their customer.
+    Departed,
+    /// A requester merged into another.
+    Merged,
+    /// A site, an asset or a service retired.
+    Retired,
 }
 
 /// An entry written in a transaction, to be said in the core's own log once that is committed.
@@ -1436,7 +1900,7 @@ impl Written {
             concerns_name = entry.concerns_name,
             sign_in_method = entry.sign_in_method.map(text),
             refused_for = entry.refused_for.map(text),
-            // Without `customers`, whose names no line of the log has.
+            // Without `customers` and `mentioned`, whose names no line of the log has.
             before = entry.before.map(|values| values.to_string()),
             after = entry.after.map(|values| values.to_string()),
             "security record"
@@ -1579,7 +2043,7 @@ async fn write_as(
         Who::Nobody => ByWhom::Nobody,
         Who::Addon => ByWhom::Addon,
     };
-    let (concerns, concerned) = concerned.stored();
+    let (concerns, concerns_id, concerns_name) = concerned.stored();
     let (before, after) = what.values();
     sqlx::query_as(concat!(
         "WITH entry AS (
@@ -1608,8 +2072,8 @@ async fn write_as(
     .bind(by.agent_id())
     .bind(by.address().map(|address| address.to_string()))
     .bind(concerns)
-    .bind(concerned.map(|(id, _)| id))
-    .bind(concerned.map(|(_, name)| cut(name)))
+    .bind(concerns_id)
+    .bind(concerns_name.map(cut))
     .bind(what.sign_in_method())
     .bind(what.refused_for())
     .bind(before.map(cut_all))
@@ -1663,6 +2127,7 @@ pub async fn list(
         id: last.id,
     });
     name_customers(db, &mut entries).await?;
+    find_mentioned(db, &mut entries).await?;
     Ok(SecurityRecordPage { entries, next })
 }
 
@@ -1690,6 +2155,73 @@ async fn name_customers(db: &PgPool, entries: &mut [SecurityRecordEntry]) -> Res
             .iter()
             .filter(|customer| held.contains(&customer.id))
             .cloned()
+            .collect();
+    }
+    Ok(())
+}
+
+/// What an entry has by its identifier alone, but for the customers of its values: what it concerns, and the
+/// requesters and the assets its values hold.
+fn mentioned_in(entry: &SecurityRecordEntry) -> Vec<Uuid> {
+    let concerned = match entry.concerns {
+        Concerns::Customer
+        | Concerns::Requester
+        | Concerns::Site
+        | Concerns::Asset
+        | Concerns::Service => entry.concerns_id,
+        _ => None,
+    };
+    let values = [
+        "address_from_requester_id",
+        "merged_requester_id",
+        "asset_id",
+        "into_asset_id",
+    ];
+    let held = values.into_iter().filter_map(|name| {
+        let id = entry.after.as_ref()?.get(name)?;
+        id.as_str()?.parse().ok()
+    });
+    concerned.into_iter().chain(held).collect()
+}
+
+/// Gives each entry what it mentions, as it is now.
+async fn find_mentioned(db: &PgPool, entries: &mut [SecurityRecordEntry]) -> Result<()> {
+    let all: Vec<Uuid> = entries.iter().flat_map(mentioned_in).collect();
+    if all.is_empty() {
+        return Ok(());
+    }
+    // No identifier is of two of these: each is random. A merge leads to the requester who remains, also
+    // after more of them (`requesters::merge`).
+    let found: Vec<Mentioned> = sqlx::query_as(
+        "SELECT id, name, NULL AS customer_name,
+                CASE WHEN offboarded_at IS NOT NULL THEN 'offboarded' END AS became
+         FROM customers WHERE id = ANY($1)
+         UNION ALL
+         SELECT r.id, coalesce(r.name, requester_first_address(r.id)), c.name,
+                CASE WHEN r.departed_at IS NOT NULL THEN 'departed' END
+         FROM requesters r JOIN customers c ON c.id = r.customer_id WHERE r.id = ANY($1)
+         UNION ALL
+         SELECT m.merged_id, coalesce(r.name, requester_first_address(r.id)), c.name, 'merged'
+         FROM requester_merges m JOIN requesters r ON r.id = m.kept_id
+         JOIN customers c ON c.id = r.customer_id WHERE m.merged_id = ANY($1)
+         UNION ALL
+         SELECT s.id, s.name, c.name, CASE WHEN s.retired_at IS NOT NULL THEN 'retired' END
+         FROM sites s JOIN customers c ON c.id = s.customer_id WHERE s.id = ANY($1)
+         UNION ALL
+         SELECT a.id, a.name, c.name, CASE WHEN a.retired_at IS NOT NULL THEN 'retired' END
+         FROM assets a JOIN customers c ON c.id = a.customer_id WHERE a.id = ANY($1)
+         UNION ALL
+         SELECT id, name, NULL, CASE WHEN retired_at IS NOT NULL THEN 'retired' END
+         FROM services WHERE id = ANY($1)",
+    )
+    .bind(&all)
+    .fetch_all(db)
+    .await?;
+    let found: HashMap<Uuid, Mentioned> = found.into_iter().map(|it| (it.id, it)).collect();
+    for entry in entries {
+        entry.mentioned = mentioned_in(entry)
+            .iter()
+            .filter_map(|id| found.get(id).cloned())
             .collect();
     }
     Ok(())

@@ -14,9 +14,15 @@ use crate::testing;
 async fn an_addon_supplies_updates_and_retires_its_assets_through_the_api(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-        .await
-        .unwrap();
+    let head = crate::sites::create(
+        &db,
+        testing::cli(),
+        brightfield,
+        "Head office",
+        "Via dei Tigli 1",
+    )
+    .await
+    .unwrap();
     testing::asset_kind(&db, "Laptop").await;
     let watchtower = addon(&db, &api, "watchtower", &[CATALOG_WRITE, DIRECTORY_READ]).await;
     let asset = json!({"reference": "host-1042", "customer_id": brightfield, "kind": "laptop",
@@ -177,9 +183,15 @@ async fn an_addon_is_refused_a_holder_and_the_assets_it_is_not_the_source_of(db:
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let harbor = testing::customer(&db, "Harbor Lane").await;
-    crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
-        .await
-        .unwrap();
+    crate::sites::create(
+        &db,
+        testing::cli(),
+        harbor,
+        "Quay office",
+        "Molo delle Reti 2",
+    )
+    .await
+    .unwrap();
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
     testing::asset_kind(&db, "Laptop").await;
     let watchtower = addon(&db, &api, "watchtower", &[CATALOG_WRITE]).await;
@@ -390,6 +402,7 @@ async fn a_matching_asset_is_proposed_as_a_link_and_discarded_through_the_api(db
     let laptop = testing::asset_kind(&db, "Laptop").await;
     let by_hand = crate::catalog::create_asset(
         &db,
+        testing::cli(),
         brightfield,
         &testing::asset_details(laptop, "PC-0042", Some("SN-0042"), None, None),
     )

@@ -8,9 +8,11 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::addon_runs::{self, Change};
 use crate::asset_link_proposals::AssetLinkProposal;
 use crate::catalog::{Asset, StoredAsset};
 use crate::error::{Error, Result, rule};
+use crate::security_record::Recording;
 
 /// What an add-on supplies of an asset: everything but its customer, which never changes, and its
 /// holder, whom agents choose.
@@ -58,6 +60,7 @@ pub enum Supplied {
 /// then answered as it is.
 pub async fn supply(
     db: &PgPool,
+    recording: Recording<'_>,
     addon: &str,
     customer: Uuid,
     reference: &str,
@@ -93,6 +96,7 @@ pub async fn supply(
         if !asset.retired {
             unchanged_by_linked(&asset, addon, &checked)?;
         }
+        addon_runs::goes_on(&mut tx, recording, addon).await?;
         tx.commit().await?;
         return Ok(Supplied::Asset {
             asset: Box::new(crate::catalog::asset(db, id).await?),
@@ -101,7 +105,8 @@ pub async fn supply(
     }
     let (id, created) = match existing {
         Some((id, _)) => {
-            write(&mut tx, id, &checked).await?;
+            let stored = crate::catalog::lock_stored(&mut tx, id).await?;
+            write(&mut tx, recording, addon, &stored, &checked).await?;
             (id, false)
         }
         None => {
@@ -117,6 +122,7 @@ pub async fn supply(
             )
             .await?
             {
+                addon_runs::goes_on(&mut tx, recording, addon).await?;
                 tx.commit().await?;
                 return Ok(Supplied::LinkProposed(Box::new(proposal)));
             }
@@ -151,6 +157,7 @@ pub async fn supply(
                 }
                 other => other.into(),
             })?;
+            addon_runs::count(&mut tx, recording, addon, Change::Created).await?;
             (id, true)
         }
     };
@@ -165,13 +172,20 @@ pub async fn supply(
 /// retired asset is refused: what the add-on sends about it may be older than the retirement, and
 /// only supplying it again with its reference brings it back. An asset the add-on is linked to is
 /// reached as by [`supply`]: what differs from what it has is refused.
-pub async fn update(db: &PgPool, addon: &str, id: Uuid, details: &SuppliedDetails) -> Result<()> {
+pub async fn update(
+    db: &PgPool,
+    recording: Recording<'_>,
+    addon: &str,
+    id: Uuid,
+    details: &SuppliedDetails,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     let (customer, asset, known) = lock_known(&mut tx, addon, id).await?;
     if known == Known::Linked {
         // What it sends changes nothing, retired or not.
         let checked = checked(&mut tx, customer, details).await?;
         unchanged_by_linked(&asset, addon, &checked)?;
+        addon_runs::goes_on(&mut tx, recording, addon).await?;
         tx.commit().await?;
         return Ok(());
     }
@@ -189,14 +203,14 @@ pub async fn update(db: &PgPool, addon: &str, id: Uuid, details: &SuppliedDetail
         ));
     }
     let checked = checked(&mut tx, customer, details).await?;
-    write(&mut tx, id, &checked).await?;
+    write(&mut tx, recording, addon, &asset, &checked).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Retires an asset the add-on is the source of, when it leaves the add-on's system; it loses its
 /// holder. Retiring it again changes nothing.
-pub async fn retire(db: &PgPool, addon: &str, id: Uuid) -> Result<()> {
+pub async fn retire(db: &PgPool, recording: Recording<'_>, addon: &str, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let (_, asset, known) = lock_known(&mut tx, addon, id).await?;
     if known == Known::Linked {
@@ -206,13 +220,19 @@ pub async fn retire(db: &PgPool, addon: &str, id: Uuid) -> Result<()> {
             asset.name
         ));
     }
-    sqlx::query(
+    let retired = sqlx::query(
         "UPDATE assets SET retired_at = now(), holder_id = NULL
          WHERE id = $1 AND retired_at IS NULL",
     )
     .bind(id)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if retired == 0 {
+        addon_runs::goes_on(&mut tx, recording, addon).await?;
+    } else {
+        addon_runs::count(&mut tx, recording, addon, Change::Retired).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -444,15 +464,30 @@ async fn site_named(
     }
 }
 
-/// Stores what the add-on supplied on the asset, bringing it back if it was retired; its holder,
-/// whom agents choose, stays.
-async fn write(tx: &mut Transaction<'_, Postgres>, id: Uuid, checked: &Checked) -> Result<()> {
+/// Stores what the add-on supplied on the asset, which the caller has locked, bringing it back if it was
+/// retired; its holder, whom agents choose, stays. When it is all there already, nothing is written.
+async fn write(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    addon: &str,
+    stored: &StoredAsset,
+    checked: &Checked,
+) -> Result<()> {
+    let unchanged = stored.kind_id == checked.kind
+        && stored.name == checked.name
+        && stored.serial_number == checked.serial_number
+        && stored.hardware_uuid == checked.hardware_uuid
+        && stored.site_id == checked.site;
+    if unchanged && !stored.retired {
+        addon_runs::goes_on(tx, recording, addon).await?;
+        return Ok(());
+    }
     sqlx::query(
         "UPDATE assets SET kind_id = $2, name = $3, serial_number = $4, hardware_uuid = $5,
                 site_id = $6, retired_at = NULL
          WHERE id = $1",
     )
-    .bind(id)
+    .bind(stored.id)
     .bind(checked.kind)
     .bind(&checked.name)
     .bind(&checked.serial_number)
@@ -460,6 +495,12 @@ async fn write(tx: &mut Transaction<'_, Postgres>, id: Uuid, checked: &Checked) 
     .bind(checked.site)
     .execute(&mut **tx)
     .await?;
+    let change = if stored.retired {
+        Change::BroughtBack
+    } else {
+        Change::Edited
+    };
+    addon_runs::count(tx, recording, addon, change).await?;
     Ok(())
 }
 
@@ -504,15 +545,22 @@ mod tests {
     #[sqlx::test]
     async fn an_addon_supplies_an_asset_and_supplying_it_again_updates_it(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(&db, brightfield, "Head office", "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let head = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Head office",
+            "Via dei Tigli 1",
+        )
+        .await
+        .unwrap();
         testing::asset_kind(&db, "Laptop").await;
         let server = testing::asset_kind(&db, "Server").await;
         testing::addon(&db, "watchtower").await;
 
         let first = supply(
             &db,
+            testing::by_addon(),
             "watchtower",
             brightfield,
             " host-1042 ",
@@ -528,6 +576,7 @@ mod tests {
         assert!(first.created());
         let again = supply(
             &db,
+            testing::by_addon(),
             "watchtower",
             brightfield,
             "host-1042",
@@ -566,6 +615,7 @@ mod tests {
 
         supply(
             &db,
+            testing::by_addon(),
             "watchtower",
             brightfield,
             "host-1042",
@@ -587,18 +637,42 @@ mod tests {
     async fn an_unknown_kind_or_a_site_not_active_at_the_customer_is_refused_by_name(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        crate::sites::create(&db, harbor, "Quay office", "Molo delle Reti 2")
+        crate::sites::create(
+            &db,
+            testing::cli(),
+            harbor,
+            "Quay office",
+            "Molo delle Reti 2",
+        )
+        .await
+        .unwrap();
+        let old = crate::sites::create(
+            &db,
+            testing::cli(),
+            brightfield,
+            "Old office",
+            "Via del Glicine 3",
+        )
+        .await
+        .unwrap();
+        crate::sites::retire(&db, testing::cli(), old)
             .await
             .unwrap();
-        let old = crate::sites::create(&db, brightfield, "Old office", "Via del Glicine 3")
-            .await
-            .unwrap();
-        crate::sites::retire(&db, old).await.unwrap();
         testing::asset_kind(&db, "Laptop").await;
         testing::addon(&db, "watchtower").await;
         let try_supply = |reference: &'static str, details: SuppliedDetails| {
             let db = db.clone();
-            async move { supply(&db, "watchtower", brightfield, reference, &details).await }
+            async move {
+                supply(
+                    &db,
+                    testing::by_addon(),
+                    "watchtower",
+                    brightfield,
+                    reference,
+                    &details,
+                )
+                .await
+            }
         };
 
         for (reference, details, sentence) in [
@@ -644,6 +718,7 @@ mod tests {
         // A reference names one asset, of one customer, for good.
         supply(
             &db,
+            testing::by_addon(),
             "watchtower",
             harbor,
             "host-2",
@@ -660,6 +735,7 @@ mod tests {
         testing::addon(&db, "netscope").await;
         supply(
             &db,
+            testing::by_addon(),
             "netscope",
             brightfield,
             "host-2",
@@ -674,11 +750,14 @@ mod tests {
                 .created()
         );
 
-        crate::customers::offboard(&db, harbor).await.unwrap();
+        crate::customers::offboard(&db, testing::cli(), harbor)
+            .await
+            .unwrap();
         assert_eq!(
             refusal(
                 supply(
                     &db,
+                    testing::by_addon(),
                     "watchtower",
                     harbor,
                     "host-2",
@@ -698,6 +777,7 @@ mod tests {
             refusal(
                 update(
                     &db,
+                    testing::by_addon(),
                     "watchtower",
                     harbor_pc,
                     &details("Laptop", "PC-02", None, None)
@@ -707,7 +787,7 @@ mod tests {
             "the customer is offboarded"
         );
         assert_eq!(
-            refusal(retire(&db, "watchtower", harbor_pc).await),
+            refusal(retire(&db, testing::by_addon(), "watchtower", harbor_pc).await),
             "the customer is offboarded"
         );
     }
@@ -721,6 +801,7 @@ mod tests {
         let by_hand = testing::asset(&db, brightfield, "Laptop", "PC-0001").await;
         let theirs = supply(
             &db,
+            testing::by_addon(),
             "netscope",
             brightfield,
             "n-7",
@@ -732,6 +813,7 @@ mod tests {
         .id;
         let mine = supply(
             &db,
+            testing::by_addon(),
             "watchtower",
             brightfield,
             "host-1",
@@ -756,23 +838,37 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                refusal(update(&db, "watchtower", asset, &renamed).await),
+                refusal(update(&db, testing::by_addon(), "watchtower", asset, &renamed).await),
                 sentence
             );
-            assert_eq!(refusal(retire(&db, "watchtower", asset).await), sentence);
+            assert_eq!(
+                refusal(retire(&db, testing::by_addon(), "watchtower", asset).await),
+                sentence
+            );
         }
         assert!(matches!(
-            update(&db, "watchtower", Uuid::new_v4(), &renamed).await,
+            update(
+                &db,
+                testing::by_addon(),
+                "watchtower",
+                Uuid::new_v4(),
+                &renamed
+            )
+            .await,
             Err(Error::NotFound("asset"))
         ));
         assert!(matches!(
-            retire(&db, "watchtower", Uuid::new_v4()).await,
+            retire(&db, testing::by_addon(), "watchtower", Uuid::new_v4()).await,
             Err(Error::NotFound("asset"))
         ));
 
-        update(&db, "watchtower", mine, &renamed).await.unwrap();
-        retire(&db, "watchtower", mine).await.unwrap();
-        retire(&db, "watchtower", mine)
+        update(&db, testing::by_addon(), "watchtower", mine, &renamed)
+            .await
+            .unwrap();
+        retire(&db, testing::by_addon(), "watchtower", mine)
+            .await
+            .unwrap();
+        retire(&db, testing::by_addon(), "watchtower", mine)
             .await
             .expect("retiring again changes nothing");
         let assets = crate::catalog::assets_of(&db, brightfield).await.unwrap();
@@ -792,11 +888,18 @@ mod tests {
         testing::asset_kind(&db, "Laptop").await;
         testing::addon(&db, "watchtower").await;
         let laptop = details("Laptop", "PC-0042", None, None);
-        let pc = supply(&db, "watchtower", brightfield, "host-1", &laptop)
-            .await
-            .unwrap()
-            .asset()
-            .id;
+        let pc = supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &laptop,
+        )
+        .await
+        .unwrap()
+        .asset()
+        .id;
         let holder = |db: PgPool| async move {
             let asset = crate::catalog::assets_of(&db, brightfield).await.unwrap();
             (
@@ -812,28 +915,49 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        supply(&db, "watchtower", brightfield, "host-1", &laptop)
+        supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &laptop,
+        )
+        .await
+        .unwrap();
+        update(&db, testing::by_addon(), "watchtower", pc, &laptop)
             .await
             .unwrap();
-        update(&db, "watchtower", pc, &laptop).await.unwrap();
         assert_eq!(holder(db.clone()).await, (Some(ada), false));
 
         // Retired when it left the add-on's system, it loses its holder, and comes back when the
         // add-on supplies it again.
-        retire(&db, "watchtower", pc).await.unwrap();
-        assert_eq!(holder(db.clone()).await, (None, true));
-        let back = supply(&db, "watchtower", brightfield, "host-1", &laptop)
+        retire(&db, testing::by_addon(), "watchtower", pc)
             .await
             .unwrap();
+        assert_eq!(holder(db.clone()).await, (None, true));
+        let back = supply(
+            &db,
+            testing::by_addon(),
+            "watchtower",
+            brightfield,
+            "host-1",
+            &laptop,
+        )
+        .await
+        .unwrap();
         assert_eq!((back.asset().id, back.created()), (pc, false));
         assert_eq!(holder(db.clone()).await, (None, false));
         // Updated by its id, it does not come back: what the add-on sends about an asset it retired
         // may be older than the retirement.
-        retire(&db, "watchtower", pc).await.unwrap();
+        retire(&db, testing::by_addon(), "watchtower", pc)
+            .await
+            .unwrap();
         assert_eq!(
             refusal(
                 update(
                     &db,
+                    testing::by_addon(),
                     "watchtower",
                     pc,
                     &details("Laptop", "Renamed", None, None)

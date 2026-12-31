@@ -144,8 +144,12 @@ async fn callback(
         (jar, Ok(identity)) => (jar, identity),
         (jar, Err(failed)) => return Ok((jar, failed)),
     };
-    let now = state.session_limits.now();
-    match portal::sign_in_through_provider(&state.db, &identity, language, now).await? {
+    let (core, subject) = (state.clone(), identity.subject.clone());
+    let signed_in = state.to_its_end(async move {
+        let clock = core.session_limits.clock();
+        portal::sign_in_through_provider(&core.db, &identity, language, clock).await
+    });
+    match signed_in.await?? {
         Ok(token) => {
             // The browser's earlier session, whoever's it was, ends: its cookie is replaced.
             if let Some(earlier) = jar.get(SESSION_COOKIE) {
@@ -153,7 +157,7 @@ async fn callback(
             }
             tracing::info!(
                 side = REQUESTERS.name,
-                subject = %identity.subject,
+                %subject,
                 "signed in to the portal through the identity provider"
             );
             let cookie = super::session_cookie(SESSION_COOKIE, API_PATH, token);
@@ -163,7 +167,7 @@ async fn callback(
             // The subject and the rule, never the address, which may be someone's.
             tracing::info!(
                 side = REQUESTERS.name,
-                subject = %identity.subject,
+                %subject,
                 reason = refusal.code(),
                 "sign-in to the portal through the identity provider refused"
             );

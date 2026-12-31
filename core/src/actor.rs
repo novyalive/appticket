@@ -1,7 +1,8 @@
 //! Who changes access or signs in or out, and from where. Every function that changes what agents or
 //! add-ons may do takes an [`Actor`]: agents, their passwords and identities, roles, customer access,
 //! add-ons, whether local sign-in and the portal's e-mail link are on, and figures per agent; so does
-//! every one that changes a setting of the installation. So do those that sign an agent in or out, also
+//! every one that changes a setting of the installation, a customer, a requester, a site, an asset or a
+//! service. So do those that sign an agent in or out, also
 //! when the attempt fails, and the entries of the activity record say who it is.
 
 use std::net::IpAddr;
@@ -93,11 +94,11 @@ impl Actor {
 
     /// An add-on that changes something of its own from `address`, with its token. Allowed nothing: what it
     /// may do is for its scopes to say.
-    pub fn addon(address: IpAddr) -> Actor {
+    pub fn addon(address: impl Into<Option<IpAddr>>) -> Actor {
         Actor {
             who: Who::Addon,
             grant: Grant::nothing(),
-            address: Some(address),
+            address: address.into(),
             session: None,
         }
     }

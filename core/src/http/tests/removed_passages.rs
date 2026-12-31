@@ -390,6 +390,7 @@ const WITHOUT_TICKET_TEXTS: &[(&str, &[&str])] = &[
     (
         "what add-ons say of the assets and customers they know, which is not of a ticket",
         &[
+            "addon_runs",
             "asset_link_proposals",
             "asset_linked_addons",
             "conflict_lists",
@@ -867,7 +868,9 @@ async fn an_announcement_stays_as_it_was_sent(db: PgPool) {
     let child = desk.e_mail("one", "", "No mail.\r\n").await;
     testing::attach(&db, child, parent).await.unwrap();
     let kim = testing::requester(&db, desk.brightfield, "kim@brightfield.test").await;
-    crate::key_requesters::mark(&db, kim, None).await.unwrap();
+    crate::key_requesters::mark(&db, testing::cli(), kim, None)
+        .await
+        .unwrap();
     let announced = json!({"subject": "Mail", "body": format!("It is {SECRET}.")});
     let (status, answer) = desk
         .marco
@@ -1048,7 +1051,9 @@ async fn what_was_written_before_a_removal_is_not_sent_after_it(db: PgPool) {
     let child = desk.e_mail("child", "", "No mail.\r\n").await;
     testing::attach(&db, child, parent).await.unwrap();
     let kim = testing::requester(&db, desk.brightfield, "kim@brightfield.test").await;
-    crate::key_requesters::mark(&db, kim, None).await.unwrap();
+    crate::key_requesters::mark(&db, testing::cli(), kim, None)
+        .await
+        .unwrap();
     let hers = desk.e_mail("one", "", "It does not start.\r\n").await;
 
     let with_it = format!("Use {SECRET}, please");

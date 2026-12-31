@@ -125,6 +125,7 @@ async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
             "before": null,
             "after": null,
             "customers": [],
+            "mentioned": [],
         })
     );
 }
@@ -171,6 +172,7 @@ async fn a_failed_sign_in_as_an_agent_is_recorded(db: PgPool) {
                 "before": null,
                 "after": null,
                 "customers": [],
+                "mentioned": [],
             })
         );
     }

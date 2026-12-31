@@ -6,8 +6,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
-use crate::auth::SignedIn;
 use crate::import::{self, Kind, Mode, Report};
 use crate::roles::Permission;
 
@@ -39,7 +39,7 @@ pub struct ImportFile {
 /// Previews or applies the request's files for the agent.
 async fn import(
     state: &AppState,
-    agent: &SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     request: ImportRequest,
     mode: Mode,
 ) -> Result<Json<Report>, ApiError> {
@@ -57,9 +57,11 @@ async fn import(
             content: file.content.into_bytes(),
         })
         .collect();
-    Ok(Json(
-        import::run(&state.db, &agent.grant, files, mode).await?,
-    ))
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        import::run(&core.db, core.recording(&actor), files, mode).await
+    });
+    Ok(Json(done.await??))
 }
 
 /// What importing the files would create, update and leave out, with the reason of each row
@@ -70,10 +72,10 @@ async fn import(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn preview(
     State(state): State<AppState>,
-    agent: SignedIn,
+    agent: ActingAgent,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Report>, ApiError> {
-    import(&state, &agent, request, Mode::Preview).await
+    import(&state, agent, request, Mode::Preview).await
 }
 
 /// Imports the files: the rows that break no rule are created or update what exists, checked
@@ -86,8 +88,8 @@ async fn preview(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn apply(
     State(state): State<AppState>,
-    agent: SignedIn,
+    agent: ActingAgent,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Report>, ApiError> {
-    import(&state, &agent, request, Mode::Apply).await
+    import(&state, agent, request, Mode::Apply).await
 }
