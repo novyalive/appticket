@@ -73,9 +73,7 @@ async fn catalog_fixture(
     prefix: &str,
 ) -> CatalogFixture {
     let customer = testing::customer(db, name).await;
-    let site = crate::sites::create(db, testing::cli(), customer, site, "Via dei Tigli 1")
-        .await
-        .unwrap();
+    let site = testing::site(db, customer, site).await;
     let requester = testing::requester(db, customer, address).await;
     let computer_name = format!("PC-{prefix}-01");
     let computer = testing::asset(db, customer, "Computer", &computer_name).await;

@@ -493,15 +493,7 @@ mod tests {
     #[sqlx::test]
     async fn accepting_a_link_proposal_links_the_addon_with_its_reference(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         testing::asset_kind(&db, "Server").await;
         testing::addon(&db, "watchtower").await;
         let carla = testing::agent(&db, "carla@northgate.test").await;

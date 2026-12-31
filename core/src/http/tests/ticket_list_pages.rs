@@ -517,15 +517,7 @@ async fn a_customer_taken_away_between_pages_is_on_no_later_page(db: PgPool) {
 async fn the_filters_work_with_the_cursor(db: PgPool) {
     let t = two_customers(&db).await;
     let ada = testing::requester(&db, t.brightfield, ADA).await;
-    let site = crate::sites::create(
-        &db,
-        testing::cli(),
-        t.brightfield,
-        "Head office",
-        "Via dei Tigli 1",
-    )
-    .await
-    .unwrap();
+    let site = testing::site(&db, t.brightfield, "Head office").await;
     let printers = json!({"names": {"en": "Printers", "it": "Stampanti"}});
     let topic = t
         .admin

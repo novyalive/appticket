@@ -10,10 +10,11 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::security_record::{
-    self, Concerned, MadeFrom, Recording, What, Written, record_and_commit,
+    self, Concerned, MadeFor, Recording, What, Written, differing, record_and_commit,
 };
 use crate::ticket_history::{Changer, NewValue};
 use crate::tickets::TicketState;
@@ -324,29 +325,38 @@ pub async fn create(
     name: Option<&str>,
     access: &CustomerAccess,
 ) -> Result<(Uuid, Written)> {
-    create_from(tx, recording, None, customer, address, name, access).await
-}
-
-/// [`create`], for a requester whom the core makes by itself for what `from` says.
-async fn create_from(
-    tx: &mut Transaction<'_, Postgres>,
-    recording: Recording<'_>,
-    from: Option<MadeFrom>,
-    customer: Uuid,
-    address: &str,
-    name: Option<&str>,
-    access: &CustomerAccess,
-) -> Result<(Uuid, Written)> {
     let source = source_of(tx, customer, None, address, access).await?;
     let id = insert(tx, customer, name).await?;
     give_address(tx, id, address, source).await?;
     let created = What::RequesterCreated {
         customer,
-        from,
+        made_for: None,
         address_from: source.departed(),
     };
     let entry =
         security_record::write(&mut **tx, recording, created, &Concerned::Requester(id)).await?;
+    Ok((id, entry))
+}
+
+/// Adds a requester of `customer` whom the core makes by itself, for what `made_for` says, called
+/// `name`, with an address that is clean and must belong to nobody. Their entry goes with them, as for
+/// [`create`], and has no address of a request: it would be the requester's.
+pub(crate) async fn create_by_core(
+    tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
+    made_for: MadeFor,
+    customer: Uuid,
+    address: &str,
+    name: Option<&str>,
+) -> Result<(Uuid, Written)> {
+    let id = create_with_new_addresses(tx, customer, name, &[address.to_owned()]).await?;
+    let created = What::RequesterCreated {
+        customer,
+        made_for: Some(made_for),
+        address_from: None,
+    };
+    let (recording, concerned) = (Recording::core(clock), Concerned::Requester(id));
+    let entry = security_record::write(&mut **tx, recording, created, &concerned).await?;
     Ok((id, entry))
 }
 
@@ -415,12 +425,10 @@ pub(crate) async fn stored<'e>(
 /// of another customer's requester is refused unless they departed, and a departed requester of
 /// `customer` is refused too, naming the customer as `access` lets the agent see it. A new address
 /// follows the rule of [`source_of`]. A known requester without a name takes `name`. With the requester
-/// goes the entry of the activity record of what was changed, if anything was, as for [`create`]; `from` is
-/// what the core does this for, when it is the core.
+/// goes the entry of the activity record of what was changed, if anything was, as for [`create`].
 pub async fn find_or_create(
     tx: &mut Transaction<'_, Postgres>,
     recording: Recording<'_>,
-    from: Option<MadeFrom>,
     customer: Uuid,
     address: &str,
     name: Option<&str>,
@@ -436,8 +444,7 @@ pub async fn find_or_create(
             Ok((id, entry))
         }
         _ => {
-            let (id, entry) =
-                create_from(tx, recording, from, customer, address, name, access).await?;
+            let (id, entry) = create(tx, recording, customer, address, name, access).await?;
             Ok((id, Some(entry)))
         }
     }
@@ -1131,20 +1138,15 @@ pub async fn move_preview(db: &PgPool, id: Uuid, customer: Uuid) -> Result<MoveP
     })
 }
 
-/// The names of the details whose values differ, as an import's report and the activity record give them,
-/// in the order of the columns of a requesters file.
+/// The names of the details that differ, in the order of the columns of a requesters file.
 pub(crate) fn changes(before: &RequesterDetails, after: &RequesterDetails) -> Vec<&'static str> {
-    [
+    differing([
         ("name", before.name == after.name),
         ("phone_numbers", before.phone_numbers == after.phone_numbers),
         ("job_title", before.job_title == after.job_title),
         ("site", before.site_id == after.site_id),
         ("notes", before.notes == after.notes),
-    ]
-    .into_iter()
-    .filter(|(_, same)| !same)
-    .map(|(name, _)| name)
-    .collect()
+    ])
 }
 
 /// Trimmed, or `None` when blank.
@@ -1160,16 +1162,11 @@ pub async fn update(
     id: Uuid,
     details: &RequesterDetails,
 ) -> Result<()> {
-    let after = cleaned(details)?;
     let mut tx = db.begin().await?;
-    lock_with_customer(&mut tx, id).await?;
-    let before = stored(&mut *tx, id).await?;
-    let (before, _) = before.ok_or(Error::NotFound("requester"))?;
-    let changed = changes(&before, &after);
+    let changed = update_in(&mut tx, id, details).await?;
     if changed.is_empty() {
         return Ok(());
     }
-    update_in(&mut tx, id, &after).await?;
     let edited = What::RequesterEdited(&changed);
     record_and_commit(tx, recording, edited, &Concerned::Requester(id)).await
 }
@@ -1193,14 +1190,21 @@ fn cleaned(details: &RequesterDetails) -> Result<RequesterDetails> {
     })
 }
 
-/// [`update`], inside the caller's transaction, whatever the requester has.
+/// [`update`], inside the caller's transaction, whatever the requester has. Returns the names of the
+/// details that changed; when none did, nothing is written.
 pub(crate) async fn update_in(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     details: &RequesterDetails,
-) -> Result<()> {
+) -> Result<Vec<&'static str>> {
     let details = cleaned(details)?;
     let customer = lock_with_customer(tx, id).await?;
+    let before = stored(&mut **tx, id).await?;
+    let (before, _) = before.ok_or(Error::NotFound("requester"))?;
+    let changed = changes(&before, &details);
+    if changed.is_empty() {
+        return Ok(changed);
+    }
     if let Some(site) = details.site_id {
         let retired: Option<bool> = sqlx::query_scalar(
             "SELECT retired_at IS NOT NULL FROM sites WHERE id = $1 AND customer_id = $2",
@@ -1228,7 +1232,7 @@ pub(crate) async fn update_in(
     .bind(details.site_id)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(changed)
 }
 
 /// Locks the requester's customer, which must not be offboarded, then the requester, for any
@@ -1636,15 +1640,7 @@ mod tests {
         let harbor = crate::customers::create(&db, testing::cli(), "Harbor Lane", &[])
             .await
             .unwrap();
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let old = crate::sites::create(
             &db,
             testing::cli(),
@@ -1863,15 +1859,7 @@ mod tests {
     #[sqlx::test]
     async fn retiring_a_site_leaves_its_requesters_without_one(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         update(
             &db,
@@ -1923,15 +1911,7 @@ mod tests {
         use crate::tickets::{self, RequesterMove};
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         update(
             &db,
@@ -2035,7 +2015,6 @@ mod tests {
         let Err(Error::Rule(why)) = find_or_create(
             &mut tx,
             testing::cli(),
-            None,
             harbor,
             "ada@home.test",
             None,
@@ -2053,7 +2032,6 @@ mod tests {
         let Err(Error::Rule(why)) = find_or_create(
             &mut tx,
             testing::cli(),
-            None,
             brightfield,
             "ada@home.test",
             None,
@@ -2070,7 +2048,6 @@ mod tests {
         let (ada_at_harbor, _) = find_or_create(
             &mut tx,
             testing::cli(),
-            None,
             harbor,
             "ada@home.test",
             Some("Ada Ferrini"),
@@ -2262,15 +2239,7 @@ mod tests {
         use crate::tickets::{self, TicketState};
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let at_head = RequesterDetails {
             site_id: Some(head),
@@ -2363,15 +2332,7 @@ mod tests {
 
         let preview = move_preview(&db, ada, harbor).await.unwrap();
         assert!(preview.site.is_none());
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let at_head = RequesterDetails {
             site_id: Some(head),
             ..RequesterDetails::default()
@@ -2670,15 +2631,7 @@ mod tests {
     #[sqlx::test]
     async fn merging_keeps_the_details_of_both(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
         let twin = testing::requester(&db, brightfield, "a.ferrini@home.test").await;
         let details =
@@ -2948,15 +2901,7 @@ Prefers phone calls."
     async fn the_database_keeps_the_details_rules(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
         let harbor = testing::customer(&db, "Harbor Lane").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let quay = crate::sites::create(
             &db,
             testing::cli(),
@@ -3062,15 +3007,7 @@ Prefers phone calls."
 
     async fn requester_put_at_a_site_being_retired(db: PgPool) {
         let brightfield = testing::customer(&db, "Brightfield").await;
-        let head = crate::sites::create(
-            &db,
-            testing::cli(),
-            brightfield,
-            "Head office",
-            "Via dei Tigli 1",
-        )
-        .await
-        .unwrap();
+        let head = testing::site(&db, brightfield, "Head office").await;
         let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
 
         let mut retiring = db.begin().await.unwrap();

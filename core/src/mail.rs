@@ -14,10 +14,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::clock::Clock;
-use crate::customer_access::CustomerAccess;
 use crate::error::{crossed_another_change, of_the_database_itself};
 use crate::requesters::Recognised;
-use crate::security_record::{MadeFrom, Recording, Written};
+use crate::security_record::{MadeFor, Written};
 use crate::tickets::{Opener, Opening, Priority, TicketState};
 
 /// The most text kept of a message, in bytes, the line saying that it was cut included.
@@ -222,13 +221,12 @@ pub enum Routed {
 }
 
 /// Stores `incoming`, received now by `clock`, and routes it, inside `tx`. When its sender is made a
-/// requester, `made` gets the entry of it, to be logged once `tx` is committed.
+/// requester, the entry of it is returned too, to be logged once `tx` is committed.
 pub async fn route(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     incoming: &Incoming,
-    made: &mut Option<Written>,
-) -> anyhow::Result<Routed> {
+) -> anyhow::Result<(Routed, Option<Written>)> {
     if let Some(id) = &incoming.rfc_message_id {
         let seen: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE rfc_message_id = $1)")
@@ -236,7 +234,7 @@ pub async fn route(
                 .fetch_one(&mut **tx)
                 .await?;
         if seen {
-            return Ok(Routed::Duplicate);
+            return Ok((Routed::Duplicate, None));
         }
     }
 
@@ -245,7 +243,7 @@ pub async fn route(
     //    replies included.
     if waits_in_the_inbox(tx, &incoming.from_address).await? {
         insert_message(tx, incoming, None, at).await?;
-        return Ok(Routed::Inbox);
+        return Ok((Routed::Inbox, None));
     }
 
     // 2. A reply to a message already on a ticket joins that ticket, unless the ticket is closed:
@@ -263,13 +261,13 @@ pub async fn route(
             let message = insert_message(tx, incoming, Some(ticket_id), at).await?;
             // An automatic one changes nothing on the ticket, not even when it last changed.
             if incoming.automatic {
-                return Ok(Routed::Reply { ticket_id });
+                return Ok((Routed::Reply { ticket_id }, None));
             }
             // A reply reopens a waiting or resolved ticket, and always counts as an update.
             crate::tickets::reopen(tx, ticket_id, message, None, at)
                 .await
                 .map_err(crate::error::Error::into_anyhow)?;
-            return Ok(Routed::Reply { ticket_id });
+            return Ok((Routed::Reply { ticket_id }, None));
         }
         Some(Answered::Closed(closed)) => follows = Some(closed),
         None => {}
@@ -278,14 +276,14 @@ pub async fn route(
     // 3. An automatic message opens no ticket and registers no requester.
     if incoming.automatic {
         insert_message(tx, incoming, None, at).await?;
-        return Ok(Routed::Inbox);
+        return Ok((Routed::Inbox, None));
     }
 
     // 4. Identify the sender: a registered requester, or a domain registered on a customer.
-    let Some((requester_id, customer_id)) = identify_sender(tx, clock, incoming, made).await?
+    let Some((requester_id, customer_id, made)) = identify_sender(tx, clock, incoming).await?
     else {
         insert_message(tx, incoming, None, at).await?;
-        return Ok(Routed::Inbox);
+        return Ok((Routed::Inbox, None));
     };
 
     // 5. A new message from a known requester opens a ticket, one answering a closed ticket too:
@@ -312,7 +310,7 @@ pub async fn route(
     )
     .await?;
     insert_message(tx, incoming, Some(ticket_id), at).await?;
-    Ok(Routed::NewTicket { ticket_id })
+    Ok((Routed::NewTicket { ticket_id }, made))
 }
 
 /// The SQL expression for the id of the ticket a message answers, recognised by its mail headers,
@@ -398,34 +396,32 @@ async fn waits_in_the_inbox(
 }
 
 /// Returns the requester and their customer, creating the requester when only the domain is
-/// known. Departed requesters and senders of offboarded customers count as unidentified.
+/// known, with the entry of that. Departed requesters and senders of offboarded customers count as
+/// unidentified.
 async fn identify_sender(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     incoming: &Incoming,
-    made: &mut Option<Written>,
-) -> anyhow::Result<Option<(Uuid, Uuid)>> {
+) -> anyhow::Result<Option<(Uuid, Uuid, Option<Written>)>> {
     let address = &incoming.from_address;
     let customer_id = match crate::requesters::recognise(tx, address).await? {
-        Recognised::Requester { id, customer } => return Ok(Some((id, customer))),
+        Recognised::Requester { id, customer } => return Ok(Some((id, customer, None))),
         Recognised::Domain { customer } => customer,
         // A departed requester, one of an offboarded customer, or an address of no registered
         // domain: not identified.
         Recognised::Excluded | Recognised::Unknown => return Ok(None),
     };
-    let (requester_id, entry) = crate::requesters::find_or_create(
+    let (requester_id, entry) = crate::requesters::create_by_core(
         tx,
-        Recording::core(clock),
-        Some(MadeFrom::IncomingMail),
+        clock,
+        MadeFor::IncomingMail,
         customer_id,
         address,
         incoming.from_name.as_deref(),
-        &CustomerAccess::All,
     )
     .await
     .map_err(crate::error::Error::into_anyhow)?;
-    *made = entry;
-    Ok(Some((requester_id, customer_id)))
+    Ok(Some((requester_id, customer_id, Some(entry))))
 }
 
 async fn insert_message(
@@ -579,9 +575,8 @@ async fn route_or_park(
         return Ok(None);
     };
     let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
-    let mut made = None;
-    let why_not_routed = match route(&mut attempt, clock, &incoming, &mut made).await {
-        Ok(routed) => {
+    let why_not_routed = match route(&mut attempt, clock, &incoming).await {
+        Ok((routed, made)) => {
             attempt.commit().await?;
             tracing::debug!(uid, ?routed, "routed message");
             return Ok(made);
@@ -683,6 +678,7 @@ async fn park(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::customer_access::CustomerAccess;
     use sqlx::PgPool;
 
     fn mail(from: &str, id: &str, in_reply_to: Option<&str>) -> Incoming {
@@ -717,9 +713,7 @@ mod tests {
 
     async fn route_one(db: &PgPool, incoming: &Incoming) -> Routed {
         let mut tx = db.begin().await.unwrap();
-        let routed = route(&mut tx, &Clock::system(), incoming, &mut None)
-            .await
-            .unwrap();
+        let (routed, _) = route(&mut tx, &Clock::system(), incoming).await.unwrap();
         tx.commit().await.unwrap();
         routed
     }
@@ -1047,7 +1041,7 @@ mod tests {
     #[sqlx::test]
     async fn a_message_that_cannot_be_routed_waits_in_the_inbox_as_it_is(db: PgPool) {
         customer(&db, "Brightfield", Some("brightfield.test")).await;
-        fails_to_open_tickets(&db, "22000").await;
+        crate::testing::fails_to_open_tickets(&db, "22000").await;
         let message = |id: &str| {
             format!(
                 "From: Ada Ferrini <ada@brightfield.test>\r\nMessage-ID: <{id}>\r\n\
@@ -1124,25 +1118,11 @@ mod tests {
         customer(&db, "Brightfield", Some("brightfield.test")).await;
         let raw = b"From: ada@brightfield.test\r\nMessage-ID: <1@brightfield.test>\r\n\r\nIt jams.";
         for code in ["40P01", "53100"] {
-            fails_to_open_tickets(&db, code).await;
+            crate::testing::fails_to_open_tickets(&db, code).await;
             let mut tx = db.begin().await.unwrap();
             assert!(store(&mut tx, &Clock::system(), 1, raw).await.is_err());
             tx.rollback().await.unwrap();
         }
-    }
-
-    /// From now on the database refuses every new ticket, with the error `code`.
-    async fn fails_to_open_tickets(db: &PgPool, code: &str) {
-        let refuses = format!(
-            "CREATE OR REPLACE FUNCTION refuses() RETURNS trigger LANGUAGE plpgsql AS
-             $$ BEGIN RAISE EXCEPTION 'no' USING ERRCODE = '{code}'; END $$;
-             CREATE OR REPLACE TRIGGER refuses BEFORE INSERT ON tickets
-             FOR EACH ROW EXECUTE FUNCTION refuses();"
-        );
-        sqlx::raw_sql(sqlx::AssertSqlSafe(refuses))
-            .execute(db)
-            .await
-            .unwrap();
     }
 
     #[sqlx::test]

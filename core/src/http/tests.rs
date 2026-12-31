@@ -891,15 +891,7 @@ async fn tickets_can_be_filtered(db: PgPool) {
 async fn tickets_are_listed_with_their_sites_and_filtered_by_site(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let head = crate::sites::create(
-        &db,
-        testing::cli(),
-        brightfield,
-        "Head office",
-        "Via dei Tigli 1",
-    )
-    .await
-    .unwrap();
+    let head = testing::site(&db, brightfield, "Head office").await;
     let lab = crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
         .await
         .unwrap();
@@ -1042,15 +1034,7 @@ async fn an_asset_s_details_are_set_through_the_api(db: PgPool) {
     let manager = Client::with_role(&db, "mara@northgate.test", manager).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
     let harbor = testing::customer(&db, "Harbor Lane").await;
-    let head = crate::sites::create(
-        &db,
-        testing::cli(),
-        brightfield,
-        "Head office",
-        "Via dei Tigli 1",
-    )
-    .await
-    .unwrap();
+    let head = testing::site(&db, brightfield, "Head office").await;
     let lab = crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
         .await
         .unwrap();
@@ -1135,15 +1119,7 @@ async fn an_asset_s_details_are_set_through_the_api(db: PgPool) {
 async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: PgPool) {
     let api = Client::new(&db).await;
     let brightfield = testing::customer(&db, "Brightfield").await;
-    let head = crate::sites::create(
-        &db,
-        testing::cli(),
-        brightfield,
-        "Head office",
-        "Via dei Tigli 1",
-    )
-    .await
-    .unwrap();
+    let head = testing::site(&db, brightfield, "Head office").await;
     let lab = crate::sites::create(&db, testing::cli(), brightfield, "Lab", "Via del Glicine 3")
         .await
         .unwrap();
@@ -2158,15 +2134,7 @@ async fn a_requester_s_page_through_the_api(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let ada = testing::requester(&db, brightfield, "ada@brightfield.test").await;
     let lena = testing::requester(&db, brightfield, "lena@brightfield.test").await;
-    let head = crate::sites::create(
-        &db,
-        testing::cli(),
-        brightfield,
-        "Head office",
-        "Via dei Tigli 1",
-    )
-    .await
-    .unwrap();
+    let head = testing::site(&db, brightfield, "Head office").await;
     let mine = testing::ticket(&db, brightfield, Some(ada), "a@brightfield.test").await;
     testing::ticket(&db, brightfield, Some(lena), "l@brightfield.test").await;
 

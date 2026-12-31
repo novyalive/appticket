@@ -758,7 +758,7 @@ mod tests {
             text_not_kept: None,
         };
         let mut tx = db.begin().await.unwrap();
-        let routed = crate::mail::route(&mut tx, &Clock::system(), &answer, &mut None)
+        let (routed, _) = crate::mail::route(&mut tx, &Clock::system(), &answer)
             .await
             .unwrap();
         tx.commit().await.unwrap();

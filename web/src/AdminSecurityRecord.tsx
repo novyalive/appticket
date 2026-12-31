@@ -1,7 +1,7 @@
 // The activity record, each entry with its category and severity: of security, agents' sign-ins, the failed and
 // refused ones, their sign-outs, the changes to agents, roles and customer access, of how long it is kept and
 // of where it is sent, and the exports; of configuration, the changes to the installation's settings and to
-// customers and what is theirs; of operation, how the product runs. For
+// customers, requesters, sites, assets and services; of operation, how the product runs. For
 // agents whose role allows reading it. The most recent first, 50 at a time: Refresh starts again from the
 // most recent. The address keeps what it is filtered by, and Export gives every entry of the filters.
 // Above it, how long it is kept and the syslog server it is sent to.
@@ -22,7 +22,7 @@ import {
   go, isId, noSecurityRecordFilters, replace, securityRecordHref, securityRecordQuery, useRoute, type SecurityRecordFilters,
 } from './route'
 import { SecurityRecordRetentionCard } from './SecurityRecordRetention'
-import { cardWords, concernedNowWords } from './recordedCardWords'
+import { changeWords, concernedNowWords } from './recordedChangeWords'
 import { settingWords } from './recordedSettingWords'
 import {
   byWhom, byWhomWords, categories, concerned, concernsWords, detailWords, exportWords, kindNamed, kindWords, securityRecordKinds,
@@ -248,7 +248,7 @@ function Row({ entry }: { entry: SecurityRecordEntry }) {
       </td>
       <td className={refused ? 'what refused' : 'what'}>
         {kindWords(t, entry)}
-        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...cardWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map(underneath)}
+        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...changeWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map(underneath)}
       </td>
       <td className="name">{byWhomWords(t, entry)}</td>
       <td className="name">{now.name ?? concernsWords(t, entry)}{now.about.map(underneath)}</td>

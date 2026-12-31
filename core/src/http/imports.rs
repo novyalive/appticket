@@ -58,10 +58,12 @@ async fn import(
         })
         .collect();
     let core = state.clone();
-    let done = state.to_its_end(async move {
-        import::run(&core.db, core.recording(&actor), files, mode).await
-    });
-    Ok(Json(done.await??))
+    let work = async move { import::run(&core.db, core.recording(&actor), files, mode).await };
+    Ok(Json(match mode {
+        Mode::Apply => state.to_its_end(work).await??,
+        // It changes nothing: one that nobody waits for any more ends there, and lets go of its locks.
+        Mode::Preview => work.await?,
+    }))
 }
 
 /// What importing the files would create, update and leave out, with the reason of each row

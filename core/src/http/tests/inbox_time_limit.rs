@@ -110,9 +110,7 @@ pub(super) async fn waits_answering(
     );
     let incoming = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
     let mut tx = db.begin().await.unwrap();
-    let routed = crate::mail::route(&mut tx, clock, &incoming, &mut None)
-        .await
-        .unwrap();
+    let (routed, _) = crate::mail::route(&mut tx, clock, &incoming).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(routed, crate::mail::Routed::Inbox, "{sender}");
     sqlx::query_scalar("SELECT id FROM messages WHERE rfc_message_id = $1")

@@ -48,9 +48,7 @@ async fn two_customers(db: &PgPool) -> TwoCustomers {
         (brightfield, "ada@brightfield.test", "Head office"),
         (oakmont, "otto@oakmont.test", "Depot"),
     ] {
-        let site = crate::sites::create(db, testing::cli(), customer, site, "Via dei Tigli 1")
-            .await
-            .unwrap();
+        let site = testing::site(db, customer, site).await;
         let requester = testing::requester(db, customer, email).await;
         let at_site = crate::requesters::RequesterDetails {
             site_id: Some(site),

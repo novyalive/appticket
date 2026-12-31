@@ -1,6 +1,7 @@
 // How an entry of the activity record reads in Administration; what a setting was before and after is in
-// recordedSettingWords.ts, what happened to customers and what is theirs in recordedCardWords.ts, and how the
-// product runs in operationWords.ts. The API and this code go on calling the whole record by its first category, security.
+// recordedSettingWords.ts, what happened to customers, requesters, sites, assets and services in
+// recordedChangeWords.ts, and how the product runs in operationWords.ts. The API and this code go on calling the
+// whole record by its first category, security.
 import type { RecordCategory, SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'

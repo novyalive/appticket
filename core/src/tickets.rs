@@ -1225,7 +1225,7 @@ pub async fn open(
         Some(email) => {
             let email = crate::requesters::clean_address(email)?;
             let (requester, entry) = crate::requesters::find_or_create(
-                &mut tx, recording, None, customer, &email, None, access,
+                &mut tx, recording, customer, &email, None, access,
             )
             .await?;
             (Some(requester), entry)

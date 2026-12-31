@@ -1,12 +1,13 @@
-//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category ([`categories`]):
-//! of security, which gives the record its name here, in the API and in the database, are agents'
-//! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
-//! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
-//! are on, of how long the record itself is kept and of the syslog server it is sent to, the passages
-//! removed from messages and notes, and what agents export; of configuration, the changes to the
-//! installation's other settings and to customers, requesters, sites, assets and services; of operation, how the product runs: the core's starts and stops
-//! ([`crate::core_runs`]) and what fails and works again ([`crate::faults`]). Nobody changes an entry, and
-//! only the core removes it, once its retention time has passed ([`retention`]).
+//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category
+//! ([`categories`]): of security, which gives the record its name here, in the API and in the database,
+//! are agents' sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles,
+//! customer access and add-ons, of whether people can sign in with a local password or an e-mail link
+//! and figures per agent are on, of how long the record itself is kept and of the syslog server it is
+//! sent to, the passages removed from messages and notes, and what agents export; of configuration, the
+//! changes to the installation's other settings and to customers, requesters, sites, assets and
+//! services; of operation, how the product runs: the core's starts and stops ([`crate::core_runs`]) and
+//! what fails and works again ([`crate::faults`]). Nobody changes an entry, and only the core removes
+//! it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -27,7 +28,7 @@
 //! Each goes to the core's own log too, once it is committed, and to the syslog server if there is one
 //! ([`forwarding`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -64,8 +65,10 @@ macro_rules! entry_columns {
 pub mod categories;
 pub mod connection;
 mod export;
+mod fields;
 mod filters;
 pub mod forwarding;
+mod mentioned;
 pub mod retention;
 mod syslog_message;
 pub mod syslog_server;
@@ -77,8 +80,10 @@ use syslog_server::SyslogServer;
 
 use export::RecordCovered;
 pub use export::file;
+pub(crate) use fields::differing;
 pub use filters::{About, By, Filters, SecurityRecordChoices, choices};
 use filters::{entry_is_filtered, filtering};
+pub use mentioned::Mentioned;
 
 /// What an entry tells of. The names are part of the API: they start with what the entry is about,
 /// and are never given another meaning.
@@ -843,7 +848,7 @@ pub enum What<'a> {
     RequesterCreated {
         customer: Uuid,
         /// What the core made them for, when it was the core.
-        from: Option<MadeFrom>,
+        made_for: Option<MadeFor>,
         /// The departed requester their address passed from.
         address_from: Option<Uuid>,
     },
@@ -905,7 +910,7 @@ pub enum What<'a> {
 /// What the core makes a requester for, by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum MadeFrom {
+pub enum MadeFor {
     IncomingMail,
     Portal,
 }
@@ -1520,20 +1525,20 @@ impl What<'_> {
                 }
                 (None, Some(removed))
             }
-            What::CustomerCreated(fields)
-            | What::CustomerEdited(fields)
-            | What::RequesterEdited(fields)
-            | What::SiteEdited(fields)
-            | What::AssetEdited(fields)
-            | What::ServiceEdited(fields) => (None, Some(json!({"fields": fields}))),
+            What::CustomerCreated(names)
+            | What::CustomerEdited(names)
+            | What::RequesterEdited(names)
+            | What::SiteEdited(names)
+            | What::AssetEdited(names)
+            | What::ServiceEdited(names) => (None, Some(fields::value(names))),
             What::RequesterCreated {
                 customer: of,
-                from,
+                made_for,
                 address_from,
             } => {
                 let mut created = customer(of);
-                if let Some(from) = from {
-                    created["from"] = json!(from);
+                if let Some(made_for) = made_for {
+                    created["made_for"] = json!(made_for);
                 }
                 if let Some(departed) = address_from {
                     created["address_from_requester_id"] = json!(departed);
@@ -1845,35 +1850,6 @@ pub struct SecurityRecordEntry {
     pub mentioned: Vec<Mentioned>,
 }
 
-/// What an entry has by its identifier alone, as it is when the entry is read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema, sqlx::FromRow)]
-pub struct Mentioned {
-    /// As the entry has it.
-    pub id: Uuid,
-    /// The name it has now. A requester without a name has their first address, and is null when they have
-    /// none left either. One merged into another since has the name of that one.
-    pub name: Option<String>,
-    /// The customer a requester, a site or an asset is of now; null for the others.
-    pub customer_name: Option<String>,
-    /// What became of it; null while it is in use.
-    pub became: Option<Became>,
-}
-
-/// What became of a customer, a requester, a site, an asset or a service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
-pub enum Became {
-    /// A customer offboarded.
-    Offboarded,
-    /// A requester who left their customer.
-    Departed,
-    /// A requester merged into another.
-    Merged,
-    /// A site, an asset or a service retired.
-    Retired,
-}
-
 /// An entry written in a transaction, to be said in the core's own log once that is committed.
 #[derive(Debug)]
 #[must_use = "it goes to the core's log once its transaction is committed"]
@@ -2127,7 +2103,7 @@ pub async fn list(
         id: last.id,
     });
     name_customers(db, &mut entries).await?;
-    find_mentioned(db, &mut entries).await?;
+    mentioned::find(db, &mut entries).await?;
     Ok(SecurityRecordPage { entries, next })
 }
 
@@ -2155,73 +2131,6 @@ async fn name_customers(db: &PgPool, entries: &mut [SecurityRecordEntry]) -> Res
             .iter()
             .filter(|customer| held.contains(&customer.id))
             .cloned()
-            .collect();
-    }
-    Ok(())
-}
-
-/// What an entry has by its identifier alone, but for the customers of its values: what it concerns, and the
-/// requesters and the assets its values hold.
-fn mentioned_in(entry: &SecurityRecordEntry) -> Vec<Uuid> {
-    let concerned = match entry.concerns {
-        Concerns::Customer
-        | Concerns::Requester
-        | Concerns::Site
-        | Concerns::Asset
-        | Concerns::Service => entry.concerns_id,
-        _ => None,
-    };
-    let values = [
-        "address_from_requester_id",
-        "merged_requester_id",
-        "asset_id",
-        "into_asset_id",
-    ];
-    let held = values.into_iter().filter_map(|name| {
-        let id = entry.after.as_ref()?.get(name)?;
-        id.as_str()?.parse().ok()
-    });
-    concerned.into_iter().chain(held).collect()
-}
-
-/// Gives each entry what it mentions, as it is now.
-async fn find_mentioned(db: &PgPool, entries: &mut [SecurityRecordEntry]) -> Result<()> {
-    let all: Vec<Uuid> = entries.iter().flat_map(mentioned_in).collect();
-    if all.is_empty() {
-        return Ok(());
-    }
-    // No identifier is of two of these: each is random. A merge leads to the requester who remains, also
-    // after more of them (`requesters::merge`).
-    let found: Vec<Mentioned> = sqlx::query_as(
-        "SELECT id, name, NULL AS customer_name,
-                CASE WHEN offboarded_at IS NOT NULL THEN 'offboarded' END AS became
-         FROM customers WHERE id = ANY($1)
-         UNION ALL
-         SELECT r.id, coalesce(r.name, requester_first_address(r.id)), c.name,
-                CASE WHEN r.departed_at IS NOT NULL THEN 'departed' END
-         FROM requesters r JOIN customers c ON c.id = r.customer_id WHERE r.id = ANY($1)
-         UNION ALL
-         SELECT m.merged_id, coalesce(r.name, requester_first_address(r.id)), c.name, 'merged'
-         FROM requester_merges m JOIN requesters r ON r.id = m.kept_id
-         JOIN customers c ON c.id = r.customer_id WHERE m.merged_id = ANY($1)
-         UNION ALL
-         SELECT s.id, s.name, c.name, CASE WHEN s.retired_at IS NOT NULL THEN 'retired' END
-         FROM sites s JOIN customers c ON c.id = s.customer_id WHERE s.id = ANY($1)
-         UNION ALL
-         SELECT a.id, a.name, c.name, CASE WHEN a.retired_at IS NOT NULL THEN 'retired' END
-         FROM assets a JOIN customers c ON c.id = a.customer_id WHERE a.id = ANY($1)
-         UNION ALL
-         SELECT id, name, NULL, CASE WHEN retired_at IS NOT NULL THEN 'retired' END
-         FROM services WHERE id = ANY($1)",
-    )
-    .bind(&all)
-    .fetch_all(db)
-    .await?;
-    let found: HashMap<Uuid, Mentioned> = found.into_iter().map(|it| (it.id, it)).collect();
-    for entry in entries {
-        entry.mentioned = mentioned_in(entry)
-            .iter()
-            .filter_map(|id| found.get(id).cloned())
             .collect();
     }
     Ok(())

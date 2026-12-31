@@ -91,11 +91,8 @@ async fn catalogs(db: &PgPool) -> Catalogs {
     let admin = Client::new(db).await;
     let brightfield = testing::customer(db, "Brightfield").await;
     let oakmont = testing::customer(db, "Oakmont").await;
-    let site = |customer: Uuid, name: &'static str| async move {
-        crate::sites::create(db, testing::cli(), customer, name, "Via dei Tigli 1")
-            .await
-            .unwrap()
-    };
+    let site =
+        |customer: Uuid, name: &'static str| async move { testing::site(db, customer, name).await };
     let head_office = site(brightfield, "Head office").await;
     let warehouse = site(brightfield, "Warehouse").await;
     let depot = site(oakmont, "Depot").await;

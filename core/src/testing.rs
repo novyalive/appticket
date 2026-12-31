@@ -320,6 +320,20 @@ pub async fn inbox_message(db: &PgPool, from: &str) -> Uuid {
     id
 }
 
+/// From now on the database refuses every new ticket, with the error `code`.
+pub async fn fails_to_open_tickets(db: &PgPool, code: &str) {
+    let refuses = format!(
+        "CREATE OR REPLACE FUNCTION refuses() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'no' USING ERRCODE = '{code}'; END $$;
+         CREATE OR REPLACE TRIGGER refuses BEFORE INSERT ON tickets
+         FOR EACH ROW EXECUTE FUNCTION refuses();"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(refuses))
+        .execute(db)
+        .await
+        .unwrap();
+}
+
 pub fn sender() -> Sender {
     Sender::new("helpdesk@helpdesk.test", "Help desk").unwrap()
 }

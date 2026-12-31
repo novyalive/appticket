@@ -154,7 +154,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 | Category | What it has |
 |---|---|
 | **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note |
-| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-and-what-is-theirs), with imports |
+| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | Nothing yet: this version writes no entry of them |
 
@@ -228,40 +228,47 @@ Each change to a setting has an entry, with who made it, from where, and the val
 The names of SLAs, topics, asset kinds and add-ons are in the entries, which stay when a name is changed: do
 not name one after a person.
 
-#### Of customers and what is theirs
+#### Of customers, requesters, sites, assets and services
 
-Of these the entry never says what was written, not even a name: only which card it is, by its internal
-identifier, and which fields changed. The page shows the name that the customer, the requester, the site, the
-asset or the service has now, with the customer it is of, and says when it was offboarded, has departed or was
-retired since. A requester without a name is shown by their first address, and one merged into another by the
-name of the one who remained.
+Of these the entry never says what was written, not even a name: only which one it is, by its internal
+identifier, and which fields changed. The page shows the name that the customer, the requester, the site,
+the asset or the service has now, with the customer it is of, and says when it was offboarded, has departed
+or was retired since. A requester without a name is shown by their first address, and one merged into
+another by the name of the one who remained.
 
 - **Customers**: added, with the names of the fields given; edited, their SLA and their own thresholds
   included; given a mail domain or an external reference, or without one of them any more; offboarded and
   brought back.
-- **Requesters**: added; edited, a key requester's contact address included; given an e-mail address, or without
-  one any more; made a key requester, or no longer one; merged, with the entry on the one who remains; moved to
-  another customer, which the entry says; departed and brought back. When an address was of a departed requester,
-  the entry says of whom.
+- **Requesters**: added; edited, a key requester's contact address included; given an e-mail address, or
+  without one any more; made a key requester, or no longer one; merged, with the entry on the one who
+  remains; moved to another customer, which the entry says; departed and brought back. When an address was
+  of a departed requester, the entry says of whom.
 - **Sites**: added, edited, retired.
-- **Assets**: added, edited, retired; linked into another; linked to an add-on, or not, when a link proposal is
-  accepted or discarded.
+- **Assets**: added, edited, retired; linked into another; linked to an add-on, or not, when a link proposal
+  is accepted or discarded.
 - **Services**: added, edited, retired; given to a customer or taken from one; set to run on an asset, or no
   longer.
-- **Imports**: one entry for each, with how many customers, sites, requesters and assets it added and edited,
-  whichever they were. A preview has none, nor has an import that changes nothing.
-- **What an add-on changes of its assets**: one entry for each round, with how many it added, edited, retired,
-  brought back and unlinked, and from when to when. A round is over when the add-on has sent nothing for 30
+- **Imports**: one entry for each, with how many customers, sites, requesters and assets it added and
+  edited, whichever they were. A preview has none, nor has an import that changes nothing.
+- **What an add-on changes of its assets**: one entry for each run, with how many it added, edited, retired,
+  brought back and unlinked, and from when to when. A run is over when the add-on has sent nothing for 30
   seconds, so its entry comes a little later; one that goes on has an entry every hour. An add-on that sends
   the same assets again and again leaves none.
 
-**The core** makes requesters too: for an e-mail from a new address of a customer's mail domain, and at a first
-sign-in to the portal. Their entries say for which of the two and have no address, as it would be the
+**The core** makes requesters too: for an e-mail from a new address of a customer's mail domain, and at a
+first sign-in to the portal. Their entries say for which of the two and have no address, as it would be the
 requester's own. When an agent opens a ticket for a new address, or from a message in the inbox, or moves a
 ticket with its requester, what that does to the requester has its entry, by the agent.
 
-What follows from a change has no entry of its own: a requester who departs or is moved is no longer a key
-requester and holds no assets, and a site that is retired is no longer that of anyone.
+What follows from a change has no entry of its own:
+
+- a requester who departs or is moved is no longer a key requester and holds no assets;
+- one into whom a key requester is merged is a key requester from then on;
+- a site that is retired is no longer that of anyone;
+- linking an asset into another discards the link proposals that can no longer be accepted;
+- your own organization uses every service, from when the one or the other is added.
+
+The language that a requester chooses for the portal has none either: it is their own choice.
 
 ### Of operation
 
@@ -369,12 +376,12 @@ the most recent first. It takes the same permission as reading the record.
 - The columns `category` and `severity` have them in the words of the API, such as `configuration` and
   `notice`.
 - The columns `before` and `after` have the values of a change as `name: value`, and `after` has what an
-  export was asked for. A value that has names of its own, such as the times of an SLA, is in brackets, as in
-  `limit: (amount: 4, unit: hours)`. Customers have the name they have as you make the file; one that is no
-  longer there has its internal identifier. So have a requester, a site, an asset and a service, always, and
-  the customer an entry concerns, in `concerns_id`: the file has no name of a requester.
-  Semicolons stand between the values and commas between the items of a list, such as permissions. A name with either in it, with a bracket, or that could be read as something
-  else, is in quotation marks.
+  export was asked for. A value that has names of its own, such as the times of an SLA, is in brackets, as
+  in `limit: (amount: 4, unit: hours)`. Customers have the name they have as you make the file; one that is
+  no longer there has its internal identifier. So have a requester, a site, an asset and a service, always,
+  and the customer an entry concerns, in `concerns_id`: the file has no name of a requester. Semicolons
+  stand between the values and commas between the items of a list, such as permissions. A name with either
+  in it, with a bracket, or that could be read as something else, is in quotation marks.
 - `id` tells each entry from the others, and is `entry` in its line in the core's own log.
 - An apostrophe stands before each `=`, `+`, `-` or `@` that would start a cell in a name or a value, so
   that a spreadsheet reads a text and not a formula.

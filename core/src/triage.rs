@@ -293,7 +293,6 @@ pub async fn open_ticket(
         let (requester, entry) = crate::requesters::find_or_create(
             &mut tx,
             recording,
-            None,
             customer,
             from,
             from_name.as_deref(),

@@ -127,8 +127,8 @@ async fn sign_in(api: &Client) {
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
 }
 
-/// The record as `api` reads it, the oldest first, without the names that customers and what is theirs have now,
-/// which no message has.
+/// The record as `api` reads it, the oldest first, without the names that what it tells of has now, which
+/// no message has.
 async fn record(api: &Client) -> Vec<Value> {
     let mut entries = all_entries(api).await;
     for entry in &mut entries {
