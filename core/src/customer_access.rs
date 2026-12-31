@@ -23,10 +23,12 @@ pub(crate) use agent_has_ticket_customer;
 
 /// The customers an agent may see and act on, read with the session on every request beside what
 /// their role allows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "customer_ids", rename_all = "snake_case")]
 pub enum CustomerAccess {
     All,
     /// Only these customers; none when empty.
+    #[serde(rename = "list")]
     Only(Vec<Uuid>),
 }
 

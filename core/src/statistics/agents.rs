@@ -9,9 +9,10 @@ use sqlx::{PgConnection, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Filters, Reader, Span, complete_from, one_moment};
+use super::{Filters, Reader, Span, complete_from};
 use crate::error::{Result, rule};
 use crate::figures_per_agent::{self, FiguresPerAgent};
+use crate::long_reads::one_moment;
 use crate::migrations;
 use crate::roles::Permission;
 use crate::slas::written_day;

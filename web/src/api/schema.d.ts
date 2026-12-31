@@ -863,7 +863,7 @@ export interface paths {
         /**
          * The security record: agents' sign-ins, the failed ones, the first refused by the limits on
          *     failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-         *     and after, those of how long the record is kept, and the files that agents exported. The most recent
+         *     and after, those of how long the record is kept, and what agents exported. The most recent
          *     first, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same
          *     ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
          *     permission to read it (`security_record.view`) and access to all customers.
@@ -886,7 +886,7 @@ export interface paths {
         };
         /**
          * The agents and the roles that the security record can be filtered on, by name, for who reads it
-         *     without managing either. Needs what reading the record does.
+         *     without managing either: every one, also those with no entry. Needs what reading the record does.
          */
         get: operations["choices"];
         put?: never;
@@ -908,8 +908,9 @@ export interface paths {
          * The entries of the security record that the filters leave, all of them, as a CSV file to go on with
          *     in a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its
          *     columns named in the first row with the words of the API. Its instants are in the installation's time
-         *     zone. In `before` and `after` the values are told as `name: value`, a customer by the name it has now,
-         *     or by its identifier once it is no longer there.
+         *     zone. In `before` and `after` the values are told as `name: value`, with semicolons between them and
+         *     commas between the items of a list, a customer by the name it has now, or by its identifier once it is no
+         *     longer there. A text that could be read as more than one value is in quotation marks, those in it doubled.
          *     In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
          *     The export has an entry in the record, with its period and its filters, which the file itself does not
          *     have; when that cannot be written, there is no file. Needs what reading the record does.
@@ -2927,6 +2928,28 @@ export interface paths {
         get: operations["statistics_export"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/statistics/export/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Records that the agent makes a PDF of the statistics, which their browser prints from the figures of
+         *     every tab: the page asks for it once it has read them, and opens no print dialog when it is refused.
+         *     It leaves the entry in the security record that the CSV file for the same period and filters does, and
+         *     is refused as that is.
+         */
+        post: operations["statistics_pdf"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6128,7 +6151,8 @@ export interface components {
             address?: string | null;
             /**
              * @description The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
-             *     and when nothing is there any more. Those of an export are what it was asked for with.
+             *     and when nothing is there any more. Those of an export are what it was asked for with and, of
+             *     the statistics, the customer access of the agent who made it.
              */
             after?: {
                 [key: string]: unknown;
@@ -15093,6 +15117,94 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before trying again */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    statistics_pdf: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A ready-made period, which ends today: `7d`, `30d`, `90d` or `12m`; `30d` when no period is
+                 *     asked for. Not together with `from` and `to`.
+                 */
+                period?: "7d" | "30d" | "90d" | "12m";
+                /**
+                 * @description The first day of the period, `2026-11-27`, in the installation's time zone; together with
+                 *     `to`. A period is of at most three years, within the years 2000 to 2999.
+                 */
+                from?: string;
+                /** @description The last day of the period, included. */
+                to?: string;
+                /** @description A customer's id. */
+                customer?: string;
+                /** @description A topic's id, retired ones included: the tickets that have that topic or any topic under it. */
+                topic?: string;
+                priority?: "low" | "normal" | "high" | "urgent";
+                origin?: "mail" | "portal" | "addon" | "agent";
+                /**
+                 * @description An agent's id: the tickets assigned to them now, and nothing that is on no ticket. Only while
+                 *     figures per agent are on: one's own id and, with the permission to see the figures of other
+                 *     agents, anyone's. No times and no deadlines are told then: `times_told` is false and their
+                 *     figures are null.
+                 */
+                agent?: string;
+                /**
+                 * @description The hours the tickets' times are counted in: `sla`, those of each ticket's SLA, when it is
+                 *     left out. Only the reads that say how long tickets take go by it: a deadline is always
+                 *     counted as its SLA says.
+                 */
+                hours?: "sla" | "clock";
+                /**
+                 * @description `true` for the report that goes to the customer filtered on. It needs a filter on a customer, and
+                 *     takes none on an agent.
+                 */
+                for_customer?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A filter on another agent without the permission to see their figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A period that ends before it starts, is longer than three years or is not within the years 2000 to 2999, a time zone of the installation that the core does not know, or a filter on an agent while figures per agent are off */
+            409: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

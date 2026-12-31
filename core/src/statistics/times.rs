@@ -433,7 +433,7 @@ struct ChangeRow {
 }
 
 impl Taken {
-    /// Reads them in the caller's transaction, whose reads are of [`one_moment`].
+    /// Reads them in the caller's transaction, whose reads are of one moment.
     pub(super) async fn read(
         db: &mut PgConnection,
         access: &CustomerAccess,

@@ -22,6 +22,7 @@ use crate::security_record::{Concerned, What};
 use crate::testing;
 
 const EXPORT: &str = "/api/admin/security-record/export";
+const PDF: &str = "/api/statistics/export/pdf";
 const MARCH: &str = "from=2026-03-01&to=2026-03-31";
 const COLUMNS: &str = "at;kind;by_whom;by_name;by_agent_id;address;concerns;concerns_name;concerns_id;\
                        sign_in_method;refused_for;before;after;id";
@@ -165,15 +166,72 @@ async fn the_values_are_told_in_text_with_the_customers_of_now(db: PgPool) {
         before: &[],
         after: &[Permission::Reply, Permission::SortInbox],
     };
+    // An entry takes the name of who acts as it is then.
+    sqlx::query("UPDATE agents SET name = '=Ada' WHERE id = $1")
+        .bind(record.ada)
+        .execute(db)
+        .await
+        .unwrap();
     record.has("2026-03-03T09:00:00Z", &ada, what, &bo).await;
 
     let file = exported(&record.desk.admin().await, MARCH).await;
+    assert_eq!(file.column("by_name"), ["'=Ada", "Ada"]);
     assert_eq!(file.column("concerns_name"), ["'=1+1", "'=1+1"]);
     assert_eq!(
         file.rows(&["before", "after"]),
         [
             "permissions:  permissions: tickets.reply, inbox.triage".to_owned(),
             format!("customer_access: all customer_access: Brightfield, '=Harbor Lane, {gone}"),
+        ]
+    );
+}
+
+/// A name that reads as the end of a value, or as one of the words of the API, is in quotation marks, so
+/// that a cell can be read in one way only.
+#[sqlx::test]
+async fn no_name_passes_for_another_value(db: PgPool) {
+    let record = Record::new(db).await;
+    let db = &record.desk.db;
+    let mut customers = Vec::new();
+    for name in [
+        "Oak; hours: sla",
+        "Harbor, Lane",
+        "The \"Mill\"",
+        "all",
+        "none",
+        "Plain: one",
+    ] {
+        customers.push(testing::customer(db, name).await);
+    }
+    // One named as the identifier of another that is no longer there.
+    let gone = Uuid::new_v4();
+    customers.push(testing::customer(db, &gone.to_string()).await);
+    customers.push(gone);
+    let ada = Actor::for_tests(record.ada, Grant::command_line());
+    let bo = record.agent(record.bo).await;
+    let access = What::AgentCustomerAccessChanged {
+        before: &CustomerAccess::Only(vec![customers[3]]),
+        after: &CustomerAccess::Only(customers),
+    };
+    record.has("2026-03-02T09:00:00Z", &ada, access, &bo).await;
+    let renamed = What::RoleRenamed {
+        before: "Night; name: =Day",
+        after: " Day",
+    };
+    record.has("2026-03-03T09:00:00Z", &ada, renamed, &bo).await;
+    let file = exported(&record.desk.admin().await, MARCH).await;
+    assert_eq!(
+        file.column("before"),
+        ["name: \"Night; name: =Day\"", "customer_access: \"all\""]
+    );
+    assert_eq!(
+        file.column("after"),
+        [
+            "name: \" Day\"".to_owned(),
+            format!(
+                "customer_access: \"Oak; hours: sla\", \"Harbor, Lane\", \"The \"\"Mill\"\"\", \"all\", \
+                 \"none\", Plain: one, \"{gone}\", {gone}"
+            ),
         ]
     );
 }
@@ -276,8 +334,8 @@ async fn an_export_of_the_record_is_in_the_record(db: PgPool) {
 
 /// Each export of the statistics leaves an entry with its period, as days also when it was asked for as
 /// a ready-made one, and its filters: a customer by its identifier only, in the entry and in the core's
-/// own log, named as it is called when the entry is read. An agent with some of the customers leaves
-/// one as any other.
+/// own log, named as it is called when the entry is read. It also says of which customers the agent's
+/// access lets the file tell, unless it is filtered on one of them.
 #[sqlx::test]
 async fn an_export_of_the_statistics_is_in_the_record(db: PgPool) {
     let logs = Logs::default();
@@ -309,7 +367,10 @@ async fn an_export_of_the_statistics_is_in_the_record(db: PgPool) {
         (
             &admin,
             String::new(),
-            json!({"from": "2026-03-03", "to": "2026-04-01", "hours": "clock"}),
+            json!({
+                "from": "2026-03-03", "to": "2026-04-01", "customer_access": {"kind": "all"},
+                "hours": "clock", "form": "csv",
+            }),
         ),
         (
             &admin,
@@ -319,22 +380,33 @@ async fn an_export_of_the_statistics_is_in_the_record(db: PgPool) {
                 "topic_id": unlock,
                 "topic_path": {"en": "Account › Unlock", "it": "Account › Sblocco"},
                 "priority": "high", "origin": "mail", "hours": "clock", "for_customer": true,
+                "form": "csv",
             }),
         ),
         (
             &admin,
             of_marco,
             json!({
-                "from": "2026-03-26", "to": "2026-04-01", "agent_id": marco, "agent_name": "marco",
-                "hours": "clock",
+                "from": "2026-03-26", "to": "2026-04-01", "customer_access": {"kind": "all"},
+                "agent_id": marco, "agent_name": "marco", "hours": "clock", "form": "csv",
             }),
         ),
         (
             &lena,
+            format!("period=7d&customer={brightfield}"),
+            json!({
+                "from": "2026-03-26", "to": "2026-04-01", "customer_id": brightfield, "hours": "clock",
+                "form": "csv",
+            }),
+        ),
+        // Of a customer outside the access there is nothing in the file.
+        (
+            &lena,
             format!("period=7d&customer={another}&topic={another}"),
             json!({
-                "from": "2026-03-26", "to": "2026-04-01", "customer_id": another, "topic_id": another,
-                "hours": "clock",
+                "from": "2026-03-26", "to": "2026-04-01", "customer_id": another,
+                "customer_access": {"kind": "list", "customer_ids": [brightfield]},
+                "topic_id": another, "hours": "clock", "form": "csv",
             }),
         ),
     ];
@@ -353,10 +425,11 @@ async fn an_export_of_the_statistics_is_in_the_record(db: PgPool) {
         assert_eq!(entry["address"], "192.0.2.1", "{query}");
     }
     let by: Vec<&Value> = entries.iter().map(|entry| &entry["by_name"]).collect();
-    assert_eq!(by, ["marco", "marco", "marco", "lena"]);
+    assert_eq!(by, ["marco", "marco", "marco", "lena", "lena"]);
     let named = json!([{"id": brightfield, "name": "Brightfield", "is_help_desk": false}]);
     assert_eq!(entries[1]["customers"], named);
-    assert_eq!(entries[3]["customers"], json!([]));
+    assert_eq!(entries[0]["customers"], json!([]));
+    assert_eq!(entries[4]["customers"], named);
 
     let lines = logs.text();
     let line = format!("entry={}", entries[1]["id"].as_str().unwrap());
@@ -372,13 +445,15 @@ async fn an_export_of_the_statistics_is_in_the_record(db: PgPool) {
     let query = "kind=statistics.exported&language=it";
     let after = exported(&admin, query).await.column("after");
     assert_eq!(
-        after[2],
+        after[3],
         format!(
-            "customer: Harbor Lane; for_customer: true; from: 2026-03-01; hours: clock; origin: mail; \
+            "customer: Harbor Lane; for_customer: true; form: csv; from: 2026-03-01; hours: clock; origin: mail; \
              priority: high; to: 2026-03-31; topic_id: {unlock}; topic_path: Account › Sblocco"
         )
     );
-    assert!(after[0].starts_with(&format!("customer: {another}; ")));
+    let outside = format!("customer_access: Harbor Lane; customer: {another}; ");
+    assert!(after[0].starts_with(&outside), "{}", after[0]);
+    assert!(after[4].starts_with("customer_access: all; form: csv; "));
     // What is refused left no file and has no entry; so do the figures, which every agent reads.
     let uri = format!("{STATISTICS}?period=2d");
     let refused = admin.call("GET", &uri, None).await.0;
@@ -387,7 +462,97 @@ async fn an_export_of_the_statistics_is_in_the_record(db: PgPool) {
     assert_eq!(exports(&admin).await.len(), asked.len() + 1);
 }
 
-/// An export whose entry cannot be written does not go out.
+/// The page tells of the PDF it is about to print, which leaves the entry that the CSV file for the same
+/// period, filters and agent does, but for its form; what is refused of one is refused of the other, in
+/// the same words, and leaves none.
+#[sqlx::test]
+async fn a_pdf_of_the_statistics_is_recorded_as_the_file_is(db: PgPool) {
+    let desk = Desk::new(db).await;
+    let (admin, brightfield) = (desk.admin().await, desk.brightfield);
+    let oakmont = testing::customer(&desk.db, "Oakmont").await;
+    let limited = CustomerAccess::Only(vec![brightfield]);
+    agent_with(&desk.db, "lena@northgate.test", &[], &limited).await;
+    let lena = desk.signed_in("lena@northgate.test").await;
+    let marco = admin.get("/api/session").await["id"].clone();
+    let marco = marco.as_str().unwrap();
+    let last = async |by: &Client| {
+        let page = admin
+            .get(&format!("{RECORD}?kind=statistics.exported"))
+            .await;
+        let mut entry = page["entries"][0].clone();
+        assert_eq!(entry["by_name"], by.get("/api/session").await["name"]);
+        let form = entry["after"]["form"].take();
+        entry["id"].take();
+        entry["at"].take();
+        (form, entry)
+    };
+    for agent in [&admin, &lena] {
+        for query in [
+            String::new(),
+            format!("{MARCH}&customer={brightfield}&priority=high&origin=mail&hours=clock"),
+            format!("period=12m&customer={brightfield}&for_customer=true"),
+            // Not found by the one, and as any other customer for the other.
+            format!("period=7d&customer={oakmont}"),
+            format!("period=7d&customer={oakmont}&for_customer=true"),
+        ] {
+            desk.state.clock.advance(Duration::from_secs(1));
+            File::of(agent, &query).await;
+            let (csv, of_the_file) = last(agent).await;
+            desk.state.clock.advance(Duration::from_secs(1));
+            let uri = format!("{PDF}?{query}");
+            agent
+                .does("POST", &uri, Value::Null, StatusCode::NO_CONTENT)
+                .await;
+            let (pdf, of_the_pdf) = last(agent).await;
+            assert_eq!((csv, pdf), (json!("csv"), json!("pdf")), "{query}");
+            assert_eq!(of_the_pdf, of_the_file, "{query}");
+        }
+    }
+    let recorded = exports(&admin).await;
+    assert_eq!(recorded.len(), 20);
+    let nobody = Client::anonymous(admin.state.clone());
+    let refusals = async |cases: &[(&Client, String, StatusCode)]| {
+        for (agent, query, status) in cases {
+            let file = agent
+                .call("GET", &format!("{STATISTICS}?{query}"), None)
+                .await;
+            assert_eq!(file.0, *status, "{query}");
+            let pdf = agent.call("POST", &format!("{PDF}?{query}"), None).await;
+            assert_eq!(pdf, file, "{query}");
+        }
+    };
+    let (bad, conflict) = (StatusCode::BAD_REQUEST, StatusCode::CONFLICT);
+    refusals(&[
+        (&admin, "period=2d".into(), bad),
+        (&admin, "from=2026-03-01".into(), bad),
+        (&admin, "from=2026-03-02&to=2026-03-01".into(), conflict),
+        (&admin, "customer=brightfield".into(), bad),
+        (&admin, "hours=night".into(), bad),
+        (&admin, "for_customer=true".into(), bad),
+        (&admin, "for_customer=perhaps".into(), bad),
+        // Figures per agent are off.
+        (&admin, format!("agent={marco}"), conflict),
+        (&nobody, String::new(), StatusCode::UNAUTHORIZED),
+    ])
+    .await;
+    let switched = json!({"on": true, "acknowledged": true});
+    let ok = StatusCode::NO_CONTENT;
+    admin
+        .does("PUT", "/api/figures-per-agent", switched, ok)
+        .await;
+    refusals(&[
+        (&lena, format!("agent={marco}"), StatusCode::FORBIDDEN),
+        (
+            &admin,
+            format!("customer={brightfield}&agent={marco}&for_customer=true"),
+            bad,
+        ),
+    ])
+    .await;
+    assert_eq!(exports(&admin).await, recorded);
+}
+
+/// An export whose entry cannot be written does not go out, and the page is told of a PDF's.
 #[sqlx::test]
 async fn what_cannot_be_recorded_does_not_go_out(db: PgPool) {
     let api = Client::new(&db).await;
@@ -401,6 +566,11 @@ async fn what_cannot_be_recorded_does_not_go_out(db: PgPool) {
         refuse_entries(&db, false).await;
         assert_eq!(exports(&api).await, [] as [Value; 0], "{uri}");
     }
+    refuse_entries(&db, true).await;
+    let (status, _) = api.call("POST", PDF, None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    refuse_entries(&db, false).await;
+    assert_eq!(exports(&api).await, [] as [Value; 0]);
 }
 
 /// A file of the record is held to the limits of the other exports: refused when it would be larger

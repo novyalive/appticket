@@ -48,6 +48,10 @@ const subjects = {
 export const securityRecordKinds = (['signIns', 'agents', 'roles', 'exports', 'record'] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
+/** The kind of entry that `written` names, '' for none. */
+export const kindNamed = (written: string): Kind | '' =>
+  securityRecordKinds.flatMap(({ kinds }) => kinds).find((kind) => kind === written) ?? ''
+
 /** The values that an entry of a change holds, by the names the core gives them. */
 interface Values {
   name?: string
@@ -65,7 +69,7 @@ type Detailed = Pick<SecurityRecordEntry,
 /**
  * What stands under it, a line each: for which limits attempts began to be refused, or how the
  * sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
- * says whole.
+ * says whole, and for an export, which {@link exportWords} tells of.
  */
 export function detailWords(t: T, entry: Detailed): string[] {
   const { refused_for, sign_in_method } = entry
@@ -78,8 +82,10 @@ export function detailWords(t: T, entry: Detailed): string[] {
     const months = (values: SecurityRecordEntry['before']) => String(values?.retention_months)
     return [t('securityRecord.retention.changed', { before: months(entry.before), after: months(entry.after) })]
   }
-  return changeWords(t, entry)
+  return isExport(entry) ? [] : changeWords(t, entry)
 }
+
+const isExport = ({ kind }: Pick<SecurityRecordEntry, 'kind'>) => subjects[kind] === 'exports'
 
 function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed): string[] {
   const old = (before ?? {}) as Values
@@ -119,11 +125,7 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   if (was?.kind === 'list' && is?.kind === 'list') {
     gainedAndLost(was.customer_ids, is.customer_ids, (ids) => customerWords(t, ids, customers))
   } else {
-    const access = (given: Values['customer_access']) => given && (
-      given.kind === 'all' ? t('securityRecord.allCustomers')
-        : customerWords(t, given.kind === 'list' ? given.customer_ids : [], customers)
-    )
-    value(t('agents.customerAccess'), access(was), access(is))
+    value(t('agents.customerAccess'), accessWords(t, was, customers), accessWords(t, is, customers))
   }
 
   if (kind === 'agent.added') {
@@ -147,7 +149,7 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
 
 type Schemas = components['schemas']
 
-/** What an entry of an export holds in `after`: what the file was asked for with. */
+/** What an entry of an export holds in `after`: what it was asked for with, and of the statistics which customers they could tell of. */
 interface Exported {
   from?: string
   to?: string
@@ -159,6 +161,7 @@ interface Exported {
   concerns?: Schemas['Concerns']
   kind?: Kind
   customer_id?: string
+  customer_access?: Values['customer_access']
   topic_id?: string
   topic_path?: Record<string, string>
   priority?: Schemas['Priority']
@@ -167,11 +170,13 @@ interface Exported {
   agent_name?: string
   hours?: 'sla' | 'clock'
   for_customer?: boolean
+  form?: 'csv' | 'pdf'
 }
 
-/** What an exported file covers, a line each: its days, its filters and how it was made. Nothing for an entry that is no export. */
-export function exportWords({ t, locale }: Pick<I18n, 't' | 'locale'>, { kind, after, customers }: SecurityRecordEntry): string[] {
-  if (kind !== 'security_record.exported' && kind !== 'statistics.exported') return []
+/** What an export covers, a line each: its days, its filters, the customers the agent could see and how it was made. Nothing for an entry that is no export. */
+export function exportWords({ t, locale }: Pick<I18n, 't' | 'locale'>, entry: SecurityRecordEntry): string[] {
+  if (!isExport(entry)) return []
+  const { after, customers } = entry
   const asked = (after ?? {}) as Exported
   const { from, to } = asked
   const days = from && to ? periodWords({ from, to }, locale)
@@ -192,12 +197,21 @@ export function exportWords({ t, locale }: Pick<I18n, 't' | 'locale'>, { kind, a
   filter(t('ticket.priority'), asked.priority && t(`priority.${asked.priority}`))
   filter(t('statistics.origin'), asked.origin && t(`statistics.origin.${asked.origin}`))
   filter(t('statistics.agent'), chosen(asked.agent_id, asked.agent_name))
+  const access = accessWords(t, asked.customer_access, customers)
   return [
     days,
     ...(filters.length ? filters : [t('securityRecord.export.noFilter')]),
+    ...(access ? [t('securityRecord.value.whole', { what: t('agents.customerAccess'), value: access })] : []),
     ...(asked.hours ? [t(`statistics.hours.${asked.hours}`)] : []),
     ...(asked.for_customer ? [t('statistics.report')] : []),
+    ...(asked.form ? [t(`securityRecord.export.${asked.form}`)] : []),
   ]
+}
+
+/** A customer access, with its customers by the names they have now. */
+function accessWords(t: T, access: Values['customer_access'], customers: SecurityRecordEntry['customers']): string | undefined {
+  if (access?.kind === 'all') return t('securityRecord.allCustomers')
+  return access && customerWords(t, access.kind === 'list' ? access.customer_ids : [], customers)
 }
 
 /** The customers `ids` by the names they have now, those no longer there by how many they are. */

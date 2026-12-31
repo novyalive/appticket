@@ -2,7 +2,7 @@
 // its paper is in the document (PrintedTabs.tsx), and why nothing was printed.
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { getCustomer, listAllCustomers, listSlas, listTopics, statisticsAgents } from './api/client'
+import { getCustomer, listAllCustomers, listSlas, listTopics, recordStatisticsPdf, statisticsAgents } from './api/client'
 import { reportTabs, slaOf } from './customerReport'
 import { ChangedWhileRead, GivenUp, readEveryTab, TabNotRead, whileWanted } from './everyTab'
 import { agentsTurnedOnSince, readFilterLists } from './filterNames'
@@ -36,6 +36,11 @@ export function usePrintedTabs({ asked, filters, onPage, onSignedOut }: {
   const print = (read: () => Promise<Pick<Printed, 'sections' | 'lists' | 'report'>>) => void run(async () => {
     const readFrom = Date.now()
     const printed = { ...await read(), filters, readFrom }
+    // Not printed without its entry in the security record, which has the days that the tabs told of: those
+    // of a ready-made period may be others by now.
+    const { from, to } = printed.sections[0].answer.period
+    await whileWanted(wanted, () => recordStatisticsPdf(
+      { ...statisticsQuery(filters), period: undefined, from, to }, printed.report !== undefined))
     flushSync(() => setSheet({ printed }))
     window.print()
   })

@@ -297,14 +297,17 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the provider gives another name or address, from the address of the sign-in.
 - What changes nothing has no entry, such as a role given to an agent who has it. A password set is
   always a change.
-- Every file that agents export leaves an entry, whoever makes it: that of the statistics, the one for
-  the customer included, and that of the record itself. It says the days the file covers and what it was
-  asked for with: a customer by its internal identifier only, as every entry has them (so would a
-  requester or a ticket be, by identifier or number), agents, roles and topics also by their name of that
-  moment. The entry is written when the file is ready and before any of it goes out: when it cannot be
-  written, no file does, and one that is refused has no entry. A file that then does not reach the agent
-  has its entry all the same. A PDF is printed by the browser from the figures the agent reads, and has
-  none.
+- Every export that agents make leaves an entry, whoever makes it: that of the statistics, as a CSV
+  file or as a PDF, the report for the customer included, and that of the record itself. It says the
+  days the export covers and what it was asked for with: a customer by its internal identifier only,
+  as every entry has them (so would a requester or a ticket be, by identifier or number), agents,
+  roles and topics also by their name of that moment. One of the statistics also says which customers
+  the agent had access to, all or by internal identifier, unless it is filtered on one of them. The
+  entry is written when the file is ready and before any of it goes out: when it cannot be written, no
+  file does, and one that is refused has no entry. A file that then does not reach the agent has its
+  entry all the same. For a PDF, which the browser prints, the page asks for the entry once it has
+  read every tab, and opens no print dialog without it. The core does not see what the browser's own
+  print command prints, which has no entry.
 - An entry of a change says what changed only, with the values before and after; what is added,
   created or removed has all there was of it. An entry of a password says only whether the agent had
   one before and after, and one of an identity which identity providers the agent is linked to, by
@@ -335,10 +338,12 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   open on either. Who acted is one agent, any agent, the command line, the core or nobody known. Agents
   and roles are chosen by the name they have now, deactivated and removed ones too, and filtered on by
   identifier, so also when they were called something else.
-- An export of the record has every entry of the filters, not only those the page shows, under the limits
-  and the rules of the other exports: its size, its turns, how long it may take, and texts that a
-  spreadsheet would take for a formula (see Statistics). It names a customer as it is called when the
-  file is made, and one that is no longer there by its identifier. It does not have its own entry.
+- An export of the record has every entry of the filters, not only those the page shows, under the
+  limits and the rules of the other exports: its size, its turns, how long it may take, and texts that
+  a spreadsheet would take for a formula (see Statistics). It names a customer as it is called when
+  the file is made, and one that is no longer there by its identifier. Among the values of a change, a
+  text that could be read as more than one, or as a word of the API, is in quotation marks. It does
+  not have its own entry.
 - An entry is kept for the record's retention time and then removed by the core, for good: 12 months
   unless changed, from 6 to 120. The months are the calendar's, by UTC: an entry's time passes on the
   same day and hour that many months later, or on the last day of a month that has no such day, so that

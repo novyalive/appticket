@@ -396,8 +396,8 @@ _Avoid_: Expiry, expiration, archiving, TTL
 
 **Security record**:
 The record of who signed in, or tried to, of who changed what others may do or what is kept of
-people, and of who exported data to a file, which nobody can change in the product and whose entries
-end only with its retention time.
+people, and of who exported data, which nobody can change in the product and whose entries end only
+with its retention time.
 Not the Ticket history, which tells the work on a ticket.
 _Avoid_: Audit log, audit trail, security log, event log
 

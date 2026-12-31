@@ -58,16 +58,19 @@ that takes over three minutes to make, also because the database no longer answe
 download that takes nothing for 30 seconds, or lasts over five minutes, is broken off.
 
 Each file leaves an entry in the [security record](administration.md#security-record), with who made it,
-its period and its filters.
+its period, its filters and the customers they have access to.
 
 ## The PDF
 
 **Export PDF** opens the browser's print dialog with every tab, for the period and the filters of the
-page and with what you see there, figures per agent included. The help desk keeps nothing of it. Of a
-long list it has the first ten rows, and says how many there are. It holds the names of requesters and
-the titles of tickets, so look at it before you give it to someone outside the help desk.
+page and with what you see there, figures per agent included. Of a long list it has the first ten rows,
+and says how many there are. It holds the names of requesters and the titles of tickets, so look at it
+before you give it to someone outside the help desk.
 
-The browser's own print command prints only the tab on the page, and says so.
+The help desk keeps no copy of the PDF. As the CSV file does, it leaves an entry in the security record,
+just before the dialog opens: when that cannot be written, there is no PDF.
+
+The browser's own print command prints only the tab on the page, and says so. It leaves no entry.
 
 ## The report for a customer
 

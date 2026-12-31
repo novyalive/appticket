@@ -1675,8 +1675,10 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     for (path, operations) in spec["paths"].as_object().unwrap() {
         // Signing in and out, one's own password and one's own single-key shortcuts are for
         // everyone; add-ons use tokens; the portal is requesters', and its own tests show that an
-        // agent's session opens none of it.
+        // agent's session opens none of it. A PDF of the statistics, which every agent reads and exports,
+        // changes nothing but the security record.
         if path.starts_with("/api/session")
+            || path == "/api/statistics/export/pdf"
             || path.starts_with("/api/addon/")
             || path.starts_with("/api/portal/")
         {

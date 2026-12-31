@@ -1,6 +1,6 @@
 //! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
 //! refused ones, their sign-outs, the changes to agents, roles and customer access and of how long the
-//! record itself is kept, and the files that agents export. Nobody changes an entry, and only the core
+//! record itself is kept, and what agents export. Nobody changes an entry, and only the core
 //! removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
@@ -11,7 +11,8 @@
 //! whose entry cannot be written stays counted, and is answered as an error. Whoever asks may go away
 //! in between, so the requests that write entries are carried to their end without them
 //! (`http::AppState::to_its_end`). An export changes nothing: its entry is written once the file is
-//! made and before any of it goes out, and without it the file does not (`http::exports::export`).
+//! made and before any of it goes out, and without it the file does not (`http::exports::export`). That of
+//! a PDF, which the browser prints, is written when the page is about to.
 //!
 //! An entry never holds a password, a token, or what was typed for an account that no agent has, and
 //! has a customer by its identifier only: entries never change, while a customer's name may have to.
@@ -33,7 +34,7 @@ use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::pages::{self, Before};
 use crate::roles::Permission;
-use crate::statistics::TicketsCovered;
+use crate::statistics::ExportCovered;
 
 /// The columns of [`SecurityRecordEntry`].
 macro_rules! entry_columns {
@@ -156,8 +157,8 @@ pub enum Kind {
     #[serde(rename = "security_record.exported")]
     #[sqlx(rename = "security_record.exported")]
     RecordExported,
-    /// An agent exported the tickets of the statistics to a file: `after` says of which days, with
-    /// which filters and in which hours.
+    /// An agent exported the statistics, as a CSV file or as a PDF: `after` says of which days and
+    /// customers, with which filters, in which hours and in which `form`.
     #[serde(rename = "statistics.exported")]
     #[sqlx(rename = "statistics.exported")]
     StatisticsExported,
@@ -256,12 +257,12 @@ pub enum What<'a> {
     Exported(&'a Exported),
 }
 
-/// What a file that an agent exported covers.
+/// What an export covers.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Exported {
     Record(RecordCovered),
-    Statistics(TicketsCovered),
+    Statistics(ExportCovered),
 }
 
 impl Exported {
@@ -301,10 +302,7 @@ pub struct NamedRole {
 
 /// A customer access as an entry holds it: the customers of a list by their identifiers.
 fn customer_access(access: &CustomerAccess) -> Value {
-    json!({"customer_access": match access {
-        CustomerAccess::All => json!({"kind": "all"}),
-        CustomerAccess::Only(customers) => json!({"kind": "list", "customer_ids": customers}),
-    }})
+    json!({"customer_access": access})
 }
 
 /// The customers that the values of an entry hold.
@@ -567,7 +565,8 @@ pub struct SecurityRecordEntry {
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub before: Option<Value>,
     /// The values after a change, by the same names; null for the entries of sign-ins and sign-outs,
-    /// and when nothing is there any more. Those of an export are what it was asked for with.
+    /// and when nothing is there any more. Those of an export are what it was asked for with and, of
+    /// the statistics, the customer access of the agent who made it.
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub after: Option<Value>,
     /// The customers in `before` and `after`, by the name they have now: the entry does not hold it.

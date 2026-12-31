@@ -82,6 +82,7 @@ const NOT_OF_ACCESS: &[(&str, &[&str])] = &[
         &[
             "GET /api/admin/security-record/export",
             "GET /api/statistics/export",
+            "POST /api/statistics/export/pdf",
         ],
     ),
     (

@@ -2127,6 +2127,7 @@ button.compact-select.reason::after { content: ''; flex: none; width: 5px; heigh
 /* A chart in its card (ChartCard.tsx): the legend and the switch to the table at the end of its
    heading, then the chart or the table. */
 .chart-card { grid-template-columns: minmax(0, 1fr); }
+/* The same end of the heading holds the two buttons of the security record. */
 :is(.chart-card, .security-record-card) .card-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
 .chart-card .card-head button { font-size: 0.8667rem; }
 .chart-card > .card-line { margin-top: -0.7rem; }

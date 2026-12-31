@@ -16,15 +16,14 @@ use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
 use super::exports::{Download, export};
-use super::statistics::{asked_language, day, given};
-use super::{ApiError, AppState, Problem};
+use super::{ApiError, AppState, Problem, asked_language, day, given};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
 use crate::security_record::retention::{self, SecurityRecordRemoval, SecurityRecordRetention};
 use crate::security_record::{
     self, About, By, Filters, Kind, SecurityRecordChoices, SecurityRecordPage,
 };
-use crate::statistics::Language;
+use crate::spreadsheet::Language;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -113,7 +112,7 @@ struct SecurityRecordQuery {
 
 /// The security record: agents' sign-ins, the failed ones, the first refused by the limits on
 /// failed sign-ins, sign-outs, the changes to agents, roles and customer access, with the values before
-/// and after, those of how long the record is kept, and the files that agents exported. The most recent
+/// and after, those of how long the record is kept, and what agents exported. The most recent
 /// first, 50 at a time. With filters, only the entries they leave: `next` then goes on under the same
 /// ones. Nobody changes them, and each is removed once its retention time has passed. Needs the
 /// permission to read it (`security_record.view`) and access to all customers.
@@ -139,7 +138,7 @@ async fn list(
 }
 
 /// The agents and the roles that the security record can be filtered on, by name, for who reads it
-/// without managing either. Needs what reading the record does.
+/// without managing either: every one, also those with no entry. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/choices", tag = "admin",
     responses((status = OK, body = SecurityRecordChoices), (status = FORBIDDEN, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -164,8 +163,9 @@ struct SecurityRecordExport {
 /// The entries of the security record that the filters leave, all of them, as a CSV file to go on with
 /// in a spreadsheet, the most recent first: separated by semicolons, in UTF-8 with a byte order mark, its
 /// columns named in the first row with the words of the API. Its instants are in the installation's time
-/// zone. In `before` and `after` the values are told as `name: value`, a customer by the name it has now,
-/// or by its identifier once it is no longer there.
+/// zone. In `before` and `after` the values are told as `name: value`, with semicolons between them and
+/// commas between the items of a list, a customer by the name it has now, or by its identifier once it is no
+/// longer there. A text that could be read as more than one value is in quotation marks, those in it doubled.
 /// In a cell of text an apostrophe stands before each sign that a spreadsheet would start a formula at.
 /// The export has an entry in the record, with its period and its filters, which the file itself does not
 /// have; when that cannot be written, there is no file. Needs what reading the record does.

@@ -1,4 +1,5 @@
-//! The agent who asks for a change of access, with the address they ask from.
+//! The agent who asks for what the security record tells of, a change or an export, with the address they
+//! ask from.
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -8,7 +9,7 @@ use super::{ApiError, AppState};
 use crate::actor::Actor;
 use crate::auth::SignedIn;
 
-/// The signed-in agent, and the [`Actor`] that the changes they ask for are made by: the one place
+/// The signed-in agent, and the [`Actor`] that what they ask for is done by: the one place
 /// where a route gets it from.
 pub struct ActingAgent {
     pub agent: SignedIn,

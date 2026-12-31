@@ -1,7 +1,13 @@
-//! What a CSV file needs so that a spreadsheet opens it as it was meant.
+//! The CSV files that the core makes for agents to save, and what they need so that a spreadsheet opens
+//! them as they were meant.
+
+use serde::Serialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use utoipa::ToSchema;
 
 use crate::error::{Result, rule};
-use crate::security_record::Exported;
+use crate::working_time::TimeZone;
 
 /// The largest file made for agents to save, in bytes: over a hundred thousand tickets. It is made in
 /// memory, so that the connection to the database goes back before the agent's browser reads any of it,
@@ -43,13 +49,49 @@ fn is_blank(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}')
 }
 
+/// A language of the agents' UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+#[schema(as = SpreadsheetLanguage)]
+pub enum Language {
+    En,
+    It,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Language::En, Language::It];
+
+    pub fn named(tag: &str) -> Option<Language> {
+        Language::ALL
+            .into_iter()
+            .find(|language| language.tag() == tag)
+    }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Language::En => "en",
+            Language::It => "it",
+        }
+    }
+
+    pub fn decimal_separator(self) -> char {
+        match self {
+            Language::En => '.',
+            Language::It => ',',
+        }
+    }
+}
+
+/// An instant as a cell has it: by the clock of `zone`, with what that is ahead of UTC by, to the second.
+pub fn instant(zone: &TimeZone, at: OffsetDateTime) -> Result<String> {
+    Ok(zone.local(at)?.replace_nanosecond(0)?.format(&Rfc3339)?)
+}
+
 /// A file for an agent to save.
 pub struct Saved {
     /// Of letters, digits and `-_.` alone.
     pub name: String,
     pub content: Vec<u8>,
-    /// What it covered, for its entry in the security record.
-    pub covered: Exported,
 }
 
 /// A CSV file as it is written for agents to save: separated by semicolons, its columns named in the
@@ -91,6 +133,17 @@ impl CsvFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proposals::UI_LANGUAGES;
+
+    /// A language the UI speaks is one the file can be asked for in, so that a new one gets its separator
+    /// of decimals.
+    #[test]
+    fn every_language_of_the_ui_is_known() {
+        for tag in UI_LANGUAGES {
+            assert_eq!(Language::named(tag).unwrap().tag(), *tag);
+        }
+        assert_eq!(Language::named("xx"), None);
+    }
 
     #[test]
     fn a_sign_that_would_start_a_formula_has_an_apostrophe_before_it() {

@@ -39,6 +39,7 @@ mod key_requesters;
 mod linked_addons;
 mod live_details;
 mod local_sign_in;
+mod long_reads;
 mod mail;
 mod mail_status;
 mod migrations;
