@@ -1,0 +1,71 @@
+# What GitHub's Dependabot proposes each week, in one pull request for each kind of dependency. CI
+# tries each one, and a person merges it: docs/development.md (Updates) says how to look at it, what
+# goes with it by hand, what is not proposed and what to switch on in the repository's settings.
+#
+# A version is proposed once it has been out for seven days, so that a tampered one has time to be
+# found. Fixes of vulnerabilities do not wait, nor for the day of the week, and each has a pull
+# request of its own: `cooldown`, `schedule` and `groups` as they are here are for versions only.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    cooldown:
+      default-days: 7
+    groups:
+      crates:
+        patterns: ["*"]
+    ignore:
+      # Fixed for a reason: core/Cargo.toml has it beside the version.
+      - dependency-name: jiff-tzdb
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    cooldown:
+      default-days: 7
+    groups:
+      ui-packages:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    cooldown:
+      default-days: 7
+    groups:
+      site-packages:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    cooldown:
+      default-days: 7
+    groups:
+      base-images:
+        patterns: ["*"]

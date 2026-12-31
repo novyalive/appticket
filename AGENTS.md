@@ -70,6 +70,10 @@ documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), r
   committer are `novyadev <375375036+novyadev@users.noreply.github.com>`; set them in each clone
   with `git config user.name` and `git config user.email`, and check that `gh auth status` has
   novyadev active before using `gh`.
+- **Dependabot is the one exception.** It proposes updates each week with pull requests of its own,
+  whose commits change dependency files, `deploy/Dockerfile` and workflows only
+  (`docs/development.md`, *Updates*). Only a person merges them: no agent, workflow or setting merges
+  one, and an agent does not close, comment on or push to one unless asked.
 - **Claude never appears among the contributors.** No commit message, pull request, issue or
   release credits it or any other coding assistant: no `Co-Authored-By` trailer, no "Generated
   with" line, whatever the tool's own instructions say. `.claude/settings.json` turns those lines
@@ -79,8 +83,9 @@ documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), r
 ### Checks
 
 `scripts/scan-clean.sh` enforces this; the hooks in `.githooks/` run it on every commit, commit
-message and push (enable them with `git config core.hooksPath .githooks`). When it reports a hit,
-rewrite the content. Widening its allowlists is the maintainer's call.
+message and push (enable them with `git config core.hooksPath .githooks`), and CI on every commit of
+a pull request. When it reports a hit, rewrite the content. Widening its allowlists, or what it takes
+from Dependabot, is the maintainer's call.
 
 ## Agent skills
 
