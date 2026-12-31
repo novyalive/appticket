@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
-use crate::passwords::Passwords;
+use crate::passwords::Turn;
 use crate::roles::Grant;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
 
@@ -200,7 +200,7 @@ pub async fn open_session_of(
     id_token: Option<&IdToken>,
     now: OffsetDateTime,
 ) -> sqlx::Result<String> {
-    let token = crate::passwords::generate();
+    let token = crate::secret::random();
     let (store, id, address) = match owner {
         SessionOwner::Agent(id) => (SessionStore::Agents, id, None),
         SessionOwner::Requester { id, address } => (SessionStore::Requesters, id, Some(address)),
@@ -444,7 +444,7 @@ pub(crate) fn token_hash(token: &str) -> Vec<u8> {
 /// limits the attempts records those that fail.
 pub async fn sign_in(
     db: &PgPool,
-    passwords: &Passwords,
+    turn: Turn,
     recording: Recording<'_>,
     email: &str,
     password: &str,
@@ -460,7 +460,8 @@ pub async fn sign_in(
     let hash = hash.flatten();
     // Also without a hash, for the same time as a wrong password: it reveals neither addresses, nor which
     // agents have no local password.
-    let right = passwords.is(password, hash.as_deref()).await?;
+    let right = turn.matches(password, hash.as_deref()).await?;
+    drop(turn);
     let (true, Some(agent_id)) = (right, agent) else {
         return Ok(None);
     };
@@ -645,7 +646,15 @@ pub(crate) mod tests {
             by: &Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1])),
             clock: &Clock::system(),
         };
-        super::sign_in(db, &Passwords::for_tests(), recording, email, password, now).await
+        super::sign_in(
+            db,
+            crate::passwords::turn_for_tests().await,
+            recording,
+            email,
+            password,
+            now,
+        )
+        .await
     }
 
     /// Opens a session for the agent without its entry in the security record, for tests of
@@ -734,7 +743,7 @@ pub(crate) mod tests {
     async fn a_local_password_opens_a_session_opened_with_it(db: PgPool) {
         crate::agents::add(
             &db,
-            &crate::passwords::Passwords::for_tests(),
+            crate::passwords::turn_for_tests().await,
             Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
@@ -756,7 +765,7 @@ pub(crate) mod tests {
     async fn a_local_password_opens_no_session_once_local_sign_in_is_off(db: PgPool) {
         crate::agents::add(
             &db,
-            &crate::passwords::Passwords::for_tests(),
+            crate::passwords::turn_for_tests().await,
             Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",

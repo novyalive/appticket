@@ -38,15 +38,22 @@ pub struct SignInLimits {
 /// every 15 minutes with the default window.
 pub const DEFAULT_LINKS_PER_DOMAIN: u32 = 30;
 
-/// What became of an attempt.
-#[derive(Debug, PartialEq)]
-pub enum Guarded<T> {
-    /// The check passed, with what it returned.
-    Passed(T),
-    /// The check failed: a wrong password, or an account nobody has.
-    Failed,
-    /// Too many failures: the check was not run. Retrying makes sense after `retry_after`.
-    Refused { retry_after: Duration },
+/// Whether an attempt may go on.
+pub enum CountedAttempt {
+    Allowed(Attempt),
+    /// Too many failures: it is not counted, nor its password to be checked. Retrying makes sense after
+    /// `retry_after`.
+    Refused {
+        retry_after: Duration,
+    },
+}
+
+/// An attempt counted as a failure, whose password is to be checked.
+pub struct Attempt {
+    id: Uuid,
+    account: AccountKey,
+    /// How long it waits first.
+    delay: Duration,
 }
 
 impl SignInLimits {
@@ -69,28 +76,55 @@ impl SignInLimits {
         }
     }
 
-    /// Runs `check`, the password check of a sign-in as `account` from `address` or of a change of
-    /// the account's own password, within the limits. `check` gives `None` when the password is
-    /// wrong or the account unknown. A failure, and the first attempt refused, have their entry in
-    /// the security record, by `recording`; when it cannot be written, neither is answered as such,
-    /// and nobody is signed in. The failure is counted before the check and its entry written after:
-    /// a request carries this to its end even when nobody waits for the answer.
-    pub async fn guard<T>(
+    /// Counts an attempt to sign in as `account` from `address`, or to change the account's own
+    /// password, unless it is refused. The first refused has its entry in the security record, by
+    /// `recording`. An attempt stays counted as a failure until [`SignInLimits::conclude`] says
+    /// otherwise, also when whoever made it goes away.
+    pub async fn count(
         &self,
         db: &PgPool,
         recording: Recording<'_>,
         account: &str,
         address: IpAddr,
-        check: impl Future<Output = anyhow::Result<Option<T>>>,
-    ) -> anyhow::Result<Guarded<T>> {
+    ) -> anyhow::Result<CountedAttempt> {
         let account = AccountKey::new(account);
-        let attempt = match self
-            .admit(db, Counted::Password, Some(recording), &account, address)
-            .await?
-        {
-            Reserved::Refused { retry_after } => return Ok(Guarded::Refused { retry_after }),
-            Reserved::Allowed { attempt, .. } => attempt,
-        };
+        let address = AddressKey::new(address);
+        let reserved = self
+            .reserve(db, Counted::Password, Some(recording), &account, &address)
+            .await?;
+        Ok(match reserved {
+            Reserved::Refused { retry_after } => CountedAttempt::Refused { retry_after },
+            Reserved::Allowed { attempt, delay } => CountedAttempt::Allowed(Attempt {
+                id: attempt,
+                account,
+                delay,
+            }),
+        })
+    }
+
+    /// Waits as long as the limits say before the password of `attempt` is checked.
+    pub async fn wait(&self, attempt: &Attempt) {
+        if !attempt.delay.is_zero() {
+            self.clock.sleep(attempt.delay).await;
+        }
+    }
+
+    /// Runs `check`, the password check of `attempt`, and counts what became of it, which it returns:
+    /// `None` when the password is wrong or the account unknown. A failure has its entry in the
+    /// security record, by `recording`; when it cannot be written, it is not answered as such, and
+    /// nobody is signed in. A request carries this to its end even when nobody waits for the answer.
+    pub async fn conclude<T>(
+        &self,
+        db: &PgPool,
+        recording: Recording<'_>,
+        attempt: Attempt,
+        check: impl Future<Output = anyhow::Result<Option<T>>>,
+    ) -> anyhow::Result<Option<T>> {
+        let Attempt {
+            id: attempt,
+            account,
+            ..
+        } = attempt;
         let checked = match check.await {
             Ok(checked) => checked,
             Err(error) => {
@@ -119,7 +153,7 @@ impl SignInLimits {
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
-                Ok(Guarded::Passed(value))
+                Ok(Some(value))
             }
             None => {
                 // The same statements whether or not an agent has the account, and none that waits
@@ -131,7 +165,7 @@ impl SignInLimits {
                 security_record::write(&mut *db, recording, what, &account)
                     .await?
                     .log();
-                Ok(Guarded::Failed)
+                Ok(None)
             }
         }
     }
@@ -561,6 +595,18 @@ impl AddressKey {
     }
 }
 
+/// What became of an attempt.
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+enum Guarded<T> {
+    /// The check passed, with what it returned.
+    Passed(T),
+    /// The check failed: a wrong password, or an account nobody has.
+    Failed,
+    /// Too many failures: the check was not run. Retrying makes sense after `retry_after`.
+    Refused { retry_after: Duration },
+}
+
 #[cfg(test)]
 impl SignInLimits {
     /// The limits measured by a test clock.
@@ -570,6 +616,25 @@ impl SignInLimits {
 
     pub fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    /// An attempt from its count to its end, with `check` for its password check.
+    async fn guard<T>(
+        &self,
+        db: &PgPool,
+        recording: Recording<'_>,
+        account: &str,
+        address: IpAddr,
+        check: impl Future<Output = anyhow::Result<Option<T>>>,
+    ) -> anyhow::Result<Guarded<T>> {
+        match self.count(db, recording, account, address).await? {
+            CountedAttempt::Refused { retry_after } => Ok(Guarded::Refused { retry_after }),
+            CountedAttempt::Allowed(attempt) => {
+                self.wait(&attempt).await;
+                let concluded = self.conclude(db, recording, attempt, check).await?;
+                Ok(concluded.map_or(Guarded::Failed, Guarded::Passed))
+            }
+        }
     }
 }
 

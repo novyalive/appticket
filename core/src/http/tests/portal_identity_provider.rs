@@ -1434,7 +1434,7 @@ async fn keycloak_sign_ins_the_rules_refuse_get_the_same_answer(db: PgPool) {
 async fn an_agents_sign_in_does_not_come_back_to_the_portal(db: PgPool) {
     crate::agents::add(
         &db,
-        &crate::passwords::Passwords::for_tests(),
+        crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
         "lena.marsh@example.com",
         "Lena",

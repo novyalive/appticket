@@ -81,10 +81,11 @@ pub async fn customer(db: &PgPool, command: CustomerCommand) -> anyhow::Result<(
     }
 }
 
-/// The name the help desk writes with, as for serve: no agent's password may contain it.
+/// The name the help desk writes with, the same for `serve` as for the commands that set a password.
 #[derive(clap::Args)]
 pub struct HelpDeskName {
-    /// The help desk's display name, as for serve: a password that contains it is refused.
+    /// The help desk's display name, which goes with HD_MAIL_FROM. No agent's password may contain
+    /// it.
     #[arg(long, env = "HD_MAIL_FROM_NAME", default_value = "Help desk")]
     pub mail_from_name: String,
 }
@@ -162,7 +163,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             password,
             help_desk,
         } => {
-            let passwords = Passwords::new(&help_desk.mail_from_name);
+            let turn = Passwords::new(&help_desk.mail_from_name).turn().await?;
             let password = password.read()?;
             let role = match role {
                 Some(role) => Some(roles::id_by_name(db, &role).await.map_err(fail)?),
@@ -170,7 +171,7 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             };
             let added = agents::add(
                 db,
-                &passwords,
+                turn,
                 recording,
                 &email,
                 &name,
@@ -206,14 +207,13 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             password,
             help_desk,
         } => {
-            let passwords = Passwords::new(&help_desk.mail_from_name);
+            let turn = Passwords::new(&help_desk.mail_from_name).turn().await?;
             let password = password.read()?;
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
             // No acting agent: whoever runs the server sets anyone's password.
-            let generated =
-                agents::reset_password(db, &passwords, recording, agent, password.as_deref())
-                    .await
-                    .map_err(fail)?;
+            let generated = agents::reset_password(db, turn, recording, agent, password.as_deref())
+                .await
+                .map_err(fail)?;
             if let Some(generated) = generated {
                 println!("password: {generated}");
             }

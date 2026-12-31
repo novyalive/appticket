@@ -1,6 +1,6 @@
 //! The HTTP API the agents' UI uses. Its OpenAPI specification is served at /api/openapi.json.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,10 +26,10 @@ use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::pages::Before;
-use crate::passwords::{PasswordRefused, Passwords};
+use crate::passwords::{PasswordRefused, Passwords, Turn};
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
-use crate::sign_in_limits::{Guarded, SignInLimits};
+use crate::sign_in_limits::{Attempt, CountedAttempt, SignInLimits};
 use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::spreadsheet::Language;
@@ -422,6 +422,31 @@ impl AppState {
     ) -> Result<T, tokio::task::JoinError> {
         self.after_answer.spawn(work).await
     }
+
+    /// Counts an attempt by `actor` at the password of `account`, from `address`, and waits until the
+    /// password may be checked, which then goes on to its end. The waiting ends when whoever asked goes
+    /// away, and gives up their place; the attempt has been counted, and stays so.
+    async fn attempt(
+        &self,
+        actor: &Actor,
+        account: &str,
+        address: IpAddr,
+    ) -> Result<(Attempt, Turn), ApiError> {
+        let (core, actor, account) = (self.clone(), actor.clone(), account.to_owned());
+        let counted = self.to_its_end(async move {
+            core.sign_in_limits
+                .count(&core.db, core.recording(&actor), &account, address)
+                .await
+        });
+        let attempt = match counted.await?? {
+            CountedAttempt::Allowed(attempt) => attempt,
+            CountedAttempt::Refused { retry_after } => {
+                return Err(ApiError::TooManySignIns { retry_after });
+            }
+        };
+        self.sign_in_limits.wait(&attempt).await;
+        Ok((attempt, self.passwords.turn().await?))
+    }
 }
 
 #[cfg(test)]
@@ -551,8 +576,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 }
 
 /// The largest request that carries an agent's password, which is held in memory while the password waits
-/// for its turn: far more than a password from before there was a longest one takes.
-const PASSWORD_BODY_LIMIT: usize = 64 * 1024;
+/// for its turn: also a password from before there was a longest one fits, unless it has thousands of
+/// characters.
+const PASSWORD_BODY_LIMIT: usize = 4 * 1024;
 
 fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(with_events(ApiDoc::openapi()))
@@ -1285,13 +1311,14 @@ async fn change_password(
     if !agent.has_local_password {
         return Err(crate::agents::no_local_password().into());
     }
+    let (attempt, turn) = state.attempt(&actor, &agent.email, address).await?;
     let core = state.clone();
     let changed = state.to_its_end(async move {
         let recording = core.recording(&actor);
         let check = async {
             crate::agents::change_own_password(
                 &core.db,
-                &core.passwords,
+                turn,
                 recording,
                 &agent.token,
                 &change.current_password,
@@ -1303,13 +1330,12 @@ async fn change_password(
             .map_err(anyhow::Error::msg)
         };
         core.sign_in_limits
-            .guard(&core.db, recording, &agent.email, address, check)
+            .conclude(&core.db, recording, attempt, check)
             .await
     });
     match changed.await? {
-        Ok(Guarded::Passed(())) => Ok(StatusCode::NO_CONTENT),
-        Ok(Guarded::Failed) => Err(ApiError::Forbidden("the current password is wrong".into())),
-        Ok(Guarded::Refused { retry_after }) => Err(ApiError::TooManySignIns { retry_after }),
+        Ok(Some(())) => Ok(StatusCode::NO_CONTENT),
+        Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
         // Refused for something else than the current password, which is no failure.
         Err(error) => Err(match error.downcast::<crate::error::Error>() {
             Ok(refused) => refused.into(),
@@ -1360,24 +1386,20 @@ async fn sign_in(
         return Err(ApiError::LocalSignInOff);
     }
     let now = state.session_limits.now();
+    let actor = Actor::nobody(address);
+    let (attempt, turn) = state.attempt(&actor, &request.email, address).await?;
     let core = state.clone();
     let signed_in = state.to_its_end(async move {
-        let recording = Recording {
-            by: &Actor::nobody(address),
-            clock: &core.clock,
-        };
+        let recording = core.recording(&actor);
         let SignInRequest { email, password } = &request;
-        let check = auth::sign_in(&core.db, &core.passwords, recording, email, password, now);
+        let check = auth::sign_in(&core.db, turn, recording, email, password, now);
         core.sign_in_limits
-            .guard(&core.db, recording, email, address, check)
+            .conclude(&core.db, recording, attempt, check)
             .await
     });
     let token = match signed_in.await? {
-        Ok(Guarded::Passed(token)) => token,
-        Ok(Guarded::Failed) => return Err(ApiError::Unauthorized),
-        Ok(Guarded::Refused { retry_after }) => {
-            return Err(ApiError::TooManySignIns { retry_after });
-        }
+        Ok(Some(token)) => token,
+        Ok(None) => return Err(ApiError::Unauthorized),
         // Switched off while the password was being checked.
         Err(error) if error.is::<crate::local_sign_in::Off>() => {
             return Err(ApiError::LocalSignInOff);

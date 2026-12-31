@@ -110,9 +110,8 @@ enum Command {
         /// desk sends no mail: agents cannot reply, and resolve tickets with an internal note.
         #[arg(long, env = "HD_MAIL_FROM")]
         mail_from: Option<String>,
-        /// The display name that goes with HD_MAIL_FROM.
-        #[arg(long, env = "HD_MAIL_FROM_NAME", default_value = "Help desk")]
-        mail_from_name: String,
+        #[command(flatten)]
+        help_desk: cli::HelpDeskName,
         /// Import the mail already in the mailbox on the first read. By default only mail that
         /// arrives after the first read becomes tickets.
         #[arg(long, env = "HD_IMAP_IMPORT_EXISTING")]
@@ -253,7 +252,7 @@ async fn main() -> anyhow::Result<()> {
             smtp_url,
             mail_ca_file,
             mail_from,
-            mail_from_name,
+            help_desk: cli::HelpDeskName { mail_from_name },
             imap_import_existing,
             imap_poll_seconds,
             mail_max_message_bytes,

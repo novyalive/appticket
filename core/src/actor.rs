@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use uuid::Uuid;
 
-use crate::auth::SignedIn;
+use crate::auth::{self, SignedIn};
 use crate::error::{Error, Result};
 use crate::roles::Grant;
 
@@ -34,6 +34,8 @@ pub struct Actor {
     who: Who,
     grant: Grant,
     address: Option<IpAddr>,
+    /// The hash of the token of the session an agent acts from.
+    session: Option<Vec<u8>>,
 }
 
 impl Actor {
@@ -44,6 +46,7 @@ impl Actor {
             who: Who::Agent(agent.id),
             grant: agent.grant.clone(),
             address: Some(address),
+            session: Some(auth::token_hash(&agent.token)),
         }
     }
 
@@ -53,6 +56,7 @@ impl Actor {
             who: Who::CommandLine,
             grant: Grant::command_line(),
             address: None,
+            session: None,
         }
     }
 
@@ -73,6 +77,7 @@ impl Actor {
             who: Who::Core,
             grant: Grant::nothing(),
             address: Some(address),
+            session: None,
         }
     }
 
@@ -82,6 +87,7 @@ impl Actor {
             who: Who::Nobody,
             grant: Grant::nothing(),
             address: address.into(),
+            session: None,
         }
     }
 
@@ -92,6 +98,7 @@ impl Actor {
             who: Who::Addon,
             grant: Grant::nothing(),
             address: Some(address),
+            session: None,
         }
     }
 
@@ -102,16 +109,18 @@ impl Actor {
             who: Who::Agent(agent),
             grant: Grant::nothing(),
             address: self.address,
+            session: None,
         }
     }
 
-    /// The agent `id`, allowed what `grant` says, from an address of the documentation.
+    /// The agent `id`, allowed what `grant` says, from an address of the documentation and no session.
     #[cfg(test)]
     pub fn for_tests(id: Uuid, grant: Grant) -> Actor {
         Actor {
             who: Who::Agent(id),
             grant,
             address: Some(IpAddr::from([192, 0, 2, 1])),
+            session: None,
         }
     }
 
@@ -136,6 +145,12 @@ impl Actor {
     /// asked for.
     pub fn address(&self) -> Option<IpAddr> {
         self.address
+    }
+
+    /// The hash of the token of the session the agent asks from; none for whoever is no agent signed in
+    /// already.
+    pub fn session(&self) -> Option<&[u8]> {
+        self.session.as_deref()
     }
 
     /// Whether it is `agent` who acts, for the rules on acting on oneself.

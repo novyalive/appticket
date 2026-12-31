@@ -589,7 +589,7 @@ pub(super) mod tests {
     async fn agent(db: &PgPool, email: &str, name: &str) -> Uuid {
         crate::agents::add(
             db,
-            &crate::passwords::Passwords::for_tests(),
+            crate::passwords::turn_for_tests().await,
             crate::security_record::Recording::command_line(),
             email,
             name,

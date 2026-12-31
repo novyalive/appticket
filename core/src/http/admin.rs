@@ -102,13 +102,15 @@ async fn add_agent(
     ActingAgent { agent, actor }: ActingAgent,
     Json(new): Json<NewAgent>,
 ) -> Result<Json<AddedAgent>, ApiError> {
+    agent.grant.require(Permission::ManageAgents)?;
     agent.customer_access.require_all("manage agents")?;
+    let turn = state.passwords.turn().await?;
     let core = state.clone();
     let added = state.to_its_end(async move {
         let recording = core.recording(&actor);
         agents::add(
             &core.db,
-            &core.passwords,
+            turn,
             recording,
             &new.email,
             &new.name,
@@ -257,10 +259,12 @@ async fn reset_password(
     ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<Json<GeneratedPassword>, ApiError> {
+    agent.grant.require(Permission::ManageAgents)?;
     agent.customer_access.require_all("manage agents")?;
+    let turn = state.passwords.turn().await?;
     let core = state.clone();
     let reset = state.to_its_end(async move {
-        agents::reset_password(&core.db, &core.passwords, core.recording(&actor), id, None).await
+        agents::reset_password(&core.db, turn, core.recording(&actor), id, None).await
     });
     let password = reset.await??;
     Ok(Json(GeneratedPassword {

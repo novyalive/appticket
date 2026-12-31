@@ -644,7 +644,7 @@ mod tests {
         let rosa = cli;
         let rosa = crate::agents::add(
             &db,
-            &crate::passwords::Passwords::for_tests(),
+            crate::passwords::turn_for_tests().await,
             rosa,
             "rosa@helpdesk.test",
             "Rosa",

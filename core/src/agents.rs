@@ -14,7 +14,7 @@ use crate::customer_access::{
     CustomerAccess, CustomerAccessChange, CustomerAccessView, DefaultCustomerAccess,
 };
 use crate::error::{Error, Result, rule};
-use crate::passwords::{Owner, Passwords};
+use crate::passwords::{Owner, Turn};
 use crate::roles::{self, Grant, Permission};
 use crate::security_record::{self, Concerned, NameAndEmail, NamedRole, Recording, What, Written};
 use crate::ticket_history::NewAssignee;
@@ -99,17 +99,17 @@ pub async fn id_by_email(db: &PgPool, email: &str) -> Result<Uuid> {
 }
 
 /// The hash to keep of the password set for `owner`: of the one given, which the rule must take, or of a
-/// generated one, returned with it.
+/// generated one, returned with it. `turn` ends here, before the caller takes a connection of its own.
 async fn given_or_generated(
     db: &PgPool,
-    passwords: &Passwords,
+    turn: Turn,
     owner: Owner<'_>,
     given: Option<&str>,
 ) -> Result<(Option<String>, String)> {
     match given {
-        Some(password) => Ok((None, passwords.hash(db, owner, password).await?)),
+        Some(password) => Ok((None, turn.hash(db, owner, password).await?)),
         None => {
-            let (password, hash) = passwords.generated().await?;
+            let (password, hash) = turn.generated().await?;
             Ok((Some(password), hash))
         }
     }
@@ -122,10 +122,11 @@ pub struct Added {
 }
 
 /// Adds an agent with `role`, or else the Administrator role for the very first agent and the
-/// default role for later ones. Whoever adds them must hold every permission the role has.
+/// default role for later ones. Whoever adds them must hold every permission the role has, and still
+/// manage agents once the password has had its `turn`.
 pub async fn add(
     db: &PgPool,
-    passwords: &Passwords,
+    turn: Turn,
     recording: Recording<'_>,
     email: &str,
     name: &str,
@@ -139,9 +140,9 @@ pub async fn add(
         name,
         email: &email,
     };
-    // Before the transaction, which would keep its connection while the password waits for its turn.
-    let (generated_password, hash) = given_or_generated(db, passwords, owner, password).await?;
+    let (generated_password, hash) = given_or_generated(db, turn, owner, password).await?;
     let mut tx = db.begin().await?;
+    let allowed = still_managing_agents(&mut tx, by, None).await?;
     let role = match role {
         Some(role) => role,
         None => {
@@ -156,7 +157,7 @@ pub async fn add(
         }
     };
     let (grant, _) = roles::grant_of(&mut tx, role).await?;
-    by.grant().require_covers(&grant, "give a role")?;
+    allowed.require_covers(&grant, "give a role")?;
     let (id, entry) = insert(&mut tx, recording, &email, name, role, Some(&hash)).await?;
     tx.commit().await?;
     entry.log();
@@ -300,7 +301,7 @@ pub async fn edit(
     let mut tx = db.begin().await?;
     lock_for_change(
         &mut tx,
-        by,
+        by.grant(),
         agent,
         "change the name and e-mail of this agent",
     )
@@ -371,11 +372,11 @@ pub(crate) async fn change_details(
 }
 
 /// Locks the Administrator role, so that two changes cannot each think the other leaves an
-/// Administrator in place, and checks that `by` holds everything the agent's role allows, which it
-/// returns.
+/// Administrator in place, and checks that whoever makes the change, `allowed` that, holds everything
+/// the agent's role allows, which it returns.
 async fn lock_for_change(
     tx: &mut Transaction<'_, Postgres>,
-    by: &Actor,
+    allowed: &Grant,
     agent: Uuid,
     what: &str,
 ) -> Result<Grant> {
@@ -387,8 +388,64 @@ async fn lock_for_change(
             .await?;
     let role = role.ok_or(Error::NotFound("agent"))?;
     let (grant, _) = roles::grant_of(tx, role).await?;
-    by.grant().require_covers(&grant, what)?;
+    allowed.require_covers(&grant, what)?;
     Ok(grant)
+}
+
+/// Fails when `agent`'s session with this hash of its token has ended. A statement of its own, which sees
+/// what whoever had the agent locked before the caller has done.
+async fn require_session(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: Uuid,
+    token_hash: &[u8],
+) -> Result<()> {
+    let signed_in: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE agent_id = $1 AND token_hash = $2)",
+    )
+    .bind(agent)
+    .bind(token_hash)
+    .fetch_one(&mut **tx)
+    .await?;
+    if signed_in {
+        Ok(())
+    } else {
+        Err(Error::SessionEnded)
+    }
+}
+
+/// What `by` is allowed now, for a change that begins some time after the request that asks for it: an
+/// agent must still be active and signed in, with access to all customers and a role that manages agents.
+/// Locks them, and `agent`, whom they change, as [`lock_acting_on`] does.
+async fn still_managing_agents(
+    tx: &mut Transaction<'_, Postgres>,
+    by: &Actor,
+    agent: Option<Uuid>,
+) -> Result<Grant> {
+    let Some(acting_agent) = by.agent_id() else {
+        return Ok(by.grant().clone());
+    };
+    match agent {
+        Some(agent) => lock_acting_on(tx, acting_agent, agent).await?,
+        None => {
+            roles::lock_administrator_role(tx).await?;
+            lock_signed_in(tx, acting_agent)
+                .await?
+                .require_all("manage agents")?;
+        }
+    }
+    if let Some(session) = by.session() {
+        require_session(tx, acting_agent, session).await?;
+    }
+    let (administrator, permissions): (bool, Vec<String>) = sqlx::query_as(
+        "SELECT r.is_administrator, r.permissions
+         FROM agents a JOIN roles r ON r.id = a.role_id WHERE a.id = $1",
+    )
+    .bind(acting_agent)
+    .fetch_one(&mut **tx)
+    .await?;
+    let allowed = Grant::from_stored(administrator, &permissions);
+    allowed.require(Permission::ManageAgents)?;
+    Ok(allowed)
 }
 
 /// Refuses a change that leaves no active agent with the Administrator role.
@@ -415,7 +472,7 @@ pub async fn set_role(
     let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let mut tx = db.begin().await?;
-    lock_for_change(&mut tx, by, agent, "change the role of this agent").await?;
+    lock_for_change(&mut tx, by.grant(), agent, "change the role of this agent").await?;
     let (grant, _) = roles::grant_of(&mut tx, role).await?;
     by.grant().require_covers(&grant, "give this role")?;
     let before: NamedRole = sqlx::query_as(
@@ -482,7 +539,7 @@ pub async fn set_customer_access(
     lock_acting_on(&mut tx, acting_agent, agent).await?;
     let role = lock_for_change(
         &mut tx,
-        by,
+        by.grant(),
         agent,
         "change the customer access of this agent",
     )
@@ -655,10 +712,11 @@ async fn stored_access(
 
 /// Sets another agent's password, the given one or a generated one (returned), and ends all of
 /// that agent's sessions. An agent changes their own password with [`change_own_password`]
-/// instead; the command line sets anyone's.
+/// instead; the command line sets anyone's. Whoever resets it must still manage agents once the
+/// password has had its `turn`.
 pub async fn reset_password(
     db: &PgPool,
-    passwords: &Passwords,
+    turn: Turn,
     recording: Recording<'_>,
     agent: Uuid,
     password: Option<&str>,
@@ -681,10 +739,10 @@ pub async fn reset_password(
         name: &name,
         email: &email,
     };
-    // Before the transaction, which would keep its connection while the password waits for its turn.
-    let (generated, hash) = given_or_generated(db, passwords, owner, password).await?;
+    let (generated, hash) = given_or_generated(db, turn, owner, password).await?;
     let mut tx = db.begin().await?;
-    lock_for_change(&mut tx, by, agent, "reset the password of this agent").await?;
+    let allowed = still_managing_agents(&mut tx, by, Some(agent)).await?;
+    lock_for_change(&mut tx, &allowed, agent, "reset the password of this agent").await?;
     let (had_one, _) = ways_to_sign_in(&mut tx, agent).await?;
     sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
         .bind(agent)
@@ -716,81 +774,90 @@ pub fn no_local_password() -> Error {
     )
 }
 
+/// What a change of one's own password comes to, before it is made.
+struct OwnChange {
+    /// The hash of the password there was, which the current one given was checked against.
+    before: Option<String>,
+    /// The hash to keep of the new password; none when the current one given is wrong.
+    after: Result<Option<String>>,
+}
+
+/// Works out the change of `agent`'s own password from `current` to `new`, which the rule must take.
+/// `turn` ends here, before the caller locks the agent.
+async fn work_out_own_change(
+    db: &PgPool,
+    turn: Turn,
+    agent: Uuid,
+    current: &str,
+    new: &str,
+) -> Result<OwnChange> {
+    let (name, email, before): (String, String, Option<String>) =
+        sqlx::query_as("SELECT name, email, password_hash FROM agents WHERE id = $1")
+            .bind(agent)
+            .fetch_optional(db)
+            .await?
+            .ok_or(Error::NotFound("agent"))?;
+    let after = match before.as_deref() {
+        None => Err(no_local_password()),
+        Some(kept) if turn.matches(current, Some(kept)).await? => {
+            let owner = Owner {
+                name: &name,
+                email: &email,
+            };
+            turn.hash(db, owner, new).await.map(Some)
+        }
+        Some(_) => Ok(None),
+    };
+    Ok(OwnChange { before, after })
+}
+
 /// An agent changes their own password; every session but `keep_session`, the one they ask from,
-/// ends. `None`, and nothing changes, when `current` is not their password. An agent without a
-/// local password has none to change. Refused when `keep_session` has ended, as it does when
-/// another agent resets the password or deactivates the agent: judged with the agent locked, so
-/// that the change never undoes theirs.
+/// ends. `None`, and nothing changes, when `current` is not their password, also when another change
+/// went first. An agent without a local password has none to change. Refused when `keep_session` has
+/// ended, as it does when another agent resets the password or deactivates the agent: judged with the
+/// agent locked, so that the change never undoes theirs.
 pub async fn change_own_password(
     db: &PgPool,
-    passwords: &Passwords,
+    turn: Turn,
     recording: Recording<'_>,
     keep_session: &str,
     current: &str,
     new: &str,
 ) -> Result<Option<()>> {
     let agent = recording.by.require_agent("change their own password")?;
-    loop {
-        let (name, email, hash): (String, String, Option<String>) =
-            sqlx::query_as("SELECT name, email, password_hash FROM agents WHERE id = $1")
-                .bind(agent)
-                .fetch_optional(db)
-                .await?
-                .ok_or(Error::NotFound("agent"))?;
-        // Before the transaction, which would keep its connection, and the agent locked, while the
-        // passwords wait for their turn.
-        let new_hash = match hash.as_deref() {
-            None => Err(no_local_password()),
-            Some(kept) if passwords.is(current, Some(kept)).await? => {
-                let owner = Owner {
-                    name: &name,
-                    email: &email,
-                };
-                passwords.hash(db, owner, new).await.map(Some)
-            }
-            Some(_) => Ok(None),
-        };
-        let mut tx = db.begin().await?;
-        let hash_now: Option<String> =
-            sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1 FOR UPDATE")
-                .bind(agent)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(Error::NotFound("agent"))?;
-        // A statement of its own, which sees what whoever had the agent locked has done.
-        let signed_in: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE agent_id = $1 AND token_hash = $2)",
-        )
+    let change = work_out_own_change(db, turn, agent, current, new).await?;
+    let mut tx = db.begin().await?;
+    let hash_now: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1 FOR UPDATE")
+            .bind(agent)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Error::NotFound("agent"))?;
+    require_session(&mut tx, agent, &auth::token_hash(keep_session)).await?;
+    if hash_now.is_none() {
+        return Err(no_local_password());
+    }
+    if hash_now != change.before {
+        // Another change from this same session went first, and `current` is no longer the password.
+        return Ok(None);
+    }
+    let Some(hash) = change.after? else {
+        return Ok(None);
+    };
+    sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
+        .bind(agent)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM agent_sessions WHERE agent_id = $1 AND token_hash <> $2")
         .bind(agent)
         .bind(auth::token_hash(keep_session))
-        .fetch_one(&mut *tx)
+        .execute(&mut *tx)
         .await?;
-        if !signed_in {
-            return Err(Error::SessionEnded);
-        }
-        if hash_now != hash {
-            // Another change from this same session went first: `current` is judged by what it left.
-            continue;
-        }
-        let Some(new_hash) = new_hash? else {
-            return Ok(None);
-        };
-        sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
-            .bind(agent)
-            .bind(new_hash)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM agent_sessions WHERE agent_id = $1 AND token_hash <> $2")
-            .bind(agent)
-            .bind(auth::token_hash(keep_session))
-            .execute(&mut *tx)
-            .await?;
-        let entry =
-            write_entry_of_agent(&mut tx, recording, What::AgentPasswordChanged, agent).await?;
-        tx.commit().await?;
-        entry.log();
-        return Ok(Some(()));
-    }
+    let entry = write_entry_of_agent(&mut tx, recording, What::AgentPasswordChanged, agent).await?;
+    tx.commit().await?;
+    entry.log();
+    Ok(Some(()))
 }
 
 /// Whether the shortcuts that are a single key are on for `agent`.
@@ -824,7 +891,7 @@ pub async fn deactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> R
     if let Some(acting_agent) = acting_agent {
         lock_acting_on(&mut tx, acting_agent, agent).await?;
     }
-    lock_for_change(&mut tx, by, agent, "deactivate this agent").await?;
+    lock_for_change(&mut tx, by.grant(), agent, "deactivate this agent").await?;
     let (active, _) = stored_access(&mut tx, agent).await?;
     sqlx::query("UPDATE agents SET deactivated_at = coalesce(deactivated_at, now()) WHERE id = $1")
         .bind(agent)
@@ -898,7 +965,13 @@ pub async fn unlink_identity(db: &PgPool, recording: Recording<'_>, agent: Uuid)
     by.grant().require(Permission::ManageAgents)?;
     not_oneself(by, agent)?;
     let mut tx = db.begin().await?;
-    lock_for_change(&mut tx, by, agent, "unlink the identity of this agent").await?;
+    lock_for_change(
+        &mut tx,
+        by.grant(),
+        agent,
+        "unlink the identity of this agent",
+    )
+    .await?;
     let (has_local_password, issuers) = ways_to_sign_in(&mut tx, agent).await?;
     if issuers.is_empty() {
         return rule("this agent has no identity of an identity provider linked to them");
@@ -936,7 +1009,7 @@ pub async fn remove_local_password(
     let mut tx = db.begin().await?;
     lock_for_change(
         &mut tx,
-        by,
+        by.grant(),
         agent,
         "remove the local password of this agent",
     )
@@ -967,7 +1040,7 @@ pub async fn reactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> R
     let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     let mut tx = db.begin().await?;
-    lock_for_change(&mut tx, by, agent, "reactivate this agent").await?;
+    lock_for_change(&mut tx, by.grant(), agent, "reactivate this agent").await?;
     let (active, _) = stored_access(&mut tx, agent).await?;
     if active {
         return Ok(());
@@ -985,7 +1058,7 @@ pub async fn reactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passwords::PasswordRefused;
+    use crate::passwords::{PasswordRefused, turn_for_tests};
     use crate::testing;
 
     fn grant(permissions: &[Permission]) -> Grant {
@@ -1009,7 +1082,7 @@ mod tests {
         let cli = Recording::command_line();
         let first = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "Ada@Helpdesk.test",
             "Ada",
@@ -1021,7 +1094,7 @@ mod tests {
         assert_eq!(first.generated_password.as_ref().map(String::len), Some(64));
         let second = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "bo@helpdesk.test",
             "Bo",
@@ -1040,7 +1113,7 @@ mod tests {
         assert!(matches!(
             add(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 cli,
                 "bo@helpdesk.test",
                 "Bo",
@@ -1053,7 +1126,7 @@ mod tests {
         assert!(matches!(
             add(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 cli,
                 "cy@helpdesk.test",
                 "Cy",
@@ -1070,7 +1143,7 @@ mod tests {
         let cli = Recording::command_line();
         let ada = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1093,7 +1166,7 @@ mod tests {
         let admin = role_named(&db, "Administrator").await;
         let bo = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "bo@helpdesk.test",
             "Bo",
@@ -1118,7 +1191,7 @@ mod tests {
         let cli = Recording::command_line();
         add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1132,13 +1205,17 @@ mod tests {
         let workers = roles::create(&db, cli, "Workers", &[Permission::WorkTickets])
             .await
             .unwrap();
+        let managers = [Permission::ManageAgents, Permission::WorkTickets];
+        let managers = roles::create(&db, cli, "Managers", &managers)
+            .await
+            .unwrap();
         let max = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "max@helpdesk.test",
             "Max",
-            Some(workers),
+            Some(managers),
             None,
         )
         .await
@@ -1152,7 +1229,7 @@ mod tests {
         assert!(matches!(
             add(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 manager,
                 "bo@helpdesk.test",
                 "Bo",
@@ -1165,7 +1242,7 @@ mod tests {
         assert!(matches!(
             add(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 manager,
                 "bo@helpdesk.test",
                 "Bo",
@@ -1177,7 +1254,7 @@ mod tests {
         ));
         let bo = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             manager,
             "bo@helpdesk.test",
             "Bo",
@@ -1193,14 +1270,14 @@ mod tests {
         ));
         let ada = id_by_email(&db, "ada@helpdesk.test").await.unwrap();
         assert!(matches!(
-            reset_password(&db, &Passwords::for_tests(), manager, ada, None).await,
+            reset_password(&db, turn_for_tests().await, manager, ada, None).await,
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
             deactivate(&db, manager, ada).await,
             Err(Error::Forbidden(_))
         ));
-        reset_password(&db, &Passwords::for_tests(), manager, bo, None)
+        reset_password(&db, turn_for_tests().await, manager, bo, None)
             .await
             .unwrap();
         assert!(matches!(
@@ -1219,7 +1296,7 @@ mod tests {
         let cli = Recording::command_line();
         add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1230,7 +1307,7 @@ mod tests {
         .unwrap();
         let bo = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "bo@helpdesk.test",
             "Bo",
@@ -1304,7 +1381,7 @@ mod tests {
     async fn changing_ones_own_password_needs_the_current_one(db: PgPool) {
         let ada = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             Recording::command_line(),
             "ada@helpdesk.test",
             "Ada",
@@ -1337,7 +1414,7 @@ mod tests {
         assert!(
             change_own_password(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 by_ada,
                 &here,
                 "wrong password",
@@ -1350,7 +1427,7 @@ mod tests {
         assert!(matches!(
             change_own_password(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 by_ada,
                 &here,
                 "the first tram of the day",
@@ -1362,7 +1439,7 @@ mod tests {
         assert!(
             change_own_password(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 by_ada,
                 &here,
                 "the first tram of the day",
@@ -1394,7 +1471,7 @@ mod tests {
         let cli = Recording::command_line();
         add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1415,7 +1492,7 @@ mod tests {
         assert!(matches!(
             change_own_password(
                 &db,
-                &Passwords::for_tests(),
+                turn_for_tests().await,
                 testing::recording(&acting(vera)),
                 &session,
                 "",
@@ -1439,7 +1516,7 @@ mod tests {
 
         reset_password(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             vera,
             Some("the violin under the stairs"),
@@ -1497,7 +1574,7 @@ mod tests {
         let cli = Recording::command_line();
         let ada = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1509,7 +1586,7 @@ mod tests {
         .id;
         let lena = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "lena.marsh@example.com",
             "Lena",
@@ -1586,7 +1663,7 @@ mod tests {
         let cli = Recording::command_line();
         let ada = add(
             db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1598,7 +1675,7 @@ mod tests {
         .id;
         let lena = add(
             db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "lena.marsh@example.com",
             "Lena",
@@ -1673,7 +1750,7 @@ mod tests {
         let by_ada = testing::recording(&by_ada);
         let bo = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "bo@helpdesk.test",
             "Bo",
@@ -1706,7 +1783,7 @@ mod tests {
         // her next sign-in.
         reset_password(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             lena,
             Some("seven red bricks by the wall"),
@@ -1729,7 +1806,7 @@ mod tests {
             .unwrap();
         let piet = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "piet@example.com",
             "Piet",
@@ -1740,13 +1817,17 @@ mod tests {
         .unwrap()
         .id;
         through_provider(&db, "sub-piet", "piet@example.com").await;
+        let managers = [Permission::ManageAgents, Permission::WorkTickets];
+        let managers = roles::create(&db, cli, "Managers", &managers)
+            .await
+            .unwrap();
         let manager_id = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "max@helpdesk.test",
             "Max",
-            Some(workers),
+            Some(managers),
             None,
         )
         .await
@@ -1803,7 +1884,7 @@ mod tests {
             .await
             .unwrap();
         let new = Some("some fresh bread and salt");
-        reset_password(&db, &Passwords::for_tests(), manager, piet, new)
+        reset_password(&db, turn_for_tests().await, manager, piet, new)
             .await
             .unwrap();
         unlink_identity(&db, manager, piet).await.unwrap();
@@ -1840,7 +1921,7 @@ mod tests {
         let cli = Recording::command_line();
         add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "ada@helpdesk.test",
             "Ada",
@@ -1851,7 +1932,7 @@ mod tests {
         .unwrap();
         let bo = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "bo@example.com",
             "Bo",
@@ -1863,7 +1944,7 @@ mod tests {
         .id;
         let lena = add(
             &db,
-            &Passwords::for_tests(),
+            turn_for_tests().await,
             cli,
             "lena.marsh@example.com",
             "Lena",

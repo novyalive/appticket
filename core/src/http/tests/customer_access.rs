@@ -37,7 +37,7 @@ async fn set_access(api: &Client, agent: Uuid, access: Value) -> (StatusCode, Va
 pub(super) async fn agent_named(db: &PgPool, email: &str, name: &str) -> Uuid {
     crate::agents::add(
         db,
-        &crate::passwords::Passwords::for_tests(),
+        crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
         email,
         name,

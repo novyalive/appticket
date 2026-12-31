@@ -10,9 +10,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::own_password::{ADA, ADAS_PASSWORD, MARCO, add_ada, another_session, change};
-use super::{Client, sign_in_from};
+use super::{Client, assert_refused, sign_in_from};
 use crate::cli::{AgentCommand, HelpDeskName};
-use crate::passwords::Passwords;
+use crate::passwords::turn_for_tests;
 use crate::secret::AgentPassword;
 use crate::security_record::Recording;
 use crate::testing;
@@ -32,7 +32,7 @@ async fn zoe(db: &PgPool) -> Client {
     let api = Client::new(db).await;
     crate::agents::add(
         db,
-        &Passwords::for_tests(),
+        turn_for_tests().await,
         Recording::command_line(),
         ZOE,
         "Zoë Søren-Marr",
@@ -109,6 +109,7 @@ async fn a_password_with_a_name_in_it_is_refused(db: PgPool) {
         ("river of northgate studio", "password_has_help_desk_name"),
         ("river of NorthgateStudio", "password_has_help_desk_name"),
         ("river of the Help-Desk", "password_has_email"),
+        ("Z.Lindqvist+Desk7@Northgate.test", "password_has_email"),
         // Too little is left when what goes with a name is not counted.
         ("Northgate2026!", "password_easily_guessed"),
     ] {
@@ -132,8 +133,25 @@ async fn a_password_with_a_name_in_it_is_refused(db: PgPool) {
         let why = refused(&ada, ADAS_PASSWORD, new).await;
         assert_eq!(why.as_deref(), Some("password_has_name"), "{new}");
     }
+    let canada = "quiet lamps in canada";
+    assert_eq!(refused(&ada, ADAS_PASSWORD, canada).await, None);
+
+    // Two letters before the `@` are not looked for, the whole address is.
+    sqlx::query("UPDATE agents SET name = 'Jo Li', email = 'al@northgate.test' WHERE email = $1")
+        .bind(ADA)
+        .execute(&db)
+        .await
+        .unwrap();
+    for new in [
+        "al@northgate.test",
+        "AL@Northgate.TEST and nine boats",
+        "alnorthgatetest and nine boats",
+    ] {
+        let why = refused(&ada, canada, new).await;
+        assert_eq!(why.as_deref(), Some("password_has_email"), "{new}");
+    }
     assert_eq!(
-        refused(&ada, ADAS_PASSWORD, "quiet lamps in canada").await,
+        refused(&ada, canada, "al bought nine quiet boats").await,
         None
     );
 }
@@ -169,11 +187,15 @@ async fn a_password_has_12_to_128_characters(db: PgPool) {
     for (new, code) in [
         ("è é ò ù ì à", "password_too_short"),
         (&long[..129], "password_too_long"),
-        (&"four lamps ".repeat(5_000), "password_too_long"),
+        (&"four lamps ".repeat(300), "password_too_long"),
     ] {
         let why = refused(&zoe, ZOES_PASSWORD, new).await;
         assert_eq!(why.as_deref(), Some(code));
     }
+
+    // Longer than any password: the request itself is.
+    let beyond = change(&zoe, ZOES_PASSWORD, &"four lamps ".repeat(400)).await;
+    assert_eq!(beyond.0, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 /// The rule is for passwords set from now on: one it would refuse, common or longer than the longest,
@@ -182,7 +204,7 @@ async fn a_password_has_12_to_128_characters(db: PgPool) {
 async fn an_existing_password_the_rule_would_refuse_still_signs_in(db: PgPool) {
     let api = Client::new(&db).await;
     let ada = add_ada(&db).await;
-    let long = "x".repeat(20_000);
+    let long = "x".repeat(3_000);
     for existing in ["password", "Ada", &long] {
         sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
             .bind(ada)
@@ -315,24 +337,156 @@ async fn passwords_over_the_limit_wait_and_hold_back_no_other_request(db: PgPool
     }
 }
 
-/// A password too long is refused before it waits for a turn.
+/// An attempt whose client goes away while it waits for its turn leaves its place, and its password is not
+/// checked, but it stays counted for the account and for the address.
 #[sqlx::test]
-async fn a_very_long_password_is_refused_without_waiting(db: PgPool) {
-    let passwords = Passwords::for_tests();
-    let _busy = passwords.keep_busy().await;
-    let long = "four lamps ".repeat(100_000);
-    let added = crate::agents::add(
-        &db,
-        &passwords,
-        Recording::command_line(),
-        ADA,
-        "Ada",
-        None,
-        Some(&long),
-    );
-    let added = tokio::time::timeout(Duration::from_secs(60), added).await;
-    let refused = added.expect("refused without a turn").err().unwrap();
-    assert_eq!(refused.to_string(), "a password has at most 128 characters");
+async fn an_attempt_left_while_it_waits_is_not_checked_and_stays_counted(db: PgPool) {
+    let api = Client::new(&db).await;
+    let state = &api.state;
+    let ada = add_ada(&db).await;
+    let address = "198.51.100.4";
+    let busy = state.passwords.keep_busy().await;
+    for _ in 0..9 {
+        // Dropped once it waits, as the server does with a request whose client has gone.
+        tokio::select! {
+            biased;
+            _ = sign_in_from(state, address, &[], ADA, ADAS_PASSWORD) => panic!("it had no turn"),
+            () = state.passwords.waiting_are(1) => {}
+        }
+        state.passwords.waiting_are(0).await;
+    }
+    drop(busy);
+    let sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_sessions WHERE agent_id = $1")
+            .bind(ada)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(sessions, 0);
+    let elsewhere = sign_in_from(state, "198.51.100.5", &[], ADA, ADAS_PASSWORD).await;
+    assert_refused(&elsewhere);
+    assert_refused(&sign_in_from(state, address, &[], MARCO, "pw").await);
+}
+
+/// An attempt whose client goes away once its password has a turn goes on to its end: the wrong one is a
+/// failed sign-in, with its entry in the security record.
+#[sqlx::test]
+async fn an_attempt_left_once_it_has_its_turn_goes_on_to_its_end(db: PgPool) {
+    let api = Client::new(&db).await;
+    add_ada(&db).await;
+    // The check reads the account first, which this keeps from it.
+    let mut holder = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE agents IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    tokio::select! {
+        biased;
+        _ = sign_in_from(&api.state, "198.51.100.4", &[], ADA, "guess") => {
+            panic!("it was checked without its account")
+        }
+        waits = testing::some_statement_waits_for_a_lock(&db) => assert!(waits),
+    }
+    holder.commit().await.unwrap();
+    api.state.after_answer.close();
+    let ended = tokio::time::timeout(Duration::from_secs(60), api.state.after_answer.wait());
+    ended.await.expect("the check ended");
+    let failed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM security_record WHERE kind = 'agent.sign_in_failed'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(failed, 1);
+    let counted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sign_in_failures WHERE account = $1")
+            .bind(ADA)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(counted, 1);
+}
+
+/// An agent added and a password reset by one who, while it waited for its turn, was deactivated or lost
+/// the role or the customers for it, are refused as if asked for then, and change nothing.
+#[sqlx::test]
+async fn who_no_longer_manages_agents_after_the_wait_sets_no_password(db: PgPool) {
+    let api = Client::new(&db).await;
+    let ada = add_ada(&db).await;
+    let reset = format!("/api/admin/agents/{ada}/password");
+    let new = serde_json::json!({"email": "ivo@northgate.test", "name": "Ivo Brandt"});
+    let manager_role: Uuid = sqlx::query_scalar(
+        "INSERT INTO roles (id, name, permissions)
+         SELECT gen_random_uuid(), 'Manager', array_append(permissions, 'agents.manage')
+         FROM roles WHERE is_default RETURNING id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let not_a_manager = (StatusCode::FORBIDDEN, "does not allow managing agents");
+    for (n, (change, expected)) in [
+        (
+            "UPDATE agents SET role_id = (SELECT id FROM roles WHERE is_default) WHERE id = $1",
+            not_a_manager,
+        ),
+        (
+            "UPDATE agents SET all_customers = false WHERE id = $1",
+            (StatusCode::FORBIDDEN, "access to all customers"),
+        ),
+        (
+            "UPDATE agents SET deactivated_at = now() WHERE id = $1",
+            (StatusCode::UNAUTHORIZED, ""),
+        ),
+        (
+            "UPDATE roles SET permissions = '{}'
+             WHERE id = (SELECT role_id FROM agents WHERE id = $1)",
+            not_a_manager,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let email = format!("manager{n}@northgate.test");
+        let manager = crate::agents::add(
+            &db,
+            turn_for_tests().await,
+            Recording::command_line(),
+            &email,
+            "Vera Lind",
+            Some(manager_role),
+            Some("three lamps by the river"),
+        )
+        .await
+        .unwrap()
+        .id;
+        let session = another_session(&api, &email, "three lamps by the river").await;
+        let busy = api.state.passwords.keep_busy().await;
+        let meanwhile = async {
+            api.state.passwords.waiting_are(2).await;
+            sqlx::query(change)
+                .bind(manager)
+                .execute(&db)
+                .await
+                .unwrap();
+            drop(busy);
+        };
+        let (added, was_reset, ()) = tokio::join!(
+            session.call("POST", "/api/admin/agents", Some(new.clone())),
+            session.call("POST", &reset, None),
+            meanwhile
+        );
+        for (status, body) in [added, was_reset] {
+            assert_eq!(status, expected.0, "{change}: {body}");
+            assert!(body.to_string().contains(expected.1), "{change}: {body}");
+        }
+    }
+    let ivo: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agents WHERE name LIKE 'Ivo%')")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(!ivo);
+    another_session(&api, ADA, ADAS_PASSWORD).await;
 }
 
 /// A password reset between the check of a sign-in and its session opens none: the agent had been
@@ -374,6 +528,82 @@ async fn of_two_changes_from_one_session_the_second_gives_the_wrong_password(db:
     let mut answers = [changes.0.0, changes.1.0];
     answers.sort();
     assert_eq!(answers, [StatusCode::NO_CONTENT, StatusCode::FORBIDDEN]);
+}
+
+/// An agent whose local password is removed while a change of theirs is checked has none to change: that is
+/// what is said, and it is no failed sign-in.
+#[sqlx::test]
+async fn a_change_whose_local_password_is_removed_meanwhile_is_no_failure(db: PgPool) {
+    let api = Client::new(&db).await;
+    let ada = add_ada(&db).await;
+    // A session that goes on without the local password.
+    let token = crate::auth::tests::open_session(
+        &db,
+        ada,
+        crate::auth::OpenedWith::OpenIdConnect,
+        crate::auth::tests::now(),
+    )
+    .await
+    .unwrap();
+    let cookie = format!("{}={token}", crate::auth::SESSION_COOKIE);
+    let session = Client::with_cookie(api.state.clone(), &cookie);
+    let mut removal = db.begin().await.unwrap();
+    sqlx::query("UPDATE agents SET password_hash = NULL WHERE id = $1")
+        .bind(ada)
+        .execute(&mut *removal)
+        .await
+        .unwrap();
+    let commit = async {
+        // Both passwords have been worked out by then.
+        assert!(testing::some_statement_waits_for_a_lock(&db).await);
+        removal.commit().await.unwrap();
+    };
+    let new = "seven red bricks by the wall";
+    let (changed, ()) = tokio::join!(change(&session, ADAS_PASSWORD, new), commit);
+    assert_eq!(changed.0, StatusCode::CONFLICT, "{}", changed.2);
+    let said = changed.2["error"].as_str().unwrap();
+    assert!(said.starts_with("You have no local password"), "{said}");
+    let counted: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM sign_in_failures),
+                (SELECT count(*) FROM security_record WHERE kind = 'agent.sign_in_failed')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(counted, (0, 0));
+}
+
+/// An agent added and a password reset from a session that ended while they waited for their turn are
+/// answered as from any session that has ended, and change nothing.
+#[sqlx::test]
+async fn a_session_that_ends_during_the_wait_sets_no_password_of_others(db: PgPool) {
+    let api = Client::new(&db).await;
+    let ada = add_ada(&db).await;
+    let session = another_session(&api, MARCO, "pw").await;
+    let reset = format!("/api/admin/agents/{ada}/password");
+    let new = serde_json::json!({"email": "ivo@northgate.test", "name": "Ivo Brandt"});
+    let busy = api.state.passwords.keep_busy().await;
+    let sign_out = async {
+        api.state.passwords.waiting_are(2).await;
+        let signed_out = session.call("DELETE", "/api/session", None).await;
+        assert!(signed_out.0.is_success(), "{}", signed_out.1);
+        drop(busy);
+    };
+    let (added, was_reset, ()) = tokio::join!(
+        session.call("POST", "/api/admin/agents", Some(new)),
+        session.call("POST", &reset, None),
+        sign_out
+    );
+    let ended = session.call("GET", "/api/admin/agents", None).await;
+    assert_eq!(ended.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(added, ended);
+    assert_eq!(was_reset, ended);
+    let agents: i64 = sqlx::query_scalar("SELECT count(*) FROM agents")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(agents, 2);
+    another_session(&api, ADA, ADAS_PASSWORD).await;
 }
 
 /// The passwords that the guides, the scripts and the examples give an agent are ones the rule takes.
@@ -420,7 +650,7 @@ async fn the_passwords_of_the_guides_pass_the_rule(db: PgPool) {
             email: after("agent add ").split(' ').next().unwrap(),
             name: after("--name ").split('"').nth(1).unwrap_or_default(),
         };
-        let judged = Passwords::for_tests().hash(&db, owner, &password).await;
+        let judged = turn_for_tests().await.hash(&db, owner, &password).await;
         assert!(judged.is_ok(), "{password} in {}", file.display());
     }
 }

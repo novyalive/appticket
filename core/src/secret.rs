@@ -1,4 +1,4 @@
-//! Secrets given in a variable or read from a file.
+//! Secrets given in a variable or read from a file, and those the core makes.
 //!
 //! Every secret of the core can be read from a file, so that Compose keeps secrets out of its
 //! environment file and Kubernetes can mount them (ADR 0009). A secret is an argument whose
@@ -8,6 +8,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use uuid::Uuid;
+
+/// A secret made by the core, such as a session's token or a password: 244 random bits from the operating
+/// system's generator, as two v4 UUIDs.
+pub fn random() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
 
 /// Declares the arguments of a secret: `--<long>` / `<ENV>` with its value hidden, and
 /// `--<long>-file` / `<ENV>_FILE`. The value is reached only through `read`, so that giving both
