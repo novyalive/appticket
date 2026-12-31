@@ -433,10 +433,19 @@ pub fn entries_in(messages: &[Message]) -> Vec<Value> {
                 }
             }
         }
-        let mut entry = json!({"at": first.timestamp});
+        let severity = match first.severity {
+            2 => "critical",
+            3 => "error",
+            4 => "warning",
+            5 => "notice",
+            6 => "informational",
+            other => panic!("{other}"),
+        };
+        let mut entry = json!({"at": first.timestamp, "severity": severity});
         for name in [
             "id",
             "kind",
+            "category",
             "by_whom",
             "by_agent_id",
             "by_name",

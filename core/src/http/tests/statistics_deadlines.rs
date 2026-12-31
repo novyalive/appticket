@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::inbox_time_limit::{count, listed, waits_answering, waits_in_the_inbox};
-use super::slas::{make, office_hours};
+use super::slas::{make, office_hours, standard_before_the_record_has_settings};
 use super::statistics::Desk;
 use super::statistics_sla::{at_all_hours, desk};
 use super::{ADA, Client, addon, agent_with, before_the_upgrade};
@@ -366,7 +366,7 @@ async fn the_deadlines_there_were_take_the_sla_of_their_ticket(db: PgPool) {
     let with = testing::ticket(&db, brightfield, None, "<one@mail.test>").await;
     let without = testing::ticket(&db, brightfield, None, "<two@mail.test>").await;
     let admin = Client::new(&db).await;
-    make(&admin, "Standard", office_hours()).await;
+    standard_before_the_record_has_settings(&db).await;
     testing::let_tickets_change_past_the_core(&db).await;
     sqlx::query(
         "UPDATE tickets SET sla_version_id = (SELECT id FROM sla_versions) WHERE number = $1",

@@ -352,7 +352,12 @@ pub const MAX_DISPLAY_NAME: usize = 50;
 /// agents read its registered name. One that reads as the registered name or the display name of
 /// another add-on is refused; the one the add-on has already is not checked again, so that add-ons
 /// that read the same since before this rule go on giving theirs at every start.
-pub async fn set_display_name(db: &PgPool, addon: Uuid, display_name: Option<&str>) -> Result<()> {
+pub async fn set_display_name(
+    db: &PgPool,
+    recording: Recording<'_>,
+    addon: Uuid,
+    display_name: Option<&str>,
+) -> Result<()> {
     let display_name = match display_name.map(str::trim).filter(|n| !n.is_empty()) {
         None => None,
         Some(given) => Some(crate::name_lists::trimmed(given, MAX_DISPLAY_NAME, || {
@@ -361,10 +366,11 @@ pub async fn set_display_name(db: &PgPool, addon: Uuid, display_name: Option<&st
     };
     let mut tx = db.begin().await?;
     let addons = lock_names(&mut tx).await?;
-    if addons
+    let before = addons
         .iter()
-        .any(|a| a.id == addon && a.display_name.as_deref() == display_name)
-    {
+        .find(|a| a.id == addon)
+        .ok_or(Error::NotFound("add-on"))?;
+    if before.display_name.as_deref() == display_name {
         return Ok(());
     }
     if let Some(given) = display_name
@@ -387,7 +393,14 @@ pub async fn set_display_name(db: &PgPool, addon: Uuid, display_name: Option<&st
         .bind(display_name)
         .execute(&mut *tx)
         .await?;
+    let what = What::AddonDisplayNameChanged {
+        before: before.display_name.as_deref(),
+        after: display_name,
+    };
+    let concerned = concerned(addon, &before.name);
+    let entry = security_record::write(&mut *tx, recording, what, &concerned).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -542,7 +555,7 @@ pub async fn states(db: &PgPool) -> Result<Vec<AddonState>> {
 /// measure, agents read the value of the one that comes first, unless it is old and a later one's
 /// is current (ADR 0018). The add-ons in the order set last, then those it does not name,
 /// registered since, in the order of registration; every add-on once.
-pub async fn live_details_order(db: &PgPool) -> Result<Vec<String>> {
+pub async fn live_details_order(db: impl sqlx::PgExecutor<'_>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT a.name FROM addons a, installation_settings s
          ORDER BY array_position(s.live_details_order, a.name) NULLS LAST, a.created_at, a.name",
@@ -554,8 +567,13 @@ pub async fn live_details_order(db: &PgPool) -> Result<Vec<String>> {
 /// Sets the order of add-ons for live details: every add-on, each once. An order that names an
 /// add-on that does not exist, names one twice or leaves one out, as when one was registered
 /// after the list it was made from was read, is refused. Of two orders set at once, the one set
-/// last stays: the setting is locked while it is checked and changed.
-pub async fn set_live_details_order(db: &PgPool, order: &[String]) -> Result<()> {
+/// last stays: the setting is locked while it is checked and changed. The order that agents' live details
+/// follow already changes nothing, also while none was ever set.
+pub async fn set_live_details_order(
+    db: &PgPool,
+    recording: Recording<'_>,
+    order: &[String],
+) -> Result<()> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM installation_settings FOR UPDATE")
         .execute(&mut *tx)
@@ -586,11 +604,22 @@ pub async fn set_live_details_order(db: &PgPool, order: &[String]) -> Result<()>
              registered since, and list each of them once"
         ));
     }
+    let before = live_details_order(&mut *tx).await?;
+    if before == order {
+        return Ok(());
+    }
     sqlx::query("UPDATE installation_settings SET live_details_order = $1")
         .bind(order)
         .execute(&mut *tx)
         .await?;
+    let what = What::LiveDetailsOrderChanged {
+        before: &before,
+        after: order,
+    };
+    let entry =
+        security_record::write(&mut *tx, recording, what, &Concerned::LiveDetailsOrder).await?;
     tx.commit().await?;
+    entry.log();
     Ok(())
 }
 

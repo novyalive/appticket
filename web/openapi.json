@@ -2622,7 +2622,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The security record: agents' sign-ins, the failed ones, the first refused by the limits on failed\nsign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the ways to sign in and\nfigures per agent, with the values before and after, those of how long the record is kept and where\nit is sent, and what agents exported. The most recent first, 50 at a time. With filters, only the\nentries they leave: `next` then goes on under the same ones. Nobody changes them, and each is\nremoved once its retention time has passed. Needs the permission to read it (`security_record.view`)\nand access to all customers.",
+        "summary": "The activity record: of the category `security`, agents' sign-ins, the failed ones, the first refused by\nthe limits on failed sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the\nways to sign in and figures per agent, with the values before and after, those of how long the record is\nkept and where it is sent, and what agents exported; of `configuration`, the changes to the\ninstallation's other settings, with the values before and after. The most recent first, 50 at a time.\nWith filters, only the entries they leave: `next` then goes on under the same ones. Nobody changes them,\nand each is removed once its retention time has passed. Needs the permission to read it\n(`security_record.view`) and access to all customers.",
         "operationId": "list",
         "parameters": [
           {
@@ -2648,7 +2648,7 @@
           {
             "name": "by",
             "in": "query",
-            "description": "Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,\n`command_line`, `core` or `nobody`.",
+            "description": "Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,\n`command_line`, `core`, `addon` or `nobody`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2657,7 +2657,7 @@
           {
             "name": "concerns",
             "in": "query",
-            "description": "Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has\nin an entry, such as `agent` for any agent or `unknown_account`.",
+            "description": "Whom or what an entry concerns: an id that `concerns_id` has in an entry, such as that of an agent\nor of a role, or a word that `concerns` has, such as `agent` for any agent or `unknown_account`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2711,7 +2711,57 @@
                 "statistics.exported",
                 "syslog_server.set_up",
                 "syslog_server.changed",
-                "syslog_server.removed"
+                "syslog_server.removed",
+                "sla.created",
+                "sla.renamed",
+                "sla.edited",
+                "sla.made_default",
+                "sla.retired",
+                "sla_settings.changed",
+                "inbox_time_limit.changed",
+                "topic.created",
+                "topic.renamed",
+                "topic.moved",
+                "topic.visibility_changed",
+                "topic.retired",
+                "topic.brought_back",
+                "asset_kind.created",
+                "asset_kind.edited",
+                "addon.display_name_changed",
+                "live_details_order.changed"
+              ]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "The category of an entry.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "What part of the record an entry is of.",
+              "enum": [
+                "security",
+                "configuration",
+                "tickets",
+                "operation"
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "description": "How severe an entry is: this severity alone, not those above it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The severities an entry can have, of those RFC 5424 names, with their numbers there: a lower number\nis more severe.",
+              "enum": [
+                "critical",
+                "error",
+                "warning",
+                "notice",
+                "informational"
               ]
             }
           },
@@ -2844,7 +2894,7 @@
           {
             "name": "by",
             "in": "query",
-            "description": "Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,\n`command_line`, `core` or `nobody`.",
+            "description": "Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,\n`command_line`, `core`, `addon` or `nobody`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2853,7 +2903,7 @@
           {
             "name": "concerns",
             "in": "query",
-            "description": "Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has\nin an entry, such as `agent` for any agent or `unknown_account`.",
+            "description": "Whom or what an entry concerns: an id that `concerns_id` has in an entry, such as that of an agent\nor of a role, or a word that `concerns` has, such as `agent` for any agent or `unknown_account`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2907,7 +2957,57 @@
                 "statistics.exported",
                 "syslog_server.set_up",
                 "syslog_server.changed",
-                "syslog_server.removed"
+                "syslog_server.removed",
+                "sla.created",
+                "sla.renamed",
+                "sla.edited",
+                "sla.made_default",
+                "sla.retired",
+                "sla_settings.changed",
+                "inbox_time_limit.changed",
+                "topic.created",
+                "topic.renamed",
+                "topic.moved",
+                "topic.visibility_changed",
+                "topic.retired",
+                "topic.brought_back",
+                "asset_kind.created",
+                "asset_kind.edited",
+                "addon.display_name_changed",
+                "live_details_order.changed"
+              ]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "The category of an entry.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "What part of the record an entry is of.",
+              "enum": [
+                "security",
+                "configuration",
+                "tickets",
+                "operation"
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "description": "How severe an entry is: this severity alone, not those above it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The severities an entry can have, of those RFC 5424 names, with their numbers there: a lower number\nis more severe.",
+              "enum": [
+                "critical",
+                "error",
+                "warning",
+                "notice",
+                "informational"
               ]
             }
           },
@@ -3010,7 +3110,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "How long the entries of the security record are kept before the core removes them. Needs what\nreading the record does.",
+        "summary": "How long the entries of the security record are kept before the core removes them, those of security and\nthe others. Needs what reading the record does.",
         "operationId": "retention",
         "responses": {
           "200": {
@@ -3046,7 +3146,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Changes how long the entries of the security record are kept, and records it with the time before\nand after. Only an Administrator can. A shorter time is refused, with the code\n`retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that\nmoment; the core removes them soon after. The same time as now changes nothing, and is not recorded.",
+        "summary": "Changes how long the entries of the security record are kept, those of security or the others, and\nrecords it with the time before and after. Only an Administrator can. A shorter time is refused, with the\ncode `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that\nmoment; the core removes them soon after. The same time as now changes nothing, and is not recorded.",
         "operationId": "change_retention",
         "requestBody": {
           "content": {
@@ -3101,11 +3201,25 @@
           {
             "name": "months",
             "in": "path",
-            "description": "The retention time, from 6 to 120 months",
+            "description": "The retention time, from 6 to 120 months for the entries of security, from 1 to 24 for the others",
             "required": true,
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "entries",
+            "in": "query",
+            "description": "Which entries it is for: `security`, as unless given, or `others`, those of the other categories.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Which entries have a retention time together.",
+              "enum": [
+                "security",
+                "others"
+              ]
             }
           }
         ],
@@ -3115,6 +3229,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SecurityRecordRemoval"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -3276,7 +3399,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Sends a test message to a syslog server, given as when it is set up, and says whether the server took\nit, or else why not: one of the reasons there are, and nothing of what the server sent. Only an\nAdministrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message\nis no entry of the record, and the lowest severity has no part in it. Refused as setting that server up\nwould be, and with the `code` `too_many_syslog_tries` while two servers are being tried.",
+        "summary": "Sends a test message to a syslog server, given as when it is set up, and says whether the server took\nit, or else why not: one of the reasons there are, and nothing of what the server sent. Only an\nAdministrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message\nis no entry of the record, and the lowest severity and the categories have no part in it. Refused as\nsetting that server up would be, and with the `code` `too_many_syslog_tries` while two servers are being\ntried.",
         "operationId": "try_syslog_server",
         "requestBody": {
           "content": {
@@ -13920,7 +14043,18 @@
           "agent",
           "command_line",
           "core",
-          "nobody"
+          "nobody",
+          "addon"
+        ]
+      },
+      "Category": {
+        "type": "string",
+        "description": "What part of the record an entry is of.",
+        "enum": [
+          "security",
+          "configuration",
+          "tickets",
+          "operation"
         ]
       },
       "ChangeSecurityRecordRetention": {
@@ -13929,10 +14063,14 @@
           "months"
         ],
         "properties": {
+          "entries": {
+            "$ref": "#/components/schemas/SecurityRecordKept",
+            "description": "Which entries it is for: those of security, unless given, or those of the other categories, which\nshare a time."
+          },
           "months": {
             "type": "integer",
             "format": "int32",
-            "description": "The retention time, in calendar months, from 6 to 120."
+            "description": "The retention time, in calendar months, from 6 to 120 for the entries of security and from 1 to 24\nfor the others."
           },
           "removes": {
             "type": [
@@ -14030,7 +14168,13 @@
           "figures_per_agent",
           "security_record",
           "statistics",
-          "syslog_server"
+          "syslog_server",
+          "sla",
+          "sla_settings",
+          "inbox_time_limit",
+          "topic",
+          "asset_kind",
+          "live_details_order"
         ]
       },
       "Conflict": {
@@ -15772,7 +15916,24 @@
           "statistics.exported",
           "syslog_server.set_up",
           "syslog_server.changed",
-          "syslog_server.removed"
+          "syslog_server.removed",
+          "sla.created",
+          "sla.renamed",
+          "sla.edited",
+          "sla.made_default",
+          "sla.retired",
+          "sla_settings.changed",
+          "inbox_time_limit.changed",
+          "topic.created",
+          "topic.renamed",
+          "topic.moved",
+          "topic.visibility_changed",
+          "topic.retired",
+          "topic.brought_back",
+          "asset_kind.created",
+          "asset_kind.edited",
+          "addon.display_name_changed",
+          "live_details_order.changed"
         ]
       },
       "KnownUnit": {
@@ -18387,7 +18548,9 @@
         "description": "An entry of the security record.",
         "required": [
           "id",
+          "category",
           "kind",
+          "severity",
           "at",
           "by_whom",
           "concerns",
@@ -18445,6 +18608,9 @@
           "by_whom": {
             "$ref": "#/components/schemas/ByWhom"
           },
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
           "concerns": {
             "$ref": "#/components/schemas/Concerns"
           },
@@ -18454,14 +18620,14 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The agent, the role or the add-on it concerns; null for all else, which there is one of, and for\nan account that no agent has."
+            "description": "The agent, the role, the add-on, the SLA, the topic or the asset kind it concerns; null for all\nelse, which there is one of, and for an account that no agent has."
           },
           "concerns_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A name, an\naddress or the URL of an identity provider or an add-on of more than 255 characters is cut in the\nentry, `…` in the place of the rest. An account that no agent has is only said to be unknown,\nwithout what was typed for it. Null for what `concerns_id` is null for."
+            "description": "The name, then, of what it concerns: the one before the change, when it is renamed. A topic has\nits place in the list, in English, such as `Account › Unlock`. A name, an address or the URL of an\nidentity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of\nthe rest. An account that no agent has is only said to be unknown, without what was typed for it. Null\nfor what `concerns_id` is null for."
           },
           "customers": {
             "type": "array",
@@ -18486,6 +18652,10 @@
               "$ref": "#/components/schemas/RefusedFor"
             },
             "description": "Which limits on failed sign-ins began to refuse attempts, the account's, the address's or\nboth; null but for `agent.sign_in_refused`."
+          },
+          "severity": {
+            "$ref": "#/components/schemas/SyslogSeverity",
+            "description": "How severe an entry of this kind is: it is the one the syslog server gets."
           },
           "sign_in_method": {
             "oneOf": [
@@ -18536,6 +18706,14 @@
           }
         }
       },
+      "SecurityRecordKept": {
+        "type": "string",
+        "description": "Which entries have a retention time together.",
+        "enum": [
+          "security",
+          "others"
+        ]
+      },
       "SecurityRecordPage": {
         "type": "object",
         "description": "A page of the security record, the most recent first.",
@@ -18577,13 +18755,19 @@
         "type": "object",
         "description": "How long the entries of the security record are kept.",
         "required": [
-          "months"
+          "months",
+          "other_entries_months"
         ],
         "properties": {
           "months": {
             "type": "integer",
             "format": "int32",
-            "description": "In calendar months, from 6 to 120: 12 unless an Administrator changed it. An entry's time\npasses on the same day and hour, by UTC, so many months later, or on the last day of a month\nthat has no such day."
+            "description": "Those of security, in calendar months, from 6 to 120: 12 unless an Administrator changed it. An\nentry's time passes on the same day and hour, by UTC, so many months later, or on the last day of a\nmonth that has no such day."
+          },
+          "other_entries_months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those of the other categories, in calendar months, from 1 to 24: 3 unless an Administrator changed\nit."
           }
         }
       },
@@ -18689,6 +18873,13 @@
           "host"
         ],
         "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "description": "The entries sent are those of these categories, one at least; `security`, `configuration` and\n`operation` unless given."
+          },
           "certificate_authority": {
             "type": [
               "string",
@@ -21298,7 +21489,8 @@
           "port",
           "encrypted",
           "authority_fingerprints",
-          "lowest_severity"
+          "lowest_severity",
+          "categories"
         ],
         "properties": {
           "authority_fingerprints": {
@@ -21307,6 +21499,13 @@
               "type": "string"
             },
             "description": "The fingerprint of each of those certificates, such as `sha-256:4F:0A:…`; none for the public\nauthorities. Entries of the record have these in the place of the certificates."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "description": "The entries sent are those of these categories: one at least, each once."
           },
           "certificate_authority": {
             "type": [

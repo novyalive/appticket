@@ -1,5 +1,6 @@
-// The security record: agents' sign-ins, the failed and refused ones, their sign-outs, the changes to
-// agents, roles and customer access, of how long it is kept and of where it is sent, and the exports, for
+// The activity record, each entry with its category and severity: of security, agents' sign-ins, the failed and
+// refused ones, their sign-outs, the changes to agents, roles and customer access, of how long it is kept and
+// of where it is sent, and the exports; of configuration, the changes to the installation's settings. For
 // agents whose role allows reading it. The most recent first, 50 at a time: Refresh starts again from the
 // most recent. The address keeps what it is filtered by, and Export gives every entry of the filters.
 // Above it, how long it is kept and the syslog server it is sent to.
@@ -19,7 +20,11 @@ import {
   go, isId, noSecurityRecordFilters, replace, securityRecordHref, securityRecordQuery, useRoute, type SecurityRecordFilters,
 } from './route'
 import { SecurityRecordRetentionCard } from './SecurityRecordRetention'
-import { byWhom, byWhomWords, concerned, concernsWords, detailWords, exportWords, kindNamed, kindWords, securityRecordKinds } from './securityRecordWords'
+import { settingWords } from './recordedSettingWords'
+import {
+  byWhom, byWhomWords, categories, concerned, concernsWords, detailWords, exportWords, kindNamed, kindWords, securityRecordKinds,
+  severities,
+} from './securityRecordWords'
 import { daysProblem } from './statisticsWords'
 import { SyslogServerCard } from './SyslogServer'
 import { useAction, useLoad } from './useAction'
@@ -105,7 +110,8 @@ export function AdminSecurityRecord({ onSignedOut }: { onSignedOut: () => void }
             <table className="data security-record">
               <thead>
                 <tr>
-                  <th>{t('securityRecord.at')}</th><th>{t('securityRecord.what')}</th>
+                  <th>{t('securityRecord.at')}</th><th>{t('securityRecord.categoryAndSeverity')}</th>
+                  <th>{t('securityRecord.what')}</th>
                   <th>{t('securityRecord.byWhom')}</th><th>{t('securityRecord.concerns')}</th>
                   <th>{t('securityRecord.address')}</th>
                 </tr>
@@ -152,6 +158,9 @@ function Filters({ filters, narrowed, onSignedOut }: {
     agents: t('admin.agents'),
     roles: t('admin.roles'),
     addons: t('addons.title'),
+    slas: t('slas.title'),
+    topics: t('admin.topics'),
+    assetKinds: t('admin.kinds'),
     settings: t('securityRecord.kinds.settings'),
     exports: t('securityRecord.kinds.exports'),
     record: t('securityRecord.about.security_record'),
@@ -174,6 +183,16 @@ function Filters({ filters, narrowed, onSignedOut }: {
           <Named label={t('admin.roles')} list={roles(false)} />
           <Named label={t('securityRecord.removedRoles')} list={roles(true)} />
           {unknown(filters.concerns, choices ? [...choices.agents, ...choices.roles] : [])}
+        </CompactSelect>
+        <CompactSelect label={t('securityRecord.category')} value={filters.category}
+          onChange={(value) => go(href({ category: categories.find((category) => category === value) ?? '' }))}>
+          <option value="">{t('securityRecord.anyCategory')}</option>
+          {categories.map((category) => <option key={category} value={category}>{t(`securityRecord.category.${category}`)}</option>)}
+        </CompactSelect>
+        <CompactSelect label={t('securityRecord.severity')} value={filters.severity}
+          onChange={(value) => go(href({ severity: severities.find((severity) => severity === value) ?? '' }))}>
+          <option value="">{t('securityRecord.anySeverity')}</option>
+          {severities.map((severity) => <option key={severity} value={severity}>{t(`syslogServer.severity.${severity}`)}</option>)}
         </CompactSelect>
         <CompactSelect label={t('securityRecord.what')} value={filters.kind}
           onChange={(value) => go(href({ kind: kindNamed(value) }))}>
@@ -209,9 +228,12 @@ function Row({ entry }: { entry: SecurityRecordEntry }) {
   return (
     <tr>
       <td><time dateTime={entry.at}>{formatTime(entry.at)}</time></td>
+      <td className="category">
+        {t(`securityRecord.category.${entry.category}`)} <span className="muted">{t(`syslogServer.severity.${entry.severity}`)}</span>
+      </td>
       <td className={refused ? 'what refused' : 'what'}>
         {kindWords(t, entry)}
-        {[...detailWords(t, entry), ...exportWords(i18n, entry)].map((line, n) => <Fragment key={n}> <span className="muted">{line}</span></Fragment>)}
+        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...exportWords(i18n, entry)].map((line, n) => <Fragment key={n}> <span className="muted">{line}</span></Fragment>)}
       </td>
       <td className="name">{byWhomWords(t, entry)}</td>
       <td className="name">{concernsWords(t, entry)}</td>

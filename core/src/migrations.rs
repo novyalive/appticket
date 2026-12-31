@@ -256,12 +256,22 @@ mod tests {
                 ("it".to_owned(), it.to_owned()),
             ])
         };
-        topics::rename(&db, mail.id, &names("E-mail", "Posta elettronica"))
-            .await
-            .unwrap();
-        topics::create(&db, None, &names("Telephony", "Telefonia"))
-            .await
-            .unwrap();
+        topics::rename(
+            &db,
+            crate::security_record::Recording::command_line(),
+            mail.id,
+            &names("E-mail", "Posta elettronica"),
+        )
+        .await
+        .unwrap();
+        topics::create(
+            &db,
+            crate::security_record::Recording::command_line(),
+            None,
+            &names("Telephony", "Telefonia"),
+        )
+        .await
+        .unwrap();
 
         apply(&db).await.unwrap();
 
@@ -320,13 +330,27 @@ mod tests {
         apply(&db).await.unwrap();
         let listed = asset_kinds::list(&db).await.unwrap();
         let desktop = listed.iter().find(|k| k.name == "Desktop").unwrap();
-        asset_kinds::update(&db, desktop.id, "Workstation", false, None)
-            .await
-            .unwrap();
+        asset_kinds::update(
+            &db,
+            crate::security_record::Recording::command_line(),
+            desktop.id,
+            "Workstation",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         let printer = listed.iter().find(|k| k.name == "Printer").unwrap();
-        asset_kinds::update(&db, printer.id, "Printer", true, None)
-            .await
-            .unwrap();
+        asset_kinds::update(
+            &db,
+            crate::security_record::Recording::command_line(),
+            printer.id,
+            "Printer",
+            true,
+            None,
+        )
+        .await
+        .unwrap();
 
         apply(&db).await.unwrap();
 

@@ -1,9 +1,9 @@
-// How long the entries of the security record are kept before the core removes them: read by who reads
-// the record, changed by the Administrator role alone. A shorter time first says how many entries it
-// removes, and is sent with that number, so that the core refuses it when they have become more,
-// or when the time is no longer the one this page shows.
+// How long the entries of the record are kept before the core removes them, those of security and the
+// others each with a time of their own: read by who reads the record, changed by the Administrator role
+// alone. A shorter time first says how many entries it removes, and is sent with that number, so that the
+// core refuses it when they have become more, or when the time is no longer the one this page shows.
 import { useRef, useState, type FormEvent } from 'react'
-import { getSecurityRecordRemoval, getSecurityRecordRetention, setSecurityRecordRetention } from './api/client'
+import { getSecurityRecordRemoval, getSecurityRecordRetention, setSecurityRecordRetention, type RecordKept } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
@@ -13,20 +13,56 @@ import { useAction, useLoad } from './useAction'
 import { focusFirstInput } from './useKeyboardPlace'
 
 /** The limits, in months, that the core and its database hold. */
-const shortest = 6
-const longest = 120
+const limits: Record<RecordKept, { shortest: number; longest: number }> = {
+  security: { shortest: 6, longest: 120 },
+  others: { shortest: 1, longest: 24 },
+}
 
 export function SecurityRecordRetentionCard({ onChanged, onSignedOut }: { onChanged: () => void; onSignedOut: () => void }) {
-  const { t, rich, formatNumber } = useI18n()
+  const { t, formatNumber } = useI18n()
   const { agent, allCustomers } = useSession()
   const changes = agent.administrator && allCustomers
   const retention = useLoad(getSecurityRecordRetention, onSignedOut)
+  const parts = { changes, reload: retention.reload, onChanged, onSignedOut }
+
+  return (
+    <Card title={t('securityRecord.retention.title')}>
+      <Problem error={retention.error} />
+      {retention.data === null
+        ? <p className="muted loading-line" role="status">{retention.error === null ? t('securityRecord.retention.loading') : ''}</p>
+        : (
+          <>
+            <Kept entries="security" kept={retention.data.months} {...parts} />
+            <Kept entries="others" kept={retention.data.other_entries_months} {...parts} />
+            <p className="hint">
+              {t('securityRecord.retention.hint', {
+                shortest: formatNumber(limits.security.shortest), longest: formatNumber(limits.security.longest),
+                othersShortest: formatNumber(limits.others.shortest), othersLongest: formatNumber(limits.others.longest),
+              })}
+              {!changes && <> {t('securityRecord.retention.whoChanges')}</>}
+            </p>
+          </>
+        )}
+    </Card>
+  )
+}
+
+/** The time of the entries that share one, `kept` in months: a form for who changes it. */
+function Kept({ entries, kept, changes, reload, onChanged, onSignedOut }: {
+  entries: RecordKept
+  kept: number
+  changes: boolean
+  reload: () => Promise<unknown>
+  onChanged: () => void
+  onSignedOut: () => void
+}) {
+  const { t, rich } = useI18n()
+  const monthsWords = (count: number) => t('securityRecord.retention.months', { count })
   const action = useAction(onSignedOut)
   const toast = useToast()
   // What was edited and not saved yet; null follows the time there is.
   const [draft, setDraft] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  const kept = retention.data?.months
 
   function edit(months: string) {
     action.clear()
@@ -37,59 +73,48 @@ export function SecurityRecordRetentionCard({ onChanged, onSignedOut }: { onChan
   async function save(event: FormEvent) {
     event.preventDefault()
     // Not by disabling the button, which would lose the keyboard's place when the core refuses.
-    if (kept === undefined || !draft || action.busy) return
+    if (!draft || action.busy) return
     const months = Number(draft)
     const from = document.activeElement
     let confirmed = true
     const ok = await action.run(async () => {
       let removes: number | null = null
       if (months < kept) {
-        removes = (await getSecurityRecordRemoval(months)).removes
+        removes = (await getSecurityRecordRemoval(entries, months)).removes
         confirmed = window.confirm(removes === 0
-          ? t('securityRecord.retention.confirmNone', { months: formatNumber(months) })
-          : t('securityRecord.retention.confirm', { months: formatNumber(months), count: removes }))
+          ? t(`securityRecord.retention.confirmNone.${entries}`, { months: monthsWords(months) })
+          : t(`securityRecord.retention.confirm.${entries}`, { months: monthsWords(months), count: removes }))
       }
-      if (confirmed) await setSecurityRecordRetention(months, removes)
+      if (confirmed) await setSecurityRecordRetention(entries, months, removes)
     })
     if (!confirmed) return
     // Also when it was refused: the time may no longer be the one shown.
-    await retention.reload()
+    await reload()
     if (!ok) return
     setDraft(null)
     // The button goes off: the keyboard, unless the agent has moved on, goes back to the number.
     focusFirstInput(form.current, from)
-    toast({ message: t('securityRecord.retention.saved') })
+    toast({ message: t(`securityRecord.retention.saved.${entries}`) })
     onChanged()
   }
 
   return (
-    <Card title={t('securityRecord.retention.title')}>
-      <Problem error={retention.error} />
-      {kept === undefined
-        ? <p className="muted loading-line" role="status">{retention.error === null ? t('securityRecord.retention.loading') : ''}</p>
-        : (
-          <>
-            {changes ? (
-              <form ref={form} className="setting-form" onSubmit={(event) => void save(event)}>
-                <div>
-                  {rich('securityRecord.retention.field', {
-                    months: (
-                      <input type="number" required min={shortest} max={longest} step={1} inputMode="numeric"
-                        aria-label={t('securityRecord.retention.months')} readOnly={action.busy}
-                        value={draft ?? String(kept)} onChange={(e) => edit(e.target.value)} />
-                    ),
-                  })}
-                </div>
-                <button type="submit" disabled={!draft}>{t('action.save')}</button>
-              </form>
-            ) : <p>{rich('securityRecord.retention.set', { months: <strong>{formatNumber(kept)}</strong> })}</p>}
-            <Problem error={action.error} />
-            <p className="hint">
-              {t('securityRecord.retention.hint', { shortest: formatNumber(shortest), longest: formatNumber(longest) })}
-              {!changes && <> {t('securityRecord.retention.whoChanges')}</>}
-            </p>
-          </>
-        )}
-    </Card>
+    <div>
+      {changes ? (
+        <form ref={form} className="setting-form" onSubmit={(event) => void save(event)}>
+          <div>
+            {rich(`securityRecord.retention.field.${entries}`, {
+              months: (
+                <input type="number" required min={limits[entries].shortest} max={limits[entries].longest} step={1} inputMode="numeric"
+                  aria-label={t(`securityRecord.retention.months.${entries}`)} readOnly={action.busy}
+                  value={draft ?? String(kept)} onChange={(e) => edit(e.target.value)} />
+              ),
+            })}
+          </div>
+          <button type="submit" disabled={!draft} aria-label={t(`securityRecord.retention.save.${entries}`)}>{t('action.save')}</button>
+        </form>
+      ) : <p>{rich(`securityRecord.retention.set.${entries}`, { months: <strong>{monthsWords(kept)}</strong> })}</p>}
+      <Problem error={action.error} />
+    </div>
   )
 }

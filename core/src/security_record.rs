@@ -1,8 +1,10 @@
-//! The security record (docs/domain-rules.md, "Security record"): agents' sign-ins, the failed and
-//! refused ones, their sign-outs, the changes to agents, roles, customer access and add-ons, of whether
-//! people can sign in with a local password or an e-mail link and figures per agent are on, of how long
-//! the record itself is kept and of the syslog server it is sent to, and what agents export. Nobody
-//! changes an entry, and only the core removes it, once its retention time has passed ([`retention`]).
+//! The activity record (docs/domain-rules.md, "Security record"). Every entry has a category ([`classes`]):
+//! of security, which gives the record its name here, in the API and in the database, are agents'
+//! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
+//! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
+//! are on, of how long the record itself is kept and of the syslog server it is sent to, and what agents
+//! export; of configuration, the changes to the installation's other settings. Nobody changes an entry, and
+//! only the core removes it, once its retention time has passed ([`retention`]).
 //!
 //! A sign-in, a sign-out and a change are in one transaction with their entry: when it cannot be
 //! written, they do not happen either. What a change changes is compared under the lock of the change,
@@ -32,32 +34,37 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::actor::{Actor, Who};
+use crate::asset_kinds::AssetKind;
 use crate::catalog::CustomerRef;
 use crate::clock::Clock;
 use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::pages::{self, Before};
 use crate::roles::Permission;
+use crate::sentences::PerLanguage;
+use crate::slas::{Amount, Content, Settings};
 use crate::statistics::ExportCovered;
 
 /// The columns of [`SecurityRecordEntry`].
 macro_rules! entry_columns {
     () => {
-        "id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
+        "id, category, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
          concerns_name, sign_in_method, refused_for, before, after"
     };
 }
 
 // After the macro above, which they use too.
+pub mod classes;
 pub mod connection;
 mod export;
 mod filters;
 pub mod forwarding;
 pub mod retention;
-pub mod severity;
 mod syslog_message;
 pub mod syslog_server;
 
+use classes::{Category, SyslogSeverity};
+use retention::Kept;
 pub use syslog_message::hostname;
 use syslog_server::SyslogServer;
 
@@ -246,6 +253,76 @@ pub enum Kind {
     #[serde(rename = "syslog_server.removed")]
     #[sqlx(rename = "syslog_server.removed")]
     SyslogServerRemoved,
+    /// An SLA was made: `after` has what it says, and in `is_default` whether it is the default, as the
+    /// first one made is.
+    #[serde(rename = "sla.created")]
+    #[sqlx(rename = "sla.created")]
+    SlaCreated,
+    /// An SLA was renamed.
+    #[serde(rename = "sla.renamed")]
+    #[sqlx(rename = "sla.renamed")]
+    SlaRenamed,
+    /// An SLA was given a new version: `before` and `after` have what the two say differently.
+    #[serde(rename = "sla.edited")]
+    #[sqlx(rename = "sla.edited")]
+    SlaEdited,
+    /// An SLA became the default, in the place of the one before.
+    #[serde(rename = "sla.made_default")]
+    #[sqlx(rename = "sla.made_default")]
+    SlaMadeDefault,
+    /// An SLA was retired.
+    #[serde(rename = "sla.retired")]
+    #[sqlx(rename = "sla.retired")]
+    SlaRetired,
+    /// What the installation says for every SLA changed: its country, its time zone, or one of the two
+    /// standard values.
+    #[serde(rename = "sla_settings.changed")]
+    #[sqlx(rename = "sla_settings.changed")]
+    SlaSettingsChanged,
+    /// The inbox time limit was set, changed or taken away: `limit` is null for none.
+    #[serde(rename = "inbox_time_limit.changed")]
+    #[sqlx(rename = "inbox_time_limit.changed")]
+    InboxTimeLimitChanged,
+    /// A topic was added.
+    #[serde(rename = "topic.created")]
+    #[sqlx(rename = "topic.created")]
+    TopicCreated,
+    /// A topic was renamed, in the languages that `before` and `after` have in `names`.
+    #[serde(rename = "topic.renamed")]
+    #[sqlx(rename = "topic.renamed")]
+    TopicRenamed,
+    /// A topic was put under another one, or at the top of the list, with those under it.
+    #[serde(rename = "topic.moved")]
+    #[sqlx(rename = "topic.moved")]
+    TopicMoved,
+    /// A topic was marked as seen by requesters in the portal, or as not.
+    #[serde(rename = "topic.visibility_changed")]
+    #[sqlx(rename = "topic.visibility_changed")]
+    TopicVisibilityChanged,
+    /// A topic was retired, and those under it with it.
+    #[serde(rename = "topic.retired")]
+    #[sqlx(rename = "topic.retired")]
+    TopicRetired,
+    /// A retired topic was brought back.
+    #[serde(rename = "topic.brought_back")]
+    #[sqlx(rename = "topic.brought_back")]
+    TopicBroughtBack,
+    /// An asset kind was added.
+    #[serde(rename = "asset_kind.created")]
+    #[sqlx(rename = "asset_kind.created")]
+    AssetKindCreated,
+    /// An asset kind's name, its icon or whether its assets move with their holder changed.
+    #[serde(rename = "asset_kind.edited")]
+    #[sqlx(rename = "asset_kind.edited")]
+    AssetKindEdited,
+    /// The name that agents read for an add-on changed, as the add-on gave it: null for none.
+    #[serde(rename = "addon.display_name_changed")]
+    #[sqlx(rename = "addon.display_name_changed")]
+    AddonDisplayNameChanged,
+    /// The order of add-ons for live details changed.
+    #[serde(rename = "live_details_order.changed")]
+    #[sqlx(rename = "live_details_order.changed")]
+    LiveDetailsOrderChanged,
 }
 
 /// How an agent signs in.
@@ -360,8 +437,9 @@ pub enum What<'a> {
     FiguresPerAgentTurned {
         on: bool,
     },
-    /// The retention time of the record, in months, before and after.
+    /// The retention time of the entries of security or of the others, in months, before and after.
     RetentionChanged {
+        of: Kept,
         before: i32,
         after: i32,
     },
@@ -377,6 +455,66 @@ pub enum What<'a> {
         before: &'a SyslogServer,
         /// Whether it did not confirm that it received this entry.
         unconfirmed: bool,
+    },
+    SlaCreated {
+        is_default: bool,
+        content: &'a Content,
+    },
+    SlaRenamed {
+        before: &'a str,
+        after: &'a str,
+    },
+    SlaEdited {
+        before: &'a Content,
+        after: &'a Content,
+    },
+    SlaMadeDefault {
+        before: Option<&'a NamedSla>,
+        after: &'a NamedSla,
+    },
+    SlaRetired,
+    SlaSettingsChanged {
+        before: &'a Settings,
+        after: &'a Settings,
+    },
+    /// The inbox time limit, none when there is none.
+    InboxTimeLimitChanged {
+        before: Option<Amount>,
+        after: Option<Amount>,
+    },
+    TopicCreated {
+        names: &'a PerLanguage,
+        /// The topic it is under, if it is not at the top of the list.
+        parent: Option<&'a NamedTopic>,
+        seen_by_requesters: bool,
+    },
+    TopicRenamed {
+        before: &'a PerLanguage,
+        after: &'a PerLanguage,
+    },
+    /// The topics it was and is under, none at the top of the list.
+    TopicMoved {
+        before: Option<&'a NamedTopic>,
+        after: Option<&'a NamedTopic>,
+    },
+    TopicVisibilityChanged {
+        seen_by_requesters: bool,
+    },
+    TopicRetired,
+    TopicBroughtBack,
+    AssetKindCreated(&'a AssetKind),
+    AssetKindEdited {
+        before: &'a AssetKind,
+        after: &'a AssetKind,
+    },
+    AddonDisplayNameChanged {
+        before: Option<&'a str>,
+        after: Option<&'a str>,
+    },
+    /// Every add-on by the name it is registered with, the first to speak first.
+    LiveDetailsOrderChanged {
+        before: &'a [String],
+        after: &'a [String],
     },
 }
 
@@ -423,6 +561,22 @@ pub struct NamedRole {
     pub name: String,
 }
 
+/// An SLA, with its name then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct NamedSla {
+    #[serde(rename = "sla_id")]
+    pub id: Uuid,
+    #[serde(rename = "sla_name")]
+    pub name: String,
+}
+
+/// A topic, by its place in the list then, in English: `Account › Unlock`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedTopic {
+    pub id: Uuid,
+    pub path: String,
+}
+
 /// A customer access as an entry holds it: the customers of a list by their identifiers.
 fn customer_access(access: &CustomerAccess) -> Value {
     json!({"customer_access": access})
@@ -465,6 +619,27 @@ fn without_secrets(url: &str) -> Option<String> {
 pub(crate) fn at_after_the_host(url: &url::Url) -> bool {
     let rest = &url[url::Position::BeforePath..];
     rest.contains('@') || rest.contains("%40")
+}
+
+/// The values `before` and `after` without those that are the same, as an entry of a change holds them; so
+/// too in the values that are objects, down to `levels`.
+fn only_changed(mut before: Value, mut after: Value, levels: u8) -> (Value, Value) {
+    if let (Some(old), Some(new)) = (before.as_object_mut(), after.as_object_mut()) {
+        let names: Vec<String> = old.keys().cloned().collect();
+        for name in names {
+            let Some(is) = new.get_mut(&name) else {
+                continue;
+            };
+            let was = &mut old[&name];
+            if was == is {
+                old.remove(&name);
+                new.remove(&name);
+            } else if levels > 1 && was.is_object() && is.is_object() {
+                (*was, *is) = only_changed(was.take(), is.take(), levels - 1);
+            }
+        }
+    }
+    (before, after)
 }
 
 impl What<'_> {
@@ -510,6 +685,23 @@ impl What<'_> {
             What::SyslogServerSetUp(_) => Kind::SyslogServerSetUp,
             What::SyslogServerChanged { .. } => Kind::SyslogServerChanged,
             What::SyslogServerRemoved { .. } => Kind::SyslogServerRemoved,
+            What::SlaCreated { .. } => Kind::SlaCreated,
+            What::SlaRenamed { .. } => Kind::SlaRenamed,
+            What::SlaEdited { .. } => Kind::SlaEdited,
+            What::SlaMadeDefault { .. } => Kind::SlaMadeDefault,
+            What::SlaRetired => Kind::SlaRetired,
+            What::SlaSettingsChanged { .. } => Kind::SlaSettingsChanged,
+            What::InboxTimeLimitChanged { .. } => Kind::InboxTimeLimitChanged,
+            What::TopicCreated { .. } => Kind::TopicCreated,
+            What::TopicRenamed { .. } => Kind::TopicRenamed,
+            What::TopicMoved { .. } => Kind::TopicMoved,
+            What::TopicVisibilityChanged { .. } => Kind::TopicVisibilityChanged,
+            What::TopicRetired => Kind::TopicRetired,
+            What::TopicBroughtBack => Kind::TopicBroughtBack,
+            What::AssetKindCreated(_) => Kind::AssetKindCreated,
+            What::AssetKindEdited { .. } => Kind::AssetKindEdited,
+            What::AddonDisplayNameChanged { .. } => Kind::AddonDisplayNameChanged,
+            What::LiveDetailsOrderChanged { .. } => Kind::LiveDetailsOrderChanged,
         }
     }
 
@@ -535,6 +727,25 @@ impl What<'_> {
         let providers = |issuers: &[String]| json!({"identity_providers": issuers});
         let permissions = |held: &[Permission]| json!({"permissions": held});
         let url = |url: &str| json!({"url": without_secrets(url)});
+        let changed = |before, after, levels| {
+            let (before, after) = only_changed(before, after, levels);
+            (Some(before), Some(after))
+        };
+        let name = |name: &str| json!({"name": name});
+        let retired = |was, is| both(json!({"retired": was}), json!({"retired": is}));
+        let under = |parent: Option<&NamedTopic>| {
+            json!({
+                "parent_id": parent.map(|topic| topic.id),
+                "parent_path": parent.map(|topic| &topic.path),
+            })
+        };
+        let asset_kind = |kind: &AssetKind| {
+            json!({
+                "name": kind.name,
+                "moves_with_holder": kind.moves_with_holder,
+                "icon": kind.icon,
+            })
+        };
         // The copy that the server received cannot say that it did, and is the same as the record's.
         let told = |mut server: Value, unconfirmed| {
             if unconfirmed {
@@ -561,18 +772,9 @@ impl What<'_> {
                 (None, Some(added))
             }
             What::AgentEdited { before, after } => {
-                // Only what changed.
-                let (mut old, mut new) = (json!({}), json!({}));
-                for (value, before, after) in [
-                    ("name", before.name, after.name),
-                    ("email", before.email, after.email),
-                ] {
-                    if before != after {
-                        old[value] = json!(before);
-                        new[value] = json!(after);
-                    }
-                }
-                both(old, new)
+                let values =
+                    |agent: NameAndEmail| json!({"name": agent.name, "email": agent.email});
+                changed(values(before), values(after), 1)
             }
             What::AgentRoleChanged { before, after } => both(json!(before), json!(after)),
             What::AgentCustomerAccessChanged { before, after } => {
@@ -588,8 +790,8 @@ impl What<'_> {
             What::AgentDeactivated => deactivated(false, true),
             What::AgentReactivated => deactivated(true, false),
             What::RoleCreated(held) => (None, Some(permissions(held))),
-            What::RoleRenamed { before, after } => {
-                both(json!({"name": before}), json!({"name": after}))
+            What::RoleRenamed { before, after } | What::SlaRenamed { before, after } => {
+                both(name(before), name(after))
             }
             What::RolePermissionsChanged { before, after } => {
                 both(permissions(before), permissions(after))
@@ -628,10 +830,13 @@ impl What<'_> {
             What::LocalSignInSessionsEnded(ended) | What::PortalEmailLinkSessionsEnded(ended) => {
                 (None, Some(json!({"sessions_ended": ended})))
             }
-            What::RetentionChanged { before, after } => both(
-                json!({"retention_months": before}),
-                json!({"retention_months": after}),
-            ),
+            What::RetentionChanged { of, before, after } => {
+                let months = |months: i32| match of {
+                    Kept::Security => json!({"retention_months": months}),
+                    Kept::Others => json!({"other_entries_retention_months": months}),
+                };
+                both(months(before), months(after))
+            }
             What::Exported(exported) => (None, Some(exported.value())),
             What::SyslogServerSetUp(server) => (None, Some(server.recorded())),
             What::SyslogServerChanged {
@@ -639,22 +844,70 @@ impl What<'_> {
                 after,
                 unconfirmed,
             } => {
-                let (mut old, mut new) = (before.recorded(), after.recorded());
-                if let (Some(old), Some(new)) = (old.as_object_mut(), new.as_object_mut()) {
-                    // Only what changed.
-                    let same: Vec<String> =
-                        old.keys().filter(|v| old[*v] == new[*v]).cloned().collect();
-                    for value in same {
-                        old.remove(&value);
-                        new.remove(&value);
-                    }
-                }
+                let (old, new) = only_changed(before.recorded(), after.recorded(), 1);
                 both(told(old, unconfirmed), new)
             }
             What::SyslogServerRemoved {
                 before,
                 unconfirmed,
             } => (Some(told(before.recorded(), unconfirmed)), None),
+            What::SlaCreated {
+                is_default,
+                content,
+            } => {
+                let mut made = json!(content);
+                made["is_default"] = json!(is_default);
+                (None, Some(made))
+            }
+            // Down to the one time of a priority that changed.
+            What::SlaEdited { before, after } => changed(json!(before), json!(after), 3),
+            What::SlaMadeDefault { before, after } => {
+                (before.map(|sla| json!(sla)), Some(json!(after)))
+            }
+            What::SlaRetired | What::TopicRetired => retired(false, true),
+            What::TopicBroughtBack => retired(true, false),
+            What::SlaSettingsChanged { before, after } => changed(json!(before), json!(after), 1),
+            What::InboxTimeLimitChanged { before, after } => {
+                both(json!({"limit": before}), json!({"limit": after}))
+            }
+            What::TopicCreated {
+                names,
+                parent,
+                seen_by_requesters,
+            } => {
+                let mut added = under(parent);
+                added["names"] = json!(names);
+                added["seen_by_requesters"] = json!(seen_by_requesters);
+                (None, Some(added))
+            }
+            What::TopicRenamed { before, after } => {
+                changed(json!({"names": before}), json!({"names": after}), 2)
+            }
+            What::TopicMoved { before, after } => both(under(before), under(after)),
+            What::TopicVisibilityChanged {
+                seen_by_requesters: seen,
+            } => both(
+                json!({"seen_by_requesters": !seen}),
+                json!({"seen_by_requesters": seen}),
+            ),
+            What::AssetKindCreated(kind) => {
+                let mut added = asset_kind(kind);
+                if let Some(added) = added.as_object_mut() {
+                    // It is what the entry concerns.
+                    added.remove("name");
+                }
+                (None, Some(added))
+            }
+            What::AssetKindEdited { before, after } => {
+                changed(asset_kind(before), asset_kind(after), 1)
+            }
+            What::AddonDisplayNameChanged { before, after } => both(
+                json!({"display_name": before}),
+                json!({"display_name": after}),
+            ),
+            What::LiveDetailsOrderChanged { before, after } => {
+                both(json!({"addons": before}), json!({"addons": after}))
+            }
         }
     }
 
@@ -692,6 +945,18 @@ pub enum Concerned {
     Statistics,
     /// The syslog server the entries are sent to.
     SyslogServer,
+    /// An SLA, by the name it had before the change.
+    Sla(NamedSla),
+    /// What the installation says for every SLA.
+    SlaSettings,
+    /// The time within which a message waiting in the inbox should be sorted.
+    InboxTimeLimit,
+    /// A topic, by its place in the list before the change.
+    Topic(NamedTopic),
+    /// An asset kind, by the name it had before the change.
+    AssetKind { id: Uuid, name: String },
+    /// Which add-on's live details agents read when several give the same.
+    LiveDetailsOrder,
 }
 
 impl Concerned {
@@ -731,6 +996,12 @@ impl Concerned {
             Concerned::SecurityRecord => (Concerns::SecurityRecord, None),
             Concerned::Statistics => (Concerns::Statistics, None),
             Concerned::SyslogServer => (Concerns::SyslogServer, None),
+            Concerned::Sla(sla) => (Concerns::Sla, Some((sla.id, &sla.name))),
+            Concerned::SlaSettings => (Concerns::SlaSettings, None),
+            Concerned::InboxTimeLimit => (Concerns::InboxTimeLimit, None),
+            Concerned::Topic(topic) => (Concerns::Topic, Some((topic.id, &topic.path))),
+            Concerned::AssetKind { id, name } => (Concerns::AssetKind, Some((*id, name))),
+            Concerned::LiveDetailsOrder => (Concerns::LiveDetailsOrder, None),
         }
     }
 }
@@ -747,6 +1018,8 @@ pub enum ByWhom {
     Core,
     /// Nobody known: whoever did not sign in.
     Nobody,
+    /// An add-on, with its token: the one that the entry concerns.
+    Addon,
 }
 
 /// What an entry concerns.
@@ -773,13 +1046,26 @@ pub enum Concerns {
     Statistics,
     /// The syslog server the entries are sent to.
     SyslogServer,
+    Sla,
+    /// What the installation says for every SLA: its country, its time zone and the two standard values.
+    SlaSettings,
+    /// The time within which a message waiting in the inbox should be sorted.
+    InboxTimeLimit,
+    Topic,
+    AssetKind,
+    /// The order of add-ons for live details.
+    LiveDetailsOrder,
 }
 
 /// An entry of the security record.
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
 pub struct SecurityRecordEntry {
     pub id: Uuid,
+    pub category: Category,
     pub kind: Kind,
+    /// How severe an entry of this kind is: it is the one the syslog server gets.
+    #[sqlx(rename = "kind", try_from = "Kind")]
+    pub severity: SyslogSeverity,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub by_whom: ByWhom,
@@ -791,13 +1077,14 @@ pub struct SecurityRecordEntry {
     /// request asked for.
     pub address: Option<String>,
     pub concerns: Concerns,
-    /// The agent, the role or the add-on it concerns; null for all else, which there is one of, and for
-    /// an account that no agent has.
+    /// The agent, the role, the add-on, the SLA, the topic or the asset kind it concerns; null for all
+    /// else, which there is one of, and for an account that no agent has.
     pub concerns_id: Option<Uuid>,
-    /// The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
-    /// address or the URL of an identity provider or an add-on of more than 255 characters is cut in the
-    /// entry, `…` in the place of the rest. An account that no agent has is only said to be unknown,
-    /// without what was typed for it. Null for what `concerns_id` is null for.
+    /// The name, then, of what it concerns: the one before the change, when it is renamed. A topic has
+    /// its place in the list, in English, such as `Account › Unlock`. A name, an address or the URL of an
+    /// identity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of
+    /// the rest. An account that no agent has is only said to be unknown, without what was typed for it. Null
+    /// for what `concerns_id` is null for.
     pub concerns_name: Option<String>,
     /// How the sign-in was made or tried; null for what is no sign-in.
     pub sign_in_method: Option<SignInMethod>,
@@ -836,7 +1123,9 @@ impl Written {
         tracing::info!(
             entry = %entry.id,
             at = %entry.at,
+            category = text(entry.category),
             kind = text(entry.kind),
+            severity = text(entry.severity),
             by_whom = text(entry.by_whom),
             by_agent_id = entry.by_agent_id.map(tracing::field::display),
             by_name = entry.by_name,
@@ -924,7 +1213,8 @@ impl Stamp {
 }
 
 /// Writes the entry of `what`, done to `concerned`, and keeps it to be sent when there is a syslog
-/// server that takes its severity. `db` is the transaction of what it tells of, if that changes anything.
+/// server that takes its category and its severity. `db` is the transaction of what it tells of, if that
+/// changes anything.
 pub async fn write(
     db: impl sqlx::PgExecutor<'_>,
     recording: Recording<'_>,
@@ -948,6 +1238,7 @@ async fn write_as(
         Who::CommandLine => ByWhom::CommandLine,
         Who::Core => ByWhom::Core,
         Who::Nobody => ByWhom::Nobody,
+        Who::Addon => ByWhom::Addon,
     };
     let (concerns, concerned) = concerned.stored();
     let (before, after) = what.values();
@@ -955,17 +1246,17 @@ async fn write_as(
         "WITH entry AS (
          INSERT INTO security_record
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
-              concerns_name, sign_in_method, refused_for, before, after)
+              concerns_name, sign_in_method, refused_for, before, after, category)
          VALUES ($1, $2, $3, $4, $5,
                  (SELECT CASE WHEN length(name) > $14 THEN left(name, $14) || '…' ELSE name END
                   FROM agents WHERE id = $5),
-                 $6, $7, $8, $9, $10, $11, $12, $13)
+                 $6, $7, $8, $9, $10, $11, $12, $13, $16)
          RETURNING ",
         entry_columns!(),
         "), to_send AS (
              INSERT INTO security_record_to_send (at, entry_id, setup_id)
              SELECT entry.at, entry.id, server.setup_id FROM entry, syslog_server server
-             WHERE server.lowest_severity >= $15
+             WHERE server.lowest_severity >= $15 AND $16 = ANY(server.categories)
          )
          SELECT ",
         entry_columns!(),
@@ -986,6 +1277,7 @@ async fn write_as(
     .bind(after.map(cut_all))
     .bind(LONGEST as i32)
     .bind(what.kind().severity())
+    .bind(what.kind().category())
     .fetch_one(db)
     .await
     .map(Written)
@@ -1016,10 +1308,10 @@ pub async fn list(
         "SELECT ",
         entry_columns!(),
         " FROM security_record
-         WHERE ($8::timestamptz IS NULL OR (at, id) < ($8, $9::uuid)) AND ",
+         WHERE ($10::timestamptz IS NULL OR (at, id) < ($10, $11::uuid)) AND ",
         entry_is_filtered!(),
         " ORDER BY at DESC, id DESC
-         LIMIT $10"
+         LIMIT $12"
     ));
     let entries: Vec<SecurityRecordEntry> = filtering!(query, bound)
         .bind(before.map(|b| b.at))

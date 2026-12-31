@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
@@ -71,11 +72,16 @@ pub struct NewSla {
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn create_sla(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(sla): Json<NewSla>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
     require_managing(&agent)?;
-    let id = slas::create(&state.db, &sla.name, &sla.content, state.clock.now()).await?;
+    let core = state.clone();
+    let created = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        slas::create(&core.db, recording, &sla.name, &sla.content).await
+    });
+    let id = created.await??;
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
@@ -92,12 +98,17 @@ pub struct SlaName {
         (status = UNAUTHORIZED, body = Problem)))]
 async fn rename_sla(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(sla): Json<SlaName>,
 ) -> Result<StatusCode, ApiError> {
     require_managing(&agent)?;
-    slas::rename(&state.db, id, &sla.name).await?;
+    let core = state.clone();
+    let renamed = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        slas::rename(&core.db, recording, id, &sla.name).await
+    });
+    renamed.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -111,12 +122,17 @@ async fn rename_sla(
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn edit_sla(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(content): Json<Content>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
     require_managing(&agent)?;
-    let version = slas::edit(&state.db, id, &content, state.clock.now()).await?;
+    let core = state.clone();
+    let edited = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        slas::edit(&core.db, recording, id, &content).await
+    });
+    let version = edited.await??;
     Ok((StatusCode::CREATED, Json(Created { id: version })))
 }
 
@@ -160,11 +176,16 @@ async fn sla_what_if(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn make_sla_default(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     require_managing(&agent)?;
-    slas::make_default(&state.db, id).await?;
+    let core = state.clone();
+    let made = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        slas::make_default(&core.db, recording, id).await
+    });
+    made.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -178,11 +199,16 @@ async fn make_sla_default(
         (status = UNAUTHORIZED, body = Problem)))]
 async fn retire_sla(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     require_managing(&agent)?;
-    slas::retire(&state.db, id, state.clock.now()).await?;
+    let core = state.clone();
+    let retired = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        slas::retire(&core.db, recording, id).await
+    });
+    retired.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -207,10 +233,15 @@ async fn sla_settings(
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn change_sla_settings(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(settings): Json<Settings>,
 ) -> Result<StatusCode, ApiError> {
     require_managing(&agent)?;
-    slas::change_settings(&state.db, &settings).await?;
+    let core = state.clone();
+    let changed = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        slas::change_settings(&core.db, recording, &settings).await
+    });
+    changed.await??;
     Ok(StatusCode::NO_CONTENT)
 }

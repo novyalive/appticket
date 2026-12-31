@@ -37,26 +37,35 @@ the one before may not run on the database they leave: going back then means res
 - Each agent can switch off the shortcuts that are a single key (**J**, **K**, **R**, **N** and **?**)
   in **Your account** ([the guide](guide/README.md#your-single-key-shortcuts)). They stay on for
   everyone until then.
-- The core keeps a [security record](guide/administration.md#security-record) of agents' sign-ins,
-  failed ones and sign-outs, of every change to agents, roles, customer access, add-ons, local sign-in,
-  the portal's e-mail link and figures per agent, also from the command line, and of every export agents
-  make, which Administration shows. It starts empty: nothing
-  from before the upgrade is in it. The permission to read it (`security_record.view`) goes to no role
+- The core keeps an [activity record](guide/administration.md#activity-record), which Administration
+  shows, with every entry in one of four categories. **Security** has agents' sign-ins, failed ones and
+  sign-outs, every change to agents, roles, customer access, add-ons, local sign-in, the portal's e-mail
+  link and figures per agent, also from the command line, and every export agents make.
+  **Configuration** has every change to the other settings, with the values before and after: SLAs, the
+  inbox time limit, topics, asset kinds, the display names of add-ons and their order for live details.
+  **Tickets** and **operation** have no entry in this version. The record starts empty: nothing from before
+  the upgrade is in it. The permission to read it (`security_record.view`) goes to no role
   there before; the Administrator role allows it, as it allows every other. Each entry also goes to
   the core's log, at the level `info` that `HD_LOG` has unless you set it. Its line `security record`
   takes the place of `signed in through the identity provider`, and the one of a sign-in refused there
   keeps the reason but no longer says who the identity provider named. An `hd` command that makes
   one of these changes writes such a line on standard error; what it prints on standard output is as
   before.
-- An entry of the security record is removed by itself after its retention time, 12 months. An agent with
-  the Administrator role changes it in Administration, from 6 to 120 months
-  ([the guide](guide/administration.md#how-long-it-is-kept)). If you must keep the entries for longer, set
-  it, or collect the core's log.
-- An agent with the Administrator role can have the entries of the security record sent to a syslog server
+- An entry of the activity record is removed by itself after its retention time: 12 months for those of
+  security, 3 for the others. An agent with the Administrator role changes the two in Administration, from 6
+  to 120 months and from 1 to 24 ([the guide](guide/administration.md#how-long-it-is-kept)). If you must keep
+  the entries for longer, set them, or collect the core's log.
+- An agent with the Administrator role can have the entries of the activity record sent to a syslog server
   over TLS, or without encryption after a warning ([the guide](guide/syslog.md)). None is sent until a server
   is set up, and then only those made from that moment on. The connection starts from the core, to port 6514
   as a rule ([Outgoing connections](deploy.md#outgoing-connections)). Administration says when entries do not
   arrive.
+- **The syslog server gets the entries of configuration and of operation too,** unless you leave them out. One
+  set up with a build from before the categories, which was sent the security record alone, gets them from the
+  upgrade on; the entries the record had are of security, and those that waited are sent as before. To send
+  security only, an agent with the Administrator role presses **Change the syslog server** in Administration,
+  Activity record, takes the ticks off **Configuration** and **Operation** and saves
+  ([choosing the categories](guide/syslog.md#choosing-the-categories)).
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
@@ -71,16 +80,17 @@ the one before may not run on the database they leave: going back then means res
 
 - `GET /api/admin/addons` also gives, for each add-on, `ended_undelivered`, how many events ended undelivered,
   and `ended_undelivered_since`, null while there is none.
-- `GET /api/admin/security-record` reads the security record, 50 entries at a time. It needs the
-  permission `security_record.view` and access to all customers. It is filtered with `from`, `to`, `by`,
-  `concerns` and `kind`, and `GET /api/admin/security-record/export` gives every entry of the same
+- `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
+  name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission
+  `security_record.view` and access to all customers. It is filtered with `from`, `to`, `by`, `concerns`,
+  `kind`, `category` and `severity`, and `GET /api/admin/security-record/export` gives every entry of the same
   filters as a CSV file.
-- **Each `GET /api/statistics/export` leaves an entry in the security record,** with its period and its
+- **Each `GET /api/statistics/export` leaves an entry in the activity record,** with its period and its
   filters. A script that exports often adds as many. When the entry cannot be written there is no file
   (500). `POST /api/statistics/export/pdf` is what the page records a PDF with.
-- The changes that leave an entry fail when it cannot be written (500, or the `hd` command fails): nothing
-  changes then. The core does not start either when it cannot write the entry of the sessions it ends as
-  it starts with local sign-in or the portal's e-mail link off.
+- The changes that leave an entry, those of the settings included, fail when it cannot be written (500, or the
+  `hd` command fails): nothing changes then. The core does not start either when it cannot write the entry of
+  the sessions it ends as it starts with local sign-in or the portal's e-mail link off.
 - An add-on's URL with an `@` after its host, also as `%40`, is refused (409, or the `hd` command fails):
   part of a user name or password may be there, which are written with `/` as `%2F`, `\` as `%5C`, `?` as
   `%3F`, `#` as `%23` and `@` as `%40`. One that an add-on has already goes on working. No refusal repeats
@@ -89,20 +99,22 @@ the one before may not run on the database they leave: going back then means res
   `HD_SESSION_IDLE_MINUTES` and `HD_SESSION_MAX_HOURS`, and refuse those out of bounds. The sessions they say
   ended are those still open by them.
 - `GET /api/admin/security-record/retention` reads how many months its entries are kept, with the same
-  permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`.
-  A shorter time also takes `removes`, how many entries it removes, which
-  `GET /api/admin/security-record/retention/{months}` says; without it, or when it removes more, the
-  change is refused (409, `retention_not_confirmed`).
+  permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`
+  for the entries of security, and `{"entries": "others", "months": 6}` for the others, which the answer of
+  `GET` has as `other_entries_months`. A shorter time also takes `removes`, how many entries it removes, which
+  `GET /api/admin/security-record/retention/{months}` says, with `?entries=others` for the others; without it,
+  or when it removes more, the change is refused (409, `retention_not_confirmed`).
 - `GET /api/admin/security-record/syslog-server` reads the syslog server the entries are sent to, with the
   same permission and access; `syslog_server` is null when there is none. `not_arriving` is null while the
-  entries arrive, and otherwise has `since`, `waiting` and `reason`; `ended_unsent` counts those whose retention
-  time ended before they could be sent. `PUT` there sets it up or changes it, for an agent with the Administrator
-  role: `{"host": "logs.example.com", "port": 6514, "encrypted": true, "certificate_authority": null,
-  "lowest_severity": "informational"}`, of which only `host` is needed. With `"encrypted": false` it also takes
-  `"unencrypted_acknowledged": true`, or is refused (409, `unencrypted_not_acknowledged`). `DELETE` removes it.
-  A server that is replaced, sent less or removed is first sent the entry of the change, for which both can take
-  5 seconds more. Meanwhile another `PUT` or `DELETE` is refused (409): read what the server is by then, and
-  try again.
+  entries arrive, and otherwise has `since`, `waiting` and `reason`; `ended_unsent` counts those whose
+  retention time ended before they could be sent. `PUT` there sets it up or changes it, for an agent with the
+  Administrator role: `{"host": "logs.example.com", "port": 6514, "encrypted": true, "certificate_authority":
+  null, "lowest_severity": "informational", "categories": ["security", "configuration", "operation"]}`, of
+  which only `host` is needed: what is left out has these values, also when a server is there already. With
+  `"encrypted": false` it also takes `"unencrypted_acknowledged": true`, or is refused (409,
+  `unencrypted_not_acknowledged`). `DELETE` removes it. A server that is replaced, sent less or removed is
+  first sent the entry of the change, for which both can take 5 seconds more. Meanwhile another `PUT` or
+  `DELETE` is refused (409): read what the server is by then, and try again.
 - `POST /api/admin/security-record/syslog-server/try`, with the same body and for the same agents, sends a server
   one test message and saves nothing: `reason` is null when the server took it, or says why it did not. While two
   servers are being tried it is refused (503, `too_many_syslog_tries`), to be tried again.

@@ -1765,6 +1765,15 @@ export interface Messages {
   "securityRecord.kinds.exports": { plural: false; placeholders: never; tags: never }
   "securityRecord.removedRoles": { plural: false; placeholders: never; tags: never }
   "securityRecord.at": { plural: false; placeholders: never; tags: never }
+  "securityRecord.category": { plural: false; placeholders: never; tags: never }
+  "securityRecord.category.security": { plural: false; placeholders: never; tags: never }
+  "securityRecord.category.configuration": { plural: false; placeholders: never; tags: never }
+  "securityRecord.category.tickets": { plural: false; placeholders: never; tags: never }
+  "securityRecord.category.operation": { plural: false; placeholders: never; tags: never }
+  "securityRecord.anyCategory": { plural: false; placeholders: never; tags: never }
+  "securityRecord.categoryAndSeverity": { plural: false; placeholders: never; tags: never }
+  "securityRecord.severity": { plural: false; placeholders: never; tags: never }
+  "securityRecord.anySeverity": { plural: false; placeholders: never; tags: never }
   "securityRecord.what": { plural: false; placeholders: never; tags: never }
   "securityRecord.byWhom": { plural: false; placeholders: never; tags: never }
   "securityRecord.concerns": { plural: false; placeholders: never; tags: never }
@@ -1810,6 +1819,23 @@ export interface Messages {
   "securityRecord.kind.syslog_server.set_up": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.syslog_server.changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.syslog_server.removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.sla.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.sla.renamed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.sla.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.sla.made_default": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.sla.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.sla_settings.changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.inbox_time_limit.changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.topic.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.topic.renamed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.topic.moved": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.topic.visibility_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.topic.retired": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.topic.brought_back": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset_kind.created": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.asset_kind.edited": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.display_name_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.live_details_order.changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
@@ -1840,6 +1866,7 @@ export interface Messages {
   "securityRecord.by.agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.command_line": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.core": { plural: false; placeholders: never; tags: never }
+  "securityRecord.by.addon": { plural: false; placeholders: never; tags: never }
   "securityRecord.by.nobody": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.agent": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.unknown_account": { plural: false; placeholders: never; tags: never }
@@ -1852,16 +1879,47 @@ export interface Messages {
   "securityRecord.about.security_record": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.statistics": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.syslog_server": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.sla": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.sla_settings": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.inbox_time_limit": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.topic": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.asset_kind": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.live_details_order": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.none": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.yes": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.no": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.holidaysClosed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.closedDays": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.ofPriority": { plural: false; placeholders: "priority" | "value"; tags: never }
+  "securityRecord.setting.first_response": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.solution": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.atAllHours": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.toRespect": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.atRisk": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.limit": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.displayName": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.order": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.title": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.loading": { plural: false; placeholders: never; tags: never }
-  "securityRecord.retention.field": { plural: false; placeholders: "months"; tags: never }
-  "securityRecord.retention.months": { plural: false; placeholders: never; tags: never }
-  "securityRecord.retention.set": { plural: false; placeholders: "months"; tags: never }
-  "securityRecord.retention.hint": { plural: false; placeholders: "longest" | "shortest"; tags: never }
+  "securityRecord.retention.field.security": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.field.others": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.months.security": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.months.others": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.save.security": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.save.others": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.set.security": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.set.others": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.confirm.security": { plural: true; placeholders: "count" | "months"; tags: never }
+  "securityRecord.retention.confirm.others": { plural: true; placeholders: "count" | "months"; tags: never }
+  "securityRecord.retention.confirmNone.security": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.confirmNone.others": { plural: false; placeholders: "months"; tags: never }
+  "securityRecord.retention.saved.security": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.saved.others": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.security": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.others": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.hint": { plural: false; placeholders: "longest" | "othersLongest" | "othersShortest" | "shortest"; tags: never }
   "securityRecord.retention.whoChanges": { plural: false; placeholders: never; tags: never }
-  "securityRecord.retention.confirm": { plural: true; placeholders: "count" | "months"; tags: never }
-  "securityRecord.retention.confirmNone": { plural: false; placeholders: "months"; tags: never }
-  "securityRecord.retention.saved": { plural: false; placeholders: never; tags: never }
+  "securityRecord.retention.months": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.retention.changed": { plural: false; placeholders: "after" | "before"; tags: never }
   "syslogServer.title": { plural: false; placeholders: never; tags: never }
   "syslogServer.loading": { plural: false; placeholders: never; tags: never }
@@ -1884,6 +1942,9 @@ export interface Messages {
   "syslogServer.certificateHint": { plural: false; placeholders: never; tags: never }
   "syslogServer.lowest": { plural: false; placeholders: never; tags: never }
   "syslogServer.lowestHint": { plural: false; placeholders: never; tags: never }
+  "syslogServer.categories": { plural: false; placeholders: never; tags: never }
+  "syslogServer.categoriesHint": { plural: false; placeholders: never; tags: never }
+  "syslogServer.noCategory": { plural: false; placeholders: never; tags: never }
   "syslogServer.severity.critical": { plural: false; placeholders: never; tags: never }
   "syslogServer.severity.error": { plural: false; placeholders: never; tags: never }
   "syslogServer.severity.warning": { plural: false; placeholders: never; tags: never }

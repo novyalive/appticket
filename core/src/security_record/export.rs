@@ -8,6 +8,7 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::classes::{Category, SyslogSeverity};
 use super::filters::{About, By, Filters, choices, entry_is_filtered, filtering};
 use super::{ByWhom, Concerns, Exported, Kind, SecurityRecordEntry};
 use crate::error::Result;
@@ -17,8 +18,10 @@ use crate::spreadsheet::{self, CsvFile, Language, Saved, as_text};
 use crate::working_time::TimeZone;
 
 /// The columns, named with the words of the API as an entry has them.
-const COLUMNS: [&str; 14] = [
+const COLUMNS: [&str; 16] = [
     "at",
+    "category",
+    "severity",
     "kind",
     "by_whom",
     "by_name",
@@ -47,6 +50,8 @@ pub struct RecordCovered {
     concerns_name: Option<String>,
     concerns: Option<Concerns>,
     kind: Option<Kind>,
+    category: Option<Category>,
+    severity: Option<SyslogSeverity>,
 }
 
 /// The file of the entries that `filters` leave, the most recent first, and what it covers.
@@ -103,6 +108,8 @@ async fn covered(db: &mut PgConnection, filters: &Filters) -> Result<RecordCover
         from: filters.from.map(written_day),
         to: filters.to.map(written_day),
         kind: filters.kind,
+        category: filters.category,
+        severity: filters.severity,
         ..RecordCovered::default()
     };
     match filters.by {
@@ -145,6 +152,8 @@ impl Words {
         let name = |name: Option<String>| as_text(name.as_deref().unwrap_or(""));
         Ok([
             spreadsheet::instant(&self.zone, entry.at)?,
+            word(entry.category)?,
+            word(entry.severity)?,
             word(entry.kind)?,
             word(entry.by_whom)?,
             name(entry.by_name),
@@ -231,12 +240,21 @@ fn word(value: impl Serialize) -> Result<String> {
 }
 
 /// A value without the signs of JSON, but for texts that need them ([`quoted`]): a list with commas, and
-/// nothing for none.
+/// nothing for none. One that has values of its own has them in round brackets.
 fn plain(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => quoted(text),
         Value::Array(values) => values.iter().map(plain).collect::<Vec<_>>().join(", "),
+        Value::Object(values) => {
+            let told = values.iter().map(|(name, value)| match value {
+                Value::String(text) if text.contains(['(', ')']) => {
+                    format!("{name}: {}", in_quotes(text))
+                }
+                value => format!("{name}: {}", plain(value)),
+            });
+            format!("({})", told.collect::<Vec<_>>().join(", "))
+        }
         other => other.to_string(),
     }
 }

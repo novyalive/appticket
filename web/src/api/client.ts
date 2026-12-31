@@ -62,6 +62,7 @@ export type RemoteSession = Schemas['RemoteSession']
 export type AssetRemoteSession = Schemas['AssetRemoteSession']
 export type AssetRemoteSessions = Schemas['AssetRemoteSessions']
 export type SecurityRecordEntry = Schemas['SecurityRecordEntry']
+export type RecordCategory = Schemas['Category']
 export type SecurityRecordPage = Schemas['SecurityRecordPage']
 export type SecurityRecordChoices = Schemas['SecurityRecordChoices']
 export type SyslogServer = Schemas['SyslogServer']
@@ -1297,6 +1298,9 @@ export type SecurityRecordQuery = {
   /** What it concerns: the id of an agent or of a role, or a word that `concerns` has. */
   concerns?: string
   kind?: SecurityRecordEntry['kind']
+  category?: RecordCategory
+  /** This severity alone. */
+  severity?: SyslogSeverity
 }
 
 /**
@@ -1317,19 +1321,22 @@ export function securityRecordExport(query: SecurityRecordQuery, language: strin
   return csvFile(withQuery('/api/admin/security-record/export', { ...query, language }), 'security-record.csv')
 }
 
-/** How long the entries of the security record are kept. */
+/** The entries that have a retention time together: those of security, or all the others. */
+export type RecordKept = Schemas['SecurityRecordKept']
+
+/** How long the entries of the record are kept. */
 export function getSecurityRecordRetention(): Promise<Schemas['SecurityRecordRetention']> {
   return json('GET', '/api/admin/security-record/retention')
 }
 
-/** How many entries keeping them for `months` would remove now. */
-export function getSecurityRecordRemoval(months: number): Promise<Schemas['SecurityRecordRemoval']> {
-  return json('GET', `/api/admin/security-record/retention/${months}`)
+/** How many entries keeping those of security, or the others, for `months` would remove now. */
+export function getSecurityRecordRemoval(entries: RecordKept, months: number): Promise<Schemas['SecurityRecordRemoval']> {
+  return json('GET', withQuery(`/api/admin/security-record/retention/${months}`, { entries }))
 }
 
-/** Changes how long they are kept; a shorter time with how many entries the agent knows it `removes`. */
-export async function setSecurityRecordRetention(months: number, removes: number | null): Promise<void> {
-  const request: Schemas['ChangeSecurityRecordRetention'] = { months, removes }
+/** Changes how long those of security, or the others, are kept; a shorter time with how many entries the agent knows it `removes`. */
+export async function setSecurityRecordRetention(entries: RecordKept, months: number, removes: number | null): Promise<void> {
+  const request: Schemas['ChangeSecurityRecordRetention'] = { entries, months, removes }
   await call('PUT', '/api/admin/security-record/retention', request)
 }
 

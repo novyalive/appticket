@@ -3,13 +3,13 @@
 
 use serde::Serialize;
 use sqlx::PgPool;
-use sqlx::postgres::PgQueryResult;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, rule};
+use crate::security_record::{self, Concerned, Recording, What};
 
-#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, PartialEq, Eq, Serialize, ToSchema, sqlx::FromRow)]
 pub struct AssetKind {
     pub id: Uuid,
     pub name: String,
@@ -97,51 +97,98 @@ pub(crate) async fn named<'e>(db: impl sqlx::PgExecutor<'e>, name: &str) -> Resu
     )
 }
 
+/// `kind` as an entry of the security record concerns it.
+fn concerned(kind: &AssetKind) -> Concerned {
+    Concerned::AssetKind {
+        id: kind.id,
+        name: kind.name.clone(),
+    }
+}
+
 /// Adds an asset kind; no two kinds have names that differ only in case.
 pub async fn create(
     db: &PgPool,
+    recording: Recording<'_>,
     name: &str,
     moves_with_holder: bool,
     icon: AssetKindIcon,
 ) -> Result<Uuid> {
-    let name = clean(name)?;
-    let id = Uuid::new_v4();
+    let kind = AssetKind {
+        id: Uuid::new_v4(),
+        name: clean(name)?.to_owned(),
+        moves_with_holder,
+        icon,
+    };
+    let mut tx = db.begin().await?;
     let inserted = sqlx::query(
         "INSERT INTO asset_kinds (id, name, moves_with_holder, icon) VALUES ($1, $2, $3, $4)",
     )
-    .bind(id)
-    .bind(name)
-    .bind(moves_with_holder)
-    .bind(icon)
-    .execute(db)
+    .bind(kind.id)
+    .bind(&kind.name)
+    .bind(kind.moves_with_holder)
+    .bind(kind.icon)
+    .execute(&mut *tx)
     .await;
-    refuse_taken_name(db, name, inserted).await?;
-    Ok(id)
+    if let Err(error) = inserted {
+        drop(tx);
+        return refused(db, &kind.name, error).await;
+    }
+    let what = What::AssetKindCreated(&kind);
+    let entry = security_record::write(&mut *tx, recording, what, &concerned(&kind)).await?;
+    tx.commit().await?;
+    entry.log();
+    Ok(kind.id)
 }
 
 /// Renames an asset kind, changes whether its assets move with their holder, or gives it another
-/// icon; without one, it keeps its own.
+/// icon; without one, it keeps its own. What it is already changes nothing.
 pub async fn update(
     db: &PgPool,
+    recording: Recording<'_>,
     id: Uuid,
     name: &str,
     moves_with_holder: bool,
     icon: Option<AssetKindIcon>,
 ) -> Result<()> {
     let name = clean(name)?;
-    let updated = sqlx::query(
-        "UPDATE asset_kinds SET name = $2, moves_with_holder = $3, icon = coalesce($4, icon)
-         WHERE id = $1",
+    let mut tx = db.begin().await?;
+    let before: AssetKind = sqlx::query_as(
+        "SELECT id, name, moves_with_holder, icon FROM asset_kinds WHERE id = $1
+         FOR NO KEY UPDATE",
     )
     .bind(id)
-    .bind(name)
-    .bind(moves_with_holder)
-    .bind(icon)
-    .execute(db)
-    .await;
-    if refuse_taken_name(db, name, updated).await?.rows_affected() == 0 {
-        return Err(Error::NotFound("asset kind"));
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound("asset kind"))?;
+    let after = AssetKind {
+        id,
+        name: name.to_owned(),
+        moves_with_holder,
+        icon: icon.unwrap_or(before.icon),
+    };
+    if after == before {
+        return Ok(());
     }
+    let updated = sqlx::query(
+        "UPDATE asset_kinds SET name = $2, moves_with_holder = $3, icon = $4 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(&after.name)
+    .bind(after.moves_with_holder)
+    .bind(after.icon)
+    .execute(&mut *tx)
+    .await;
+    if let Err(error) = updated {
+        drop(tx);
+        return refused(db, name, error).await;
+    }
+    let what = What::AssetKindEdited {
+        before: &before,
+        after: &after,
+    };
+    let entry = security_record::write(&mut *tx, recording, what, &concerned(&before)).await?;
+    tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -153,16 +200,11 @@ fn clean(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// The outcome of a write, with the database's refusal of a name another kind has turned into a
-/// rule. The unique index decides, so that two agents adding the same kind at once cannot both
-/// succeed.
-async fn refuse_taken_name(
-    db: &PgPool,
-    name: &str,
-    written: sqlx::Result<PgQueryResult>,
-) -> Result<PgQueryResult> {
-    match written {
-        Err(sqlx::Error::Database(e)) if e.constraint() == Some("asset_kinds_name") => {
+/// The `error` of a write, the database's refusal of a name another kind has turned into a rule. The
+/// unique index decides, so that two agents adding the same kind at once cannot both succeed.
+async fn refused<T>(db: &PgPool, name: &str, error: sqlx::Error) -> Result<T> {
+    match error {
+        sqlx::Error::Database(e) if e.constraint() == Some("asset_kinds_name") => {
             // The other kind may have been renamed since; then its name is not known any more.
             let other: Option<String> =
                 sqlx::query_scalar("SELECT name FROM asset_kinds WHERE lower(name) = lower($1)")
@@ -174,7 +216,7 @@ async fn refuse_taken_name(
                 other.as_deref().unwrap_or(name)
             ))
         }
-        written => Ok(written?),
+        other => Err(other.into()),
     }
 }
 
@@ -184,12 +226,24 @@ mod tests {
 
     #[sqlx::test]
     async fn the_help_desk_keeps_a_list_of_kinds(db: PgPool) {
-        let laptop = create(&db, " Laptop ", true, AssetKindIcon::Generic)
-            .await
-            .unwrap();
-        create(&db, "Desktop", false, AssetKindIcon::Generic)
-            .await
-            .unwrap();
+        let laptop = create(
+            &db,
+            Recording::command_line(),
+            " Laptop ",
+            true,
+            AssetKindIcon::Generic,
+        )
+        .await
+        .unwrap();
+        create(
+            &db,
+            Recording::command_line(),
+            "Desktop",
+            false,
+            AssetKindIcon::Generic,
+        )
+        .await
+        .unwrap();
 
         let kinds: Vec<(String, bool)> = list(&db)
             .await
@@ -203,18 +257,41 @@ mod tests {
         );
         assert!(
             matches!(
-                create(&db, " \n", false, AssetKindIcon::Generic).await,
+                create(
+                    &db,
+                    Recording::command_line(),
+                    " \n",
+                    false,
+                    AssetKindIcon::Generic
+                )
+                .await,
                 Err(Error::Rule(_))
             ),
             "a kind needs a name"
         );
-        let Err(Error::Rule(why)) = create(&db, "LAPTOP", false, AssetKindIcon::Generic).await
+        let Err(Error::Rule(why)) = create(
+            &db,
+            Recording::command_line(),
+            "LAPTOP",
+            false,
+            AssetKindIcon::Generic,
+        )
+        .await
         else {
             panic!("a second kind with the same name was accepted");
         };
         assert!(why.contains("Laptop"), "{why}");
 
-        update(&db, laptop, "Notebook", false, None).await.unwrap();
+        update(
+            &db,
+            Recording::command_line(),
+            laptop,
+            "Notebook",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         let notebook = list(&db).await.unwrap().pop().unwrap();
         assert_eq!(
             (
@@ -224,15 +301,38 @@ mod tests {
             ),
             (laptop, "Notebook", false)
         );
-        update(&db, laptop, "notebook", true, None)
-            .await
-            .expect("a kind keeps its own name in another case");
+        update(
+            &db,
+            Recording::command_line(),
+            laptop,
+            "notebook",
+            true,
+            None,
+        )
+        .await
+        .expect("a kind keeps its own name in another case");
         assert!(matches!(
-            update(&db, laptop, "desktop", true, None).await,
+            update(
+                &db,
+                Recording::command_line(),
+                laptop,
+                "desktop",
+                true,
+                None
+            )
+            .await,
             Err(Error::Rule(_))
         ));
         assert!(matches!(
-            update(&db, Uuid::new_v4(), "Printer", false, None).await,
+            update(
+                &db,
+                Recording::command_line(),
+                Uuid::new_v4(),
+                "Printer",
+                false,
+                None
+            )
+            .await,
             Err(Error::NotFound(_))
         ));
     }
@@ -240,12 +340,24 @@ mod tests {
     #[sqlx::test]
     async fn an_asset_has_a_kind_from_the_list(db: PgPool) {
         let brightfield = crate::testing::customer(&db, "Brightfield").await;
-        let laptop = create(&db, "Laptop", true, AssetKindIcon::Generic)
-            .await
-            .unwrap();
-        let printer = create(&db, "Printer", false, AssetKindIcon::Generic)
-            .await
-            .unwrap();
+        let laptop = create(
+            &db,
+            Recording::command_line(),
+            "Laptop",
+            true,
+            AssetKindIcon::Generic,
+        )
+        .await
+        .unwrap();
+        let printer = create(
+            &db,
+            Recording::command_line(),
+            "Printer",
+            false,
+            AssetKindIcon::Generic,
+        )
+        .await
+        .unwrap();
 
         let fields = crate::testing::asset_fields;
         let pc = crate::catalog::create_asset(&db, brightfield, &fields(laptop, "PC-0042"))

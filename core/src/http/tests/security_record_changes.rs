@@ -65,13 +65,6 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &["PUT /api/session/single-key-shortcuts"],
     ),
     (
-        "how agents read the add-ons, which changes nothing an add-on may do",
-        &[
-            "PUT /api/addon/display-name",
-            "PUT /api/admin/addons/live-details-order",
-        ],
-    ),
-    (
         "remote sessions, opened and ended: they have a record of their own, with who and when",
         &[
             "POST /api/addon/remote-sessions/end",
@@ -121,7 +114,6 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "PUT /api/requesters/{id}/key",
             "POST /api/requesters/{id}/merge",
             "POST /api/requesters/{id}/move",
-            "PUT /api/topics/{id}/seen-by-requesters",
         ],
     ),
     (
@@ -153,11 +145,10 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "the catalog, customers, their references in other systems and imports of them: what an \
-         agent or an add-on may do stays as it was",
+        "what the help desk keeps about those it serves, customers with their SLA, sites, assets, \
+         services and references in other systems, and imports of them: they are no settings of the \
+         installation, and what an agent or an add-on may do stays as it was",
         &[
-            "POST /api/asset-kinds",
-            "PUT /api/asset-kinds/{id}",
             "POST /api/asset-link-proposals/{id}/accept",
             "POST /api/asset-link-proposals/{id}/discard",
             "PUT /api/assets/{id}",
@@ -165,6 +156,8 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "POST /api/assets/{id}/retire",
             "POST /api/customers/all",
             "PUT /api/customers/{id}",
+            "PUT /api/customers/{id}/sla",
+            "PUT /api/customers/{id}/sla-values",
             "POST /api/customers/{id}/assets",
             "POST /api/customers/{id}/bring-back",
             "POST /api/customers/{id}/external-references",
@@ -185,25 +178,8 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "what tickets are measured by and sorted under: what an agent or an add-on may do stays \
-         as it was",
-        &[
-            "PUT /api/customers/{id}/sla",
-            "PUT /api/customers/{id}/sla-values",
-            "PUT /api/inbox-time-limit",
-            "PUT /api/sla-settings",
-            "POST /api/slas",
-            "POST /api/slas/{id}/default",
-            "PUT /api/slas/{id}/name",
-            "POST /api/slas/{id}/retire",
-            "POST /api/slas/{id}/versions",
-            "POST /api/slas/{id}/what-if",
-            "POST /api/topics",
-            "POST /api/topics/{id}/bring-back",
-            "PUT /api/topics/{id}/names",
-            "PUT /api/topics/{id}/parent",
-            "POST /api/topics/{id}/retire",
-        ],
+        "counting how past deadlines would have gone under other times, which are not saved",
+        &["POST /api/slas/{id}/what-if"],
     ),
     (
         "setting out for an identity provider, and the return of a requester, who is no agent",
@@ -315,6 +291,8 @@ struct Change<'a> {
     body: Option<Value>,
     /// Who asks, when it is not the Administrator: a session, and whose it is.
     by: Option<(&'a Client, Uuid)>,
+    /// The add-on that asks with its token, when no agent does.
+    addon: Option<&'a Client>,
     /// The kinds of the entries it leaves.
     leaves: &'static [&'static str],
     /// Whether asking for the same again is answered, and changes nothing.
@@ -335,6 +313,10 @@ pub(super) async fn access(db: &PgPool) -> Value {
              'addons', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM addons d),
              'settings', (SELECT to_jsonb(s) FROM installation_settings s),
              'figures_per_agent', (SELECT count(*) FROM figures_per_agent_switches),
+             'slas', (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM slas l),
+             'sla_versions', (SELECT count(*) FROM sla_versions),
+             'topics', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM topics t),
+             'asset_kinds', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM asset_kinds k),
              'syslog_server', (SELECT to_jsonb(y) FROM syslog_server y))",
     )
     .fetch_one(db)
@@ -363,6 +345,24 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let front_desk = role_with(&db, "Front desk", &[Permission::Reply]).await;
     let unused = role_with(&db, "Unused", &[]).await;
     testing::addon(&db, "watchtower").await;
+    let lookout = testing::addon(&db, "lookout").await;
+    let lookout = Client::new_with_token(&db, &lookout.token, api.agent);
+    let content = json!({"coverage": [{"day": "monday", "opens": "08:30", "closes": "18:00"}],
+        "national_holidays_closed": true});
+    let made = async |uri: &str, body: Value| {
+        let made = api.does("POST", uri, body, StatusCode::CREATED).await;
+        made["id"].as_str().unwrap().to_owned()
+    };
+    made("/api/slas", json!({"name": "Standard", "content": content})).await;
+    let premium = made("/api/slas", json!({"name": "Premium", "content": content})).await;
+    let old = made("/api/slas", json!({"name": "Old", "content": content})).await;
+    let sla = |id: &str, what: &str| format!("/api/slas/{id}/{what}");
+    let names = |name: &str| json!({"names": {"en": name, "it": name}});
+    let mail = made("/api/topics", names("Mail")).await;
+    let account = made("/api/topics", names("Account")).await;
+    let topic = |what: &str| format!("/api/topics/{mail}/{what}");
+    let laptop = json!({"name": "Laptop", "moves_with_holder": true});
+    let laptop = made("/api/asset-kinds", laptop).await;
     let leaving = another_session(&api, ADA, ADAS_PASSWORD).await;
     let of = |agent: Uuid, what: &str| format!("/api/admin/agents/{agent}{what}");
     let change = |route, uri: String, body, leaves| Change {
@@ -370,6 +370,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
         uri,
         body,
         by: None,
+        addon: None,
         leaves,
         repeats: true,
     };
@@ -530,6 +531,113 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             None,
             &["syslog_server.removed"],
         )),
+        // While the default SLA has hours to count it in.
+        change(
+            "PUT /api/inbox-time-limit",
+            "/api/inbox-time-limit".to_owned(),
+            Some(json!({"limit": {"amount": 4, "unit": "hours"}})),
+            &["inbox_time_limit.changed"],
+        ),
+        once(change(
+            "POST /api/slas",
+            "/api/slas".to_owned(),
+            Some(json!({"name": "Night", "content": content})),
+            &["sla.created"],
+        )),
+        change(
+            "PUT /api/slas/{id}/name",
+            sla(&premium, "name"),
+            Some(json!({"name": "Gold"})),
+            &["sla.renamed"],
+        ),
+        change(
+            "POST /api/slas/{id}/versions",
+            sla(&premium, "versions"),
+            Some(json!({"coverage": [], "national_holidays_closed": false})),
+            &["sla.edited"],
+        ),
+        change(
+            "POST /api/slas/{id}/default",
+            sla(&premium, "default"),
+            None,
+            &["sla.made_default"],
+        ),
+        once(change(
+            "POST /api/slas/{id}/retire",
+            sla(&old, "retire"),
+            None,
+            &["sla.retired"],
+        )),
+        change(
+            "PUT /api/sla-settings",
+            "/api/sla-settings".to_owned(),
+            Some(json!({"country": "IT", "time_zone": "Europe/Rome",
+                "deadlines_to_respect_percent": 95, "at_risk_below_percent": 25})),
+            &["sla_settings.changed"],
+        ),
+        once(change(
+            "POST /api/topics",
+            "/api/topics".to_owned(),
+            Some(names("Printing")),
+            &["topic.created"],
+        )),
+        change(
+            "PUT /api/topics/{id}/names",
+            topic("names"),
+            Some(names("E-mail")),
+            &["topic.renamed"],
+        ),
+        change(
+            "PUT /api/topics/{id}/parent",
+            topic("parent"),
+            Some(json!({"parent_id": account})),
+            &["topic.moved"],
+        ),
+        change(
+            "PUT /api/topics/{id}/seen-by-requesters",
+            topic("seen-by-requesters"),
+            Some(json!({"seen_by_requesters": false})),
+            &["topic.visibility_changed"],
+        ),
+        once(change(
+            "POST /api/topics/{id}/retire",
+            topic("retire"),
+            None,
+            &["topic.retired"],
+        )),
+        once(change(
+            "POST /api/topics/{id}/bring-back",
+            topic("bring-back"),
+            None,
+            &["topic.brought_back"],
+        )),
+        once(change(
+            "POST /api/asset-kinds",
+            "/api/asset-kinds".to_owned(),
+            Some(json!({"name": "Projector", "moves_with_holder": false})),
+            &["asset_kind.created"],
+        )),
+        change(
+            "PUT /api/asset-kinds/{id}",
+            format!("/api/asset-kinds/{laptop}"),
+            Some(json!({"name": "Laptop", "moves_with_holder": true, "icon": "laptop"})),
+            &["asset_kind.edited"],
+        ),
+        change(
+            "PUT /api/admin/addons/live-details-order",
+            "/api/admin/addons/live-details-order".to_owned(),
+            Some(json!({"addons": ["lookout", "watchtower"]})),
+            &["live_details_order.changed"],
+        ),
+        Change {
+            addon: Some(&lookout),
+            ..change(
+                "PUT /api/addon/display-name",
+                "/api/addon/display-name".to_owned(),
+                Some(json!({"display_name": "LookOut"})),
+                &["addon.display_name_changed"],
+            )
+        },
         once(change(
             "GET /api/admin/security-record/export",
             "/api/admin/security-record/export".to_owned(),
@@ -578,6 +686,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
         let (client, by) = change.by.unwrap_or((&api, api.agent));
         let ask = async || {
             let (method, _) = route.split_once(' ').unwrap();
+            let client = change.addon.unwrap_or(client);
             client.call(method, &change.uri, change.body.clone()).await
         };
         let before = access(&db).await;
@@ -601,8 +710,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             .collect();
         assert_eq!(kinds, change.leaves, "{route}");
         for entry in &entries {
-            assert_eq!(entry["by_whom"], "agent", "{route}");
-            assert_eq!(entry["by_agent_id"], json!(by));
+            let (whom, agent) = match change.addon {
+                Some(_) => ("addon", None),
+                None => ("agent", Some(by)),
+            };
+            assert_eq!(entry["by_whom"], whom, "{route}");
+            assert_eq!(entry["by_agent_id"], json!(agent));
             assert_eq!(entry["address"], "192.0.2.1", "{route}");
         }
         if change.repeats {
@@ -659,6 +772,8 @@ async fn changes_to_an_agent_say_what_they_were_before_and_after(db: PgPool) {
         json!({
             "id": entries[0]["id"],
             "kind": "agent.added",
+            "category": "security",
+            "severity": "notice",
             "at": entries[0]["at"],
             "by_whom": "agent",
             "by_agent_id": api.agent,

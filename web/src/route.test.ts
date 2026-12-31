@@ -141,6 +141,8 @@ describe('the security record\'s address', () => {
     ['the days, each on its own', { from: '2026-11-27' }, '#/admin/security-record?from=2026-11-27'],
     ['every filter', { from: '2026-11-27', to: '2026-12-26', by: agent, concerns: role, kind: 'role.renamed' },
       `#/admin/security-record?from=2026-11-27&to=2026-12-26&by=${agent}&concerns=${role}&kind=role.renamed`],
+    ['the category and the severity', { category: 'configuration', severity: 'notice' },
+      '#/admin/security-record?category=configuration&severity=notice'],
     ['words for who acted and what it concerns', { by: 'command_line', concerns: 'unknown_account' },
       '#/admin/security-record?by=command_line&concerns=unknown_account'],
     ['two days that make no period, for the page to say why', { from: '2026-12-26', to: '2026-11-27' },
@@ -154,7 +156,7 @@ describe('the security record\'s address', () => {
   })
 
   it('drops what the core would refuse', () => {
-    expect(parseRoute('#/admin/security-record/?from=2026-02-30&to=x&by=Ada&concerns=customer&kind=signed_in'))
+    expect(parseRoute('#/admin/security-record/?from=2026-02-30&to=x&by=Ada&concerns=customer&kind=signed_in&category=settings&severity=5'))
       .toEqual({ view: 'admin', tab: 'security-record', filters: noSecurityRecordFilters })
   })
 

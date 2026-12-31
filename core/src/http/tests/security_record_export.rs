@@ -24,8 +24,8 @@ use crate::testing;
 const EXPORT: &str = "/api/admin/security-record/export";
 const PDF: &str = "/api/statistics/export/pdf";
 const MARCH: &str = "from=2026-03-01&to=2026-03-31";
-const COLUMNS: &str = "at;kind;by_whom;by_name;by_agent_id;address;concerns;concerns_name;concerns_id;\
-                       sign_in_method;refused_for;before;after;id";
+const COLUMNS: &str = "at;category;severity;kind;by_whom;by_name;by_agent_id;address;concerns;\
+                       concerns_name;concerns_id;sign_in_method;refused_for;before;after;id";
 
 async fn exported(agent: &Client, query: &str) -> File {
     File::at(agent, &format!("{EXPORT}?{query}")).await
@@ -67,26 +67,26 @@ async fn each_entry_has_a_row_under_the_words_of_the_api(db: PgPool) {
         rows[1..],
         [
             format!(
-                "2026-03-06T10:00:00+01:00;role.created;command_line;;;;role;Reception;{reception};;;;\
+                "2026-03-06T10:00:00+01:00;security;notice;role.created;command_line;;;;role;Reception;{reception};;;;\
                  permissions: ;{}",
                 ids[0]
             ),
             format!(
-                "2026-03-05T10:00:00+01:00;agent.deactivated;agent;Ada;{ada};192.0.2.1;agent;Bo;{bo};;;\
+                "2026-03-05T10:00:00+01:00;security;notice;agent.deactivated;agent;Ada;{ada};192.0.2.1;agent;Bo;{bo};;;\
                  deactivated: false;deactivated: true;{}",
                 ids[1]
             ),
             format!(
-                "2026-03-04T10:00:00+01:00;agent.sign_in_failed;nobody;;;{OFFICE};unknown_account;;;\
+                "2026-03-04T10:00:00+01:00;security;warning;agent.sign_in_failed;nobody;;;{OFFICE};unknown_account;;;\
                  password;;;;{unknown}"
             ),
             format!(
-                "2026-03-03T10:00:00+01:00;agent.sign_in_failed;nobody;;;{OFFICE};agent;Bo;{bo};\
+                "2026-03-03T10:00:00+01:00;security;warning;agent.sign_in_failed;nobody;;;{OFFICE};agent;Bo;{bo};\
                  password;;;;{}",
                 ids[3]
             ),
             format!(
-                "2026-03-02T10:00:00+01:00;agent.signed_in;agent;Ada;{ada};192.0.2.1;agent;Ada;{ada};\
+                "2026-03-02T10:00:00+01:00;security;informational;agent.signed_in;agent;Ada;{ada};192.0.2.1;agent;Ada;{ada};\
                  password;;;;{}",
                 ids[4]
             ),
@@ -282,10 +282,14 @@ async fn an_export_of_the_record_is_in_the_record(db: PgPool) {
     let asked = [
         (String::new(), json!({})),
         (
-            format!("{MARCH}&by={ada}&concerns={reception}&kind=agent.signed_in"),
+            format!(
+                "{MARCH}&by={ada}&concerns={reception}&kind=agent.signed_in&category=security\
+                 &severity=informational"
+            ),
             json!({
                 "from": "2026-03-01", "to": "2026-03-31", "by_agent_id": ada, "by_name": "Ada",
                 "concerns_id": reception, "concerns_name": "Reception", "kind": "agent.signed_in",
+                "category": "security", "severity": "informational",
             }),
         ),
         (
@@ -313,6 +317,7 @@ async fn an_export_of_the_record_is_in_the_record(db: PgPool) {
             entries[n],
             json!({
                 "id": entries[n]["id"], "kind": "security_record.exported", "at": entries[n]["at"],
+                "category": "security", "severity": "notice",
                 "by_whom": "agent", "by_agent_id": marco, "by_name": "marco", "address": "192.0.2.1",
                 "concerns": "security_record", "concerns_id": null, "concerns_name": null,
                 "sign_in_method": null, "refused_for": null, "before": null, "after": after,
@@ -326,8 +331,9 @@ async fn an_export_of_the_record_is_in_the_record(db: PgPool) {
     assert_eq!(
         file.column("after")[2],
         format!(
-            "by_agent_id: {ada}; by_name: Ada; concerns_id: {reception}; concerns_name: Reception; \
-             from: 2026-03-01; kind: agent.signed_in; to: 2026-03-31"
+            "by_agent_id: {ada}; by_name: Ada; category: security; concerns_id: {reception}; concerns_name: Reception; \
+             from: 2026-03-01; kind: agent.signed_in; \
+             severity: informational; to: 2026-03-31"
         )
     );
 }
@@ -580,9 +586,9 @@ async fn what_cannot_be_recorded_does_not_go_out(db: PgPool) {
 async fn a_file_of_the_record_is_within_the_limits_of_the_other_exports(db: PgPool) {
     let mut api = Client::new(&db).await;
     sqlx::query(
-        "INSERT INTO security_record (id, at, kind, by_whom, concerns, before, after)
+        "INSERT INTO security_record (id, at, category, kind, by_whom, concerns, before, after)
          SELECT gen_random_uuid(), timestamptz '2026-03-02T10:00:00Z' + n * interval '1 day',
-                'security_record.retention_changed', 'command_line', 'security_record', '{}',
+                'security', 'security_record.retention_changed', 'command_line', 'security_record', '{}',
                 jsonb_build_object('filler', repeat('x', 1024 * 1024))
          FROM generate_series(0, 32) n",
     )

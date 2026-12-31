@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import type { AdminTab } from './adminTabs'
 import type { Priority, SecurityRecordEntry, SecurityRecordQuery, StatisticsQuery, TicketOrigin, TicketQuery, TicketState } from './api/client'
 import { assetGroups, type AssetGroup } from './assetGroups'
-import { byWhom, concerned, kindNamed } from './securityRecordWords'
+import { byWhom, categories, concerned, kindNamed, severities } from './securityRecordWords'
 import { priorities } from './slaWords'
 import { fadeInto } from './viewTransition'
 
@@ -94,9 +94,13 @@ export interface SecurityRecordFilters {
   /** The id of an agent or of a role, or a word such as `unknown_account`. */
   concerns: string
   kind: SecurityRecordEntry['kind'] | ''
+  category: SecurityRecordEntry['category'] | ''
+  severity: SecurityRecordEntry['severity'] | ''
 }
 
-export const noSecurityRecordFilters: SecurityRecordFilters = { from: '', to: '', by: '', concerns: '', kind: '' }
+export const noSecurityRecordFilters: SecurityRecordFilters = {
+  from: '', to: '', by: '', concerns: '', kind: '', category: '', severity: '',
+}
 
 export type Route =
   | { view: 'tickets'; filters: TicketFilters }
@@ -309,6 +313,8 @@ function parseSecurityRecordFilters(search: string): SecurityRecordFilters {
     by: idOr(byWhom, 'by'),
     concerns: idOr(concerned, 'concerns'),
     kind: kindNamed(given('kind')),
+    category: categories.find((category) => category === given('category')) ?? '',
+    severity: severities.find((severity) => severity === given('severity')) ?? '',
   }
 }
 

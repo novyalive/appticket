@@ -861,13 +861,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The security record: agents' sign-ins, the failed ones, the first refused by the limits on failed
-         *     sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the ways to sign in and
-         *     figures per agent, with the values before and after, those of how long the record is kept and where
-         *     it is sent, and what agents exported. The most recent first, 50 at a time. With filters, only the
-         *     entries they leave: `next` then goes on under the same ones. Nobody changes them, and each is
-         *     removed once its retention time has passed. Needs the permission to read it (`security_record.view`)
-         *     and access to all customers.
+         * The activity record: of the category `security`, agents' sign-ins, the failed ones, the first refused by
+         *     the limits on failed sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the
+         *     ways to sign in and figures per agent, with the values before and after, those of how long the record is
+         *     kept and where it is sent, and what agents exported; of `configuration`, the changes to the
+         *     installation's other settings, with the values before and after. The most recent first, 50 at a time.
+         *     With filters, only the entries they leave: `next` then goes on under the same ones. Nobody changes them,
+         *     and each is removed once its retention time has passed. Needs the permission to read it
+         *     (`security_record.view`) and access to all customers.
          */
         get: operations["list"];
         put?: never;
@@ -933,14 +934,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How long the entries of the security record are kept before the core removes them. Needs what
-         *     reading the record does.
+         * How long the entries of the security record are kept before the core removes them, those of security and
+         *     the others. Needs what reading the record does.
          */
         get: operations["retention"];
         /**
-         * Changes how long the entries of the security record are kept, and records it with the time before
-         *     and after. Only an Administrator can. A shorter time is refused, with the code
-         *     `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
+         * Changes how long the entries of the security record are kept, those of security or the others, and
+         *     records it with the time before and after. Only an Administrator can. A shorter time is refused, with the
+         *     code `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
          *     moment; the core removes them soon after. The same time as now changes nothing, and is not recorded.
          */
         put: operations["change_retention"];
@@ -1021,8 +1022,9 @@ export interface paths {
          * Sends a test message to a syslog server, given as when it is set up, and says whether the server took
          *     it, or else why not: one of the reasons there are, and nothing of what the server sent. Only an
          *     Administrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message
-         *     is no entry of the record, and the lowest severity has no part in it. Refused as setting that server up
-         *     would be, and with the `code` `too_many_syslog_tries` while two servers are being tried.
+         *     is no entry of the record, and the lowest severity and the categories have no part in it. Refused as
+         *     setting that server up would be, and with the `code` `too_many_syslog_tries` while two servers are being
+         *     tried.
          */
         post: operations["try_syslog_server"];
         delete?: never;
@@ -4522,11 +4524,22 @@ export interface components {
          * @description Who an entry says did it.
          * @enum {string}
          */
-        ByWhom: "agent" | "command_line" | "core" | "nobody";
+        ByWhom: "agent" | "command_line" | "core" | "nobody" | "addon";
+        /**
+         * @description What part of the record an entry is of.
+         * @enum {string}
+         */
+        Category: "security" | "configuration" | "tickets" | "operation";
         ChangeSecurityRecordRetention: {
             /**
+             * @description Which entries it is for: those of security, unless given, or those of the other categories, which
+             *     share a time.
+             */
+            entries?: components["schemas"]["SecurityRecordKept"];
+            /**
              * Format: int32
-             * @description The retention time, in calendar months, from 6 to 120.
+             * @description The retention time, in calendar months, from 6 to 120 for the entries of security and from 1 to 24
+             *     for the others.
              */
             months: number;
             /**
@@ -4559,7 +4572,7 @@ export interface components {
          * @description What an entry concerns.
          * @enum {string}
          */
-        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "security_record" | "statistics" | "syslog_server";
+        Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order";
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -5205,7 +5218,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -6264,18 +6277,20 @@ export interface components {
             /** @description The agent's name then. */
             by_name?: string | null;
             by_whom: components["schemas"]["ByWhom"];
+            category: components["schemas"]["Category"];
             concerns: components["schemas"]["Concerns"];
             /**
              * Format: uuid
-             * @description The agent, the role or the add-on it concerns; null for all else, which there is one of, and for
-             *     an account that no agent has.
+             * @description The agent, the role, the add-on, the SLA, the topic or the asset kind it concerns; null for all
+             *     else, which there is one of, and for an account that no agent has.
              */
             concerns_id?: string | null;
             /**
-             * @description The name, then, of what it concerns: the one before the change, when it is renamed. A name, an
-             *     address or the URL of an identity provider or an add-on of more than 255 characters is cut in the
-             *     entry, `…` in the place of the rest. An account that no agent has is only said to be unknown,
-             *     without what was typed for it. Null for what `concerns_id` is null for.
+             * @description The name, then, of what it concerns: the one before the change, when it is renamed. A topic has
+             *     its place in the list, in English, such as `Account › Unlock`. A name, an address or the URL of an
+             *     identity provider or an add-on of more than 255 characters is cut in the entry, `…` in the place of
+             *     the rest. An account that no agent has is only said to be unknown, without what was typed for it. Null
+             *     for what `concerns_id` is null for.
              */
             concerns_name?: string | null;
             /**
@@ -6291,6 +6306,8 @@ export interface components {
              *     both; null but for `agent.sign_in_refused`.
              */
             refused_for?: components["schemas"]["RefusedFor"][] | null;
+            /** @description How severe an entry of this kind is: it is the one the syslog server gets. */
+            severity: components["schemas"]["SyslogSeverity"];
             sign_in_method?: components["schemas"]["SignInMethod"] | null;
         };
         /** @description Where the entries of the security record are sent. */
@@ -6304,6 +6321,11 @@ export interface components {
             not_arriving?: components["schemas"]["EntriesNotArriving"] | null;
             syslog_server?: components["schemas"]["SyslogServer"] | null;
         };
+        /**
+         * @description Which entries have a retention time together.
+         * @enum {string}
+         */
+        SecurityRecordKept: "security" | "others";
         /** @description A page of the security record, the most recent first. */
         SecurityRecordPage: {
             /** @description At most 50. */
@@ -6323,11 +6345,17 @@ export interface components {
         SecurityRecordRetention: {
             /**
              * Format: int32
-             * @description In calendar months, from 6 to 120: 12 unless an Administrator changed it. An entry's time
-             *     passes on the same day and hour, by UTC, so many months later, or on the last day of a month
-             *     that has no such day.
+             * @description Those of security, in calendar months, from 6 to 120: 12 unless an Administrator changed it. An
+             *     entry's time passes on the same day and hour, by UTC, so many months later, or on the last day of a
+             *     month that has no such day.
              */
             months: number;
+            /**
+             * Format: int32
+             * @description Those of the other categories, in calendar months, from 1 to 24: 3 unless an Administrator changed
+             *     it.
+             */
+            other_entries_months: number;
         };
         SecurityRecordRole: {
             /** Format: uuid */
@@ -6358,6 +6386,11 @@ export interface components {
             used_by: components["schemas"]["CustomerRef"][];
         };
         SetSyslogServer: {
+            /**
+             * @description The entries sent are those of these categories, one at least; `security`, `configuration` and
+             *     `operation` unless given.
+             */
+            categories?: components["schemas"]["Category"][];
             /**
              * @description The certificate of the authority that the server's own is checked against, in PEM; several one
              *     after the other. Left out or null for the public authorities, and without encryption. A private
@@ -7524,6 +7557,8 @@ export interface components {
              *     authorities. Entries of the record have these in the place of the certificates.
              */
             authority_fingerprints: string[];
+            /** @description The entries sent are those of these categories: one at least, each once. */
+            categories: components["schemas"]["Category"][];
             /**
              * @description The certificates of the authorities that its own is checked against, in PEM; null for the
              *     public authorities. When there are some, no other authority is taken. Null without encryption, as
@@ -10248,16 +10283,20 @@ export interface operations {
                 to?: string;
                 /**
                  * @description Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,
-                 *     `command_line`, `core` or `nobody`.
+                 *     `command_line`, `core`, `addon` or `nobody`.
                  */
                 by?: string;
                 /**
-                 * @description Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has
-                 *     in an entry, such as `agent` for any agent or `unknown_account`.
+                 * @description Whom or what an entry concerns: an id that `concerns_id` has in an entry, such as that of an agent
+                 *     or of a role, or a word that `concerns` has, such as `agent` for any agent or `unknown_account`.
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed";
+                /** @description The category of an entry. */
+                category?: "security" | "configuration" | "tickets" | "operation";
+                /** @description How severe an entry is: this severity alone, not those above it. */
+                severity?: "critical" | "error" | "warning" | "notice" | "informational";
                 /** @description The `next` of the page read last, to read the 50 before it; left out for the most recent. */
                 before?: string;
             };
@@ -10357,16 +10396,20 @@ export interface operations {
                 to?: string;
                 /**
                  * @description Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,
-                 *     `command_line`, `core` or `nobody`.
+                 *     `command_line`, `core`, `addon` or `nobody`.
                  */
                 by?: string;
                 /**
-                 * @description Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has
-                 *     in an entry, such as `agent` for any agent or `unknown_account`.
+                 * @description Whom or what an entry concerns: an id that `concerns_id` has in an entry, such as that of an agent
+                 *     or of a role, or a word that `concerns` has, such as `agent` for any agent or `unknown_account`.
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed";
+                /** @description The category of an entry. */
+                category?: "security" | "configuration" | "tickets" | "operation";
+                /** @description How severe an entry is: this severity alone, not those above it. */
+                severity?: "critical" | "error" | "warning" | "notice" | "informational";
                 /** @description The language of the agent who asks: that of the topics' names. `en` when it is left out. */
                 language?: "en" | "it";
             };
@@ -10515,10 +10558,13 @@ export interface operations {
     };
     removal: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which entries it is for: `security`, as unless given, or `others`, those of the other categories. */
+                entries?: "security" | "others";
+            };
             header?: never;
             path: {
-                /** @description The retention time, from 6 to 120 months */
+                /** @description The retention time, from 6 to 120 months for the entries of security, from 1 to 24 for the others */
                 months: number;
             };
             cookie?: never;
@@ -10531,6 +10577,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecurityRecordRemoval"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             401: {

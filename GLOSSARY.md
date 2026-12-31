@@ -391,19 +391,37 @@ _Avoid_: Deleted, erased, redacted, pseudonymised, departed
 
 **Retention time**:
 How long the help desk keeps something before it is anonymised or removed by itself, such as a
-ticket from the day it was closed, or an entry of the security record from when it was written.
+ticket from the day it was closed, or an entry of the Activity record from when it was written.
 _Avoid_: Expiry, expiration, archiving, TTL
 
-**Security record**:
-The record of who signed in, or tried to, of who changed what others may do or what is kept of
-people, and of who exported data, which nobody can change in the product and whose entries end only
-with its retention time.
+**Activity record**:
+The one record of what happened in the help desk and in the product: who did what, from where and, of a
+change, what it was before and after. Nobody can change an entry in the product, and each ends only with
+its retention time. Every entry is of one Category. The API, the database and the syslog messages call it by
+its first category, `security_record`.
 Not the Ticket history, which tells the work on a ticket.
+_Avoid_: Audit log, audit trail, event log, activity log
+
+**Category** (of the Activity record):
+Which part of the Activity record an entry is of: **security** (the Security record), **configuration**
+(changes to the settings of the installation), **tickets** (the work on tickets) or **operation** (how the
+product itself runs). It decides how long the entry is kept and whether it goes to the Syslog server.
+_Avoid_: Type, class, area
+
+**Security record**:
+The entries of the Activity record in the category security: who signed in, or tried to, who changed
+what others may do or what is kept of people, and who exported data. They have a retention time of their
+own, longer than that of the others.
 _Avoid_: Audit log, audit trail, security log, event log
 
+**Severity** (of an entry):
+How much an entry of the Activity record asks for a look, by its kind alone: critical, error, warning, notice
+or informational, as syslog names them.
+_Avoid_: Priority (that is a ticket's), level, importance
+
 **Syslog server**:
-The help desk's own server, outside the product, that a copy of each entry of the Security record is sent
-to, as one that whoever runs the product cannot change.
+The help desk's own server, outside the product, that a copy of the entries of the Activity record is sent
+to, of the categories and severities chosen, as one that whoever runs the product cannot change.
 _Avoid_: SIEM, log collector, remote log
 
 ## AI

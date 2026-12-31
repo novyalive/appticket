@@ -22,8 +22,10 @@ use super::exports::{Download, export};
 use super::{ApiError, AppState, Problem, asked_language, day, given};
 use crate::auth::SignedIn;
 use crate::roles::Permission;
-use crate::security_record::retention::{self, SecurityRecordRemoval, SecurityRecordRetention};
-use crate::security_record::severity::SyslogSeverity;
+use crate::security_record::classes::{Category, SyslogSeverity};
+use crate::security_record::retention::{
+    self, Kept, SecurityRecordRemoval, SecurityRecordRetention,
+};
 use crate::security_record::syslog_server::{
     self, Encryption, SecurityRecordForwarding, SyslogServer, SyslogServerTried,
 };
@@ -66,14 +68,20 @@ struct SecurityRecordFilter {
     #[param(format = Date)]
     to: Option<String>,
     /// Who acted: an agent's id, or a word that `by_whom` has in an entry: `agent` for any agent,
-    /// `command_line`, `core` or `nobody`.
+    /// `command_line`, `core`, `addon` or `nobody`.
     by: Option<String>,
-    /// Whom or what an entry concerns: the id of an agent or of a role, or a word that `concerns` has
-    /// in an entry, such as `agent` for any agent or `unknown_account`.
+    /// Whom or what an entry concerns: an id that `concerns_id` has in an entry, such as that of an agent
+    /// or of a role, or a word that `concerns` has, such as `agent` for any agent or `unknown_account`.
     concerns: Option<String>,
     /// What an entry tells of.
     #[param(inline, value_type = Option<Kind>)]
     kind: Option<String>,
+    /// The category of an entry.
+    #[param(inline, value_type = Option<Category>)]
+    category: Option<String>,
+    /// How severe an entry is: this severity alone, not those above it.
+    #[param(inline, value_type = Option<SyslogSeverity>)]
+    severity: Option<String>,
 }
 
 impl SecurityRecordFilter {
@@ -83,7 +91,7 @@ impl SecurityRecordFilter {
             let agent = id(written).map(By::ThisAgent);
             agent
                 .or_else(|| word(written).map(By::Any))
-                .ok_or("by must be an agent's id, or agent, command_line, core or nobody")
+                .ok_or("by must be an agent's id, or agent, command_line, core, addon or nobody")
         };
         let about = |written: &str| {
             let this = id(written).map(About::This);
@@ -96,6 +104,14 @@ impl SecurityRecordFilter {
             word(written)
                 .ok_or("the kind must be one that an entry can have, such as agent.signed_in")
         };
+        let category = |written: &str| {
+            word(written)
+                .ok_or("the category must be security, configuration, tickets or operation")
+        };
+        let severity = |written: &str| {
+            word(written)
+                .ok_or("the severity must be critical, error, warning, notice or informational")
+        };
         let bad = |why: &str| ApiError::BadRequest(why.into());
         Ok(Filters {
             from: given(&self.from).map(day).transpose()?,
@@ -103,6 +119,14 @@ impl SecurityRecordFilter {
             by: given(&self.by).map(by).transpose().map_err(bad)?,
             concerns: given(&self.concerns).map(about).transpose().map_err(bad)?,
             kind: given(&self.kind).map(kind).transpose().map_err(bad)?,
+            category: given(&self.category)
+                .map(category)
+                .transpose()
+                .map_err(bad)?,
+            severity: given(&self.severity)
+                .map(severity)
+                .transpose()
+                .map_err(bad)?,
         })
     }
 }
@@ -119,13 +143,14 @@ struct SecurityRecordQuery {
     before: Option<String>,
 }
 
-/// The security record: agents' sign-ins, the failed ones, the first refused by the limits on failed
-/// sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the ways to sign in and
-/// figures per agent, with the values before and after, those of how long the record is kept and where
-/// it is sent, and what agents exported. The most recent first, 50 at a time. With filters, only the
-/// entries they leave: `next` then goes on under the same ones. Nobody changes them, and each is
-/// removed once its retention time has passed. Needs the permission to read it (`security_record.view`)
-/// and access to all customers.
+/// The activity record: of the category `security`, agents' sign-ins, the failed ones, the first refused by
+/// the limits on failed sign-ins, sign-outs, the changes to agents, roles, customer access, add-ons, the
+/// ways to sign in and figures per agent, with the values before and after, those of how long the record is
+/// kept and where it is sent, and what agents exported; of `configuration`, the changes to the
+/// installation's other settings, with the values before and after. The most recent first, 50 at a time.
+/// With filters, only the entries they leave: `next` then goes on under the same ones. Nobody changes them,
+/// and each is removed once its retention time has passed. Needs the permission to read it
+/// (`security_record.view`) and access to all customers.
 #[utoipa::path(get, path = "/api/admin/security-record", tag = "admin",
     params(SecurityRecordFilter, SecurityRecordQuery),
     responses((status = OK, body = SecurityRecordPage), (status = BAD_REQUEST, body = Problem),
@@ -211,8 +236,8 @@ async fn export_record(
     export(state, turn, actor, making).await
 }
 
-/// How long the entries of the security record are kept before the core removes them. Needs what
-/// reading the record does.
+/// How long the entries of the security record are kept before the core removes them, those of security and
+/// the others. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/retention", tag = "admin",
     responses((status = OK, body = SecurityRecordRetention), (status = FORBIDDEN, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -224,34 +249,56 @@ async fn retention(
     Ok(Json(retention::current(&state.db).await?))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct KeptEntries {
+    /// Which entries it is for: `security`, as unless given, or `others`, those of the other categories.
+    #[param(inline, value_type = Option<Kept>)]
+    entries: Option<String>,
+}
+
 /// How many entries of the security record a retention time would remove, were it set now: what to
 /// confirm a shorter one with. Nothing changes. Needs what reading the record does.
 #[utoipa::path(get, path = "/api/admin/security-record/retention/{months}", tag = "admin",
-    params(("months" = i32, Path, description = "The retention time, from 6 to 120 months")),
-    responses((status = OK, body = SecurityRecordRemoval), (status = CONFLICT, body = Problem),
+    params(("months" = i32, Path, description = "The retention time, from 6 to 120 months for the \
+        entries of security, from 1 to 24 for the others"), KeptEntries),
+    responses((status = OK, body = SecurityRecordRemoval), (status = BAD_REQUEST, body = Problem),
+        (status = CONFLICT, body = Problem),
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn removal(
     State(state): State<AppState>,
     Path(months): Path<i32>,
+    Query(kept): Query<KeptEntries>,
     agent: SignedIn,
 ) -> Result<Json<SecurityRecordRemoval>, ApiError> {
     require_reader(&agent)?;
+    let of = match given(&kept.entries) {
+        None => Kept::default(),
+        Some(written) => word(written).ok_or_else(|| {
+            ApiError::BadRequest("the entries must be security or others".to_owned())
+        })?,
+    };
     let now = state.clock.now();
-    Ok(Json(retention::removal(&state.db, months, now).await?))
+    Ok(Json(retention::removal(&state.db, of, months, now).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct ChangeSecurityRecordRetention {
-    /// The retention time, in calendar months, from 6 to 120.
+    /// Which entries it is for: those of security, unless given, or those of the other categories, which
+    /// share a time.
+    #[serde(default)]
+    entries: Kept,
+    /// The retention time, in calendar months, from 6 to 120 for the entries of security and from 1 to 24
+    /// for the others.
     months: i32,
     /// For a shorter time than now: how many entries whoever asks knows that it removes, as
     /// `GET /api/admin/security-record/retention/{months}` says. Not needed for a longer one.
     removes: Option<i64>,
 }
 
-/// Changes how long the entries of the security record are kept, and records it with the time before
-/// and after. Only an Administrator can. A shorter time is refused, with the code
-/// `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
+/// Changes how long the entries of the security record are kept, those of security or the others, and
+/// records it with the time before and after. Only an Administrator can. A shorter time is refused, with the
+/// code `retention_not_confirmed`, unless `removes` is at least the number of entries it removes at that
 /// moment; the core removes them soon after. The same time as now changes nothing, and is not recorded.
 #[utoipa::path(put, path = "/api/admin/security-record/retention", tag = "admin",
     request_body = ChangeSecurityRecordRetention,
@@ -260,14 +307,19 @@ pub struct ChangeSecurityRecordRetention {
 async fn change_retention(
     State(state): State<AppState>,
     ActingAgent { agent, actor }: ActingAgent,
-    Json(ChangeSecurityRecordRetention { months, removes }): Json<ChangeSecurityRecordRetention>,
+    Json(asked): Json<ChangeSecurityRecordRetention>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all(retention::CHANGE)?;
     agent.grant.require_administrator(retention::CHANGE)?;
     let core = state.clone();
     let changed = state.to_its_end(async move {
         let recording = core.recording(&actor);
-        retention::change(&core.db, recording, months, removes).await
+        let ChangeSecurityRecordRetention {
+            entries,
+            months,
+            removes,
+        } = asked;
+        retention::change(&core.db, recording, entries, months, removes).await
     });
     changed.await??;
     Ok(StatusCode::NO_CONTENT)
@@ -309,6 +361,10 @@ pub struct SetSyslogServer {
     /// is all of them, unless given.
     #[serde(default = "every_severity")]
     lowest_severity: SyslogSeverity,
+    /// The entries sent are those of these categories, one at least; `security`, `configuration` and
+    /// `operation` unless given.
+    #[serde(default = "usual_categories")]
+    categories: Vec<Category>,
 }
 
 fn encrypted_by_default() -> bool {
@@ -317,6 +373,10 @@ fn encrypted_by_default() -> bool {
 
 fn every_severity() -> SyslogSeverity {
     SyslogSeverity::Informational
+}
+
+fn usual_categories() -> Vec<Category> {
+    syslog_server::USUAL_CATEGORIES.to_vec()
 }
 
 impl SetSyslogServer {
@@ -333,6 +393,7 @@ impl SetSyslogServer {
             encryption,
             self.certificate_authority.as_deref(),
             self.lowest_severity,
+            self.categories.clone(),
         )?)
     }
 }
@@ -395,8 +456,9 @@ async fn set_syslog_server(
 /// Sends a test message to a syslog server, given as when it is set up, and says whether the server took
 /// it, or else why not: one of the reasons there are, and nothing of what the server sent. Only an
 /// Administrator can. It takes 15 seconds at most. Nothing is saved, and it is not recorded; the message
-/// is no entry of the record, and the lowest severity has no part in it. Refused as setting that server up
-/// would be, and with the `code` `too_many_syslog_tries` while two servers are being tried.
+/// is no entry of the record, and the lowest severity and the categories have no part in it. Refused as
+/// setting that server up would be, and with the `code` `too_many_syslog_tries` while two servers are being
+/// tried.
 #[utoipa::path(post, path = "/api/admin/security-record/syslog-server/try", tag = "admin",
     request_body = SetSyslogServer,
     responses((status = OK, body = SyslogServerTried), (status = CONFLICT, body = Problem),

@@ -1,13 +1,14 @@
-# Sending the security record to a syslog server
+# Sending the activity record to a syslog server
 
-The [security record](administration.md#security-record) is in the help desk's own database, and whoever
+The [activity record](administration.md#activity-record) is in the help desk's own database, and whoever
 controls that database is beyond what the product can hold back. A copy on a syslog server of yours, run
-by other people, is for that. Every entry made from the moment you set the server up goes to it, over an
-encrypted connection unless you choose otherwise.
+by other people, is for that. Every entry made from the moment you set the server up goes to it, unless you
+leave out some [categories](#choosing-the-categories) or [severities](#the-severities), over an encrypted
+connection unless you choose otherwise.
 
 ## Setting it up
 
-Under **Administration > Security record**, whoever reads the record sees the **Syslog server**; only an
+Under **Administration > Activity record**, whoever reads the record sees the **Syslog server**; only an
 agent with the Administrator role sets it up:
 
 1. **Set up a syslog server**, and write its name, such as `logs.example.com`, or its IP address, and
@@ -20,38 +21,57 @@ agent with the Administrator role sets it up:
    you renew the authority. Give a certificate only, never a private key: the help desk refuses one and
    keeps nothing of it.
 4. Choose the **lowest severity sent**, if you do not want every entry ([the severities](#the-severities)).
-5. **Try the server**: it receives one test message, and the page says whether it took it, or
-   [why not](#when-the-server-does-not-take-what-it-is-sent). Nothing is saved yet, and nothing is written in the
+5. Tick the **categories sent**: security, configuration and operation, unless you change them
+   ([choosing the categories](#choosing-the-categories)).
+6. **Try the server**: it receives one test message, and the page says whether it took it, or [why
+   not](#when-the-server-does-not-take-what-it-is-sent). Nothing is saved yet, and nothing is written in the
    record.
-6. **Save**. Saving does not try the server.
+7. **Save**. Saving does not try the server.
 
-The first entry the server receives is that of the setting up, unless its severity is below the one you
-chose. Look for it there within a few seconds. The test message is no entry: its type is
+The first entry the server receives is that of the setting up, unless its severity is below the one you chose
+or you left security out. Look for it there within a few seconds. The test message is no entry: its type is
 `security_record_test`, and it has no structured data.
 
 ### Changing and removing it
 
 **Change the syslog server** changes any of this, and **Remove** stops the sending. When another server takes
 over, the same one is reached or checked in another way, it is sent less or it is removed, **the server used
-until then is sent the entry of the change first**, whatever the lowest severity it is sent: so the sending
-never stops, or shrinks, without a word on the server itself. It has 5 seconds to confirm that it received
-it. When it does not in that time the change goes ahead, and its entry says *That server did not confirm that
-it received this entry*: it may have it all the same. If you did not expect that, ask whoever runs that server
-to look for the last entry it has.
+until then is sent the entry of the change first**, whatever the lowest severity and the categories it is
+sent: so the sending never stops, or shrinks, without a word on the server itself. It has 5 seconds to confirm
+that it received it. When it does not in that time the change goes ahead, and its entry says *That server did
+not confirm that it received this entry*: it may have it all the same. If you did not expect that, ask whoever
+runs that server to look for the last entry it has.
 
 - Entries that still wait for the server before go to the new one. After a removal they are sent nowhere, and
   stay in the record. A server set up again gets the entries made from then on.
 - Entries that were already on their way at that moment, 100 at most, can reach the server before after the
   entry of its change or removal. No others do.
-- A server that is only sent more from now on, by a lowest severity that is less severe, is not told first:
-  the entry of the change is sent with the others, if the new lowest severity lets it.
+- A server that is only sent more from now on, by a lowest severity that is less severe or by one more
+  category, is not told first: the entry of the change is sent with the others, if the new choice lets it.
 - A server that stays, sent less from now on, and did not confirm the entry is sent it again with the others
-  until it does, whatever the new lowest severity.
+  until it does, whatever the new lowest severity and categories.
 - Two agents do not change the server at the same moment: the second one is refused, and sees what it is now.
 - When the help desk cannot save the change after the server was told of it, it says so and the server stays
   as it was. The server then has an entry that the record does not have, of a change that was not made.
 - Setting up, changing and removing the server are in the record, with what it was before and after and the
   authority's certificate by its SHA-256 fingerprint.
+
+### Choosing the categories
+
+Each entry of the record is of one [category](administration.md#activity-record), and the server gets those
+of the categories you tick, one at least:
+
+- **Security**: sign-ins, changes to who may do what, exports.
+- **Configuration**: changes to the other settings, such as SLAs and topics.
+- **Tickets**: the work on tickets. It is off unless you tick it. This version writes no entry of it yet.
+- **Operation**: how the product itself runs. This version writes no entry of it yet.
+
+**To send the entries of security only**, press **Change the syslog server**, take the ticks off
+**Configuration** and **Operation**, and **Save**. The server is told first, as it is sent less.
+
+What still waits of a category you leave out is not sent any more, and stays in the record. A category you
+tick again is sent from then on, without the entries made meanwhile. The categories and the lowest severity
+work together: an entry is sent when both let it.
 
 ### Without encryption
 
@@ -79,9 +99,9 @@ seconds.
 Failures of a few seconds go unsaid, as when the server is restarted. The core's log has each new reason in
 more detail, on a line that begins with `the syslog server did not take the entries`.
 
-The help desk finds out that the server is away only when it has an entry to send: with a high lowest severity
-that can be days later. **With `critical` the notice no longer appears** once no entry waits from before, as no
-new one does. Try the server now and then if you choose it.
+The help desk finds out that the server is away only when it has an entry to send: with a high lowest
+severity, or with few categories, that can be days later. **With `critical` the notice no longer appears**
+once no entry waits from before, as no new one does. Try the server now and then if you choose it.
 
 ### When the server does not take what it is sent
 
@@ -191,13 +211,14 @@ data out, which is where the entry is.
 The entry of an agent given another role, on one line:
 
 ```
-<84>1 2026-03-02T09:14:07.512834Z helpdesk.example.com hd-core - security_record [hd-security-record@32473 id="0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11" kind="agent.role_changed" by_whom="agent" by_agent_id="5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20" by_name="Marco" address="192.0.2.10" concerns="agent" concerns_id="c2a7e9b4-61d3-4f7e-b0a5-94c8d2e6f013" concerns_name="Ada" before="{\"role_id\":\"77a0…\",\"role_name\":\"Agent\"}" after="{\"role_id\":\"1b9e…\",\"role_name\":\"Supervisor\"}"] security record: agent.role_changed
+<84>1 2026-03-02T09:14:07.512834Z helpdesk.example.com hd-core - security_record [hd-security-record@32473 id="0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11" category="security" kind="agent.role_changed" by_whom="agent" by_agent_id="5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20" by_name="Marco" address="192.0.2.10" concerns="agent" concerns_id="c2a7e9b4-61d3-4f7e-b0a5-94c8d2e6f013" concerns_name="Ada" before="{\"role_id\":\"77a0…\",\"role_name\":\"Agent\"}" after="{\"role_id\":\"1b9e…\",\"role_name\":\"Supervisor\"}"] security record: agent.role_changed
 ```
 
 - The number in front is the facility 10 (`authpriv`), times eight, plus the severity.
 - The time is that of the entry, in UTC, by the core's clock.
 - The host name is that of the address agents open (`HD_PUBLIC_URL`), or `-` when it is not set.
-- `hd-core` is what sends, and `security_record` the type of message, the same for every entry.
+- `hd-core` is what sends, and `security_record` the type of message, the same for every entry, of whichever
+  category: `category` tells them apart.
 - The values are the ones [the API](../upgrading.md#scripts-that-use-the-api) gives an entry, by the same
   names, without those it does not have. `before` and `after` are JSON. `refused_for` is `account`,
   `address` or `account,address`. Customers are there by their internal identifier only.
@@ -214,48 +235,65 @@ ones: with `warning`, those that are critical, errors and warnings. With `critic
 entry of its own replacement or removal and nothing else, but for the entries that waited from before, and
 [the page cannot say that it is away](#when-entries-do-not-arrive) once none does.
 
-| Entry | `kind` | Severity |
-|---|---|---|
-| Syslog server removed | `syslog_server.removed` | critical |
-| Attempts refused | `agent.sign_in_refused` | error |
-| Sign-in failed | `agent.sign_in_failed` | warning |
-| Role of the agent changed | `agent.role_changed` | warning |
-| Customer access changed | `agent.customer_access_changed` | warning |
-| Password reset | `agent.password_reset` | warning |
-| Permissions of the role changed | `role.permissions_changed` | warning |
-| Role made the default for new agents | `role.made_default` | warning |
-| Customer access of new agents changed | `new_agents.customer_access_changed` | warning |
-| URL of the add-on changed | `addon.url_changed` | warning |
-| New token and event secret issued | `addon.secrets_issued` | warning |
-| Local sign-in switched on | `local_sign_in.switched_on` | warning |
-| Local sign-in switched off | `local_sign_in.switched_off` | warning |
-| Portal's e-mail link switched on | `portal_email_link.switched_on` | warning |
-| Portal's e-mail link switched off | `portal_email_link.switched_off` | warning |
-| Figures per agent turned on | `figures_per_agent.turned_on` | warning |
-| Figures per agent turned off | `figures_per_agent.turned_off` | warning |
-| Retention time changed | `security_record.retention_changed` | warning |
-| Syslog server changed | `syslog_server.changed` | warning |
-| Agent added | `agent.added` | notice |
-| Agent edited | `agent.edited` | notice |
-| Password changed | `agent.password_changed` | notice |
-| Local password removed | `agent.password_removed` | notice |
-| Identity linked | `agent.identity_linked` | notice |
-| Identity unlinked | `agent.identity_unlinked` | notice |
-| Agent deactivated | `agent.deactivated` | notice |
-| Agent reactivated | `agent.reactivated` | notice |
-| Role added | `role.created` | notice |
-| Role renamed | `role.renamed` | notice |
-| Role removed | `role.removed` | notice |
-| Add-on registered | `addon.registered` | notice |
-| Add-on switched on | `addon.switched_on` | notice |
-| Add-on switched off | `addon.switched_off` | notice |
-| Sessions with a local password ended | `local_sign_in.sessions_ended` | notice |
-| Portal sessions with an e-mail link ended | `portal_email_link.sessions_ended` | notice |
-| Security record exported | `security_record.exported` | notice |
-| Statistics exported | `statistics.exported` | notice |
-| Syslog server set up | `syslog_server.set_up` | notice |
-| Signed in | `agent.signed_in` | informational |
-| Signed out | `agent.signed_out` | informational |
+| Entry | `kind` | Category | Severity |
+|---|---|---|---|
+| Syslog server removed | `syslog_server.removed` | security | critical |
+| Attempts refused | `agent.sign_in_refused` | security | error |
+| Sign-in failed | `agent.sign_in_failed` | security | warning |
+| Role of the agent changed | `agent.role_changed` | security | warning |
+| Customer access changed | `agent.customer_access_changed` | security | warning |
+| Password reset | `agent.password_reset` | security | warning |
+| Permissions of the role changed | `role.permissions_changed` | security | warning |
+| Role made the default for new agents | `role.made_default` | security | warning |
+| Customer access of new agents changed | `new_agents.customer_access_changed` | security | warning |
+| URL of the add-on changed | `addon.url_changed` | security | warning |
+| New token and event secret issued | `addon.secrets_issued` | security | warning |
+| Local sign-in switched on | `local_sign_in.switched_on` | security | warning |
+| Local sign-in switched off | `local_sign_in.switched_off` | security | warning |
+| Portal's e-mail link switched on | `portal_email_link.switched_on` | security | warning |
+| Portal's e-mail link switched off | `portal_email_link.switched_off` | security | warning |
+| Figures per agent turned on | `figures_per_agent.turned_on` | security | warning |
+| Figures per agent turned off | `figures_per_agent.turned_off` | security | warning |
+| Retention time changed | `security_record.retention_changed` | security | warning |
+| Syslog server changed | `syslog_server.changed` | security | warning |
+| Agent added | `agent.added` | security | notice |
+| Agent edited | `agent.edited` | security | notice |
+| Password changed | `agent.password_changed` | security | notice |
+| Local password removed | `agent.password_removed` | security | notice |
+| Identity linked | `agent.identity_linked` | security | notice |
+| Identity unlinked | `agent.identity_unlinked` | security | notice |
+| Agent deactivated | `agent.deactivated` | security | notice |
+| Agent reactivated | `agent.reactivated` | security | notice |
+| Role added | `role.created` | security | notice |
+| Role renamed | `role.renamed` | security | notice |
+| Role removed | `role.removed` | security | notice |
+| Add-on registered | `addon.registered` | security | notice |
+| Add-on switched on | `addon.switched_on` | security | notice |
+| Add-on switched off | `addon.switched_off` | security | notice |
+| Sessions with a local password ended | `local_sign_in.sessions_ended` | security | notice |
+| Portal sessions with an e-mail link ended | `portal_email_link.sessions_ended` | security | notice |
+| Activity record exported | `security_record.exported` | security | notice |
+| Statistics exported | `statistics.exported` | security | notice |
+| Syslog server set up | `syslog_server.set_up` | security | notice |
+| SLA added | `sla.created` | configuration | notice |
+| SLA renamed | `sla.renamed` | configuration | notice |
+| SLA edited | `sla.edited` | configuration | notice |
+| SLA made the default | `sla.made_default` | configuration | notice |
+| SLA retired | `sla.retired` | configuration | notice |
+| SLA settings changed | `sla_settings.changed` | configuration | notice |
+| Inbox time limit changed | `inbox_time_limit.changed` | configuration | notice |
+| Topic added | `topic.created` | configuration | notice |
+| Topic renamed | `topic.renamed` | configuration | notice |
+| Topic moved | `topic.moved` | configuration | notice |
+| Topic shown to requesters, or hidden from them | `topic.visibility_changed` | configuration | notice |
+| Topic retired | `topic.retired` | configuration | notice |
+| Topic brought back | `topic.brought_back` | configuration | notice |
+| Asset kind added | `asset_kind.created` | configuration | notice |
+| Asset kind edited | `asset_kind.edited` | configuration | notice |
+| Display name of the add-on changed | `addon.display_name_changed` | configuration | notice |
+| Order of the add-ons for live details changed | `live_details_order.changed` | configuration | notice |
+| Signed in | `agent.signed_in` | security | informational |
+| Signed out | `agent.signed_out` | security | informational |
 
 Have the server itself tell you when an entry `syslog_server.removed` or `syslog_server.changed` arrives,
 and when nothing arrives from the help desk for longer than usual.

@@ -16,6 +16,7 @@ use time::{Duration, OffsetDateTime};
 use utoipa::ToSchema;
 
 use crate::error::{Result, rule};
+use crate::security_record::{self, Concerned, Recording, What};
 use crate::slas::{Amount, Unit};
 use crate::ticket_deadlines::{CountedBy, is_at_risk};
 use crate::working_time::{Counting, Coverage};
@@ -68,9 +69,9 @@ async fn stored(db: impl PgExecutor<'_>) -> sqlx::Result<(Option<Amount>, i16)> 
     Ok((amount.zip(unit).map(Amount::of), near_below_percent))
 }
 
-/// Sets the inbox time limit, or takes it away with none. One that cannot be counted from `now` is
-/// refused with the calculator's sentence, as a time of an SLA is.
-pub async fn set_limit(db: &PgPool, limit: Option<Amount>, now: OffsetDateTime) -> Result<()> {
+/// Sets the inbox time limit, or takes it away with none. One that cannot be counted from now is
+/// refused with the calculator's sentence, as a time of an SLA is. The limit there is changes nothing.
+pub async fn set_limit(db: &PgPool, recording: Recording<'_>, limit: Option<Amount>) -> Result<()> {
     if let Some(limit) = limit {
         if limit.unit == Unit::WorkingDays {
             return rule("the inbox time limit is in minutes or in hours, not in working days");
@@ -84,7 +85,8 @@ pub async fn set_limit(db: &PgPool, limit: Option<Amount>, now: OffsetDateTime) 
             return rule("the inbox time limit is at most 720 hours, which is 43,200 minutes");
         }
         let counted_by = counted_by(&mut *db.acquire().await?).await??;
-        let counted = working_time(limit).and_then(|time| counted_by.ends_at(now, time));
+        let counted =
+            working_time(limit).and_then(|time| counted_by.ends_at(recording.clock.now(), time));
         if let Err(no_answer) = counted {
             let hours = match counted_by {
                 CountedBy::TheClock => "",
@@ -95,13 +97,29 @@ pub async fn set_limit(db: &PgPool, limit: Option<Amount>, now: OffsetDateTime) 
             ));
         }
     }
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT FROM installation_settings FOR UPDATE")
+        .execute(&mut *tx)
+        .await?;
+    let (before, _) = stored(&mut *tx).await?;
+    if before == limit {
+        return Ok(());
+    }
     sqlx::query(
         "UPDATE installation_settings SET inbox_time_limit_amount = $1, inbox_time_limit_unit = $2",
     )
     .bind(limit.map(|limit| limit.amount))
     .bind(limit.map(|limit| limit.unit))
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    let what = What::InboxTimeLimitChanged {
+        before,
+        after: limit,
+    };
+    let entry =
+        security_record::write(&mut *tx, recording, what, &Concerned::InboxTimeLimit).await?;
+    tx.commit().await?;
+    entry.log();
     Ok(())
 }
 

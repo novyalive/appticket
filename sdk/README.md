@@ -556,7 +556,8 @@ core itself, so that nobody types it at registration:
 - `PUT /api/addon/display-name` gives it (204); it needs no scope. The core keeps the latest one
   given, and agents read it wherever the add-on is named: the asset page and list, a ticket's
   assets, live details, remote access, proposals, Administration and the core's sentences to them.
-  It is one name, not one per language: it is a product's name.
+  Another name than the one before leaves an entry in the core's activity record; the same one given
+  again leaves none. It is one name, not one per language: it is a product's name.
 - Trimmed, it is at most 50 characters, without control characters; one that does not fit is
   refused (409) with a sentence, and the one given before stays. An empty one, or `null`, gives
   none. The field is required: a body without it is refused (422) and changes nothing.

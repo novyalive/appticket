@@ -367,7 +367,9 @@ impl Forwarder {
 }
 
 /// Forgets the attempts that failed once nothing waits for the server any more, whose row `tx` holds.
-async fn all_well_if_nothing_waits(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
+pub(super) async fn all_well_if_nothing_waits(
+    tx: &mut Transaction<'_, Postgres>,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE syslog_server
          SET failed_attempts = 0, failing_since = NULL, failing_for = NULL

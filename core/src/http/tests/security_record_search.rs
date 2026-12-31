@@ -182,7 +182,7 @@ async fn a_filter_that_is_none_is_refused_with_a_sentence(db: PgPool) {
     let admin = Client::new(&db).await;
     let day = "The days of a period are written as year, month and day, such as 2026-11-27, and are \
                days of the calendar.";
-    let by = "By must be an agent's id, or agent, command_line, core or nobody.";
+    let by = "By must be an agent's id, or agent, command_line, core, addon or nobody.";
     let concerns = "Concerns must be the id of an agent or of a role, or a word for what an entry can \
                     concern, such as agent, role or unknown_account.";
     let kind = "The kind must be one that an entry can have, such as agent.signed_in.";

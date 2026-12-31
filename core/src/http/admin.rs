@@ -584,12 +584,17 @@ async fn live_details_order(
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn set_live_details_order(
     State(state): State<AppState>,
-    agent: SignedIn,
+    ActingAgent { agent, actor }: ActingAgent,
     Json(order): Json<LiveDetailsOrderSet>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
     agent.grant.require(Permission::ManageAddons)?;
-    crate::addons::set_live_details_order(&state.db, &order.addons).await?;
+    let core = state.clone();
+    let set = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        crate::addons::set_live_details_order(&core.db, recording, &order.addons).await
+    });
+    set.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 

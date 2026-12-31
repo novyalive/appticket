@@ -15,7 +15,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use super::portal_messages::e_mail_by;
-use super::slas::{make, office_hours};
+use super::slas::{make, office_hours, standard_before_the_record_has_settings};
 use super::ticket_origin::{opened, proposed, waiting};
 use super::{ADA, Client, addon, agent_with, crossed};
 use crate::addons::{PROPOSALS_WRITE, TICKETS_READ, TICKETS_WRITE};
@@ -908,7 +908,7 @@ async fn the_tickets_open_at_the_upgrade_have_no_sla(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let number = testing::ticket(&db, brightfield, None, "<first@brightfield.test>").await;
     let admin = Client::new(&db).await;
-    make(&admin, "Standard", office_hours()).await;
+    standard_before_the_record_has_settings(&db).await;
     migrator.run(&db).await.unwrap();
 
     assert_eq!(stands(&admin, number).await, "no SLA");
@@ -1328,7 +1328,7 @@ async fn a_ticket_open_at_the_upgrade_gets_no_first_response_deadline(db: PgPool
     let desk = Desk::new(db.clone()).await;
     let ada = testing::requester(&db, desk.brightfield, ADA).await;
     let number = testing::ticket(&db, desk.brightfield, Some(ada), "<first@mail.test>").await;
-    make(&desk.admin, "Standard", office_hours()).await;
+    standard_before_the_record_has_settings(&db).await;
     for as_the_core_wrote in [
         "UPDATE tickets SET sla_version_id = (SELECT id FROM sla_versions)",
         "INSERT INTO ticket_deadlines
@@ -1802,7 +1802,7 @@ async fn the_upgrade_ends_the_deadlines_of_closed_tickets(db: PgPool) {
         .version;
     migrator.run_to(this - 1, &db).await.unwrap();
     let desk = Desk::new(db.clone()).await;
-    make(&desk.admin, "Standard", office_hours()).await;
+    standard_before_the_record_has_settings(&db).await;
     testing::let_tickets_change_past_the_core(&db).await;
     let rows = [
         // The ticket's state, since when, and when its solution deadline ended.

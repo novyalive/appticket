@@ -270,6 +270,21 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 ## Security record
 
+- There is one record, the activity record, and each of its entries is of one category: security,
+  configuration, tickets or operation. The security record is the category security; the rules here hold
+  for every entry unless they name a category. No entry of tickets or of operation is written yet. The
+  entries from before there were categories are security.
+- Every kind of entry has one category and one severity (critical, error, warning, notice, informational),
+  the same for all its entries.
+- Every change to a setting of the installation has an entry of configuration, unless it is one of security
+  below: SLAs (made, renamed, edited, made the default, retired) and what the installation says for all of
+  them, the inbox time limit, topics (added, renamed, moved, shown to requesters or hidden, retired,
+  brought back), asset kinds (added, edited), the order of the add-ons for live details, and an add-on's
+  display name, which the add-on gives itself: the entry says that the add-on did it.
+- The names a help desk gives to its SLAs, topics and asset kinds, and add-ons to themselves, are in these
+  entries, with the times, the days and the thresholds. Never in any entry: a password, a token or a secret, a
+  text or a title of a ticket, a message or a note, the name or an address of a requester, nor the values of
+  a customer's or a requester's record.
 - The core keeps an entry for each sign-in of an agent, with whether it used a local password or the
   identity provider, for each failed one, for each sign-out, and for each change of how long the
   record itself is kept and of the syslog server it is sent to. A session that ends on its own is no
@@ -298,17 +313,17 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - Every change to add-ons and to how people sign in has an entry too, and so has figures per agent
   turned on or off, beside its own record (see Statistics). For add-ons: registered, switched on or
   off, given another URL, issued a new token and event secret. For how people sign in: local sign-in
-  and the portal's e-mail link switched on or off. The order of the add-ons for live details and an
-  add-on's display name have none, as they change nothing an add-on may do.
+  and the portal's e-mail link switched on or off.
 - The core itself never switches local sign-in or the e-mail link. When it starts while one is
   off, it ends the sessions still open that were opened that way: the entry says that the core did it
   and how many ended, not counting those that had ended on their own. Asking the command line to switch
   off what is off already does the same, and the entry says that the command line did it. When none
   ends there is no entry.
-- No other way of changing what an agent or an add-on may do is there without its entry: a route of
-  the API or a command that has none is listed in the tests, with why it needs none.
-- What changes nothing has no entry, such as a role given to an agent who has it. A password or an
-  add-on's secrets set are always a change.
+- No other way of changing what an agent or an add-on may do, or a setting, is there without its entry: a
+  route of the API or a command that has none is listed in the tests, with why it needs none.
+- What changes nothing has no entry, such as a role given to an agent who has it, the same closed days in
+  another order, or the display name an add-on has already. An SLA edited to what it says already has a new
+  version (see SLAs) and no entry. A password or an add-on's secrets set are always a change.
 - Every export that agents make leaves an entry, whoever makes it: that of the statistics, as a CSV
   file or as a PDF, the report for the customer included, and that of the record itself. It says the
   days the export covers and what it was asked for with: a customer by its internal identifier only,
@@ -320,23 +335,24 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   entry all the same. For a PDF, which the browser prints, the page asks for the entry once it has
   read every tab, and opens no print dialog without it. The core does not see what the browser's own
   print command prints, which has no entry.
-- An entry of a change says what changed only, with the values before and after; what is added,
-  created or removed has all there was of it. An entry of a password says only whether the agent had
-  one before and after, and one of an identity which identity providers the agent is linked to, by
-  issuer, without the provider's identifier of the person. A new token and a new event secret are only
-  said to be issued. An add-on's URL is there without the user name, password, query and fragment it may
-  hold: when only those change, the entry has the same URL before and after. Nothing is there of one
-  with an `@` after its host, where a part of a password written wrong may be; the core takes no such URL.
+- An entry of a change says what changed only, with the values before and after; what is added, created or
+  removed has all there was of it. A topic is named by its place in the list, in English. An entry of a
+  password says only whether the agent had one before and after, and one of an identity which identity
+  providers the agent is linked to, by issuer, without the provider's identifier of the person. A new token
+  and a new event secret are only said to be issued. An add-on's URL is there without the user name, password,
+  query and fragment it may hold: when only those change, the entry has the same URL before and after. Nothing
+  is there of one with an `@` after its host, where a part of a password written wrong may be; the core takes
+  no such URL.
 - An entry holds a customer by its internal identifier, and so does its line in the core's own log:
   the customer's name is looked up as the entry is read, so it is the name of that day, and a
   customer that is no longer there has none. Entries never change, while a customer's name may.
-- An entry holds its kind, its time by the core's clock, who did it (an agent, the command line, the
-  core by itself, or nobody known), the address the request came from, what it concerns, and the
-  values before and after a change. The names of agents and roles are those of that moment, whatever
-  becomes of who has them, and those from before the change when it is a new name. Whoever fails to
-  sign in is nobody known, and the entry concerns the account they tried, deactivated agents' too;
-  an account that no agent has is recorded as unknown, without what was typed or what the identity
-  provider said. No entry ever holds a password, a token or a secret.
+- An entry holds its category, its kind, its time by the core's clock, who did it (an agent, the command line,
+  the core by itself, an add-on, which is the one the entry concerns, or nobody known), the address the
+  request came from, what it concerns, and the values before and after a change. The names of agents and roles
+  are those of that moment, whatever becomes of who has them, and those from before the change when it is a
+  new name. Whoever fails to sign in is nobody known, and the entry concerns the account they tried,
+  deactivated agents' too; an account that no agent has is recorded as unknown, without what was typed or what
+  the identity provider said. No entry ever holds a password, a token or a secret.
 - An entry holds at most the first 255 characters of a name, an address, an issuer or an add-on's
   URL, and `…` when there are more.
 - An entry is written together with what it tells of: when it cannot be written, there is no
@@ -348,28 +364,29 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - Nobody changes an entry, and the record cannot be switched off. It is read and exported in
   Administration by an agent whose role allows it and who has access to all customers. Only the
   Administrator role allows it until it is given to another one.
-- The record is filtered by period, by who acted, by whom or what an entry concerns and by kind, all
-  together. The period is of whole days of the installation's time zone, both ends included, and may be
-  open on either. Who acted is one agent, any agent, the command line, the core or nobody known. Agents
-  and roles are chosen by the name they have now, deactivated and removed ones too, and filtered on by
-  identifier, so also when they were called something else.
+- The record is filtered by period, by who acted, by whom or what an entry concerns, by category, by severity
+  (that one alone) and by kind, all together. The period is of whole days of the installation's time zone,
+  both ends included, and may be open on either. Who acted is one agent, any agent, the command line, the
+  core, an add-on or nobody known. Agents and roles are chosen by the name they have now, deactivated and
+  removed ones too, and filtered on by identifier, so also when they were called something else.
 - An export of the record has every entry of the filters, not only those the page shows, under the
   limits and the rules of the other exports: its size, its turns, how long it may take, and texts that
   a spreadsheet would take for a formula (see Statistics). It names a customer as it is called when
   the file is made, and one that is no longer there by its identifier. Among the values of a change, a
   text that could be read as more than one, or as a word of the API, is in quotation marks. It does
   not have its own entry.
-- An entry is kept for the record's retention time and then removed by the core, for good: 12 months
-  unless changed, from 6 to 120. The months are the calendar's, by UTC: an entry's time passes on the
-  same day and hour that many months later, or on the last day of a month that has no such day, so that
-  one of 31 August kept for 6 months goes on 28 February, or on the 29th. The core removes the entries
-  within about a minute, the oldest first, a few hundred at a time and one core at a time; what stops
-  it leaves the others for later.
+- An entry is kept for its retention time and then removed by the core, for good. Those of security have a
+  time of their own, 12 months unless changed, from 6 to 120; those of the other categories share another, 3
+  months unless changed, from 1 to 24. Each time removes its own entries only. The months are the calendar's,
+  by UTC: an entry's time passes on the same day and hour that many months later, or on the last day of a
+  month that has no such day, so that one of 31 August kept for 6 months goes on 28 February, or on the 29th.
+  The core removes the entries within about a minute, the oldest of each category first, a few hundred at a
+  time and one core at a time; what stops it leaves the others for later.
 - Whatever writes to the database, it refuses to change an entry, or to delete one whose time has not
-  passed. It judges by its own clock and by the retention time it holds, which it keeps within the
-  limits. An entry goes once its time has passed by the core's clock and by the database's.
-- Whoever reads the record reads its retention time, and only an agent with the Administrator role
-  changes it, in Administration. To shorten it they confirm how many entries that removes; when it
+  passed. It judges by its own clock and by the retention time it holds for the entry's category, which it
+  keeps within the limits. An entry goes once its time has passed by the core's clock and by the database's.
+- Whoever reads the record reads its retention times, and only an agent with the Administrator role
+  changes them, in Administration. To shorten one they confirm how many entries that removes; when it
   removes more by then, or nothing was confirmed, nothing changes and they are told how many. A longer
   time takes no confirmation, and brings back nothing. The change has an entry, with the time before and
   after; setting the same retention time changes nothing and has no entry.
@@ -388,19 +405,22 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - Trying a server sends it one test message, which is no entry, and saves nothing. The answer says that the
   server took it or gives one of a list of reasons, and nothing that the server sent, nor does the log. Each
   core tries two servers at a time, and refuses to try another until one ends.
-- Each kind of entry has one severity: critical, error, warning, notice or informational. Entries less
-  severe than the lowest one chosen, which is informational unless changed, are not sent and do not wait:
-  a change of it holds for the entries made from then on.
+- Entries less severe than the lowest severity chosen, which is informational unless changed, are not sent
+  and do not wait: a change of it holds for the entries made from then on.
+- The categories to send are chosen too, at least one: security, configuration and operation unless
+  changed. Entries of a category not chosen are not sent and do not wait. When a category is left out, what
+  still waits of it no longer does; one chosen again is sent from then on. The entry of the change has the
+  categories before and after.
 - Before a server is replaced, sent less or removed it is sent the entry of that change, whatever the lowest
-  severity it is sent. It is replaced when it is reached or checked in any other way. It has 5 seconds: then
-  the change goes ahead, and its entry says that the server did not confirm that it received it. Meanwhile
-  any other change of the server is refused, and no connection is begun to send the entries that wait. An
-  agent who is no longer an Administrator by then changes nothing.
-- Forwarding starts with the entry of the setting up. When the server is changed, the entries that wait
-  go to the new one, and so does the entry of the change if its lowest severity lets it. A server that stays
-  and will be sent less is sent it again until it confirms it, whatever its severity, and no more after that.
-  When the server is removed no connection is begun any more, not for the entries that wait either, and a
-  server set up later gets the entries from then on.
+  severity and the categories it is sent. It is replaced when it is reached or checked in any other way. It
+  has 5 seconds: then the change goes ahead, and its entry says that the server did not confirm that it
+  received it. Meanwhile any other change of the server is refused, and no connection is begun to send the
+  entries that wait. An agent who is no longer an Administrator by then changes nothing.
+- Forwarding starts with the entry of the setting up. When the server is changed, the entries that wait go to
+  the new one, and so does the entry of the change if its lowest severity and its categories let it. A server
+  that stays and will be sent less is sent it again until it confirms it, whatever its severity and category,
+  and no more after that. When the server is removed no connection is begun any more, not for the entries that
+  wait either, and a server set up later gets the entries from then on.
 - Entries are sent in the order of the record, one core at a time, and wait while the server does not
   take them, whatever becomes of the core meanwhile. One committed after a later one was sent goes after
   it. An entry counts as sent once the server has closed the connection that carried it, after the core

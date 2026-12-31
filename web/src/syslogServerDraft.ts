@@ -1,9 +1,10 @@
 // What the form of the syslog server holds: the server it starts from, what it asks the core for, and
 // whether the server there is will be told first.
-import type { SyslogServer, SyslogServerRequest, SyslogSeverity } from './api/client'
+import type { RecordCategory, SyslogServer, SyslogServerRequest, SyslogSeverity } from './api/client'
+import { severities } from './securityRecordWords'
 
-/** From the most severe, as RFC 5424 orders them. */
-export const severities: SyslogSeverity[] = ['critical', 'error', 'warning', 'notice', 'informational']
+/** The categories sent unless others are chosen, as the core has them (`syslog_server::USUAL_CATEGORIES`). */
+const usualCategories: readonly RecordCategory[] = ['security', 'configuration', 'operation']
 /** The port of syslog over TLS (RFC 5425), and the one it has by custom without encryption. */
 export const usualPort = (encrypted: boolean) => (encrypted ? 6514 : 514)
 
@@ -17,6 +18,7 @@ export interface Draft {
   ownAuthority: boolean
   authority: string
   lowest: SyslogSeverity
+  categories: readonly RecordCategory[]
 }
 
 export const draftOf = (server: SyslogServer | null): Draft => ({
@@ -27,6 +29,7 @@ export const draftOf = (server: SyslogServer | null): Draft => ({
   ownAuthority: Boolean(server?.certificate_authority),
   authority: server?.certificate_authority ?? '',
   lowest: server?.lowest_severity ?? 'informational',
+  categories: server?.categories ?? usualCategories,
 })
 
 export const requestOf = (draft: Draft): SyslogServerRequest => ({
@@ -36,6 +39,7 @@ export const requestOf = (draft: Draft): SyslogServerRequest => ({
   unencrypted_acknowledged: !draft.encrypted && draft.acknowledged,
   certificate_authority: draft.encrypted && draft.ownAuthority ? draft.authority : null,
   lowest_severity: draft.lowest,
+  categories: [...draft.categories],
 })
 
 /**
@@ -49,4 +53,5 @@ export function isToldFirst(server: SyslogServer, asked: SyslogServerRequest): b
     || asked.encrypted !== server.encrypted
     || (asked.certificate_authority ?? null) !== (server.certificate_authority ?? null)
     || place(asked.lowest_severity) < place(server.lowest_severity)
+    || server.categories.some((category) => !(asked.categories ?? usualCategories).includes(category))
 }
