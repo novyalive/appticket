@@ -83,7 +83,7 @@ async fn an_addon_lists_its_names_and_agents_pick_references_from_them(db: PgPoo
     // Switched off, the add-on's latest list is still there to pick from.
     crate::addons::set_enabled(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         false,
     )
@@ -94,7 +94,7 @@ async fn an_addon_lists_its_names_and_agents_pick_references_from_them(db: PgPoo
     assert_eq!(status, StatusCode::CREATED, "{json}");
     crate::addons::set_enabled(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         true,
     )
@@ -317,7 +317,7 @@ async fn an_addon_built_on_the_sdk_lists_its_names(db: PgPool) {
     let api = Client::new(&db).await;
     let registered = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],

@@ -11,9 +11,9 @@ use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::actor::Actor;
 use crate::error::{Error, Result, rule};
 use crate::roles::Permission;
+use crate::security_record::{self, Concerned, Recording, What};
 
 /// Event kinds the core records.
 pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED, TICKET_STATE_CHANGED];
@@ -129,12 +129,13 @@ fn read_the_same(one: &str, other: &str) -> bool {
 /// one shows. Only an Administrator does it, or the command line; no route reaches it.
 pub async fn register(
     db: &PgPool,
-    by: &Actor,
+    recording: Recording<'_>,
     name: &str,
     url: &str,
     events: &[String],
     scopes: &[String],
 ) -> Result<Registered> {
+    let by = recording.by;
     by.grant().require_administrator("register an add-on")?;
     let url = addon_url(url)?;
     if let Some(kind) = events.iter().find(|k| !EVENT_KINDS.contains(&k.as_str())) {
@@ -185,22 +186,67 @@ pub async fn register(
         ),
         other => other.into(),
     })?;
+    let what = What::AddonRegistered {
+        url: &url,
+        events,
+        scopes,
+    };
+    let entry =
+        security_record::write(&mut *tx, recording, what, &concerned(registered.id, name)).await?;
     tx.commit().await?;
+    entry.log();
     Ok(registered)
 }
 
-/// Switches an add-on on or off. While it is off its token is refused and its events wait.
-pub async fn set_enabled(db: &PgPool, by: &Actor, name: &str, enabled: bool) -> Result<()> {
-    by.grant().require(Permission::ManageAddons)?;
-    let changed = sqlx::query("UPDATE addons SET enabled = $2 WHERE name = $1")
-        .bind(name)
-        .bind(enabled)
-        .execute(db)
-        .await?
-        .rows_affected();
-    if changed == 0 {
-        return Err(Error::NotFound("add-on"));
+/// The add-on `id`, registered as `name`, as an entry of the security record concerns it.
+fn concerned(id: Uuid, name: &str) -> Concerned {
+    Concerned::Addon {
+        id,
+        name: name.to_owned(),
     }
+}
+
+/// An add-on as a change finds it.
+#[derive(sqlx::FromRow)]
+struct Held {
+    id: Uuid,
+    url: String,
+    enabled: bool,
+}
+
+/// The add-on called `name`, its row held until the transaction ends, so that the entry of a change
+/// says what that change found. Events are recorded for it meanwhile.
+async fn hold(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<Held> {
+    sqlx::query_as("SELECT id, url, enabled FROM addons WHERE name = $1 FOR NO KEY UPDATE")
+        .bind(name)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(Error::NotFound("add-on"))
+}
+
+/// Switches an add-on on or off. While it is off its token is refused and its events wait.
+pub async fn set_enabled(
+    db: &PgPool,
+    recording: Recording<'_>,
+    name: &str,
+    enabled: bool,
+) -> Result<()> {
+    recording.by.grant().require(Permission::ManageAddons)?;
+    let mut tx = db.begin().await?;
+    let addon = hold(&mut tx, name).await?;
+    if addon.enabled == enabled {
+        return Ok(());
+    }
+    sqlx::query("UPDATE addons SET enabled = $2 WHERE id = $1")
+        .bind(addon.id)
+        .bind(enabled)
+        .execute(&mut *tx)
+        .await?;
+    let what = What::AddonSwitched { on: enabled };
+    let entry =
+        security_record::write(&mut *tx, recording, what, &concerned(addon.id, name)).await?;
+    tx.commit().await?;
+    entry.log();
     Ok(())
 }
 
@@ -223,20 +269,33 @@ async fn retry_undelivered(tx: &mut Transaction<'_, Postgres>, addon: Uuid) -> R
 
 /// Changes where the core reaches an add-on, for its events and the reads of live details, from
 /// the next one on. Its undelivered events are retried there at once, and its token and event
-/// secret stay as they are. Only an Administrator does it, or the command line.
-pub async fn set_url(db: &PgPool, by: &Actor, name: &str, url: &str) -> Result<()> {
+/// secret stay as they are. The URL it has already only has them retried. Only an Administrator does
+/// it, or the command line.
+pub async fn set_url(db: &PgPool, recording: Recording<'_>, name: &str, url: &str) -> Result<()> {
+    let by = recording.by;
     by.grant()
         .require_administrator("change the URL of an add-on")?;
     let url = addon_url(url)?;
     let mut tx = db.begin().await?;
-    let id: Uuid = sqlx::query_scalar("UPDATE addons SET url = $2 WHERE name = $1 RETURNING id")
-        .bind(name)
-        .bind(&url)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(Error::NotFound("add-on"))?;
-    retry_undelivered(&mut tx, id).await?;
+    let addon = hold(&mut tx, name).await?;
+    let entry = if addon.url == url {
+        None
+    } else {
+        sqlx::query("UPDATE addons SET url = $2 WHERE id = $1")
+            .bind(addon.id)
+            .bind(&url)
+            .execute(&mut *tx)
+            .await?;
+        let what = What::AddonUrlChanged {
+            before: &addon.url,
+            after: &url,
+        };
+        let concerned = concerned(addon.id, name);
+        Some(security_record::write(&mut *tx, recording, what, &concerned).await?)
+    };
+    retry_undelivered(&mut tx, addon.id).await?;
     tx.commit().await?;
+    security_record::log(entry);
     Ok(())
 }
 
@@ -333,7 +392,8 @@ pub async fn read_shown_name<'e>(db: impl sqlx::PgExecutor<'e>, name: &str) -> R
 /// from then on, and its undelivered events, retried at once, go out signed with the new event
 /// secret, as do the core's reads of its live details. Only an Administrator does it, or the command
 /// line; no route reaches it.
-pub async fn new_token(db: &PgPool, by: &Actor, name: &str) -> Result<Registered> {
+pub async fn new_token(db: &PgPool, recording: Recording<'_>, name: &str) -> Result<Registered> {
+    let by = recording.by;
     by.grant()
         .require_administrator("issue an add-on a new token")?;
     let mut tx = db.begin().await?;
@@ -348,8 +408,11 @@ pub async fn new_token(db: &PgPool, by: &Actor, name: &str) -> Result<Registered
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::NotFound("add-on"))?;
+    let what = What::AddonSecretsIssued;
+    let entry = security_record::write(&mut *tx, recording, what, &concerned(id, name)).await?;
     retry_undelivered(&mut tx, id).await?;
     tx.commit().await?;
+    entry.log();
     Ok(Registered {
         id,
         token,
@@ -820,6 +883,7 @@ pub async fn caller(db: &PgPool, token: &str) -> Result<Option<Caller>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor::Actor;
     use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
     use std::sync::{Arc, Mutex};
 
@@ -838,7 +902,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                &Actor::command_line(),
+                crate::testing::recording(&Actor::command_line()),
                 "Assistant",
                 "http://127.0.0.1:1",
                 &kinds,
@@ -850,7 +914,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                &Actor::command_line(),
+                crate::testing::recording(&Actor::command_line()),
                 "assistant",
                 "ftp://x.test",
                 &kinds,
@@ -862,7 +926,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                &Actor::command_line(),
+                crate::testing::recording(&Actor::command_line()),
                 "assistant",
                 "http://x.test",
                 &["ticket.eaten".into()],
@@ -873,7 +937,7 @@ mod tests {
         );
         register(
             &db,
-            &Actor::command_line(),
+            crate::testing::recording(&Actor::command_line()),
             "assistant",
             "http://x.test/",
             &kinds,
@@ -884,7 +948,7 @@ mod tests {
         assert!(
             register(
                 &db,
-                &Actor::command_line(),
+                crate::testing::recording(&Actor::command_line()),
                 "assistant",
                 "http://y.test",
                 &kinds,
@@ -917,7 +981,7 @@ mod tests {
 
         let addon = register(
             &db,
-            &Actor::command_line(),
+            crate::testing::recording(&Actor::command_line()),
             "assistant",
             &url,
             &[MESSAGE_RECEIVED.into()],
@@ -947,9 +1011,14 @@ mod tests {
         assert_eq!(envelope["kind"], MESSAGE_RECEIVED);
         assert_eq!(envelope["data"]["subject"], "Printer jams");
 
-        set_enabled(&db, &Actor::command_line(), "assistant", false)
-            .await
-            .unwrap();
+        set_enabled(
+            &db,
+            crate::testing::recording(&Actor::command_line()),
+            "assistant",
+            false,
+        )
+        .await
+        .unwrap();
         assert!(
             caller(&db, &addon.token).await.unwrap().is_none(),
             "token refused while off"
@@ -961,9 +1030,14 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0);
         assert_eq!(list(&db).await.unwrap()[0].pending, 1, "the event waits");
-        set_enabled(&db, &Actor::command_line(), "assistant", true)
-            .await
-            .unwrap();
+        set_enabled(
+            &db,
+            crate::testing::recording(&Actor::command_line()),
+            "assistant",
+            true,
+        )
+        .await
+        .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
         assert!(caller(&db, &addon.token).await.unwrap().is_some());
     }
@@ -1021,7 +1095,7 @@ mod tests {
         let wrong = closed_url().await;
         register(
             &db,
-            &Actor::command_line(),
+            crate::testing::recording(&Actor::command_line()),
             "watchtower",
             &wrong,
             &[MESSAGE_RECEIVED.into()],
@@ -1039,9 +1113,14 @@ mod tests {
 
         let cli = Actor::command_line();
         let (right, received) = fake_addon_taking_events().await;
-        set_url(&db, &cli, "watchtower", &format!("{right}/"))
-            .await
-            .unwrap();
+        set_url(
+            &db,
+            crate::testing::recording(&cli),
+            "watchtower",
+            &format!("{right}/"),
+        )
+        .await
+        .unwrap();
         let shown = &list(&db).await.unwrap()[0];
         assert_eq!(shown.url, right, "kept as add keeps it, without the slash");
         assert_eq!((shown.failing, shown.last_error.as_deref()), (0, None));
@@ -1062,7 +1141,7 @@ mod tests {
     async fn a_new_url_is_checked_and_the_addon_must_exist(db: PgPool) {
         register(
             &db,
-            &Actor::command_line(),
+            crate::testing::recording(&Actor::command_line()),
             "watchtower",
             "http://x.test",
             &[],
@@ -1072,16 +1151,27 @@ mod tests {
         .unwrap();
         let cli = Actor::command_line();
         for url in ["not a url", "ftp://x.test"] {
-            let set = set_url(&db, &cli, "watchtower", url).await;
+            let set = set_url(&db, crate::testing::recording(&cli), "watchtower", url).await;
             assert!(matches!(set, Err(Error::Rule(_))), "{url}");
         }
         assert_eq!(list(&db).await.unwrap()[0].url, "http://x.test");
         assert!(matches!(
-            set_url(&db, &cli, "nobody", "http://y.test").await,
+            set_url(
+                &db,
+                crate::testing::recording(&cli),
+                "nobody",
+                "http://y.test"
+            )
+            .await,
             Err(Error::NotFound(_))
         ));
         assert!(matches!(
-            new_token(&db, &Actor::command_line(), "nobody").await,
+            new_token(
+                &db,
+                crate::testing::recording(&Actor::command_line()),
+                "nobody"
+            )
+            .await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1096,7 +1186,7 @@ mod tests {
         let (url, received) = fake_addon_taking_events().await;
         let old = register(
             &db,
-            &Actor::command_line(),
+            crate::testing::recording(&Actor::command_line()),
             "watchtower",
             &url,
             &[MESSAGE_RECEIVED.into()],
@@ -1107,20 +1197,34 @@ mod tests {
         let customer = crate::testing::customer(&db, "Brightfield").await;
         let asset =
             crate::testing::supplied_asset(&db, customer, "SRV-01", "watchtower", "host-1").await;
-        set_enabled(&db, &Actor::command_line(), "watchtower", false)
-            .await
-            .unwrap();
+        set_enabled(
+            &db,
+            crate::testing::recording(&Actor::command_line()),
+            "watchtower",
+            false,
+        )
+        .await
+        .unwrap();
         emit_one(&db).await;
 
-        let new = new_token(&db, &Actor::command_line(), "watchtower")
-            .await
-            .unwrap();
+        let new = new_token(
+            &db,
+            crate::testing::recording(&Actor::command_line()),
+            "watchtower",
+        )
+        .await
+        .unwrap();
         assert_eq!(new.id, old.id);
         assert_ne!(new.token, old.token);
         assert_ne!(new.event_secret, old.event_secret);
-        set_enabled(&db, &Actor::command_line(), "watchtower", true)
-            .await
-            .unwrap();
+        set_enabled(
+            &db,
+            crate::testing::recording(&Actor::command_line()),
+            "watchtower",
+            true,
+        )
+        .await
+        .unwrap();
         assert!(
             caller(&db, &old.token).await.unwrap().is_none(),
             "old token"
@@ -1156,7 +1260,7 @@ mod tests {
         let wrong = closed_url().await;
         register(
             &db,
-            &Actor::command_line(),
+            crate::testing::recording(&Actor::command_line()),
             "watchtower",
             &wrong,
             &[MESSAGE_RECEIVED.into()],
@@ -1177,9 +1281,13 @@ mod tests {
             .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 0, "its delay");
 
-        let new = new_token(&db, &Actor::command_line(), "watchtower")
-            .await
-            .unwrap();
+        let new = new_token(
+            &db,
+            crate::testing::recording(&Actor::command_line()),
+            "watchtower",
+        )
+        .await
+        .unwrap();
         assert_eq!(deliver_due(&db, &client).await.unwrap(), 1);
         let (headers, body) = received.events.lock().unwrap().pop().unwrap();
         assert!(signed_with(&headers, &new.event_secret, &body));

@@ -91,7 +91,7 @@ impl Desk {
             .unwrap();
         crate::addons::register(
             db,
-            &crate::actor::Actor::command_line(),
+            crate::testing::recording(&crate::actor::Actor::command_line()),
             "watchtower",
             "http://127.0.0.1:9",
             &[],

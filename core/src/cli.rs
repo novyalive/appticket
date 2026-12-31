@@ -347,7 +347,10 @@ pub async fn sign_in(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Actor::command_line();
+    let recording = Recording {
+        by: &Actor::command_line(),
+        clock: &Clock::system(),
+    };
     let switch = match command {
         SignInCommand::Local { switch } => switch,
         SignInCommand::EmailLink { provider, switch } => {
@@ -361,14 +364,14 @@ pub async fn sign_in(
             writeln!(out, "local sign-in is {}", if on { "on" } else { "off" })?;
         }
         Some(LocalSignIn::On) => {
-            crate::local_sign_in::switch_on(db, &cli)
+            crate::local_sign_in::switch_on(db, recording)
                 .await
                 .map_err(fail)?;
             writeln!(out, "local sign-in is on")?;
         }
         Some(LocalSignIn::Off { provider }) => {
             let config = provider.config()?;
-            let ended = crate::local_sign_in::switch_off(db, &cli, config.is_some())
+            let ended = crate::local_sign_in::switch_off(db, recording, config.is_some())
                 .await
                 .map_err(fail)?;
             let sessions = if ended == 1 { "session" } else { "sessions" };
@@ -390,7 +393,10 @@ async fn email_link(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Actor::command_line();
+    let recording = Recording {
+        by: &Actor::command_line(),
+        clock: &Clock::system(),
+    };
     match switch {
         None => {
             let on = crate::email_link::switched_on(db).await.map_err(fail)?;
@@ -407,11 +413,13 @@ async fn email_link(
             }
         }
         Some(EmailLinkSwitch::On) => {
-            crate::email_link::switch_on(db, &cli).await.map_err(fail)?;
+            crate::email_link::switch_on(db, recording)
+                .await
+                .map_err(fail)?;
             writeln!(out, "the portal's e-mail link is on")?;
         }
         Some(EmailLinkSwitch::Off { provider }) => {
-            let ended = crate::email_link::switch_off(db, &cli, provider.config()?.is_some())
+            let ended = crate::email_link::switch_off(db, recording, provider.config()?.is_some())
                 .await
                 .map_err(fail)?;
             let sessions = if ended == 1 { "session" } else { "sessions" };
@@ -636,7 +644,10 @@ fn print_credentials(credentials: &crate::addons::Registered) {
 
 pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
-    let cli = Actor::command_line();
+    let recording = Recording {
+        by: &Actor::command_line(),
+        clock: &Clock::system(),
+    };
     // The refusal of a name no add-on has, with the name and where the names are.
     let unknown = |name: &str| {
         let name = name.to_owned();
@@ -654,7 +665,7 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
             events,
             scopes,
         } => {
-            let added = crate::addons::register(db, &cli, &name, &url, &events, &scopes)
+            let added = crate::addons::register(db, recording, &name, &url, &events, &scopes)
                 .await
                 .map_err(fail)?;
             print_credentials(&added);
@@ -672,17 +683,17 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
                 );
             }
         }
-        AddonCommand::Enable { name } => crate::addons::set_enabled(db, &cli, &name, true)
+        AddonCommand::Enable { name } => crate::addons::set_enabled(db, recording, &name, true)
             .await
             .map_err(unknown(&name))?,
-        AddonCommand::Disable { name } => crate::addons::set_enabled(db, &cli, &name, false)
+        AddonCommand::Disable { name } => crate::addons::set_enabled(db, recording, &name, false)
             .await
             .map_err(unknown(&name))?,
-        AddonCommand::SetUrl { name, url } => crate::addons::set_url(db, &cli, &name, &url)
+        AddonCommand::SetUrl { name, url } => crate::addons::set_url(db, recording, &name, &url)
             .await
             .map_err(unknown(&name))?,
         AddonCommand::NewToken { name } => {
-            let issued = crate::addons::new_token(db, &cli, &name)
+            let issued = crate::addons::new_token(db, recording, &name)
                 .await
                 .map_err(unknown(&name))?;
             print_credentials(&issued);

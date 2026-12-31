@@ -64,7 +64,9 @@ mod remote_access;
 mod requesters_within_access;
 mod security_record;
 mod security_record_changes;
+mod security_record_commands;
 mod security_record_export;
+mod security_record_installation;
 mod security_record_retention;
 mod security_record_search;
 mod services_within_access;
@@ -157,7 +159,7 @@ async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client
     let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
     let registered = crate::addons::register(
         db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         name,
         "http://127.0.0.1:9",
         &[],
@@ -693,9 +695,13 @@ async fn with_local_sign_in_off_a_password_is_refused_the_same_way_for_every_acc
     let (_, options) = anonymous.call("GET", "/api/session/options", None).await;
     assert_eq!(options["local_sign_in"], true);
 
-    crate::local_sign_in::switch_off(&db, &crate::actor::Actor::command_line(), true)
-        .await
-        .unwrap();
+    crate::local_sign_in::switch_off(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        true,
+    )
+    .await
+    .unwrap();
     let (status, _) = api.call("GET", "/api/session", None).await;
     assert_eq!(
         status,
@@ -1120,7 +1126,7 @@ async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: P
         .unwrap();
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -1206,7 +1212,7 @@ async fn asset_kinds_are_managed_through_the_api(db: PgPool) {
     // Add-ons keep reading an asset's kind by its name.
     let addon = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         "http://127.0.0.1:9",
         &[],
@@ -1235,7 +1241,7 @@ async fn an_addon_calls_with_its_token_and_receives_messages(db: PgPool) {
     let api = Client::new(&db).await;
     let addon = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         "http://127.0.0.1:9",
         &[crate::addons::MESSAGE_RECEIVED.into()],
@@ -1308,7 +1314,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
     let api = Client::new(&db).await;
     let watchtower = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         &url,
         &[crate::addons::TICKET_STATE_CHANGED.into()],
@@ -1318,7 +1324,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
     .unwrap();
     crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         &url,
         &[crate::addons::TICKET_OPENED.into()],
@@ -1404,7 +1410,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     let message = testing::inbox_message(&db, "ada@brightfield.test").await;
     let limited = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -1414,7 +1420,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     .unwrap();
     let assistant = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         "http://127.0.0.1:9",
         &[],
@@ -1459,7 +1465,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
     );
     let full = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "full",
         "http://127.0.0.1:9",
         &[],
@@ -1650,7 +1656,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
     let number = testing::ticket(&db, customer, None, "<one@brightfield.test>").await;
     let addon = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         "http://127.0.0.1:1",
         &[],
@@ -2008,7 +2014,7 @@ async fn a_requester_with_several_addresses_through_the_api(db: PgPool) {
     // Add-ons find the requester's tickets by any of the addresses.
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2153,7 +2159,7 @@ async fn a_requester_s_page_through_the_api(db: PgPool) {
     // Internal notes and the other details stay with the agents: add-ons never see them.
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2484,7 +2490,7 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
 
     let directory = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -2504,7 +2510,7 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
 
     let blind = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "blind",
         "http://127.0.0.1:9",
         &[],
@@ -2780,7 +2786,7 @@ async fn add_ons_do_not_read_key_requesters(db: PgPool) {
     let n = testing::ticket(&db, brightfield, None, "alert@monitor.test").await;
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2821,7 +2827,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
         .unwrap();
     let watchtower = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -2831,7 +2837,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
     .unwrap();
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -2940,7 +2946,7 @@ async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
     let brightfield = testing::customer(&db, "Brightfield").await;
     let watchtower = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -2953,7 +2959,7 @@ async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
     .unwrap();
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],
@@ -3109,7 +3115,7 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
         .collect();
     let everything = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "watchtower",
         "http://127.0.0.1:9",
         &[],
@@ -3416,7 +3422,7 @@ async fn announcements_are_sent_and_listed_through_the_api(db: PgPool) {
 
     let reader = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "reader",
         "http://127.0.0.1:9",
         &[],

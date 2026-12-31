@@ -56,7 +56,11 @@ async fn switch_figures_per_agent(
         .customer_access
         .require_all(figures_per_agent::SWITCH)?;
     agent.grant.require(Permission::ManageRoles)?;
-    figures_per_agent::switch(&state.db, &state.clock, &actor, on, acknowledged).await?;
+    let core = state.clone();
+    let switched = state.to_its_end(async move {
+        figures_per_agent::switch(&core.db, core.recording(&actor), on, acknowledged).await
+    });
+    switched.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 

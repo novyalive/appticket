@@ -224,7 +224,7 @@ mod tests {
         // Switched off, its latest list still shows.
         crate::addons::set_enabled(
             &db,
-            &crate::actor::Actor::command_line(),
+            crate::testing::recording(&crate::actor::Actor::command_line()),
             "watchtower",
             false,
         )

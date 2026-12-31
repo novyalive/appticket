@@ -152,6 +152,14 @@ now: the only critical entry is that of a removal, which has no server left to g
 | Permissions of the role changed | `role.permissions_changed` | warning |
 | Role made the default for new agents | `role.made_default` | warning |
 | Customer access of new agents changed | `new_agents.customer_access_changed` | warning |
+| URL of the add-on changed | `addon.url_changed` | warning |
+| New token and event secret issued | `addon.secrets_issued` | warning |
+| Local sign-in switched on | `local_sign_in.switched_on` | warning |
+| Local sign-in switched off | `local_sign_in.switched_off` | warning |
+| Portal's e-mail link switched on | `portal_email_link.switched_on` | warning |
+| Portal's e-mail link switched off | `portal_email_link.switched_off` | warning |
+| Figures per agent turned on | `figures_per_agent.turned_on` | warning |
+| Figures per agent turned off | `figures_per_agent.turned_off` | warning |
 | Retention time changed | `security_record.retention_changed` | warning |
 | Syslog server changed | `syslog_server.changed` | warning |
 | Agent added | `agent.added` | notice |
@@ -165,6 +173,11 @@ now: the only critical entry is that of a removal, which has no server left to g
 | Role added | `role.created` | notice |
 | Role renamed | `role.renamed` | notice |
 | Role removed | `role.removed` | notice |
+| Add-on registered | `addon.registered` | notice |
+| Add-on switched on | `addon.switched_on` | notice |
+| Add-on switched off | `addon.switched_off` | notice |
+| Sessions with a local password ended | `local_sign_in.sessions_ended` | notice |
+| Portal sessions with an e-mail link ended | `portal_email_link.sessions_ended` | notice |
 | Security record exported | `security_record.exported` | notice |
 | Statistics exported | `statistics.exported` | notice |
 | Syslog server set up | `syslog_server.set_up` | notice |

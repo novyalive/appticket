@@ -39,6 +39,19 @@ const subjects = {
   'role.permissions_changed': 'roles',
   'role.made_default': 'roles',
   'role.removed': 'roles',
+  'addon.registered': 'addons',
+  'addon.switched_on': 'addons',
+  'addon.switched_off': 'addons',
+  'addon.url_changed': 'addons',
+  'addon.secrets_issued': 'addons',
+  'local_sign_in.switched_on': 'settings',
+  'local_sign_in.switched_off': 'settings',
+  'local_sign_in.sessions_ended': 'settings',
+  'portal_email_link.switched_on': 'settings',
+  'portal_email_link.switched_off': 'settings',
+  'portal_email_link.sessions_ended': 'settings',
+  'figures_per_agent.turned_on': 'settings',
+  'figures_per_agent.turned_off': 'settings',
   'security_record.retention_changed': 'record',
   'syslog_server.set_up': 'record',
   'syslog_server.changed': 'record',
@@ -48,7 +61,7 @@ const subjects = {
 } as const satisfies Record<Kind, string>
 
 /** The kinds of entry to filter on, by what they are about. */
-export const securityRecordKinds = (['signIns', 'agents', 'roles', 'exports', 'record'] as const).map((subject) => (
+export const securityRecordKinds = (['signIns', 'agents', 'roles', 'addons', 'settings', 'exports', 'record'] as const).map((subject) => (
   { subject, kinds: (Object.keys(subjects) as Kind[]).filter((kind) => subjects[kind] === subject) }))
 
 /** The kind of entry that `written` names, '' for none. */
@@ -64,6 +77,11 @@ interface Values {
   customer_access?: { kind: 'all' | 'none' } | { kind: 'list'; customer_ids: string[] }
   has_local_password?: boolean
   identity_providers?: string[]
+  /** Without a user name, password, query and fragment; null for one that could not be read. */
+  url?: string | null
+  events?: string[]
+  scopes?: string[]
+  sessions_ended?: number
   host?: string
   port?: number
   authority_fingerprints?: string[]
@@ -149,6 +167,16 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
     ]
     value(t('agents.signIn.identityProvider'), undefined, changed.join(', '))
   }
+
+  if (old.url && old.url === now.url) {
+    lines.push(t('securityRecord.value.whole', { what: t('securityRecord.url'), value: now.url }), t('securityRecord.urlPartNotKept'))
+  } else {
+    value(t('securityRecord.url'), old.url ?? undefined, now.url ?? undefined)
+  }
+  value(t('addons.events'), undefined, now.events?.join(', ') || undefined)
+  value(t('addons.scopes'), undefined, now.scopes?.join(', ') || undefined)
+  if (kind === 'addon.registered') lines.push(t('securityRecord.kind.addon.secrets_issued'))
+  if (now.sessions_ended !== undefined) lines.push(t('securityRecord.sessionsEnded', { count: now.sessions_ended }))
 
   value(t('syslogServer.host'), old.host, now.host)
   value(t('syslogServer.port'), old.port?.toString(), now.port?.toString())
@@ -244,15 +272,15 @@ export const byWhom = Object.keys({
   agent: true, command_line: true, core: true, nobody: true,
 } satisfies Record<Schemas['ByWhom'], true>) as Schemas['ByWhom'][]
 export const concerned = Object.keys({
-  agent: true, unknown_account: true, role: true, new_agents: true, security_record: true, statistics: true,
-  syslog_server: true,
+  agent: true, unknown_account: true, role: true, new_agents: true, addon: true, local_sign_in: true,
+  portal_email_link: true, figures_per_agent: true, security_record: true, statistics: true, syslog_server: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Who did it: an agent by the name they had, or whoever was no agent. */
 export const byWhomWords = (t: T, { by_whom, by_name }: Pick<SecurityRecordEntry, 'by_whom' | 'by_name'>): string =>
   by_name ?? t(`securityRecord.by.${by_whom}`)
 
-/** What it concerns, by the name it had; an account that no agent has, the record and the syslog server are only said to be so. */
+/** What it concerns, by the name it had; an account that no agent has, and what there is one of, are only said to be so. */
 export const concernsWords = (
   t: T,
   { concerns, concerns_name }: Pick<SecurityRecordEntry, 'concerns' | 'concerns_name'>,

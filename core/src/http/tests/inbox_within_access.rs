@@ -519,7 +519,7 @@ async fn accepting_a_proposal_sorts_only_within_the_access(db: PgPool) {
     let ada_again = testing::inbox_message(&db, "ada@brightfield.test").await;
     let assistant = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         "http://127.0.0.1:9",
         &[],
@@ -574,7 +574,7 @@ async fn a_ticket_from_the_inbox_registers_a_new_address_only_at_the_customer_s_
     crate::customers::offboard(&db, desk.oakmont).await.unwrap();
     let assistant = crate::addons::register(
         &db,
-        &crate::actor::Actor::command_line(),
+        crate::testing::recording(&crate::actor::Actor::command_line()),
         "assistant",
         "http://127.0.0.1:9",
         &[],

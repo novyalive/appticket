@@ -790,7 +790,7 @@ async fn the_upgrade_fills_the_history_from_the_recorded_changes_of_state(db: Pg
     let oakmont = testing::customer(&db, "Oakmont").await;
     let ada = testing::requester(&db, brightfield, ADA).await;
     let omar = testing::agent(&db, "omar@northgate.test").await;
-    let watchtower = testing::addon(&db, "watchtower").await;
+    let watchtower = testing::addon_before_the_record(&db, "watchtower").await;
     let ticket = async |state: &str| {
         ticket_there_was(&db, brightfield, Some(ada), "Printer jams", state, 20).await
     };
@@ -837,7 +837,7 @@ async fn the_upgrade_fills_the_history_from_the_recorded_changes_of_state(db: Pg
         "UPDATE tickets SET priority = 'urgent', opened_by_addon_id = $2 WHERE number = $1",
     )
     .bind(moved_once)
-    .bind(watchtower.id)
+    .bind(watchtower)
     .execute(&db)
     .await
     .unwrap();

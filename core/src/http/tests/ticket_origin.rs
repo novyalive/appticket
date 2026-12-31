@@ -411,11 +411,11 @@ async fn the_upgrade_fills_the_origin_of_the_tickets_there_are(db: PgPool) {
     expected.push((offboarded, "agent", "an agent, for one offboarded"));
 
     // Opened by an add-on, then attached an older message with its very title.
-    let watchtower = testing::addon(&db, "watchtower").await;
+    let watchtower = testing::addon_before_the_record(&db, "watchtower").await;
     let by_addon = ticket_there_was(&db, brightfield, None, "Disk full", "open", 20).await;
     sqlx::query("UPDATE tickets SET opened_by_addon_id = $2 WHERE number = $1")
         .bind(by_addon)
-        .bind(watchtower.id)
+        .bind(watchtower)
         .execute(&db)
         .await
         .unwrap();

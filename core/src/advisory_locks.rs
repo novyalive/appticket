@@ -16,8 +16,8 @@
 //!    entry it may write in the security record; an add-on's ticket reference as it opens a ticket;
 //!    [`ADDON_NAMES`], then the add-ons and their undelivered events; an add-on's list of names or of
 //!    conflicts, taken with nothing else.
-//! 2. The settings of the installation (`installation_settings`): whoever changes them takes after
-//!    them only the sessions and portal links that end with the change, so that a session being
+//! 2. The settings of the installation (`installation_settings`): whoever changes them, and a core that
+//!    starts, takes after them only the sessions and portal links that end then, so that a session being
 //!    opened reads them when it is written, after whose it is. The retention time of the security
 //!    record is changed as a session is opened: the agent who changes it is taken first, and nothing
 //!    after the settings.

@@ -742,12 +742,12 @@ async fn an_attempt_whose_client_goes_away_is_recorded_all_the_same(db: PgPool) 
 #[sqlx::test]
 async fn a_password_while_local_sign_in_is_off_leaves_no_entry(db: PgPool) {
     let api = Client::new(&db).await;
-    crate::local_sign_in::switch_off(&db, &Actor::command_line(), true)
+    crate::local_sign_in::switch_off(&db, crate::testing::recording(&Actor::command_line()), true)
         .await
         .unwrap();
     let answer = sign_in_from(&api.state, OFFICE, &[], MARCO, "pw").await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
-    crate::local_sign_in::switch_on(&db, &Actor::command_line())
+    crate::local_sign_in::switch_on(&db, crate::testing::recording(&Actor::command_line()))
         .await
         .unwrap();
     let reader = another_session(&api, MARCO, "pw").await;

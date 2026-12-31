@@ -1756,9 +1756,13 @@ async fn with_the_e_mail_link_off_requesters_sign_in_through_the_provider_only(d
     let through_provider = super::portal_identity_provider::ada_through(&state).await;
 
     assert_eq!(
-        crate::email_link::switch_off(&db, &crate::actor::Actor::command_line(), true)
-            .await
-            .unwrap(),
+        crate::email_link::switch_off(
+            &db,
+            crate::testing::recording(&crate::actor::Actor::command_line()),
+            true
+        )
+        .await
+        .unwrap(),
         1
     );
     assert_eq!(
@@ -1782,9 +1786,12 @@ async fn with_the_e_mail_link_off_requesters_sign_in_through_the_provider_only(d
         "ada@brightfield.test"
     );
 
-    crate::email_link::switch_on(&db, &crate::actor::Actor::command_line())
-        .await
-        .unwrap();
+    crate::email_link::switch_on(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+    )
+    .await
+    .unwrap();
     assert_eq!(sign_in_options(&portal).await["email_link"], true);
     let link = link_for(&state, "ada@brightfield.test").await;
     assert_eq!(follow(&portal, &link, "en").await.0, StatusCode::OK);
@@ -1794,9 +1801,13 @@ async fn with_the_e_mail_link_off_requesters_sign_in_through_the_provider_only(d
 #[sqlx::test]
 async fn a_link_sent_as_the_e_mail_link_goes_off_opens_nothing(db: PgPool) {
     ada(&db).await;
-    crate::email_link::switch_off(&db, &crate::actor::Actor::command_line(), true)
-        .await
-        .unwrap();
+    crate::email_link::switch_off(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        true,
+    )
+    .await
+    .unwrap();
     // Asked from a core that did not see the switch yet: no provider there, so links go out.
     let late = AppState::for_tests(&db);
     let link = link_for(&late, "ada@brightfield.test").await;
@@ -1813,9 +1824,13 @@ async fn a_link_sent_as_the_e_mail_link_goes_off_opens_nothing(db: PgPool) {
 #[sqlx::test]
 async fn without_a_provider_the_e_mail_link_works_though_switched_off(db: PgPool) {
     ada(&db).await;
-    crate::email_link::switch_off(&db, &crate::actor::Actor::command_line(), true)
-        .await
-        .unwrap();
+    crate::email_link::switch_off(
+        &db,
+        crate::testing::recording(&crate::actor::Actor::command_line()),
+        true,
+    )
+    .await
+    .unwrap();
     let state = AppState::for_tests(&db);
     let portal = Client::anonymous(state.clone());
     assert_eq!(

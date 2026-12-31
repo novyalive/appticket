@@ -717,16 +717,7 @@ async fn the_upgrade_says_how_messages_were_sorted_where_it_is_known(db: PgPool)
     let attached_later = received(Some(same_title), "Called about the badge", 7).await;
     expected.push((attached_later, None));
 
-    crate::addons::register(
-        &db,
-        &crate::actor::Actor::command_line(),
-        "assistant",
-        "http://127.0.0.1:9",
-        &[],
-        &[],
-    )
-    .await
-    .unwrap();
+    testing::addon_before_the_record(&db, "assistant").await;
     let accepted = async |message: Uuid, content: Value| {
         sqlx::query(
             "INSERT INTO proposals (id, addon_id, message_id, kind, content, rationale, state,

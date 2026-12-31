@@ -2,9 +2,9 @@
 //! the identity provider, each behind its permission (ADR 0007). All of it belongs to the whole
 //! installation and needs access to all customers too, checked first (ADR 0012): for agents and
 //! roles, so that nobody widens their own customer access or anyone else's. Secrets never leave:
-//! no password hashes, add-on tokens, mail credentials or client secrets. What changes agents, roles
-//! or customer access is carried to its end ([`AppState::to_its_end`]), so that its entry in the
-//! security record has its line in the core's log too.
+//! no password hashes, add-on tokens, mail credentials or client secrets. What changes agents, roles,
+//! customer access or an add-on's URL and switch is carried to its end ([`AppState::to_its_end`]), so
+//! that its entry in the security record has its line in the core's log too.
 
 use axum::{
     Json,
@@ -499,7 +499,11 @@ async fn set_addon_enabled(
     Json(switch): Json<Switch>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
-    crate::addons::set_enabled(&state.db, &actor, &name, switch.enabled).await?;
+    let core = state.clone();
+    let switched = state.to_its_end(async move {
+        crate::addons::set_enabled(&core.db, core.recording(&actor), &name, switch.enabled).await
+    });
+    switched.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -524,7 +528,11 @@ async fn set_addon_url(
     Json(body): Json<AddonUrl>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
-    crate::addons::set_url(&state.db, &actor, &name, &body.url).await?;
+    let core = state.clone();
+    let changed = state.to_its_end(async move {
+        crate::addons::set_url(&core.db, core.recording(&actor), &name, &body.url).await
+    });
+    changed.await??;
     Ok(StatusCode::NO_CONTENT)
 }
 

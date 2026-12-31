@@ -287,6 +287,27 @@ impl SessionStore {
         }
     }
 
+    /// Deletes every session opened with `$1`, returning how many were still live (opened after `$2`,
+    /// active after `$3`).
+    fn end_all_statement(self) -> &'static str {
+        match self {
+            SessionStore::Agents => {
+                "WITH ended AS (
+                     DELETE FROM agent_sessions WHERE opened_with = $1
+                     RETURNING created_at > $2 AND last_active_at > $3 AS was_live
+                 )
+                 SELECT count(*) FILTER (WHERE was_live) FROM ended"
+            }
+            SessionStore::Requesters => {
+                "WITH ended AS (
+                     DELETE FROM requester_sessions WHERE opened_with = $1
+                     RETURNING created_at > $2 AND last_active_at > $3 AS was_live
+                 )
+                 SELECT count(*) FILTER (WHERE was_live) FROM ended"
+            }
+        }
+    }
+
     /// Deletes up to 1000 sessions ended by `$1` (opened at or before) or `$2` (last active at or
     /// before), without waiting for a row another request holds.
     fn forget_statement(self) -> &'static str {
@@ -345,6 +366,23 @@ pub async fn live_session(
             time_left: limits.remaining(opened_at, last_active_at, now),
         }
     }))
+}
+
+/// Ends every session in `store` opened with `opened_with`. Returns how many were still live by `limits`:
+/// the others had ended on their own.
+pub async fn end_all_opened_with(
+    tx: &mut PgConnection,
+    store: SessionStore,
+    opened_with: OpenedWith,
+    limits: &SessionLimits,
+) -> sqlx::Result<i64> {
+    let (opened_since, active_since) = limits.live_since(limits.now());
+    sqlx::query_scalar(store.end_all_statement())
+        .bind(opened_with.as_str())
+        .bind(opened_since)
+        .bind(active_since)
+        .fetch_one(tx)
+        .await
 }
 
 /// Deletes the sessions that have ended, agents' and requesters', with the ID tokens agents'

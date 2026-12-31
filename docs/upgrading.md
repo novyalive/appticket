@@ -33,14 +33,15 @@ the one before may not run on the database they leave: going back then means res
   in **Your account** ([the guide](guide/README.md#your-single-key-shortcuts)). They stay on for
   everyone until then.
 - The core keeps a [security record](guide/administration.md#security-record) of agents' sign-ins,
-  failed ones and sign-outs, of every change to agents, roles and customer access, also from the
-  command line, and of every export agents make, which Administration shows. It starts empty: nothing
+  failed ones and sign-outs, of every change to agents, roles, customer access, add-ons, local sign-in,
+  the portal's e-mail link and figures per agent, also from the command line, and of every export agents
+  make, which Administration shows. It starts empty: nothing
   from before the upgrade is in it. The permission to read it (`security_record.view`) goes to no role
   there before; the Administrator role allows it, as it allows every other. Each entry also goes to
   the core's log, at the level `info` that `HD_LOG` has unless you set it. Its line `security record`
   takes the place of `signed in through the identity provider`, and the one of a sign-in refused there
-  keeps the reason but no longer says who the identity provider named. An `hd` command that changes
-  agents or roles writes such a line on standard error; what it prints on standard output is as
+  keeps the reason but no longer says who the identity provider named. An `hd` command that makes
+  one of these changes writes such a line on standard error; what it prints on standard output is as
   before.
 - An entry of the security record is removed by itself after its retention time, 12 months. An agent with
   the Administrator role changes it in Administration, from 6 to 120 months
@@ -60,6 +61,9 @@ the one before may not run on the database they leave: going back then means res
 - **Each `GET /api/statistics/export` leaves an entry in the security record,** with its period and its
   filters. A script that exports often adds as many. When the entry cannot be written there is no file
   (500). `POST /api/statistics/export/pdf` is what the page records a PDF with.
+- The changes that leave an entry fail when it cannot be written (500, or the `hd` command fails): nothing
+  changes then. The core does not start either when it cannot write the entry of the sessions it ends as
+  it starts with local sign-in or the portal's e-mail link off.
 - `GET /api/admin/security-record/retention` reads how many months its entries are kept, with the same
   permission and access. `PUT` there changes it, for an agent with the Administrator role: `{"months": 24}`.
   A shorter time also takes `removes`, how many entries it removes, which
