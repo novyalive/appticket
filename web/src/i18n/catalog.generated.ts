@@ -1806,6 +1806,8 @@ export interface Messages {
   "securityRecord.export.from": { plural: false; placeholders: "day"; tags: never }
   "securityRecord.export.to": { plural: false; placeholders: "day"; tags: never }
   "securityRecord.export.noFilter": { plural: false; placeholders: never; tags: never }
+  "securityRecord.export.csv": { plural: false; placeholders: never; tags: never }
+  "securityRecord.export.pdf": { plural: false; placeholders: never; tags: never }
   "securityRecord.allCustomers": { plural: false; placeholders: never; tags: never }
   "securityRecord.noCustomer": { plural: false; placeholders: never; tags: never }
   "securityRecord.customersGone": { plural: true; placeholders: "count"; tags: never }

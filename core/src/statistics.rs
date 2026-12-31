@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Result, rule};
 use crate::figures_per_agent::{self, FiguresPerAgent};
+use crate::long_reads::one_moment;
 use crate::migrations;
 use crate::parents::ticket_is_parent;
 use crate::proposals::{self, proposal_names_only_within};
@@ -355,8 +356,7 @@ pub use agents::{Agent, agents_to_filter_on};
 pub use changed_tickets::ChangedTickets;
 pub use customers::{CustomersFigures, customers};
 pub use deadlines::{DeadlinesNow, MissedDeadline};
-pub(crate) use export::{GIVEN_UP, limit_each_query};
-pub use export::{Language, Making, TicketsCovered, tickets_file, took_too_long};
+pub use export::{ExportCovered, Making, pdf_covered, tickets_file};
 pub use inbox_messages::InboxFigure;
 pub use times::{Hours, TimesFigures, times};
 use times::{HoursCounted, Taken, TimeFigure};
@@ -783,20 +783,6 @@ pub async fn overview(
             })
             .collect(),
     })
-}
-
-/// A transaction whose reads are all of one moment, and which joins without parallel hash tables:
-/// over years of tickets one that the parallel workers share takes more shared memory than a container
-/// gives the database unless told to, 64 MB, and the read would fail. Each worker can still make its own.
-pub(crate) async fn one_moment(db: &PgPool) -> Result<Transaction<'static, Postgres>> {
-    let mut tx = db.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("SET LOCAL enable_parallel_hash = off")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
 }
 
 /// The tickets open now, in all and by when they were opened.

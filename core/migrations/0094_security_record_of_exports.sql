@@ -1,6 +1,6 @@
--- The security record also tells of the files agents export, those of the statistics and that of the
--- record itself (docs/domain-rules.md, "Security record"): the entry says with what each was asked for
--- in `after`. The entries there stay as they are.
+-- The security record also tells of what agents export, the statistics and the record itself
+-- (docs/domain-rules.md, "Security record"): the entry says with what each was asked for in `after`.
+-- The entries there stay as they are.
 ALTER TABLE security_record
     DROP CONSTRAINT security_record_kind_check,
     ADD CONSTRAINT security_record_kind_check CHECK (kind IN (

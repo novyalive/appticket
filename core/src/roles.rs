@@ -68,7 +68,7 @@ pub enum Permission {
     /// (ADR 0021).
     #[serde(rename = "agents.view_figures")]
     ViewFiguresOfOtherAgents,
-    /// Reading the security record, with access to all customers.
+    /// Reading and exporting the security record, with access to all customers: also who exported data.
     #[serde(rename = "security_record.view")]
     ViewSecurityRecord,
 }

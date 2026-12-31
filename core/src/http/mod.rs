@@ -16,6 +16,7 @@ use axum::{
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use time::Date;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
@@ -28,8 +29,9 @@ use crate::pages::Before;
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::sign_in_limits::{Guarded, SignInLimits};
-use crate::slas::{Day, PriorityTime, SlaRefused};
+use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
+use crate::spreadsheet::Language;
 use crate::ticket_deadlines::Kind;
 use crate::waiting::WaitingRefused;
 use crate::working_time::NoAnswer;
@@ -866,6 +868,33 @@ fn sentence(text: &str) -> String {
         out.push('.');
     }
     out
+}
+
+/// A day that a period starts or ends with.
+fn day(written: &str) -> Result<Date, ApiError> {
+    year_month_day(written).ok_or_else(|| {
+        ApiError::BadRequest(
+            "the days of a period are written as year, month and day, such as 2026-11-27, and are \
+             days of the calendar"
+                .into(),
+        )
+    })
+}
+
+/// The language of the agent who asks for a file.
+fn asked_language(value: &Option<String>) -> Result<Language, ApiError> {
+    let Some(asked) = given(value) else {
+        return Ok(Language::En);
+    };
+    Language::named(asked).ok_or_else(|| {
+        let known = Language::ALL.map(Language::tag).join(" or ");
+        ApiError::BadRequest(format!("the language must be {known}"))
+    })
+}
+
+/// A parameter's value; none for an empty one.
+fn given(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
 /// The id a filter names, or `None` when it is left out or empty; `what` names it in the refusal

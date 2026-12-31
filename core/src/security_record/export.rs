@@ -3,21 +3,17 @@
 
 use std::collections::HashMap;
 
-use futures_util::TryStreamExt;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
-use tokio::task::coop::consume_budget;
 use uuid::Uuid;
 
 use super::filters::{About, By, Filters, choices, entry_is_filtered, filtering};
 use super::{ByWhom, Concerns, Exported, Kind, SecurityRecordEntry};
 use crate::error::Result;
+use crate::long_reads::{limit_each_query, next_row, one_moment};
 use crate::slas::{self, written_day};
-use crate::spreadsheet::{CsvFile, Saved, as_text};
-use crate::statistics::{GIVEN_UP, Language, limit_each_query, one_moment, took_too_long};
+use crate::spreadsheet::{self, CsvFile, Language, Saved, as_text};
 use crate::working_time::TimeZone;
 
 /// The columns, named with the words of the API as an entry has them.
@@ -53,14 +49,14 @@ pub struct RecordCovered {
     kind: Option<Kind>,
 }
 
-/// The file of the entries that `filters` leave, the most recent first. `for_the_database` is how long
-/// that may take over them before it gives the query up.
+/// The file of the entries that `filters` leave, the most recent first, and what it covers.
+/// `for_the_database` is how long that may take over them before it gives the query up.
 pub async fn file(
     db: &PgPool,
     filters: &Filters,
     language: Language,
     for_the_database: std::time::Duration,
-) -> Result<Saved> {
+) -> Result<(Saved, Exported)> {
     let mut tx = one_moment(db).await?;
     let bound = filters.bound(&mut tx).await?;
     limit_each_query(&mut tx, for_the_database).await?;
@@ -82,17 +78,7 @@ pub async fn file(
         " ORDER BY at DESC, id DESC"
     ));
     let mut entries = filtering!(query, bound).fetch(&mut *tx);
-    loop {
-        let entry: SecurityRecordEntry = match entries.try_next().await {
-            Ok(Some(entry)) => entry,
-            Ok(None) => break,
-            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(GIVEN_UP) => {
-                return took_too_long();
-            }
-            Err(e) => return Err(e.into()),
-        };
-        // Rows that are there already do not make the task wait: it lets others run every so many.
-        consume_budget().await;
+    while let Some(entry) = next_row(&mut entries).await? {
         csv.write(&words.cells(entry)?, "filter the entries")?;
     }
     drop(entries);
@@ -104,11 +90,11 @@ pub async fn file(
         (None, Some(to)) => format!("_to-{to}"),
         (Some(from), Some(to)) => format!("_{from}_{to}"),
     };
-    Ok(Saved {
+    let file = Saved {
         name: format!("security-record{period}.csv"),
         content: csv.content()?,
-        covered: Exported::Record(covered),
-    })
+    };
+    Ok((file, Exported::Record(covered)))
 }
 
 /// The filters as the entry of the export holds them.
@@ -158,7 +144,7 @@ impl Words {
         let id = |id: Option<Uuid>| id.map(|id| id.to_string()).unwrap_or_default();
         let name = |name: Option<String>| as_text(name.as_deref().unwrap_or(""));
         Ok([
-            self.instant(entry.at)?,
+            spreadsheet::instant(&self.zone, entry.at)?,
             word(entry.kind)?,
             word(entry.by_whom)?,
             name(entry.by_name),
@@ -175,14 +161,9 @@ impl Words {
         ])
     }
 
-    /// An instant by the installation's clock, with what that is ahead of UTC by, to the second.
-    fn instant(&self, at: OffsetDateTime) -> Result<String> {
-        let local = self.zone.local(at)?.replace_nanosecond(0)?;
-        Ok(local.format(&Rfc3339)?)
-    }
-
     /// The values of an entry by their names in the API, `name: value`, but for a customer, who is named
-    /// instead of its identifier, unless it is no longer there.
+    /// instead of its identifier, unless it is no longer there. What could be read in another way is in
+    /// quotation marks ([`quoted`]).
     fn values(&self, values: Option<Value>) -> String {
         let Some(Value::Object(values)) = values else {
             return String::new();
@@ -205,7 +186,12 @@ impl Words {
     fn customer(&self, id: &Value) -> String {
         let id = plain(id);
         let known = id.parse().ok().and_then(|id| self.customers.get(&id));
-        known.cloned().unwrap_or(id)
+        match known {
+            // As what else stands in the place of a name.
+            Some(name) if matches!(name.as_str(), "all" | "none") || is_id(name) => in_quotes(name),
+            Some(name) => quoted(name),
+            None => id,
+        }
     }
 
     fn customer_access(&self, access: &Value) -> String {
@@ -220,16 +206,36 @@ impl Words {
     }
 }
 
-/// A value as the API writes it, as [`plain`] text.
+fn is_id(text: &str) -> bool {
+    Uuid::parse_str(text).is_ok()
+}
+
+/// `text` among the other values of a cell: in quotation marks, those in it doubled, when it is empty, has
+/// one, has what ends a value or an item of a list, or starts or ends with a blank.
+fn quoted(text: &str) -> String {
+    let ends_a_value = |c: char| matches!(c, ';' | ',' | '"') || c.is_control();
+    if text.is_empty() || text.trim() != text || text.contains(ends_a_value) {
+        in_quotes(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn in_quotes(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// A word of the API as it writes it; nothing for none.
 fn word(value: impl Serialize) -> Result<String> {
     Ok(plain(&serde_json::to_value(value)?))
 }
 
-/// A value without the signs of JSON: a list with commas, and nothing for none.
+/// A value without the signs of JSON, but for texts that need them ([`quoted`]): a list with commas, and
+/// nothing for none.
 fn plain(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
-        Value::String(text) => text.clone(),
+        Value::String(text) => quoted(text),
         Value::Array(values) => values.iter().map(plain).collect::<Vec<_>>().join(", "),
         other => other.to_string(),
     }

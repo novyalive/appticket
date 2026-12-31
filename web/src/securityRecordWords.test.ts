@@ -167,16 +167,24 @@ describe('an entry of an export', () => {
     ['the record until a day, by who is not there', entry(record, {
       after: { to: '2026-12-26', by_agent_id: 'x', concerns_id: 'y' },
     }), ['Until 26 Dec 2026', 'Who did it: not found', 'What it concerns: not found']],
-    ['the statistics', entry(statistics, { after: { from: '2026-12-01', to: '2026-12-30', hours: 'sla' } }),
-      ['1 – 30 Dec 2026', 'No filter', 'SLA hours']],
+    ['the statistics', entry(statistics, {
+      after: { from: '2026-12-01', to: '2026-12-30', customer_access: { kind: 'all' }, hours: 'sla', form: 'csv' },
+    }), ['1 – 30 Dec 2026', 'No filter', 'Customer access: all customers', 'SLA hours', 'As a CSV file']],
+    ['the statistics of some customers, one of them no longer there', entry(statistics, {
+      after: { from: '2026-12-01', to: '2026-12-30', ...list('c-1', 'c-2', 'c-3'), priority: 'high', hours: 'sla', form: 'pdf' },
+      customers: [brightfield, oakmont],
+    }), ['1 – 30 Dec 2026', 'Priority: High', 'Customer access: Brightfield, Oakmont, a customer no longer there', 'SLA hours', 'As a PDF']],
+    ['the statistics of an agent with no customer', entry(statistics, {
+      after: { from: '2026-12-01', to: '2026-12-30', ...list(), hours: 'sla', form: 'pdf' },
+    }), ['1 – 30 Dec 2026', 'No filter', 'Customer access: no customer', 'SLA hours', 'As a PDF']],
     ['the statistics filtered', entry(statistics, {
       after: {
         from: '2026-12-01', to: '2026-12-30', customer_id: 'c-1', topic_id: 't', topic_path, priority: 'high', origin: 'mail',
-        hours: 'clock', for_customer: true,
+        hours: 'clock', for_customer: true, form: 'pdf',
       },
       customers: [brightfield],
     }), ['1 – 30 Dec 2026', 'Customer: Brightfield', 'Topic: Account › Unlock', 'Priority: High', 'Origin: Mail', 'Clock hours',
-      'Report for the customer']],
+      'Report for the customer', 'As a PDF']],
     ['the statistics of an agent, of what is not there', entry(statistics, {
       after: { from: '2026-12-01', to: '2026-12-30', customer_id: 'c-9', topic_id: 't', agent_id: 'a', agent_name: 'Bo', hours: 'sla' },
     }), ['1 – 30 Dec 2026', 'Customer: a customer no longer there', 'Topic: not found', 'Agent: Bo', 'SLA hours']],

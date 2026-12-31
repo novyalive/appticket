@@ -4,33 +4,27 @@
 
 use std::collections::HashMap;
 
-use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
-use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
-use tokio::task::coop::consume_budget;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::times::{Change, Counters, Hours, TicketRow, counting_in, to_solution};
 use super::{Asked, CountedFrom, Filters, Period, Reader, begin_read};
-use crate::error::{Result, rule};
+use crate::customer_access::CustomerAccess;
+use crate::error::Result;
+use crate::long_reads::{limit_each_query, next_row};
 use crate::migrations;
 use crate::parents::ticket_is_parent;
-use crate::security_record::Exported;
 use crate::sentences::PerLanguage;
-use crate::spreadsheet::{CsvFile, Saved, as_text};
+use crate::spreadsheet::{self, CsvFile, Language, Saved, as_text};
 use crate::tickets::{Priority, TicketOrigin, TicketState, is_a_reply};
 // `ticket_counts!` expands to the last.
 use crate::topics::{self, TicketTopic, topic_or_under};
 use crate::waiting::WaitingReason;
 use crate::working_time::TimeZone;
-
-/// How the database says that it gave up a query over its time limit.
-pub(crate) const GIVEN_UP: &str = "57014";
 
 /// The columns, the assignee's apart. They are named, as the values with a name of their own are, with
 /// the words of the API whatever the agent's language, as the columns of an import are, so that what is
@@ -67,47 +61,17 @@ const ASSIGNEE: &str = "assignee";
 /// The most characters of a customer's name in the name of a file.
 const MAX_NAMED: usize = 60;
 
-/// A language of the agents' UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-#[schema(as = StatisticsLanguage)]
-pub enum Language {
-    En,
-    It,
-}
-
-impl Language {
-    pub const ALL: [Language; 2] = [Language::En, Language::It];
-
-    pub fn named(tag: &str) -> Option<Language> {
-        Language::ALL
-            .into_iter()
-            .find(|language| language.tag() == tag)
-    }
-
-    pub fn tag(self) -> &'static str {
-        match self {
-            Language::En => "en",
-            Language::It => "it",
-        }
-    }
-
-    fn decimal_separator(self) -> char {
-        match self {
-            Language::En => '.',
-            Language::It => ',',
-        }
-    }
-}
-
-/// What the file covered, for its entry in the security record (docs/domain-rules.md, "Security
-/// record"): the period and what it was asked for with. The customer is there by its identifier only;
-/// the topic and the agent also have the name of that moment, when there are any.
+/// What an export of the statistics covers, for its entry in the security record (docs/domain-rules.md,
+/// "Security record"): the period and what it was asked for with. A customer is there by its identifier
+/// only; the topic and the agent also have the name of that moment, when there are any.
 #[derive(Debug, Serialize)]
-pub struct TicketsCovered {
+pub struct ExportCovered {
     #[serde(flatten)]
     period: Period,
     customer_id: Option<Uuid>,
+    /// The customers it could tell of, by the access of the agent who made it; none when it is filtered
+    /// on one of those, which says it already.
+    customer_access: Option<CustomerAccess>,
     topic_id: Option<Uuid>,
     topic_path: Option<PerLanguage>,
     priority: Option<Priority>,
@@ -115,8 +79,19 @@ pub struct TicketsCovered {
     agent_id: Option<Uuid>,
     agent_name: Option<String>,
     hours: Hours,
-    /// `true`, or none: whether it is the file for the customer.
+    /// `true`, or none: whether it is the report for the customer.
     for_customer: Option<bool>,
+    form: Form,
+}
+
+/// What the statistics are exported as.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Form {
+    /// The tickets, in a file that the core makes.
+    Csv,
+    /// The figures of the page, which the browser prints.
+    Pdf,
 }
 
 /// A ticket of the file.
@@ -232,28 +207,8 @@ pub struct Making {
     pub for_the_database: std::time::Duration,
 }
 
-/// How long the database may take over each query of the transaction from here on.
-pub(crate) async fn limit_each_query(
-    tx: &mut PgConnection,
-    limit: std::time::Duration,
-) -> sqlx::Result<()> {
-    // As SET LOCAL, which takes no parameter.
-    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-        .bind(limit.as_millis().to_string())
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
-/// The refusal of a file that is given up as it takes too long.
-pub fn took_too_long<T>() -> Result<T> {
-    rule(
-        "the file took longer to make than the help desk waits for one: try again, with a shorter \
-         period or a filter",
-    )
-}
-
-/// The file of the tickets opened in the period that the customer access and the filters leave.
+/// The file of the tickets opened in the period that the customer access and the filters leave, and what
+/// it covers.
 pub async fn tickets_file(
     db: &PgPool,
     reader: Reader<'_>,
@@ -261,7 +216,7 @@ pub async fn tickets_file(
     filters: Filters,
     making: Making,
     now: OffsetDateTime,
-) -> Result<Saved> {
+) -> Result<(Saved, ExportCovered)> {
     let (mut tx, span) =
         begin_read(db, reader, asked, filters, CountedFrom::AlwaysKept, now).await?;
     let times_told = span.covered.times_told;
@@ -348,18 +303,7 @@ pub async fn tickets_file(
         .bind(making.for_customer)
         .fetch(&mut *tx);
     let mut ticket: Option<(Row, Vec<Change>)> = None;
-    loop {
-        let row = match rows.try_next().await {
-            Ok(Some(row)) => row,
-            Ok(None) => break,
-            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(GIVEN_UP) => {
-                return took_too_long();
-            }
-            Err(e) => return Err(e.into()),
-        };
-        // Rows that are there already do not make the task wait: it lets others run every so many.
-        consume_budget().await;
-        let row: ChangeRow = row;
+    while let Some(row) = next_row::<ChangeRow>(&mut rows).await? {
         let change = row.changed_at.map(|changed_at| Change {
             changed_at,
             new_state: row.new_state,
@@ -390,17 +334,20 @@ pub async fn tickets_file(
         }
         None => None,
     };
-    let agent_name: Option<String> = match filters.agent {
-        Some(id) => {
-            sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-        }
-        None => None,
-    };
-    tx.commit().await?;
     let days = span.covered.period;
+    let period = format!("{}_{}", days.from, days.to);
+    let (counted, for_customer) = (hours.counted, making.for_customer);
+    let covered = covered(
+        &mut tx,
+        reader,
+        days,
+        filters,
+        counted,
+        for_customer,
+        Form::Csv,
+    )
+    .await?;
+    tx.commit().await?;
     // Two files of one period differ by the hours their times are counted in. One without times says so,
     // as its empty columns would read as tickets that took none and had no deadline.
     let of_times = match hours.counted {
@@ -414,27 +361,78 @@ pub async fn tickets_file(
     } else {
         String::new()
     };
-    Ok(Saved {
-        name: format!(
-            "tickets_{}_{}{of_times}{for_customer}.csv",
-            days.from, days.to
-        ),
-        covered: Exported::Statistics(TicketsCovered {
-            period: days,
-            customer_id: filters.customer,
-            topic_id: filters.topic,
-            topic_path: filters
-                .topic
-                .and_then(|id| file.topics.remove(&id))
-                .map(|topic| topic.path),
-            priority: filters.priority,
-            origin: filters.origin,
-            agent_id: filters.agent,
-            agent_name,
-            hours: hours.counted,
-            for_customer: making.for_customer.then_some(true),
-        }),
+    let file = Saved {
+        name: format!("tickets_{period}{of_times}{for_customer}.csv"),
         content: file.csv.content()?,
+    };
+    Ok((file, covered))
+}
+
+/// What a PDF of the figures of the page covers, which the browser prints. It is refused as the CSV file
+/// asked for in the same way is.
+pub async fn pdf_covered(
+    db: &PgPool,
+    reader: Reader<'_>,
+    asked: Asked,
+    filters: Filters,
+    hours: Hours,
+    for_customer: bool,
+    now: OffsetDateTime,
+) -> Result<ExportCovered> {
+    let (mut tx, span) =
+        begin_read(db, reader, asked, filters, CountedFrom::AlwaysKept, now).await?;
+    let (hours, _) = counting_in(&mut tx, hours, span.end.max(now)).await?;
+    let (days, counted) = (span.covered.period, hours.counted);
+    let covered = covered(
+        &mut tx,
+        reader,
+        days,
+        filters,
+        counted,
+        for_customer,
+        Form::Pdf,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(covered)
+}
+
+async fn covered(
+    db: &mut PgConnection,
+    reader: Reader<'_>,
+    period: Period,
+    filters: Filters,
+    hours: Hours,
+    for_customer: bool,
+    form: Form,
+) -> Result<ExportCovered> {
+    let within = |customer| reader.access.includes(customer);
+    let topic_path = match filters.topic {
+        Some(id) => topics::by_id(&mut *db).await?.remove(&id),
+        None => None,
+    };
+    let agent_name = match filters.agent {
+        Some(id) => {
+            sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
+                .bind(id)
+                .fetch_optional(db)
+                .await?
+        }
+        None => None,
+    };
+    Ok(ExportCovered {
+        period,
+        customer_id: filters.customer,
+        customer_access: (!filters.customer.is_some_and(within)).then(|| reader.access.clone()),
+        topic_id: filters.topic,
+        topic_path: topic_path.map(|topic| topic.path),
+        priority: filters.priority,
+        origin: filters.origin,
+        agent_id: filters.agent,
+        agent_name,
+        hours,
+        for_customer: for_customer.then_some(true),
+        form,
     })
 }
 
@@ -496,7 +494,10 @@ impl File {
         let wait = counted(ticket.replied_at).and_then(|ticket| self.counters.wait(&ticket));
         let solution = counted(ticket.solved_at)
             .and_then(|ticket| to_solution(ticket, changes, &mut self.counters));
-        let instant = |at: Option<OffsetDateTime>| self.instant(at);
+        let instant = |at: Option<OffsetDateTime>| match at {
+            Some(at) => spreadsheet::instant(&self.zone, at),
+            None => Ok(String::new()),
+        };
         let time = |time: Option<Duration>| self.hours(time.map(Duration::whole_seconds));
         let topic = ticket.topic_id.and_then(|id| self.topics.get(&id));
         let topic = topic.and_then(|topic| topic.path.get(self.language.tag()));
@@ -528,18 +529,6 @@ impl File {
             cells.push(as_text(ticket.assignee.as_deref().unwrap_or("")));
         }
         self.csv.write(&cells, "filter the tickets")
-    }
-
-    /// An instant by the installation's clock, with what that is ahead of UTC by, to the second.
-    fn instant(&self, at: Option<OffsetDateTime>) -> Result<String> {
-        let Some(at) = at else {
-            return Ok(String::new());
-        };
-        Ok(self
-            .zone
-            .local(at)?
-            .replace_nanosecond(0)?
-            .format(&Rfc3339)?)
     }
 
     /// Seconds in hours, with the decimals that tell each second from the next.
@@ -581,17 +570,6 @@ fn happened(recorded: bool, older_than_the_record: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proposals::UI_LANGUAGES;
-
-    /// A language the UI speaks is one the file can be asked for in, so that a new one gets its separator
-    /// of decimals.
-    #[test]
-    fn every_language_of_the_ui_is_known() {
-        for tag in UI_LANGUAGES {
-            assert_eq!(Language::named(tag).unwrap().tag(), *tag);
-        }
-        assert_eq!(Language::named("xx"), None);
-    }
 
     #[test]
     fn a_customer_is_named_in_a_file_name_by_plain_letters_and_digits() {

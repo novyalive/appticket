@@ -4,20 +4,21 @@
 use axum::{
     Json,
     extract::{Query, State},
+    http::StatusCode,
 };
 use serde::Deserialize;
-use time::Date;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::acting_agent::ActingAgent;
-use super::exports::{Download, export};
-use super::{ApiError, AppState, Problem, optional_id};
+use super::exports::{Download, export, record};
+use super::{ApiError, AppState, Problem, asked_language, day, given, optional_id};
 use crate::auth::SignedIn;
-use crate::slas::year_month_day;
+use crate::security_record::Exported;
+use crate::spreadsheet::Language;
 use crate::statistics::{
-    self, Agent, Asked, CustomersFigures, Filters, Hours, Language, Making, Overview, Reader,
-    SlaFigures, TeamFigures, TimesFigures,
+    self, Agent, Asked, CustomersFigures, Filters, Hours, Making, Overview, Reader, SlaFigures,
+    TeamFigures, TimesFigures,
 };
 use crate::tickets::{Priority, TicketOrigin};
 
@@ -30,6 +31,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(statistics_team))
         .routes(routes!(statistics_agents))
         .routes(routes!(statistics_export))
+        .routes(routes!(statistics_pdf))
 }
 
 fn reader(agent: &SignedIn) -> Reader<'_> {
@@ -152,33 +154,6 @@ impl StatisticsFilter {
             )),
         }
     }
-}
-
-/// A day that a period starts or ends with.
-pub(super) fn day(written: &str) -> Result<Date, ApiError> {
-    year_month_day(written).ok_or_else(|| {
-        ApiError::BadRequest(
-            "the days of a period are written as year, month and day, such as 2026-11-27, and are \
-             days of the calendar"
-                .into(),
-        )
-    })
-}
-
-/// The language of the agent who asks for a file.
-pub(super) fn asked_language(value: &Option<String>) -> Result<Language, ApiError> {
-    let Some(asked) = given(value) else {
-        return Ok(Language::En);
-    };
-    Language::named(asked).ok_or_else(|| {
-        let known = Language::ALL.map(Language::tag).join(" or ");
-        ApiError::BadRequest(format!("the language must be {known}"))
-    })
-}
-
-/// A parameter's value; none for an empty one.
-pub(super) fn given(value: &Option<String>) -> Option<&str> {
-    value.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
 /// The Overview: the tickets opened and the tickets resolved in the period, and how long the first
@@ -390,22 +365,20 @@ pub struct StatisticsExport {
     for_customer: Option<String>,
 }
 
-impl StatisticsExport {
-    /// Whether the file goes to the customer that `filters` are on.
-    fn for_customer(&self, filters: &Filters) -> Result<bool, ApiError> {
-        let why = match given(&self.for_customer) {
-            None | Some("false") => return Ok(false),
-            Some("true") if filters.customer.is_none() => {
-                "a report for the customer needs a filter on one customer"
-            }
-            Some("true") if filters.agent.is_some() => {
-                "a report for the customer takes no filter on an agent: take it off"
-            }
-            Some("true") => return Ok(true),
-            Some(_) => "the parameter for_customer must be true or false",
-        };
-        Err(ApiError::BadRequest(why.into()))
-    }
+/// Whether an export goes to the customer that `filters` are on.
+fn for_customer(asked: &Option<String>, filters: &Filters) -> Result<bool, ApiError> {
+    let why = match given(asked) {
+        None | Some("false") => return Ok(false),
+        Some("true") if filters.customer.is_none() => {
+            "a report for the customer needs a filter on one customer"
+        }
+        Some("true") if filters.agent.is_some() => {
+            "a report for the customer takes no filter on an agent: take it off"
+        }
+        Some("true") => return Ok(true),
+        Some(_) => "the parameter for_customer must be true or false",
+    };
+    Err(ApiError::BadRequest(why.into()))
 }
 
 /// The tickets opened in the period as a CSV file to go on with in a spreadsheet, one row for each by
@@ -452,7 +425,7 @@ async fn statistics_export(
 ) -> Result<Download, ApiError> {
     let (asked, filters) = (filter.asked()?, filter.filters()?);
     let (hours, language) = (filter.hours()?, asked_language(&file.language)?);
-    let for_customer = file.for_customer(&filters)?;
+    let for_customer = for_customer(&file.for_customer, &filters)?;
     // Before a connection to the database, which it would keep from the others while it waits.
     let turn = state.exports.turn().await?;
     let for_the_database = turn.for_the_database();
@@ -465,7 +438,53 @@ async fn statistics_export(
             for_the_database,
         };
         let now = core.clock.now();
-        statistics::tickets_file(&core.db, reader(&agent), asked, filters, making, now).await
+        let reader = reader(&agent);
+        let (file, covered) =
+            statistics::tickets_file(&core.db, reader, asked, filters, making, now).await?;
+        Ok((file, Exported::Statistics(covered)))
     };
     export(state, turn, actor, making).await
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct StatisticsPdf {
+    /// `true` for the report that goes to the customer filtered on. It needs a filter on a customer, and
+    /// takes none on an agent.
+    #[param(value_type = Option<bool>)]
+    for_customer: Option<String>,
+}
+
+/// Records that the agent makes a PDF of the statistics, which their browser prints from the figures of
+/// every tab: the page asks for it once it has read them, and opens no print dialog when it is refused.
+/// It leaves the entry in the security record that the CSV file for the same period and filters does, and
+/// is refused as that is.
+#[utoipa::path(post, path = "/api/statistics/export/pdf", tag = "statistics",
+    params(StatisticsFilter, StatisticsPdf),
+    responses((status = NO_CONTENT), (status = BAD_REQUEST, body = Problem),
+        (status = CONFLICT, body = Problem,
+            description = "A period that ends before it starts, is longer than three years or is \
+                           not within the years 2000 to 2999, a time zone of the installation \
+                           that the core does not know, or a filter on an agent while figures \
+                           per agent are off"),
+        (status = FORBIDDEN, body = Problem,
+            description = "A filter on another agent without the permission to see their figures"),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn statistics_pdf(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Query(filter): Query<StatisticsFilter>,
+    Query(pdf): Query<StatisticsPdf>,
+) -> Result<StatusCode, ApiError> {
+    let (asked, filters, hours) = (filter.asked()?, filter.filters()?, filter.hours()?);
+    let for_customer = for_customer(&pdf.for_customer, &filters)?;
+    let core = state.clone();
+    let recorded = state.to_its_end(async move {
+        let (reader, now) = (reader(&agent), core.clock.now());
+        let covered =
+            statistics::pdf_covered(&core.db, reader, asked, filters, hours, for_customer, now);
+        record(&core, &actor, &Exported::Statistics(covered.await?)).await
+    });
+    recorded.await??;
+    Ok(StatusCode::NO_CONTENT)
 }

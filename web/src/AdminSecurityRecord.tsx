@@ -19,7 +19,7 @@ import {
   go, isId, noSecurityRecordFilters, replace, securityRecordHref, securityRecordQuery, useRoute, type SecurityRecordFilters,
 } from './route'
 import { SecurityRecordRetentionCard } from './SecurityRecordRetention'
-import { byWhom, byWhomWords, concerned, concernsWords, detailWords, exportWords, kindWords, securityRecordKinds } from './securityRecordWords'
+import { byWhom, byWhomWords, concerned, concernsWords, detailWords, exportWords, kindNamed, kindWords, securityRecordKinds } from './securityRecordWords'
 import { daysProblem } from './statisticsWords'
 import { useAction, useLoad } from './useAction'
 import { useExport } from './useExport'
@@ -172,7 +172,7 @@ function Filters({ filters, narrowed, onSignedOut }: {
           {unknown(filters.concerns, choices ? [...choices.agents, ...choices.roles] : [])}
         </CompactSelect>
         <CompactSelect label={t('securityRecord.what')} value={filters.kind}
-          onChange={(value) => go(href({ kind: securityRecordKinds.flatMap(({ kinds }) => kinds).find((kind) => kind === value) ?? '' }))}>
+          onChange={(value) => go(href({ kind: kindNamed(value) }))}>
           <option value="">{t('securityRecord.anything')}</option>
           {securityRecordKinds.map(({ subject: about, kinds }) => (
             <optgroup key={about} label={subject[about]}>

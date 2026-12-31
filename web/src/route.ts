@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import type { AdminTab } from './adminTabs'
 import type { Priority, SecurityRecordEntry, SecurityRecordQuery, StatisticsQuery, TicketOrigin, TicketQuery, TicketState } from './api/client'
 import { assetGroups, type AssetGroup } from './assetGroups'
-import { byWhom, concerned, securityRecordKinds } from './securityRecordWords'
+import { byWhom, concerned, kindNamed } from './securityRecordWords'
 import { priorities } from './slaWords'
 import { fadeInto } from './viewTransition'
 
@@ -308,7 +308,7 @@ function parseSecurityRecordFilters(search: string): SecurityRecordFilters {
     to: day('to'),
     by: idOr(byWhom, 'by'),
     concerns: idOr(concerned, 'concerns'),
-    kind: securityRecordKinds.flatMap(({ kinds }) => kinds).find((kind) => kind === given('kind')) ?? '',
+    kind: kindNamed(given('kind')),
   }
 }
 

@@ -438,6 +438,14 @@ export function statisticsExport(query: StatisticsQuery, language: string, forCu
   return csvFile(withQuery('/api/statistics/export', asked), 'tickets.csv')
 }
 
+/**
+ * Records in the security record that the agent makes a PDF of the figures of `query`; refused as the CSV file
+ * is. `forCustomer`: the report for the customer filtered on.
+ */
+export async function recordStatisticsPdf(query: StatisticsQuery, forCustomer: boolean): Promise<void> {
+  await call('POST', withQuery('/api/statistics/export/pdf', { ...query, for_customer: forCustomer ? 'true' : undefined }))
+}
+
 /** The file that the core makes at `uri`, by the name it gives it, or else `otherwise`. */
 async function csvFile(uri: string, otherwise: string): Promise<{ name: string; content: Blob }> {
   const response = await call('GET', uri)
