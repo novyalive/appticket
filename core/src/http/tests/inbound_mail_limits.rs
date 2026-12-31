@@ -203,28 +203,52 @@ pub(super) enum Fault {
     Nil { uid: usize },
     /// Lists the message without its size.
     Unsized { uid: usize },
+    /// Closes the connection when asked when messages arrived.
+    BreaksOffAtArrivals,
+    /// Refuses to say when messages arrived.
+    RefusesArrivals,
+    /// Gives NIL for when each message arrived.
+    NoArrivals,
 }
 
-/// A mail server on this machine whose mailbox holds `messages`, with UIDs from 1; it records the
-/// commands it is given.
+/// A mailbox as its server has it.
+#[derive(Clone)]
+pub(super) struct Served {
+    pub uid_validity: u32,
+    /// The messages, with UIDs from 1, each with when it arrived, as an INTERNALDATE says it.
+    pub messages: Vec<(String, String)>,
+}
+
+/// A mail server on this machine; it records the commands it is given.
 pub(super) struct ScriptedServer {
     port: u16,
     commands: Arc<Mutex<Vec<String>>>,
 }
 
 impl ScriptedServer {
+    /// With `messages` in its mailbox, which arrived a minute after each other.
     pub(super) async fn start(messages: Vec<String>, fault: Option<Fault>) -> ScriptedServer {
+        let arrived = |n| format!("17-Jul-2026 {:02}:{:02}:00 +0000", n / 60, n % 60);
+        let messages = messages.into_iter().enumerate();
+        let served = Served {
+            uid_validity: 7,
+            messages: messages.map(|(n, raw)| (arrived(n), raw)).collect(),
+        };
+        ScriptedServer::serving(served, fault).await
+    }
+
+    pub(super) async fn serving(served: Served, fault: Option<Fault>) -> ScriptedServer {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let commands = Arc::new(Mutex::new(Vec::new()));
         let recorded = commands.clone();
-        let messages = Arc::new(messages);
+        let served = Arc::new(served);
         tokio::spawn(async move {
             loop {
                 let (client, _) = listener.accept().await.unwrap();
-                let (messages, recorded) = (messages.clone(), recorded.clone());
+                let (served, recorded) = (served.clone(), recorded.clone());
                 // An error is the reader hanging up.
-                tokio::spawn(async move { serve(client, &messages, fault, &recorded).await });
+                tokio::spawn(async move { serve(client, &served, fault, &recorded).await });
             }
         });
         ScriptedServer { port, commands }
@@ -238,7 +262,7 @@ impl ScriptedServer {
     }
 
     /// The `UID FETCH` commands it was given, without their tags.
-    fn fetches(&self) -> Vec<String> {
+    pub(super) fn fetches(&self) -> Vec<String> {
         let commands = self.commands.lock().unwrap();
         commands
             .iter()
@@ -250,10 +274,14 @@ impl ScriptedServer {
 
 async fn serve(
     client: TcpStream,
-    messages: &[String],
+    served: &Served,
     fault: Option<Fault>,
     recorded: &Mutex<Vec<String>>,
 ) -> std::io::Result<()> {
+    let Served {
+        uid_validity,
+        messages,
+    } = served;
     let mut client = BufReader::new(client);
     client.write_all(b"* OK ready\r\n").await?;
     let mut line = String::new();
@@ -270,15 +298,47 @@ async fn serve(
         }
         if command.starts_with("SELECT") {
             let next = messages.len() + 1;
-            let state = format!("* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT {next}] ok\r\n");
+            let state =
+                format!("* OK [UIDVALIDITY {uid_validity}] ok\r\n* OK [UIDNEXT {next}] ok\r\n");
             client.write_all(state.as_bytes()).await?;
         } else if let Some(query) = command.strip_prefix("UID FETCH ") {
             let (uids, items) = query.split_once(' ').unwrap();
-            if let Some(first) = uids.strip_suffix(":*") {
+            if items.contains("INTERNALDATE") {
+                if let Some(Fault::BreaksOffAtArrivals) = fault {
+                    return Ok(());
+                }
+                if let Some(Fault::RefusesArrivals) = fault {
+                    let refusal = format!("{tag} NO not now\r\n");
+                    client.write_all(refusal.as_bytes()).await?;
+                    line.clear();
+                    continue;
+                }
+                let (first, last) = uids.split_once(':').unwrap();
+                let last = last.parse().unwrap_or(messages.len());
+                for uid in first.parse().unwrap()..=last.min(messages.len()) {
+                    let arrived = match fault {
+                        Some(Fault::NoArrivals) => "NIL".to_owned(),
+                        _ => format!("\"{}\"", messages[uid - 1].0),
+                    };
+                    let raw = &messages[uid - 1].1;
+                    let headers = raw.split("\r\n\r\n").next().unwrap();
+                    let id = headers.lines().find(|l| l.starts_with("Message-ID:"));
+                    let id = id.map_or("\r\n".into(), |id| format!("{id}\r\n\r\n"));
+                    let id = if items.contains("BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]") {
+                        let part = "BODY[HEADER.FIELDS (MESSAGE-ID)]";
+                        format!(" {part} {{{}}}\r\n{id}", id.len())
+                    } else {
+                        String::new()
+                    };
+                    let listed =
+                        format!("* {uid} FETCH (UID {uid} INTERNALDATE {arrived}{id})\r\n");
+                    client.write_all(listed.as_bytes()).await?;
+                }
+            } else if let Some(first) = uids.strip_suffix(":*") {
                 let first: usize = first.parse().unwrap();
                 // As a real server: the newest is listed even when it is below the first asked for.
                 for uid in first.min(messages.len()).max(1)..=messages.len() {
-                    let size = messages[uid - 1].len();
+                    let size = messages[uid - 1].1.len();
                     let size = match fault {
                         Some(Fault::Unsized { uid: other }) if other == uid => String::new(),
                         _ => format!(" RFC822.SIZE {size}"),
@@ -288,7 +348,7 @@ async fn serve(
                 }
             } else {
                 let uid: usize = uids.parse().unwrap();
-                let raw = &messages[uid - 1];
+                let raw = &messages[uid - 1].1;
                 let whole = items.contains("BODY.PEEK[]");
                 match fault {
                     Some(Fault::Refuses {
@@ -391,8 +451,7 @@ fn entry(from: &str, subject: &str, text: &str) -> (String, String, String) {
     (from.into(), subject.into(), text.into())
 }
 
-const TOO_LARGE: &str = "[This message was too large to read (3.0 KiB). Only its headers \
-                         were kept.]";
+const TOO_LARGE: &str = "[This message was too large to read (3.0 KiB).]";
 
 /// A message of 3 KiB from `from`.
 fn large(from: &str, id: &str, subject: &str, reply_to: Option<&str>) -> String {
@@ -438,6 +497,7 @@ async fn a_message_over_the_limit_is_kept_without_its_body_being_fetched(db: PgP
         server.fetches(),
         [
             "1:* (UID RFC822.SIZE)",
+            "1:4 (UID INTERNALDATE)",
             "1 (UID BODY.PEEK[])",
             "2 (UID BODY.PEEK[])",
             "3 (UID BODY.PEEK[HEADER]<0.262144>)",
@@ -445,7 +505,7 @@ async fn a_message_over_the_limit_is_kept_without_its_body_being_fetched(db: PgP
         ]
     );
     read_once(&db, config).await;
-    assert_eq!(server.fetches()[5..], ["5:* (UID RFC822.SIZE)"]);
+    assert_eq!(server.fetches()[6..], ["5:* (UID RFC822.SIZE)"]);
 }
 
 /// A message over the limit is routed by its sender and headers as any other: a known sender's
@@ -808,8 +868,7 @@ async fn an_answer_waiting_in_the_inbox_follows_its_closed_ticket_by_the_same_re
     );
 }
 
-const NOT_GIVEN: &str = "[This message could not be read: the mail server did not give it. Only \
-                         its headers were kept.]";
+const NOT_GIVEN: &str = "[This message could not be read: the mail server did not give it.]";
 
 /// Reads a mailbox of two messages from a server with `fault` at the first: the error, if any,
 /// and the inbox.
@@ -881,11 +940,7 @@ async fn a_message_of_unknown_size_is_kept_with_its_headers(db: PgPool) {
 async fn a_message_refused_with_its_headers_waits_as_unreadable(db: PgPool) {
     let api = Client::new(&db).await;
     let read = read_two(&db, &api, refuses("BODY.PEEK", "that message is damaged")).await;
-    let first = entry(
-        "(unreadable)",
-        "(unreadable message)",
-        "[This message could not be read: the mail server did not give it.]",
-    );
+    let first = entry("(unreadable)", "(unreadable message)", NOT_GIVEN);
     assert_eq!(read, (None, vec![first, second()]));
 }
 
@@ -962,7 +1017,7 @@ async fn only_whole_headers_are_read(db: PgPool) {
     let mut config = server.mailbox();
     config.max_message_bytes = 2048;
     assert_eq!(read_once(&db, config).await.last_error, None);
-    let text = "[This message was too large to read (256.0 KiB). Only its headers were kept.]";
+    let text = "[This message was too large to read (256.0 KiB).]";
     let no_subject = entry("someone@elsewhere.test", "", text);
     assert_eq!(
         inbox_texts(&api).await,
@@ -1156,12 +1211,4 @@ async fn the_test_mail_server_s_message_over_the_limit_is_kept_without_its_body(
         "{text}"
     );
     assert_eq!(texts[2], entry(sender, "After", "It still jams."));
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT raw FROM messages WHERE subject = $1")
-        .bind("Holiday photos")
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    let raw = String::from_utf8(raw).unwrap();
-    assert!(raw.contains("Subject: Holiday photos"), "{raw}");
-    assert!(!raw.contains("xxxx"), "the body was fetched: {raw}");
 }

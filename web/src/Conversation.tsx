@@ -15,6 +15,7 @@ import { RemovePassage, type Removable } from './RemovePassage'
 import { assetHref, ticketHref } from './route'
 import { useSession } from './session'
 import { Tag } from './Tag'
+import { textNotKeptWords } from './textNotKept'
 import { WithMarks } from './WithMarks'
 
 /** What removing a passage does to what the ticket's page has: see {@link RemovePassage}. */
@@ -42,6 +43,8 @@ export function Conversation({ ticket, writable, history, removing }: {
   }
   const offer = (entry: TimelineEntry) => {
     if (!removing || !(entry.kind === 'note' || entry.kind === 'message')) return null
+    // What stands in for a text that was not kept is nobody's words.
+    if (entry.kind === 'message' && entry.text_not_kept) return null
     if (!(entry.kind === 'note' ? entry.body : entry.body_text).trim()) return null
     return (
       <p>
@@ -113,7 +116,8 @@ function Entry({ entry, requester, offer }: {
   /** What removes a passage from it, for who can. */
   offer: ReactNode
 }) {
-  const { t, rich, formatTime } = useI18n()
+  const i18n = useI18n()
+  const { t, rich, formatTime } = i18n
   const { allCustomers } = useSession()
   if (entry.kind === 'note') {
     return (
@@ -204,7 +208,10 @@ function Entry({ entry, requester, offer }: {
         <p className="conversation-kind"><Tag>{t(entry.written_in_portal ? 'entry.writtenInPortal' : 'entry.automatic')}</Tag></p>
       )}
       {entry.subject && <p className="subject">{entry.subject}</p>}
-      <p className="body"><WithMarks text={entry.body_text} marks={entry.removed_passages} /></p>
+      <p className="body">
+        {entry.text_not_kept ? textNotKeptWords(entry.text_not_kept, i18n)
+          : <WithMarks text={entry.body_text} marks={entry.removed_passages} />}
+      </p>
       {offer}
     </Written>
   )

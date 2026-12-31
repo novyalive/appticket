@@ -273,8 +273,8 @@ async fn a_reason_holds_nothing_of_what_a_server_says(db: PgPool) {
 }
 
 /// A mail server that takes messages, or answers each with what a test says.
-struct Smtp {
-    port: u16,
+pub(super) struct Smtp {
+    pub port: u16,
     answer: Arc<Mutex<Option<&'static str>>>,
     login: Arc<Login>,
     /// Whether it refuses whoever connects, in place of its greeting.
@@ -292,7 +292,7 @@ struct Login {
 const CLOSES: &str = "closes";
 
 impl Smtp {
-    async fn start() -> Smtp {
+    pub async fn start() -> Smtp {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let smtp = Smtp {
             port: listener.local_addr().unwrap().port(),
@@ -360,7 +360,7 @@ impl Smtp {
     }
 
     /// The code it answers to each recipient, with [`SAID`], or [`CLOSES`]; it takes them again with "".
-    fn answers(&self, code: &'static str) {
+    pub fn answers(&self, code: &'static str) {
         *self.answer.lock().unwrap() = Some(code).filter(|code| !code.is_empty());
     }
 }

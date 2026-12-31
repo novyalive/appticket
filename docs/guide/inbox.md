@@ -21,6 +21,9 @@ Sorting needs the permission **Sort the inbox**. For each message, one of:
   ticket takes no more messages.
 - **Discard**: the message becomes part of no ticket.
 
+A message that was too large, or that could not be read, says so in place of its text, and may have no sender or
+subject. Read [the original in the mailbox](tickets.md#attachments-and-originals) before you sort it.
+
 When a message answers a closed ticket, the inbox says which: a ticket opened from it will follow
 that one, and each of the two shows the other.
 

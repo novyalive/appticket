@@ -68,6 +68,10 @@ pub struct InboxMessage {
     /// points) from 0. The text reads `[removed]` there, to be shown in the reader's language; anywhere
     /// else, somebody wrote it.
     preview_removed_passages: Vec<i32>,
+    /// Why the text of the e-mail was not kept, to be told in the reader's language: `preview` only says it in
+    /// English. Its original is in the mailbox the help desk reads.
+    #[sqlx(json(nullable))]
+    text_not_kept: Option<crate::mail::TextNotKept>,
     #[serde(with = "time::serde::rfc3339")]
     received_at: OffsetDateTime,
     /// By when the message should be sorted, and where it stands now, by the inbox time limit;
@@ -193,7 +197,7 @@ async fn waiting(
         "SELECT m.id, m.from_address, m.from_name, m.automatic, m.subject,
                 left(m.body_text, 300) AS preview,
                 char_length(left(m.body_text, 301)) > 300 AS preview_is_cut,
-                m.removed_passages AS preview_removed_passages,
+                m.removed_passages AS preview_removed_passages, m.text_not_kept,
                 m.created_at AS received_at, c.name AS departed_from
          FROM messages m
          LEFT JOIN requester_addresses a ON a.address = m.from_address

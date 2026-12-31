@@ -322,16 +322,32 @@ it whatever the default, and giving an agent the Administrator role, in the UI o
 
 The core reads the new messages of the mailbox in `HD_IMAP_URL` every `HD_IMAP_POLL_SECONDS` (30
 by default; `core.mail.pollSeconds` in the chart), one at a time, and leaves them there as they are.
+
+**The original of an e-mail, with its attachments, is only in the mailbox:** the core keeps the sender, the
+subject and the text. Keep the mail there for as long as agents may need the originals, back the mailbox up, and
+let agents read it.
+
+When the mail server numbers the mailbox anew, as after it was restored or moved to another server, the core
+reads it from the start and skips the messages that arrived before the latest one it had read. This holds with the
+same user name in `HD_IMAP_URL`: with another, only the messages' identifiers tell what was read.
+
+- Stop the core while mail is copied into another mailbox, and have the copy keep the date each message arrived
+  (the IMAP `INTERNALDATE`): with other dates, only the identifiers tell what was read.
+- A message with an old date that came into the mailbox while it was being numbered anew, as one moved there
+  from another folder, is skipped too. The log then says `the mail server numbered the mailbox anew: messages
+  skipped` and how many of them the help desk does not know. Those read before and since anonymised are among
+  them, so the number alone does not say that one is missing: look in the mailbox for messages with an old date
+  that are not in the help desk.
+
 How much of a message it takes is bounded:
 
 - `HD_MAIL_MAX_MESSAGE_BYTES` (`core.mail.maxMessageBytes` in the chart) is the largest message
   read whole, attachments included, in bytes: 26214400, 25 MiB, by default. Of a larger one the core
   reads only the headers. It joins its ticket, opens one or waits in the inbox as any other, and its
-  text says, in place of the body, that it was too large to read and how large it was; the message
-  itself is in the mailbox, for as long as the mailbox keeps it. The value is a positive number, at
-  most 268435456 (256 MiB): with any other the core does not start, and says so. A message is held
-  in memory while it is stored, so give the core more memory with a higher limit.
-- A message the mail server does not give whole, or gives without its size, is kept with its headers
+  text says, in place of the body, that it was too large to read and how large it was. The value is a
+  positive number, at most 268435456 (256 MiB): with any other the core does not start, and says so. A
+  message is held in memory while it is stored, so give the core more memory with a higher limit.
+- A message the mail server does not give whole, or gives without its size, is kept with its sender and subject
   in the same way, and its text says so; one whose headers it does not give either waits in the
   inbox without them. When the server says that this is only for now (`[UNAVAILABLE]`), the core
   asks for the message again at the next read.

@@ -49,6 +49,8 @@ export type InboxCount = Schemas['InboxCount']
 export type Accepted = Schemas['Accepted']
 export type RemovedPassage = Schemas['RemovedPassage']
 export type WholeInboxMessage = Schemas['WholeInboxMessage']
+/** Why the text of a received e-mail was not kept. */
+export type TextNotKept = Schemas['TextNotKept']
 export type MailState = Schemas['MailState']
 export type Moved = Schemas['Moved']
 export type MovePreview = Schemas['MovePreview']

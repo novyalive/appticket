@@ -10,14 +10,31 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 - A new message from a known requester opens a new ticket, unless it is automatic (see below).
 - A message from an unidentified sender waits in the inbox, where an agent opens a ticket for it,
   attaches it to an existing ticket or discards it.
-- An e-mail over the size limit of the install is not read whole: it is kept with its sender,
-  subject and other headers, by which it joins its ticket, opens one or waits in the inbox as any
-  other, and its text says that it was too large and how large it was. So is one the mail server
-  does not give whole; without a sender it waits in the inbox. The text kept of an e-mail
+- Of an e-mail the help desk keeps what it shows and uses: the sender, the subject, the text and the
+  identifiers that tell which messages it answers. The original, with its attachments, its HTML and its
+  other headers, is only in the mailbox, which the core changes nothing of. Those stored before an upgrade
+  to the version that stores them no longer stay.
+- An e-mail over the size limit of the install is not read whole: it is kept with its sender and
+  subject, joins its ticket, opens one or waits in the inbox by its headers as any
+  other, and in place of its text says that it was too large and how large it was. So is one the mail server
+  does not give whole; without a usable sender it waits in the inbox, and says that it could not be read.
+  Agents are told, in their language, to look for the original in the mailbox. The text kept of an e-mail
   is at most 1 MiB, and one that was cut says so in its last line. Its subject is kept up to 500
   characters and its sender's name up to 200, the ellipsis that ends a cut one included; a ticket
   opened from the message is titled with the subject as kept. Of the messages it says it refers to
   (References) the last 100 count, besides those it says it answers (In-Reply-To).
+- When the mail server numbers the mailbox anew (a new UIDVALIDITY), the core reads it from the start again.
+  Of the messages there at that moment, one that arrived before the latest message read until then is skipped:
+  it was read before. One of that same instant, or whose instant the server does not say, is told by its
+  identifier (Message-ID): skipped when the help desk has it, stored when it has not or when there is none, also
+  if this stores again one whose identifier is no longer here. One that arrived later, or that comes after that
+  moment, is read as any other.
+- The cost of that rule is accepted: a message that was not read yet and has an old date, such as one moved into
+  the mailbox while it was being numbered anew, is skipped too, and is only in the mailbox. The core's log says
+  how many were skipped whose identifiers the help desk does not have.
+- Of its reading the core keeps how far it went, when the latest message read arrived and the user name of the
+  account it reads, as the rule does not hold for another account's mailbox: nothing of who sent them. A
+  message dated in the future counts as arrived when it was read.
 - An automatic message is one a mail system wrote by itself, such as an out-of-office reply, and
   its headers say so: `Auto-Submitted` with any value but `no` or, without one, `Precedence` with
   `auto_reply`, `bulk` or `junk`. It is marked as automatic wherever agents read it, and in the
@@ -714,8 +731,8 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 - A passage selected over an earlier mark is looked for whole, also where a text quotes the mark as a word,
   and by the words on each side of the mark, those of at least 4 characters also where they are written
   apart. Accents are the same however they are encoded; capitals are not the same as small letters.
-- Nothing can be changed in the original of a received e-mail, which goes whole, with its attachments, when
-  the passage goes from the message's text. When that text keeps the same words, and whoever removes is told,
+- Nothing can be changed in the original of an e-mail received when originals were still stored, which goes
+  whole, with its attachments, when the passage goes from the message's text. When that text keeps the same words, and whoever removes is told,
   the original stays too, until they are removed from there. When the text does not have them, the original
   goes if they can be read in it: in its texts, in what its HTML shows, or in a link or the words that
   describe a picture; how the HTML is written, as its styles and sizes, does not count. The message stays as

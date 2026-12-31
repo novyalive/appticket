@@ -731,7 +731,7 @@ mod tests {
             subject: format!("Re: {}", sent.subject),
             body_text: "Our office has no mail either.".into(),
             automatic: false,
-            raw: Vec::new(),
+            text_not_kept: None,
         };
         let mut tx = db.begin().await.unwrap();
         let routed = crate::mail::route(&mut tx, &Clock::system(), &answer)

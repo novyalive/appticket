@@ -147,6 +147,16 @@ Nobody can change or delete this history. Every agent who can read the ticket re
 it and when, whether or not [figures per agent](administration.md#figures-per-agent) are on. Changes
 older than the version that began to record them stay unknown ([Upgrading](../upgrading.md)).
 
+## Attachments and originals
+
+The conversation shows the text of an e-mail. Its attachments, its pictures and the way it was laid out are
+only in the original, which the help desk does not keep: look for it in the mailbox the help desk reads, for as
+long as the mailbox keeps it.
+
+A message that says it **was too large to read**, or **could not be read**, was kept without its text. It is
+whole in the mailbox too: look for it there by its sender, its subject and when it arrived, or by the last
+alone when the help desk could not read the others.
+
 ## Removing a passage
 
 Someone wrote a password, or something about a person that must not stay? Who has the permission **Manage
@@ -164,10 +174,12 @@ The passage also goes from the copies of that text and from the messages and not
 ticket, on those that follow it and on those it follows. Agents' drafts and add-ons' proposals there lose the
 same words wherever they have them.
 
-The help desk also keeps the original of each received e-mail, with its attachments, and does not show it. It
-goes whole when the passage goes from the text of its message, or when only the original has the passage. A
-message that still has the same words keeps its original too, and you are told which: remove the words from
-there and both go. There they may be joined to the words next to them, as those of a table are. The mailbox the help desk reads still has the e-mail, so delete it there too.
+The original of a received e-mail, with its attachments, is only in the mailbox the help desk reads: delete it
+there too. Of e-mails received [before originals were no longer stored](../upgrading.md#next-version) the help
+desk still has it, and does not show it. It goes whole when the passage goes from the text of its message, or
+when only the original has the passage. A message that still has the same words keeps its original too, and you
+are told which: remove the words from there and both go. There they may be joined to the words next to them, as
+those of a table are.
 
 Were you writing on the ticket meanwhile? Your text is not sent, and a message above it says what became of
 it: it is as you wrote it, or without the passage, or it is your draft as it was last saved, without what you

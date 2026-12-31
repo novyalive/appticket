@@ -22,6 +22,7 @@ import { InboxProposal, type TriageDone } from './Proposals'
 import { defaultFilters, ticketHref, ticketsHref } from './route'
 import { useSession } from './session'
 import { Tag } from './Tag'
+import { textNotKeptWords } from './textNotKept'
 import { useLoad } from './useAction'
 import { usePoll } from './usePoll'
 import { WithMarks } from './WithMarks'
@@ -313,14 +314,16 @@ function MessageText({ message: m, named, sender, onSignedOut }: {
   sender: string
   onSignedOut: () => void
 }) {
-  const { t, errorText } = useI18n()
+  const i18n = useI18n()
+  const { t, errorText } = i18n
   const [whole, setWhole] = useState<WholeInboxMessage | null>(null)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const id = useId()
 
-  // Some messages have no text, as one without a usable sender.
+  if (m.text_not_kept) return <p className="body">{textNotKeptWords(m.text_not_kept, i18n)}</p>
+  // Some messages have no text, as one that is only a picture.
   if (!m.preview) return null
   const preview = <WithMarks text={m.preview} marks={m.preview_removed_passages} />
   if (!m.preview_is_cut) return <p className="body">{preview}</p>

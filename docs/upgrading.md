@@ -97,6 +97,19 @@ the one before may not run on the database they leave: going back then means res
   says for each add-on how many events ended undelivered, those from before the upgrade included, and since
   when ([the guide](guide/administration.md#add-ons)).
 
+- **The original of an e-mail is no longer stored, and neither are its attachments:** they are only in the
+  mailbox the help desk reads. Agents see what they saw before, as the originals were never shown. Those stored
+  until the upgrade stay in the database for now. If somebody took attachments from the column `messages.raw`,
+  it is empty for the e-mails received from now on. Keep the mail in the mailbox, and in its backups, for as
+  long as the originals may be needed ([Reading the mail](deploy.md#reading-the-mail)).
+- A message kept without its text, because it was too large or could not be read, tells agents, in their language,
+  to look for the original in the mailbox. So do those there before the upgrade.
+- At its first read after the upgrade the core asks the mail server when the last messages it has read arrived, and
+  keeps the latest instant alone. When the server numbers the mailbox anew, the core skips what arrived before
+  it ([Reading the mail](deploy.md#reading-the-mail)).
+- The core's log has `***` in place of the e-mail addresses in the reasons why a reply, or a link to sign in to
+  the portal, was not sent. The ticket and Administration show the reason whole. A script that looks in the log
+  for the address finds the message's identifier instead.
 - While the mail server that sends cannot be reached the core connects to it once a minute, to tell when it is
   back; every 30 minutes, and as it starts, when the server refuses the password, so as not to have the account
   locked. While an add-on does not answer, the core asks it once a minute for its assets' states.
@@ -106,6 +119,10 @@ the one before may not run on the database they leave: going back then means res
 - `GET /api/admin/addons` also gives, for each add-on, `ended_undelivered`, how many events ended undelivered,
   and `ended_undelivered_since`, null while there is none; and `not_answering_since`, null while the add-on
   answers.
+- The messages of a ticket and of the inbox also give `text_not_kept`, null but for a received e-mail whose text
+  was not kept: `{"why": "too_large", "size": 32925286}`, with its size in bytes, `{"why": "not_given"}` or
+  `{"why": "unreadable"}`. The text in its place, in English, no longer says `Only its headers were kept.`, and one
+  that could not be read has `[This message could not be read.]` where its text was empty.
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.
 - `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
   name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission
