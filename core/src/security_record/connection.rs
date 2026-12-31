@@ -38,7 +38,6 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use futures_util::FutureExt;
-use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -46,11 +45,11 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
-use tokio_rustls::rustls::{self, AlertDescription, CertificateError, RootCertStore};
-use utoipa::ToSchema;
+use tokio_rustls::rustls::{self, CertificateError, RootCertStore};
 
 use super::syslog_server::SyslogServer;
 use crate::clock::Clock;
+use crate::connection_failure::{ConnectionFailure, of_broken, of_handshake, tls_error};
 use crate::tls;
 
 /// How long the core waits for the server's name to be found, to be connected, for the TLS handshake, to
@@ -67,41 +66,10 @@ const LISTENING: Duration = Duration::from_millis(500);
 /// How much a server may say, in octets, each time it is listened to: it has nothing to say.
 const MOST_SAID: usize = 64 * 1024;
 
-/// Why a syslog server does not have what it was sent, for whoever sets it up to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
-pub enum SyslogFailure {
-    /// The core did not find an address for its name.
-    NameNotFound,
-    /// Nothing listens on that port, or something on the way refuses the connection.
-    Refused,
-    /// The server cannot be reached or says nothing: another address, a firewall, or a port that is not
-    /// one for TLS.
-    NoAnswer,
-    /// A server answers, and no TLS connection comes of it: the port is not one for TLS, or the two have
-    /// no version in common.
-    NoTls,
-    /// Its certificate is of none of the authorities it is checked against.
-    CertificateOfAnotherAuthority,
-    /// Its certificate is not for the name or the address it was given by.
-    CertificateForAnotherName,
-    /// Its certificate has ended, or is not valid yet.
-    CertificateOutOfDate,
-    /// Its certificate cannot be accepted for another reason.
-    CertificateNotAccepted,
-    /// It asks for a certificate of the core, which has none.
-    CertificateAskedFor,
-    /// It closed the connection before it had everything, or the connection broke.
-    Closed,
-    /// It never closed the connection once the core had: whether it has the messages cannot be told.
-    NeverClosed,
-}
-
 /// What went wrong with a connection.
 #[derive(Debug)]
 pub(super) struct Failed {
-    pub why: SyslogFailure,
+    pub why: ConnectionFailure,
     /// The same as the libraries say it, for the core's log: it may hold names out of the server's
     /// certificate.
     error: anyhow::Error,
@@ -131,43 +99,6 @@ impl Failed {
     }
 }
 
-/// The error of TLS inside `cause`, if it is one.
-pub(crate) fn tls_error<'a>(
-    cause: &'a (dyn std::error::Error + 'static),
-) -> Option<&'a rustls::Error> {
-    cause.downcast_ref::<io::Error>()?.get_ref()?.downcast_ref()
-}
-
-/// What a TLS handshake that failed says of the server.
-pub(crate) fn of_handshake(error: &io::Error) -> SyslogFailure {
-    match tls_error(error) {
-        Some(rustls::Error::InvalidCertificate(why)) => match why {
-            CertificateError::UnknownIssuer => SyslogFailure::CertificateOfAnotherAuthority,
-            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
-                SyslogFailure::CertificateForAnotherName
-            }
-            CertificateError::Expired
-            | CertificateError::ExpiredContext { .. }
-            | CertificateError::NotValidYet
-            | CertificateError::NotValidYetContext { .. } => SyslogFailure::CertificateOutOfDate,
-            _ => SyslogFailure::CertificateNotAccepted,
-        },
-        Some(rustls::Error::NoCertificatesPresented) => SyslogFailure::CertificateNotAccepted,
-        _ => of_broken(error, SyslogFailure::NoTls),
-    }
-}
-
-/// What a connection that broke says of the server: that it asks for a certificate, which in TLS 1.3 comes
-/// after the handshake, or else `otherwise`.
-fn of_broken(error: &io::Error, otherwise: SyslogFailure) -> SyslogFailure {
-    match tls_error(error) {
-        Some(rustls::Error::AlertReceived(AlertDescription::CertificateRequired)) => {
-            SyslogFailure::CertificateAskedFor
-        }
-        _ => otherwise,
-    }
-}
-
 /// Sends `messages`, each the frames that go together, to `server` over a connection of their own: how many
 /// of them it has, all unless it was slow. On an error it may have some, none of which counts. It takes no
 /// longer than `at_most`, and no step of it longer than [`STEP`].
@@ -187,7 +118,7 @@ pub(super) async fn send(
         return sending.carry(tcp, messages, end).await;
     }
     let not_set_up = |error: anyhow::Error| Failed {
-        why: SyslogFailure::CertificateNotAccepted,
+        why: ConnectionFailure::CertificateNotAccepted,
         error,
     };
     let name = ServerName::try_from(server.host.clone())
@@ -197,7 +128,7 @@ pub(super) async fn send(
         .and_then(|authorities| Ok(tls::client_config(authorities)?))
         .map_err(not_set_up)?;
     let handshake = TlsConnector::from(Arc::new(config)).connect(name, tcp);
-    let silent = SyslogFailure::NoAnswer;
+    let silent = ConnectionFailure::NoAnswer;
     let tls = sending.within("the TLS handshake", silent, of_handshake, handshake);
     let end = async |connection: &mut tokio_rustls::client::TlsStream<TcpStream>| {
         connection.get_mut().1.send_close_notify();
@@ -214,7 +145,7 @@ struct Sending<'a> {
 
 impl Sending<'_> {
     async fn connect(&self, server: &SyslogServer) -> Result<TcpStream, Failed> {
-        let not_found = SyslogFailure::NameNotFound;
+        let not_found = ConnectionFailure::NameNotFound;
         let named = async {
             let found = tokio::net::lookup_host((server.host.as_str(), server.port)).await?;
             Ok(found.collect::<Vec<SocketAddr>>())
@@ -228,11 +159,11 @@ impl Sending<'_> {
             )
             .await?;
         let why = |error: &io::Error| match error.kind() {
-            ErrorKind::ConnectionRefused => SyslogFailure::Refused,
-            _ => SyslogFailure::NoAnswer,
+            ErrorKind::ConnectionRefused => ConnectionFailure::Refused,
+            _ => ConnectionFailure::NoAnswer,
         };
         let tcp = TcpStream::connect(&addresses[..]);
-        self.within("connecting", SyslogFailure::NoAnswer, why, tcp)
+        self.within("connecting", ConnectionFailure::NoAnswer, why, tcp)
             .await
     }
 
@@ -243,7 +174,7 @@ impl Sending<'_> {
         messages: &[String],
         end: impl AsyncFnOnce(&mut S) -> io::Result<()>,
     ) -> Result<usize, Failed> {
-        let broken = |error: &io::Error| of_broken(error, SyslogFailure::Closed);
+        let broken = |error: &io::Error| of_broken(error, ConnectionFailure::Closed);
         still_open(&mut connection).await?;
         let started = self.clock.now();
         let mut sent = 0;
@@ -253,7 +184,7 @@ impl Sending<'_> {
             }
             // As far as is known here by now.
             open(closed_by_the_server(&mut connection).now_or_never())?;
-            self.within("sending", SyslogFailure::NoAnswer, broken, async {
+            self.within("sending", ConnectionFailure::NoAnswer, broken, async {
                 connection.write_all(frames.as_bytes()).await?;
                 connection.flush().await
             })
@@ -261,7 +192,7 @@ impl Sending<'_> {
             sent += 1;
         }
         still_open(&mut connection).await?;
-        let never = SyslogFailure::NeverClosed;
+        let never = ConnectionFailure::NeverClosed;
         let why = |error: &io::Error| match error.kind() {
             // It says more than [`MOST_SAID`].
             ErrorKind::Other => never,
@@ -282,8 +213,8 @@ impl Sending<'_> {
     async fn within<T>(
         &self,
         step: &'static str,
-        silent: SyslogFailure,
-        broken: impl Fn(&io::Error) -> SyslogFailure,
+        silent: ConnectionFailure,
+        broken: impl Fn(&io::Error) -> ConnectionFailure,
         work: impl Future<Output = io::Result<T>>,
     ) -> Result<T, Failed> {
         let left = Duration::try_from(self.until - self.clock.now()).unwrap_or_default();
@@ -332,11 +263,11 @@ fn open(closed: Option<io::Result<()>>) -> Result<(), Failed> {
     let (why, error) = match closed {
         None => return Ok(()),
         Some(Ok(())) => (
-            SyslogFailure::Closed,
+            ConnectionFailure::Closed,
             anyhow!("the server closed the connection before it had everything"),
         ),
         Some(Err(error)) => (
-            of_broken(&error, SyslogFailure::Closed),
+            of_broken(&error, ConnectionFailure::Closed),
             anyhow::Error::from(error).context("the connection broke"),
         ),
     };

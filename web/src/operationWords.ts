@@ -1,20 +1,26 @@
 // How an entry of the activity record says how the product runs: the core's starts, stops and versions, what
 // stopped working, why and for how long, what was removed at the end of its time and which settings are missing.
 import type { RecordCategory, SecurityRecordEntry } from './api/client'
+import type { components } from './api/schema'
 import { hoursWords } from './durationWords'
 import type { I18n } from './i18n/translate'
 import { categories, valueWords } from './securityRecordWords'
 
-/** Why something does not work, in the words of the core (`faults::Reason`). */
-const reasons = [
-  'name_not_found', 'refused', 'no_answer', 'no_tls', 'certificate_of_another_authority', 'certificate_for_another_name',
-  'certificate_out_of_date', 'certificate_not_accepted', 'certificate_asked_for', 'closed', 'never_closed',
-  'credentials_refused', 'mailbox_not_opened', 'server_refused', 'messages_refused', 'unexpected_answer',
-  'message_not_stored', 'authorities_not_read',
-] as const
+type Schemas = components['schemas']
 
-/** What ended a fault (`faults::EndedBy`). */
-const ends = ['works_again', 'switched_off', 'removed', 'not_set', 'nothing_waits'] as const
+/** Why something does not work; a new reason does not compile until it is here. */
+const reasons = Object.keys({
+  name_not_found: true, refused: true, no_answer: true, no_tls: true, certificate_of_another_authority: true,
+  certificate_for_another_name: true, certificate_out_of_date: true, certificate_not_accepted: true,
+  certificate_asked_for: true, closed: true, never_closed: true, credentials_refused: true, mailbox_not_opened: true,
+  server_refused: true, messages_refused: true, unexpected_answer: true, message_not_stored: true,
+  authorities_not_read: true,
+} satisfies Record<Schemas['FaultReason'], true>) as Schemas['FaultReason'][]
+
+/** What ended a fault; a new one does not compile until it is here. */
+const ends = Object.keys({
+  works_again: true, switched_off: true, removed: true, not_set: true, nothing_waits: true,
+} satisfies Record<Schemas['FaultEndedBy'], true>) as Schemas['FaultEndedBy'][]
 
 /** The values that an entry of operation holds, by the names the core gives them. */
 interface Values {

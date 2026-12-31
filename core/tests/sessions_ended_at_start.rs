@@ -50,10 +50,14 @@ fn the_core_records_the_sessions_it_ends_as_it_starts() {
     let second = started(&dir, &vars);
 
     std::fs::remove_dir_all(dir).unwrap();
-    let entries: Vec<&str> = first
-        .lines()
-        .filter(|line| line.contains("security record"))
-        .collect();
+    // A start writes entries of operation too, which are not what this is about.
+    let of_security = |log: &str| -> Vec<String> {
+        let entries = log.lines().filter(|line| {
+            line.contains("security record") && line.contains(r#"category="security""#)
+        });
+        entries.map(str::to_owned).collect()
+    };
+    let entries = of_security(&first);
     assert_eq!(entries.len(), 2, "{first}");
     for (entry, kind) in entries.iter().zip([
         "local_sign_in.sessions_ended",
@@ -66,5 +70,9 @@ fn the_core_records_the_sessions_it_ends_as_it_starts() {
             "{first}"
         );
     }
-    assert!(!second.contains("security record"), "{second}");
+    assert_eq!(of_security(&second), Vec::<String>::new(), "{second}");
+    // The two did write their entries, in the words looked for above.
+    for log in [&first, &second] {
+        assert!(log.contains(r#"category="operation""#), "{log}");
+    }
 }

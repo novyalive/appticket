@@ -119,19 +119,20 @@ impl Forwarder {
         }
     }
 
-    /// Sends what waits, `every` so often, until `stop`: then it ends what it is sending if that takes
-    /// no longer than [`STOPPING`], and leaves the turn to the next core. What waits when it is told to stop,
-    /// such as the entry of the stop, is sent within that time too.
+    /// Sends what waits, `every` so often, until `stop`: then it has [`STOPPING`] in all to end what it is
+    /// sending and to send what waits, such as the entry of the stop, and leaves the turn to the next core.
     pub async fn forward_every(mut self, every: Duration, stop: CancellationToken) {
+        let clock = self.clock.clone();
+        let time_is_over = async {
+            stop.cancelled().await;
+            clock.deadline(STOPPING).await;
+        };
+        tokio::pin!(time_is_over);
         loop {
             let last = stop.is_cancelled();
-            let stopping = async {
-                stop.cancelled().await;
-                tokio::time::sleep(STOPPING).await;
-            };
             tokio::select! {
                 () = self.send_waiting() => {}
-                () = stopping => {
+                () = &mut time_is_over => {
                     // Cut short, it still has the turn.
                     if let Err(error) = self.give_the_turn_back().await {
                         tracing::warn!(%error, "leaving the turn to send the activity record failed");

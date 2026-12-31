@@ -12,10 +12,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::clock::Clock;
+use crate::connection_failure::of_no_answer;
 use crate::error::{Error, Result, rule};
 use crate::faults::{self, Attempted, EndedBy};
 use crate::roles::Permission;
-use crate::security_record::connection::SyslogFailure;
 use crate::security_record::{self, Concerned, Recording, What};
 
 pub mod removal;
@@ -286,7 +286,7 @@ pub async fn set_enabled(
     let ended = if enabled {
         None
     } else {
-        let addon = Attempted::Addon(addon.id);
+        let addon = Attempted::Deliveries(addon.id);
         let by = EndedBy::SwitchedOff;
         faults::end(&mut tx, recording.clock, addon, &concerned, by).await?
     };
@@ -538,7 +538,7 @@ pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
                  WHERE d.addon_id = a.id AND d.delivered_at IS NULL AND d.last_error IS NOT NULL
                  ORDER BY d.next_attempt_at DESC NULLS LAST LIMIT 1) AS last_error,
                 a.ended_undelivered, a.ended_undelivered_since,
-                (SELECT f.failing_since FROM faults f
+                (SELECT min(f.failing_since) FROM faults f
                  WHERE (f.of, f.which) = ('addon', a.id::text) AND f.began_at IS NOT NULL)
                     AS not_answering_since
          FROM addons a ORDER BY a.name",
@@ -847,6 +847,18 @@ async fn note_answered(
     Ok(())
 }
 
+/// Whether an event waits to be delivered to `addon`, now or later.
+pub async fn events_wait(db: &PgPool, clock: &Clock, addon: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM event_deliveries d JOIN events e ON e.id = d.event_id
+             WHERE d.addon_id = $1 AND d.delivered_at IS NULL AND e.created_at > $2)",
+    )
+    .bind(addon)
+    .bind(clock.now() - KEPT)
+    .fetch_one(db)
+    .await
+}
+
 /// The data of an event as `addon` receives it. The event keeps what every add-on receives; what
 /// only some add-ons may read is added here, for each of them: a `ticket.state_changed` about a
 /// ticket the add-on opened with a ticket reference carries it. It is the same on every attempt,
@@ -950,10 +962,7 @@ pub async fn deliver_due(
             .body(body)
             .send()
             .await;
-        let no_answer = answer
-            .as_ref()
-            .err()
-            .map(|error| faults::of_connection(error).unwrap_or(SyslogFailure::NoAnswer));
+        let no_answer = answer.as_ref().err().map(|error| of_no_answer(error));
         let answered = no_answer.is_none();
         let outcome = answer.map_err(anyhow::Error::from).and_then(|r| {
             if r.status().is_success() {
@@ -1018,7 +1027,7 @@ pub async fn deliver_due(
         }
         tx.commit().await?;
         note_answered(db, &due, answered, now).await?;
-        let addon = Attempted::Addon(due.addon_id);
+        let addon = Attempted::Deliveries(due.addon_id);
         match no_answer {
             Some(why) => faults::failed(db, clock, addon, why).await,
             None => faults::works(db, clock, addon).await,

@@ -48,6 +48,8 @@ struct Sent {
     meets: Option<Arc<Barrier>>,
     /// Its name goes there with each event.
     turns: Option<Turns>,
+    /// What it does when it is asked for its assets' states.
+    reads: Does,
 }
 
 /// The add-ons sent an event, in order.
@@ -88,12 +90,28 @@ impl Taker {
                 }
             }),
         );
+        let reads = taker.clone();
+        let app = app.route(
+            "/assets",
+            axum::routing::get(move || async move {
+                let does = reads.0.lock().unwrap().reads;
+                match does {
+                    Does::Takes => Ok(axum::Json(json!({"assets": []}))),
+                    Does::Refuses => Err(StatusCode::SERVICE_UNAVAILABLE),
+                    Does::NotAnswer => std::panic::resume_unwind(Box::new(())),
+                }
+            }),
+        );
         let url = testing::serve(app).await;
         let kinds: Vec<String> = kinds.iter().map(|&kind| kind.into()).collect();
         crate::addons::register(db, Recording::command_line(), name, &url, &kinds, &[])
             .await
             .unwrap();
         taker
+    }
+
+    pub(super) fn reads(&self, does: Does) {
+        self.0.lock().unwrap().reads = does;
     }
 
     pub(super) fn now(&self, does: Does) {

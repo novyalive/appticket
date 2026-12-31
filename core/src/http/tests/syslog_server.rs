@@ -22,7 +22,7 @@ use crate::addons::{TICKETS_READ, TICKETS_WRITE};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::{Grant, Permission};
-use crate::security_record::forwarding::Forwarder;
+use crate::security_record::forwarding::{Forwarder, STOPPING};
 use crate::security_record::retention::remove_past;
 use crate::security_record::syslog_server;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What};
@@ -1814,7 +1814,16 @@ async fn entries_that_do_not_arrive_are_said_after_a_while(db: PgPool) {
     }
     assert_eq!(not_arriving(&api).await, Value::Null);
     api.state.clock.advance(Duration::from_secs(15));
+    // The page says it from the same moment as the record.
+    let told = async || {
+        let entries = record(&api).await;
+        kinds(&entries).contains(&"syslog_server.fault_began")
+    };
+    assert_eq!(not_arriving(&api).await, Value::Null);
+    assert!(!told().await);
+    a_core(&api).send_waiting().await;
     assert_eq!(not_arriving(&api).await["reason"], "refused");
+    assert!(told().await);
 }
 
 /// Once the server takes entries again, those that still wait are said until they have arrived too.
@@ -2266,4 +2275,39 @@ async fn the_entry_of_the_stop_reaches_the_server(db: PgPool) {
     });
     let arrived = entries_in(&receiver.take());
     assert_eq!(kinds(&arrived).last(), Some(&"core.stopped"));
+}
+
+/// A core that stops gives a server that does not answer one time, from when it is told to stop, whether it
+/// is sending then or has yet to begin; at its end it gives the turn back.
+#[sqlx::test]
+async fn a_core_that_stops_gives_the_server_one_time_for_all(db: PgPool) {
+    let (api, _, mut receiver) = set_up(&db).await;
+    a_core(&api).send_waiting().await;
+    receiver.come_back(Behaviour::Silent).await;
+    let clock = &api.state.clock;
+    for sending in [true, false] {
+        let stop = tokio_util::sync::CancellationToken::new();
+        let connections = receiver.connections();
+        if sending {
+            fail_to_sign_in(&api).await;
+        }
+        let core = a_core(&api).forward_every(Duration::from_secs(3600), stop.clone());
+        let core = tokio::spawn(core);
+        if sending {
+            receiver.connected(connections + 1).await;
+            stop.cancel();
+        } else {
+            stop.cancel();
+            receiver.connected(connections + 1).await;
+        }
+        // It listens for the end of its time by now.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!core.is_finished());
+        clock.advance(STOPPING);
+        let ended = tokio::time::timeout(Duration::from_secs(1), core).await;
+        ended.expect("it ends at the end of its time").unwrap();
+        let turn = "SELECT sending_core IS NULL FROM syslog_server";
+        let given_back: bool = sqlx::query_scalar(turn).fetch_one(&db).await.unwrap();
+        assert!(given_back);
+    }
 }

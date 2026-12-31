@@ -96,7 +96,9 @@ pub use own_pages::OwnOrigin;
         crate::asset_states::AssetStatesAnswer,
         crate::remote_access::RemoteAccessLinkRequest,
         crate::remote_access::RemoteAccessLinkAnswer,
-        crate::remote_access::RemoteAccessRefused
+        crate::remote_access::RemoteAccessRefused,
+        crate::faults::Reason,
+        crate::faults::EndedBy
     ))
 )]
 struct ApiDoc;
@@ -498,15 +500,15 @@ fn app(state: AppState, web_dir: Option<&Path>, frame_ancestors: &FrameAncestors
     browser_headers::on_every_answer(app, frame_ancestors)
 }
 
-/// Serves the API on `listen`, and the built UI from `web_dir` when given, which the sites of
-/// `frame_ancestors` may show in a frame.
+/// Listens on `listen` for [`serve`].
 pub async fn listener(listen: SocketAddr) -> anyhow::Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("binding {listen}"))
 }
 
-/// Serves the HTTP API, and the UI if `web_dir` has it, until the core is told to stop.
+/// Serves the API on `listener`, and the built UI from `web_dir` when given, which the sites of
+/// `frame_ancestors` may show in a frame, until the core is told to stop.
 pub async fn serve(
     state: AppState,
     listener: tokio::net::TcpListener,

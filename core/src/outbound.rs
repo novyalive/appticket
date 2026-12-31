@@ -13,10 +13,11 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::connection_failure::{ConnectionFailure, of_connection};
 use crate::faults::{self, Answered, Attempted, Reason};
-use crate::security_record::connection::SyslogFailure;
 
 /// After this many failed attempts a message stays in the outbox with its last error.
 pub const MAX_ATTEMPTS: i32 = 8;
@@ -142,12 +143,35 @@ pub async fn deliver(
     }
 }
 
+/// The server that mail goes through, which can be asked whether it is there.
+pub trait MailServer: AsyncTransport {
+    /// Whether it takes a connection, and the password if there is one: no message is sent.
+    fn takes_the_password(&self) -> impl Future<Output = bool> + Send;
+}
+
+impl MailServer for Transport {
+    async fn takes_the_password(&self) -> bool {
+        matches!(self.test_connection().await, Ok(true))
+    }
+}
+
+#[cfg(test)]
+impl MailServer for lettre::transport::stub::AsyncStubTransport {
+    async fn takes_the_password(&self) -> bool {
+        true
+    }
+}
+
 /// Why sending failed, as the record tells it.
+#[derive(Debug, Clone, Copy)]
 enum Failure {
-    /// Of the mail server, whatever the message.
-    OfServer(Reason),
-    /// The server refused this message, and may take another.
-    OfMessage,
+    /// The server did not take the password, whatever the message.
+    Server(Reason),
+    /// The connection broke or the server put it off, or wants a password that was not given: before it had
+    /// the message or while it was given it.
+    Either(Reason),
+    /// The server refused this message, and may take another; or, in the same words, the connection.
+    Refused,
     /// The message could not be made; the server was not asked.
     NotMade,
 }
@@ -157,18 +181,76 @@ fn why_not_sent(error: &anyhow::Error) -> Failure {
         return Failure::NotMade;
     };
     match error.status().map(u16::from) {
-        Some(530 | 534 | 535 | 538) => Failure::OfServer(Answered::CredentialsRefused.into()),
-        // It closes, or cannot check the password or encrypt now.
-        Some(421 | 454) => Failure::OfServer(Answered::ServerRefused.into()),
-        Some(_) => Failure::OfMessage,
-        None => Failure::OfServer(match faults::of_connection(error) {
-            _ if error.is_timeout() => SyslogFailure::NoAnswer.into(),
+        Some(534 | 535 | 538) => Failure::Server(Answered::CredentialsRefused.into()),
+        // It takes messages only of those who sign in.
+        Some(530) => Failure::Either(Answered::CredentialsRefused.into()),
+        // It closes, or cannot check the password, or has had enough of the account's messages for now.
+        Some(421 | 454) => Failure::Either(Answered::ServerRefused.into()),
+        Some(_) => Failure::Refused,
+        None => Failure::Either(match of_connection(error) {
+            _ if error.is_timeout() => ConnectionFailure::NoAnswer.into(),
             Some(why) => why.into(),
-            None if error.is_tls() => SyslogFailure::NoTls.into(),
+            None if error.is_tls() => ConnectionFailure::NoTls.into(),
             None => Answered::UnexpectedAnswer.into(),
         }),
     }
 }
+
+/// Keeps what sending `queued` says of the server: that it takes the connection and the password, or not, and
+/// that it takes messages, or not. The words of a refusal do not say which of the two it is of, so that the
+/// server is asked.
+async fn note<T: MailServer>(
+    db: &PgPool,
+    clock: &crate::clock::Clock,
+    server: &T,
+    outcome: Result<(), Failure>,
+    queued: &Queued,
+) -> sqlx::Result<()> {
+    let first_attempt = queued.send_attempts == 0;
+    // Why it fails, if it is the server and if it is the messages; none when this one says nothing of others.
+    let (of_server, of_messages) = match outcome {
+        Ok(()) => {
+            faults::works(db, clock, Attempted::MailServer).await;
+            faults::works(db, clock, Attempted::Messages).await;
+            return Ok(());
+        }
+        Err(Failure::NotMade) => return Ok(()),
+        Err(Failure::Server(why)) => {
+            faults::failed(db, clock, Attempted::MailServer, why).await;
+            return Ok(());
+        }
+        Err(Failure::Either(why)) => {
+            // While there is a fault, the next look at the server or message sent says whether it is over.
+            if faults::since(db, Attempted::MailServer).await?.is_some() {
+                return Ok(());
+            }
+            (why, Some(why))
+        }
+        Err(Failure::Refused) => {
+            // The first attempt has said it of the server, unless that fails since.
+            if !first_attempt && faults::mail_server_fails(db).await?.is_none() {
+                return Ok(());
+            }
+            // Each message once, however often it is tried: one address that the server does not take is no
+            // fault. Nor are those of sign-in links, which anybody can ask for.
+            let counts = first_attempt && queued.message_id.is_some();
+            let why = Answered::MessagesRefused.into();
+            (Answered::ServerRefused.into(), counts.then_some(why))
+        }
+    };
+    if !server.takes_the_password().await {
+        faults::failed(db, clock, Attempted::MailServer, of_server).await;
+        return Ok(());
+    }
+    faults::works(db, clock, Attempted::MailServer).await;
+    if let Some(why) = of_messages {
+        faults::failed(db, clock, Attempted::Messages, why).await;
+    }
+    Ok(())
+}
+
+/// How often the core tries a password that the mail server refuses: many tries can lock the account.
+const PASSWORD_AGAIN: Duration = Duration::from_secs(30 * 60);
 
 /// Looks, `every` so often, whether the mail server that failed is back: no message may be due then.
 pub async fn look_for_it_back(
@@ -176,35 +258,66 @@ pub async fn look_for_it_back(
     transport: Transport,
     clock: crate::clock::Clock,
     every: Duration,
-    status: crate::mail_status::Tracker,
 ) {
+    let mut look = Look::default();
     loop {
         tokio::time::sleep(every).await;
-        if look_whether_back(&db, &transport, &clock).await {
-            status.succeeded();
-        }
+        look.whether_back(&db, &transport, &clock).await;
     }
 }
 
-/// Connects to the mail server, as to send, when sending has a fault. That it answers says nothing of one that
-/// refuses the messages, whose fault ends with a message sent. Says whether it is back.
-pub async fn look_whether_back(
-    db: &PgPool,
-    transport: &Transport,
-    clock: &crate::clock::Clock,
-) -> bool {
-    let failing = match faults::messages_refused(db).await {
-        Ok(failing) => failing,
-        Err(error) => {
-            tracing::warn!(%error, "looking whether mail can be sent failed");
-            return false;
+/// The core's looks at a mail server that fails.
+#[derive(Debug, Default)]
+pub struct Look {
+    /// When it last looked, or had no reason to; none for a core that starts, which looks at once, as it may
+    /// have been given another password.
+    last: Option<OffsetDateTime>,
+    /// Whether the password was refused then; none while it has not looked.
+    password_refused: Option<bool>,
+}
+
+impl Look {
+    /// Connects to the mail server, as to send, when it failed, which counts as any other attempt; seldom
+    /// when it refuses the password ([`PASSWORD_AGAIN`]). That it answers says nothing of whether it takes
+    /// messages: only one sent does.
+    pub async fn whether_back(
+        &mut self,
+        db: &PgPool,
+        transport: &Transport,
+        clock: &crate::clock::Clock,
+    ) {
+        let now = clock.now();
+        let fails = match faults::mail_server_fails(db).await {
+            Ok(Some(fails)) => fails,
+            Ok(None) => {
+                (self.last, self.password_refused) = (Some(now), None);
+                return;
+            }
+            Err(error) => {
+                return tracing::warn!(%error, "looking whether mail can be sent failed");
+            }
+        };
+        let refused = self.password_refused.unwrap_or(fails.password_refused);
+        // A clock put back does not make it wait longer.
+        let too_soon = |last| (Duration::ZERO..PASSWORD_AGAIN).contains(&(now - last));
+        if refused && self.last.is_some_and(too_soon) {
+            return;
         }
-    };
-    let back = failing == Some(false) && matches!(transport.test_connection().await, Ok(true));
-    if back {
-        faults::works(db, clock, Attempted::MailSending).await;
+        let failure = match transport.test_connection().await {
+            Ok(true) => None,
+            Ok(false) => Some(ConnectionFailure::Closed.into()),
+            Err(error) => match why_not_sent(&error.into()) {
+                Failure::Server(why) | Failure::Either(why) => Some(why),
+                Failure::Refused | Failure::NotMade => Some(Answered::ServerRefused.into()),
+            },
+        };
+        self.last = Some(now);
+        self.password_refused = Some(failure == Some(Answered::CredentialsRefused.into()));
+        match failure {
+            None => faults::works(db, clock, Attempted::MailServer).await,
+            Some(why) => faults::failed(db, clock, Attempted::MailServer, why).await,
+        }
     }
-    back
 }
 
 /// The outbox's queues, each delivered the same way: one e-mail at a time in a transaction of its
@@ -374,7 +487,7 @@ pub async fn deliver_due<T>(
     status: Option<&crate::mail_status::Tracker>,
 ) -> anyhow::Result<usize>
 where
-    T: AsyncTransport + Sync,
+    T: MailServer + Sync,
     T::Error: std::error::Error + Send + Sync + 'static,
 {
     let mut sent = 0;
@@ -393,7 +506,7 @@ async fn deliver_queue<T>(
     status: Option<&crate::mail_status::Tracker>,
 ) -> anyhow::Result<usize>
 where
-    T: AsyncTransport + Sync,
+    T: MailServer + Sync,
     T::Error: std::error::Error + Send + Sync + 'static,
 {
     let mut sent = 0;
@@ -411,7 +524,7 @@ where
             Err(error) => Err(error),
         };
         // What it says of the server, kept once the message's own transaction is over.
-        let (mut worked, mut fault) = (true, None);
+        let said = outcome.as_ref().copied().map_err(why_not_sent);
         match outcome {
             Ok(()) => {
                 queue.sent(&mut tx, &queued).await?;
@@ -421,18 +534,6 @@ where
                 if let Some(status) = status {
                     status.failed(&error);
                 }
-                fault = match why_not_sent(&error) {
-                    Failure::OfServer(why) => Some(why),
-                    // Each message once, however often it is tried: one address that the server does not
-                    // take is no fault. Nor are those of sign-in links, which anybody can ask for.
-                    Failure::OfMessage
-                        if queued.message_id.is_some() && queued.send_attempts == 0 =>
-                    {
-                        Some(Answered::MessagesRefused.into())
-                    }
-                    Failure::OfMessage | Failure::NotMade => None,
-                };
-                worked = false;
                 let attempts = queued.send_attempts + 1;
                 queue
                     .failed(&mut tx, clock, &queued, attempts, &format!("{error:#}"))
@@ -440,10 +541,8 @@ where
             }
         }
         tx.commit().await?;
-        if worked {
-            faults::works(db, clock, Attempted::MailSending).await;
-        } else if let Some(why) = fault {
-            faults::failed(db, clock, Attempted::MailSending, why).await;
+        if let Err(error) = note(db, clock, transport, said, &queued).await {
+            tracing::warn!(%error, "keeping whether the mail server takes messages failed");
         }
     }
 }

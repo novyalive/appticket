@@ -335,7 +335,7 @@ async fn forwarding(
     agent: SignedIn,
 ) -> Result<Json<SecurityRecordForwarding>, ApiError> {
     require_reader(&agent)?;
-    Ok(Json(syslog_server::current(&state.db, &state.clock).await?))
+    Ok(Json(syslog_server::current(&state.db).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
