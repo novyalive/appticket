@@ -44,16 +44,19 @@ export function afterFailure(error: unknown, shown: Preview, now: Preview): { ag
 
 /** The part of what it concerns that stays and may say who they are. */
 export type ToCheck = Pick<AnonymisingConcerns, 'on_tickets_of_others' | 'titles_that_stay' | 'unclear_on' | 'unclear_elsewhere'>
+  /** Of a customer, its tickets that were moved to another. */
+  & { moved_to_others?: readonly number[] }
 
 /** What an agent has to check after a confirmation, and whether the core told them that it was theirs that did it. */
 export type KeptToCheck = ToCheck & { known: boolean }
 
 export const nothingToCheck = (check: ToCheck) =>
-  check.on_tickets_of_others.length + check.titles_that_stay.length + check.unclear_on.length + check.unclear_elsewhere === 0
+  check.on_tickets_of_others.length + check.titles_that_stay.length + check.unclear_on.length + check.unclear_elsewhere
+    + (check.moved_to_others?.length ?? 0) === 0
 
 /*
- * Once it is done the core no longer knows where the person wrote, and nobody can ask it: what is left to check
- * is kept by this tab alone, so that the page still has it after a reload and on the way back from a ticket.
+ * Once it is done the core no longer knows where the person wrote, and nobody can ask it for that part: what is left
+ * to check is kept by this tab alone, so that the page still has it after a reload and on the way back from a ticket.
  * It is kept before the core is asked, as it may do it without its answer coming back.
  */
 const key = (agent: string, id: string) => `hd.toCheck.${agent}.${id}`
@@ -66,6 +69,7 @@ export const bothToCheck = (one: ToCheck, other: ToCheck): ToCheck => ({
   titles_that_stay: either(one.titles_that_stay, other.titles_that_stay),
   unclear_on: either(one.unclear_on, other.unclear_on),
   unclear_elsewhere: Math.max(one.unclear_elsewhere, other.unclear_elsewhere),
+  moved_to_others: either(one.moved_to_others ?? [], other.moved_to_others ?? []),
 })
 
 /**

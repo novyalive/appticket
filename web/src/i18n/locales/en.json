@@ -318,9 +318,9 @@
   "permission.agents.view_figures": "See the figures of other agents",
   "permissionHint.agents.view_figures": "See the statistics that single out other agents, for the customers of one's customer access. While figures per agent are off, nobody sees any, whatever their role.",
   "permission.security_record.view": "Read the activity record",
-  "permissionHint.security_record.view": "Read and export the record of who signed in to the help desk or tried to, who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record is kept or where it is sent, who exported data, removed a passage from a message or a note or anonymised a requester, who changed the other settings, such as SLAs, topics and asset kinds, and, while it is recorded, what each agent does on tickets. Needs access to all customers.",
+  "permissionHint.security_record.view": "Read and export the record of who signed in to the help desk or tried to, who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record is kept or where it is sent, who exported data, removed a passage from a message or a note or anonymised a requester or a customer, who changed the other settings, such as SLAs, topics and asset kinds, and, while it is recorded, what each agent does on tickets. Needs access to all customers.",
   "permission.personal_data.manage": "Manage personal data",
-  "permissionHint.personal_data.manage": "Remove a passage for good from the messages and the notes of any ticket, also a closed one, with all the copies the help desk keeps. Anonymise a requester who departed, with all their closed tickets, and choose when closed tickets and departed requesters are anonymised by themselves. Needs access to all customers.",
+  "permissionHint.personal_data.manage": "Remove a passage for good from the messages and the notes of any ticket, also a closed one, with all the copies the help desk keeps. Anonymise a requester who departed, with all their closed tickets, or an offboarded customer with everything of its own, and choose when closed tickets and departed requesters are anonymised by themselves. Needs access to all customers.",
   "customer.helpDesk": "{name} (help desk)",
   "customer.choose": "Choose a customer…",
   "customer.loading": "Loading customers…",
@@ -694,7 +694,16 @@
     "one": "{count} internal note on its tickets",
     "other": "{count} internal notes on its tickets"
   },
-  "anonymising.customerStays": "What stays, and may say who its requesters are",
+  "anonymising.customerStays": "What stays, and may say which customer it is or who its requesters are",
+  "anonymising.customerSla": "Its SLA, {name}, which is the help desk's. If that name says which customer it is, give the SLA another one first.",
+  "anonymising.customerServices": {
+    "one": "The service it uses, {names}, which is the help desk's. If that name says which customer it is, give the service another one first.",
+    "other": "The {count} services it uses, which are the help desk's: {names}. If one of these names says which customer it is, give that service another one first."
+  },
+  "anonymising.customerMoved": {
+    "one": "All of {count} ticket that was its own and was moved to another customer. Open it and check:",
+    "other": "All of {count} tickets that were its own and were moved to another customer. Open each and check:"
+  },
   "anonymising.customerOnOthers": {
     "one": "Its requesters wrote on {count} ticket of others. What other people wrote there stays. Open it and check:",
     "other": "Its requesters wrote on {count} tickets of others. What other people wrote there stays. Open each and check:"
@@ -704,19 +713,19 @@
     "other": "The titles of {count} tickets of others, opened from an address of its requesters or following a ticket of its own:"
   },
   "anonymising.customerUnclear": {
-    "one": "Messages from or to an address its requesters had, which may be somebody else's, on {count} ticket of others:",
-    "other": "Messages from or to an address its requesters had, which may be somebody else's, on {count} tickets of others:"
+    "one": "Messages from or to an address its requesters had or at its mail domains, which may be somebody else's, on {count} ticket of others:",
+    "other": "Messages from or to an address its requesters had or at its mail domains, which may be somebody else's, on {count} tickets of others:"
   },
   "anonymising.customerUnclearElsewhere": {
-    "one": "{count} message from or to an address its requesters had, which may be somebody else's, is on no ticket: it waits in the inbox or was discarded from it",
-    "other": "{count} messages from or to an address its requesters had, which may be somebody else's, are on no ticket: they wait in the inbox or were discarded from it"
+    "one": "{count} message from or to an address its requesters had or at its mail domains, which may be somebody else's, is on no ticket: it waits in the inbox or was discarded from it",
+    "other": "{count} messages from or to an address its requesters had or at its mail domains, which may be somebody else's, are on no ticket: they wait in the inbox or were discarded from it"
   },
   "anonymising.customerNobody": "Nobody will be able to tell which customer it was any more, nor who its requesters were, you included.",
   "anonymising.customerType": "To go on, type its name: <name>{shown}</name>",
   "anonymising.customerBegun": "Anonymising has begun",
   "anonymising.customerGoesOn": "Nothing can be added to the customer any more, and nothing stops it. With many tickets it takes a while: the customer's page says when it is finished.",
-  "anonymising.customerToCheck": "This stays, and may say who its requesters were. You can remove a passage from a message or a note; a title cannot be changed.",
-  "anonymising.customerKeptHere": "This list stays on the customer's page until you close this browser tab. After that nobody can have it again, as nothing says any more where they wrote.",
+  "anonymising.customerToCheck": "This stays, and may say which customer it was or who its requesters were. You can remove a passage from a message or a note; a title cannot be changed.",
+  "anonymising.customerKeptHere": "This list stays on the customer's page until you close this browser tab. After that nobody can have all of it again, as nothing says any more where its requesters wrote.",
   "removedPassage.mark": "[removed]",
   "removedPassage.what": "A passage was removed here",
   "removedPassage.offer": "Remove a passage",

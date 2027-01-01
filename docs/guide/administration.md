@@ -54,7 +54,8 @@ catalog needs none. A help desk starts with four, and makes others as it needs:
   It is changed, renamed or removed as any other.
 - **Privacy and security** has the permissions **Manage personal data**, to
   [remove passages from messages and notes](tickets.md#removing-a-passage) and to
-  [anonymise requesters](personal-data.md), one at a time or [by themselves](personal-data.md#anonymising-by-itself),
+  [anonymise requesters](personal-data.md), one at a time or [by themselves](personal-data.md#anonymising-by-itself), and
+  [customers](personal-data.md#anonymising-a-customer),
   and to read the [activity record](#activity-record), for who looks after personal data without working tickets.
   It is changed, renamed or removed as any other. For **Manage personal data** the agent also needs access to all
   customers.
@@ -159,7 +160,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 
 | Category | What it has |
 |---|---|
-| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note, who anonymised a requester, and [what is anonymised by itself](personal-data.md#anonymising-by-itself) |
+| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note, who anonymised a requester or a customer, and [what is anonymised by itself](personal-data.md#anonymising-by-itself) |
 | **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | [The work on tickets](#the-work-on-tickets), act by act, only while the help desk has it recorded: at first it has not |

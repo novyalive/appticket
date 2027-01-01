@@ -27,6 +27,10 @@ export function AnonymiseCustomer({ customer, onChanged, onSignedOut }: {
     <AnonymiseCard id={customer.id} whose="customer" done={Boolean(customer.anonymising_since)}
       read={previewAnonymisingCustomer} ask={anonymiseCustomer} ready={customerCanBeAnonymised}
       goes={(concerns) => <Goes concerns={concerns} />}
+      namesThatStay={({ sla, services }) => (sla || services.length > 0) && <>
+        {sla && <li>{t('anonymising.customerSla', { name: sla })}</li>}
+        {services.length > 0 && <li>{t('anonymising.customerServices', { count: services.length, names: services.join(', ') })}</li>}
+      </>}
       missing={({ offboarded_at, not_closed, nested_in_others: nested }) => (
         <MissingToAnonymise whose="customer" notClosed={not_closed} reasons={<>
           {offboarded_at === null && notOffboarded}

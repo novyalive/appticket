@@ -957,8 +957,9 @@ personal data does it from the customer's page, or you do from the command line,
 kubectl -n helpdesk exec -it deploy/hd-core -- hd customer anonymise Brightfield
 ```
 
-It shows what it concerns and goes on once you type the name, or with `--name "Brightfield"` in a script. What is said
-above of [a requester](#anonymising-a-requester) holds here too, but for this:
+It shows what goes and what stays, such as the names of its SLA and services, which you can change first. It goes on
+once you type the name, or with `--name "Brightfield"` in a script. What is said above of
+[a requester](#anonymising-a-requester) holds here too, but for this:
 
 - It takes several steps. From when the name is accepted nothing can be added to the customer, and it cannot be brought
   back. If the command is interrupted the core goes on by itself, within seconds, also after a restart; you can run the

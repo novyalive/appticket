@@ -223,6 +223,9 @@ pub struct ServiceDetail {
     pub used_by: Vec<CustomerRef>,
     /// The assets the service runs on, those of customers within the agent's customer access.
     pub runs_on: Vec<Asset>,
+    /// Of the customers of both, those whose use of it does not change any more, nor which of their assets it runs on:
+    /// they are anonymised, or are being anonymised.
+    pub unchangeable_customers: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
@@ -732,6 +735,7 @@ async fn kind_exists<'e>(db: impl sqlx::PgExecutor<'e>, kind: Uuid) -> Result<()
 /// add-on's system.
 pub async fn retire_asset(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
+    crate::anonymising::customers::hold_unless_anonymising_its_customer(&mut tx, id).await?;
     let asset: Option<StoredAsset> =
         sqlx::query_as(stored_assets!("WHERE id = $1 FOR NO KEY UPDATE"))
             .bind(id)
@@ -753,16 +757,6 @@ pub async fn retire_asset(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Re
             );
         }
         Some(_) => {}
-    }
-    let anonymised: bool = sqlx::query_scalar(
-        "SELECT c.anonymised_at IS NOT NULL FROM assets a JOIN customers c ON c.id = a.customer_id
-         WHERE a.id = $1",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if anonymised {
-        return crate::anonymising::customers::nothing_changes();
     }
     sqlx::query("UPDATE assets SET retired_at = now(), holder_id = NULL WHERE id = $1")
         .bind(id)
@@ -860,7 +854,20 @@ pub async fn service_detail(
     .bind(access.narrowing())
     .fetch_all(db)
     .await?;
+    let unchangeable_customers = sqlx::query_scalar(
+        "SELECT c.id FROM customers c
+         WHERE c.anonymising_since IS NOT NULL AND ($2::uuid[] IS NULL OR c.id = ANY($2))
+           AND (EXISTS (SELECT 1 FROM customer_services cs WHERE cs.customer_id = c.id AND cs.service_id = $1)
+                OR EXISTS (SELECT 1 FROM service_assets sa JOIN assets a ON a.id = sa.asset_id
+                           WHERE a.customer_id = c.id AND sa.service_id = $1))
+         ORDER BY c.id",
+    )
+    .bind(id)
+    .bind(access.narrowing())
+    .fetch_all(db)
+    .await?;
     Ok(ServiceDetail {
+        unchangeable_customers,
         service,
         used_by,
         runs_on: runs_on.into_iter().map(Asset::from).collect(),
@@ -1049,6 +1056,7 @@ pub async fn stop_using_service(
         Some(true) => return rule("the help desk's own organization uses every service"),
         Some(false) => {}
     }
+    crate::anonymising::customers::hold_unless_anonymising(&mut tx, customer).await?;
     let tickets: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM ticket_services WHERE customer_id = $1 AND service_id = $2",
     )
@@ -1084,6 +1092,7 @@ pub async fn runs_on(
     linked: bool,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
+    crate::anonymising::customers::hold_unless_anonymising_its_customer(&mut tx, asset).await?;
     // Shared-locked before it is checked: linking the asset into another by hand, which passes its
     // services to that one, waits for this change, or this change for the link, and then finds the
     // asset retired and no service running on it.

@@ -184,8 +184,10 @@ async fn the_figures_of_a_past_period_stay_the_same(db: PgPool) {
     desk.at("2026-03-12T09:00:00Z");
     let path = format!("/api/requesters/{ada}/depart");
     desk.sent("POST", &path, Value::Null).await;
-    // Sorted in time, sorted late, and one that still waits.
+    // Sorted in time, sorted late, and one that still waits. What came from a domain is discarded
+    // before the domain is the customer's, and so stays when it is anonymised.
     let sorted = [
+        (7, "orders@shop.test", Some(19)),
         (8, old, Some(20)),
         (9, ADA, Some(10)),
         (11, ADA, Some(20)),
@@ -209,6 +211,9 @@ async fn the_figures_of_a_past_period_stay_the_same(db: PgPool) {
     }
 
     desk.at("2026-04-02T09:00:00Z");
+    let domain = json!({"domain": "shop.test"});
+    let path = format!("/api/customers/{}/domains", desk.brightfield);
+    desk.sent("POST", &path, domain).await;
     let marco: Uuid = sqlx::query_scalar("SELECT id FROM agents WHERE name = 'marco'")
         .fetch_one(&db)
         .await
@@ -325,6 +330,9 @@ async fn the_customers_figures_stay_the_same(desk: &Desk, pages: &[String], file
     let Desk {
         db, brightfield, ..
     } = desk;
+    // From when it is offboarded the inbox attributes to it what comes from its domain, and the figures with it.
+    let offboard = format!("/api/customers/{brightfield}/offboard");
+    desk.sent("POST", &offboard, Value::Null).await;
     let mut before = Vec::new();
     for page in pages {
         before.push(desk.reads(page).await);
@@ -333,13 +341,14 @@ async fn the_customers_figures_stay_the_same(desk: &Desk, pages: &[String], file
     for file in files {
         files_before.push(desk.files(file).await);
     }
-    let offboard = format!("/api/customers/{brightfield}/offboard");
-    desk.sent("POST", &offboard, Value::Null).await;
     let line = Recording::command_line();
     customers::begin(db, line, *brightfield, "Brightfield", None)
         .await
         .unwrap();
     customers::go_on(db, &desk.state.clock, &mut customers::UnderWay::new()).await;
+    let stays = "SELECT count(*) FROM messages WHERE from_address = 'orders@shop.test' AND anonymised_at IS NULL";
+    let stays: i64 = sqlx::query_scalar(stays).fetch_one(db).await.unwrap();
+    assert_eq!(stays, 1);
 
     // `offboarded` and `departed` say what they are now, and no figure.
     let renamed = |answer: Value| {

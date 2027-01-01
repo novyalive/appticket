@@ -603,6 +603,9 @@ export interface Messages {
   "anonymising.customerMessages": { plural: true; placeholders: "count"; tags: never }
   "anonymising.customerNotes": { plural: true; placeholders: "count"; tags: never }
   "anonymising.customerStays": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerSla": { plural: false; placeholders: "name"; tags: never }
+  "anonymising.customerServices": { plural: true; placeholders: "count" | "names"; tags: never }
+  "anonymising.customerMoved": { plural: true; placeholders: "count"; tags: never }
   "anonymising.customerOnOthers": { plural: true; placeholders: "count"; tags: never }
   "anonymising.customerTitles": { plural: true; placeholders: "count"; tags: never }
   "anonymising.customerUnclear": { plural: true; placeholders: "count"; tags: never }
