@@ -455,6 +455,11 @@ How much an entry of the Activity record asks for a look, by its kind alone: cri
 or informational, as syslog names them.
 _Avoid_: Priority (that is a ticket's), level, importance
 
+**Installation's key**:
+What the secrets that the help desk keeps and has to read back are encrypted with. Whoever runs the help desk
+gives it to the core and keeps a copy; the database never has it.
+_Avoid_: Master key, encryption password, secret key
+
 **Syslog server**:
 The help desk's own server, outside the product, that a copy of the entries of the Activity record is sent
 to, of the categories and severities chosen, as one that whoever runs the product cannot change.

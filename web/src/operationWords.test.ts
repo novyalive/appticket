@@ -47,6 +47,8 @@ it.each<[string, SecurityRecordEntry, (at: string) => string[]]>([
   ['entries removed', entry('security_record.entries_removed', null, { removed: { configuration: 2, security: 31 } }),
     () => ['Security 31, Configuration 2']],
   ['a setting that is missing', entry('setting.missing', null, { setting: 'HD_IMAP_URL' }), () => ['HD_IMAP_URL']],
+  ['another installation\'s key', entry('installation_key.mismatch_began', null, { setting: 'HD_INSTALLATION_KEY' }),
+    () => ['HD_INSTALLATION_KEY']],
 ])('%s', (_, given, lines) => {
   expect(operationWords(english, given)).toEqual(lines(english.formatTime(since)))
   // Nothing else writes under it, and no line is missing in another language.

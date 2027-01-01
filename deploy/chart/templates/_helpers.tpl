@@ -36,6 +36,21 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "%s-core" (include "hd.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
+{{/* The Secret the chart makes for the installation's key, when none is named (core.installationKey). */}}
+{{- define "hd.installationKeyName" -}}
+{{- printf "%s-installation-key" (include "hd.fullname" .) }}
+{{- end }}
+
+{{/*
+Where the core reads the installation's key: the Secret named, or the chart's, and the key in it, as YAML. An
+upgrade with --reuse-values from a chart without these values gets their defaults.
+*/}}
+{{- define "hd.installationKeySecret" -}}
+{{- $given := .Values.core.installationKey | default dict }}
+secret: {{ $given.existingSecret | default (include "hd.installationKeyName" .) | quote }}
+key: {{ $given.secretKey | default "installation-key" | quote }}
+{{- end }}
+
 {{- define "hd.assistantName" -}}
 {{- printf "%s-assistant" (include "hd.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}

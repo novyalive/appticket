@@ -10,8 +10,10 @@ use uuid::Uuid;
 
 use crate::agents;
 use crate::auth::SessionLimitSettings;
+use crate::installation_key::InstallationKey;
 use crate::passwords::Passwords;
 use crate::roles::{self, Permission};
+use crate::secret;
 use crate::security_record::{Concerned, Recording, What, record_and_commit};
 
 #[derive(Subcommand)]
@@ -402,6 +404,58 @@ refused as a failed sign-in.
 
 Not checked: that the provider accepts the redirect URI, and what its ID tokens hold (the e-mail,
 whether it is verified, the authorized group's claim); signing in once shows those.";
+
+const INSTALLATION_KEY_HELP: &str = "\
+Without a subcommand it says whether the key given is the one in use, and fails, exiting with 1 and
+saying what to do, when there is none or it is another one. The key is never shown.
+
+`replace` has the key given now take the place of the one in use. It is for a key that is lost for
+good: what was encrypted with that one is not read any more, unless the same command puts it back.";
+
+#[derive(clap::Args)]
+#[command(after_long_help = INSTALLATION_KEY_HELP)]
+pub struct InstallationKeyArgs {
+    #[command(flatten)]
+    pub key: secret::InstallationKey,
+    #[command(subcommand)]
+    pub change: Option<InstallationKeyChange>,
+}
+
+#[derive(Subcommand)]
+pub enum InstallationKeyChange {
+    /// Use the key given now in place of the one used before, which is lost: what was encrypted with that one
+    /// is not read any more.
+    Replace {
+        #[command(flatten)]
+        key: secret::InstallationKey,
+    },
+}
+
+/// `hd installation-key`.
+pub async fn installation_key(
+    db: &PgPool,
+    args: InstallationKeyArgs,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    if let Some(InstallationKeyChange::Replace { key }) = args.change {
+        let key = InstallationKey::read(key)?;
+        let replaced = key.replace(db, Recording::command_line()).await;
+        let said = if replaced.map_err(|e| anyhow::anyhow!("{e}"))? {
+            "the key given is the installation's from now on: what was encrypted with the one before is not \
+             read any more"
+        } else {
+            "the key given is the one in use already: nothing changed"
+        };
+        writeln!(out, "{said}")?;
+        return Ok(());
+    }
+    let key = InstallationKey::read(args.key)?;
+    if let Some(trouble) = key.state(db).await?.trouble() {
+        anyhow::bail!(trouble);
+    }
+    writeln!(out, "the installation has its key")?;
+    Ok(())
+}
 
 #[derive(Subcommand)]
 pub enum SignInCommand {

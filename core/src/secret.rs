@@ -134,6 +134,14 @@ secret!(OidcClientSecret {
     value_name: "SECRET",
     help: "The client's secret",
 });
+secret!(InstallationKey {
+    long: "installation-key",
+    env: "HD_INSTALLATION_KEY",
+    value_name: "KEY",
+    help: "The key that encrypts the secrets kept in the database: 64 hexadecimal digits, as `openssl rand \
+     -hex 32` makes them; prefer the variable or its file to the option, which other users of the machine \
+     can see. Keep a copy apart from the database's dumps, which do not hold it",
+});
 secret!(PortalOidcClientSecret {
     long: "portal-oidc-client-secret",
     env: "HD_PORTAL_OIDC_CLIENT_SECRET",

@@ -27,6 +27,22 @@ the one before may not run on the database they leave: going back then means res
   have them tried again with `hd addon set-url` and the URL the add-on has already. Administration shows how
   many are undelivered.
 
+- **Give the installation a key.** The core now has an [installation's
+  key](deploy.md#the-installations-key), which the secrets that it has to read back will be encrypted with. Who
+  has something to do:
+  - **With the chart, through a tool that renders it without reading the cluster,** such as Argo CD: before the
+    upgrade, create the Secret with the key and name it in `core.installationKey.existingSecret`
+    ([the commands](kubernetes.md#the-installations-key)). Otherwise every sync gives the core another key.
+  - **With the chart, installed by Helm:** nothing before. The upgrade makes the key, in the Secret
+    `hd-installation-key`, and the next ones keep it. After it, keep a copy of the key, apart from the backups
+    of the database, which do not hold it.
+  - **With Compose:** make the key and name its file in `.env` ([the
+    commands](compose.md#the-installations-key)), before the upgrade or after it, and keep a copy.
+  - **With a deployment of your own:** give the core `HD_INSTALLATION_KEY` or `HD_INSTALLATION_KEY_FILE`.
+
+  Without a key the core starts and everything works as before. Its log and Administration say that the key is
+  missing. It will be needed for agents' authenticator apps.
+
 ### What the upgrade does
 
 - The e-mail with a link to sign in to the portal greets every requester alike, without their name.
@@ -146,6 +162,10 @@ the one before may not run on the database they leave: going back then means res
 
 ### Scripts that use the API
 
+- `GET /api/admin/installation-key` says in `state` how the core's key stands to the one the installation uses:
+  `working`, `never_given`, `no_longer_given` or `not_the_one_before`. It needs the permission `mail.view` and
+  access to all customers. `hd installation-key` says the same on the command line, and fails unless the key is
+  the right one.
 - `GET /api/admin/addons` also gives, for each add-on, `ended_undelivered`, how many events ended undelivered,
   and `ended_undelivered_since`, null while there is none; and `not_answering_since`, null while the add-on
   answers.

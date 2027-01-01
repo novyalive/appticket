@@ -28,7 +28,8 @@ A new install with real mail, in this order; each step's section has its command
    nothing more, CloudNativePG its operator, and a database of your own what its DBA creates.
 3. Create [the namespace](#the-namespace) `helpdesk`.
 4. Create the [Secrets](#secrets-to-create) the install names: the mail Secret, the TLS Secret
-   for a certificate of your own, and the database's for a database of your own.
+   for a certificate of your own, and the database's for a database of your own. A tool that renders
+   the chart without reading the cluster needs [two more](#gitops-tools-argo-cd).
 5. Write `my-values.yaml`, with the addresses of the ingress controller's pods as trusted
    proxies and, with ingress-nginx, the annotation that lets imports of 10 MiB through, and
    install the chart ([Install](#install)).
@@ -41,7 +42,8 @@ A new install with real mail, in this order; each step's section has its command
    [the Assistant](deploy.md#the-assistant), [the Zabbix add-on](deploy.md#the-zabbix-add-on),
    [the MeshCentral add-on](deploy.md#the-meshcentral-add-on).
 10. Check the [backups](#backups): the database dumps are on by default with the chart's own
-    PostgreSQL, on a volume of the cluster; copy them off it too.
+    PostgreSQL, on a volume of the cluster; copy them off it too, and keep a copy of
+    [the installation's key](#the-installations-key), which they do not hold, apart from them.
 
 Later: [Upgrades](#upgrades), [Moving to another database mode](#moving-to-another-database-mode)
 and [Uninstalling](#uninstalling).
@@ -122,15 +124,16 @@ To install into another namespace, replace `helpdesk` with yours in every comman
 
 ## Secrets to create
 
-The chart never holds secrets; it refers to Secrets you create in the release's namespace. The
-one Secret it makes itself is the generated password of its own PostgreSQL
-(`postgresql.mode=standalone`).
+The chart never holds secrets; it refers to Secrets you create in the release's namespace. It makes
+two Secrets itself: the generated password of its own PostgreSQL (`postgresql.mode=standalone`) and
+the generated [installation's key](#the-installations-key).
 
 | Secret | Keys | When |
 |---|---|---|
 | database | `uri`: `postgres://user:password@host:5432/db` | only with `postgresql.mode=external`, for a database given as a URL; set `core.database.existingSecret` (and `secretKey`) |
 | database password | `password` | only with `postgresql.mode=external`, for a database given as separate values; set `postgresql.external.password.existingSecret` (and `secretKey`) |
 | standalone password | `password` | only with `postgresql.mode=standalone` under a tool that renders the chart without reading the cluster, such as Argo CD; set `postgresql.standalone.existingSecret` (and `secretKey`; see [GitOps tools](#gitops-tools-argo-cd)); otherwise the chart generates it (see [The chart's own PostgreSQL](#the-charts-own-postgresql)) |
+| installation's key | `installation-key` | under a tool that renders the chart without reading the cluster, such as Argo CD, or with the key of another install whose database comes here: `core.installationKey.existingSecret` (and `secretKey`); otherwise the chart generates it (see [The installation's key](#the-installations-key)) |
 | mail | `imap-url`, `smtp-url` | real mail: `core.mail.imap.existingSecret`, `core.mail.smtp.existingSecret` (may be the same Secret) |
 | TLS certificate | `tls.crt`, `tls.key` (type `kubernetes.io/tls`) | the agents' UI over HTTPS with a certificate of your own: `ingress.tls.secretName`; none with cert-manager or the ingress controller's default certificate (see [HTTPS](#https)) |
 | mail CA | `ca.crt` | mail servers with a private certificate authority: `core.mail.ca.existingSecret` |
@@ -194,6 +197,8 @@ The chart stops with a message for:
   YAML reads `18.10` as 18.1); and, on an upgrade, a `postgresql.standalone.secretKey` that the
   Secret with the generated password does not have, since the chart would generate another
   password under it;
+- on an upgrade, a `core.installationKey.secretKey` that the Secret with the generated key does not
+  have, for the same reason;
 - with `external`, both forms together, the separate values in part, and neither form;
 - a `dumps.enabled` that is not `true`, `false` or empty;
 - with the dumps on, a `dumps.image.tag` that is a number, as for the standalone tag.
@@ -394,6 +399,48 @@ owned by the user `hd`.
   volume. Turning the dumps on or off restarts the database. A claim of your own
   (`dumps.storage.existingClaim`) is left to the dumps alone.
 
+### The installation's key
+
+The key encrypts the secrets that the core keeps in the database
+([The installation's key](deploy.md#the-installations-key)). On the first install, or the first upgrade
+to a chart that has it, the chart generates it into the Secret `hd-installation-key`; upgrades find that
+Secret and keep what it holds, and `helm uninstall` leaves it, so that installing again under the same
+release name, in the same namespace, takes it back. To check that the core has it:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd installation-key
+```
+
+**Keep a copy of it**, apart from the dumps and backups of the database, which do not hold it: it goes
+with the namespace or the cluster, and without it the secrets it encrypts are lost. This prints it, to be
+put in a password manager:
+
+```sh
+kubectl -n helpdesk get secret hd-installation-key -o jsonpath='{.data.installation-key}' | base64 -d
+```
+
+**A Secret of your own** is needed where a tool renders the chart without reading the cluster
+([GitOps tools](#gitops-tools-argo-cd)), and when the database comes from another install, whose key the
+core then needs. Create it before the install, from a file that only you can read, so that the key is not
+on a command line:
+
+```sh
+(umask 077 && openssl rand -hex 32 > installation-key)
+kubectl -n helpdesk create secret generic hd-installation --from-file=installation-key
+```
+
+In the place of the first line goes the key of the other install, when there is one. Keep a copy of the
+file as above, delete it, and name the Secret, with which the chart makes none:
+
+```yaml
+core:
+  installationKey:
+    existingSecret: hd-installation
+```
+
+The core reads the key as it starts: after a change of the Secret,
+`kubectl -n helpdesk rollout restart deploy/hd-core`.
+
 ### The upgrade guard
 
 The chart refuses an install or an upgrade whose `postgresql.mode` is not the mode of the
@@ -560,7 +607,7 @@ trusting a proxy allows it: [Trusted proxies](deploy.md#trusted-proxies).
 ## GitOps tools (Argo CD)
 
 Argo CD, and anything else that renders the chart with `helm template` and applies what it
-rendered, never lets the chart read the cluster. Two things the chart does by reading it then do
+rendered, never lets the chart read the cluster. Three things the chart does by reading it then do
 not happen:
 
 - **The upgrade guard does not run** ([The upgrade guard](#the-upgrade-guard)): a mode that is
@@ -583,16 +630,28 @@ not happen:
     --from-literal=password='PASSWORD'
   ```
 
+- **The generated installation's key is not found** ([The installation's key](#the-installations-key)):
+  in every database mode the chart would generate another key at every sync, and a core that starts with
+  it says that it is not the one used before, and reads nothing of what was encrypted. Create a Secret of
+  your own before the first sync, or before the first one with a chart that has the key, as
+  [The installation's key](#the-installations-key) says, and name it in
+  `core.installationKey.existingSecret`. For a release that Helm installed before, put in it the key of
+  the Secret `hd-installation-key`.
+
 The values for such a tool, with the chart's own PostgreSQL:
 
 ```yaml
+core:
+  installationKey:
+    existingSecret: hd-installation
 postgresql:
   mode: standalone
   standalone:
     existingSecret: hd-postgresql-password
 ```
 
-With `cloudnativepg` and `external` the mode is all there is to set. A release that moves to 0.4.0
+With `cloudnativepg` and `external`, the mode and the installation's key are all there is to set. A
+release that moves to 0.4.0
 under such a tool sets the mode **before** it moves
 ([Upgrading from 0.3](#upgrading-from-03-standalone-is-the-default-database-mode)).
 
@@ -618,6 +677,11 @@ out, not for keeping anything.
 
 Two independent kinds: database dumps, in every database mode, and CloudNativePG's own backups,
 off by default.
+
+**Neither holds the installation's key.** Keep a copy of the Secret's key too
+([The installation's key](#the-installations-key)), apart from the dumps and backups: whoever has both
+reads what the key encrypts. A database restored without that key has everything but the secrets
+encrypted with it, which nothing brings back.
 
 ### Database dumps
 
@@ -823,13 +887,16 @@ restore. For another database, the Job reaches it as the dumps do (above), with 
 mode](#moving-to-another-database-mode)).
 
 A dump is as old as its schedule: anything after the last dump is lost on restore. Copy the
-dumps off the cluster too if the cluster's storage is the only place they live.
+dumps off the cluster too if the cluster's storage is the only place they live. The core needs the
+[installation's key](#the-installations-key) that was in use when the dump was taken: on the same release
+it is still there.
 
 #### Restoring a dump from elsewhere
 
 A dump that is not on the dumps' volume, such as one of a
 [Compose install that moves to Kubernetes](compose.md#moving-to-kubernetes) or one copied off the
-cluster, is given to `pg_restore` on its standard input, through a pod that reaches the database
+cluster, needs the [installation's key](#the-installations-key) of the install it comes from, in a Secret of
+your own. It is given to `pg_restore` on its standard input, through a pod that reaches the database
 as the Job above does, while the core is stopped. For the chart's own PostgreSQL:
 
 1. Save this as `hd-restore-pod.yaml`:
@@ -1182,7 +1249,10 @@ its data.
 
 ## Uninstalling
 
-`helm uninstall` removes the core, the Assistant and the rest, but leaves the database.
+`helm uninstall` removes the core, the Assistant and the rest, but leaves the database and the
+[installation's key](#the-installations-key) that the chart generated, the Secret `hd-installation-key`.
+Delete that one only with the data, and once no dump or backup is to be restored
+(`kubectl -n helpdesk delete secret hd-installation-key`).
 
 With the chart's own PostgreSQL (`postgresql.mode=standalone`) it leaves the database's volume
 claim (`data-hd-postgresql-0`) and the Secret with the generated password

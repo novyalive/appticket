@@ -10,6 +10,8 @@ use super::security_record::{all_entries, refuse_entries, told};
 use super::security_record_changes::access;
 use crate::Command;
 use crate::cli;
+use crate::clock::Clock;
+use crate::installation_key::InstallationKey;
 use crate::testing;
 
 /// The commands that need no entry, as [`commands`] has them, with why.
@@ -28,6 +30,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "addon list",
             "agent list",
             "customer list",
+            "installation-key --installation-key --installation-key-file",
             "openapi",
             "personal-data retention",
             "role list",
@@ -58,7 +61,8 @@ const TESTED_APART: &[(&str, &str)] = &[
         "serve --listen --imap-url --imap-url-file --smtp-url --smtp-url-file --mail-ca-file --mail-from \
      --mail-from-name --imap-import-existing --imap-poll-seconds --mail-max-message-bytes --web-dir \
      --frame-ancestors --sign-in-failures --sign-in-window-seconds --sign-in-links-per-domain \
-     --trusted-proxies --session-idle-minutes --session-max-hours --public-url --oidc-issuer \
+     --trusted-proxies --session-idle-minutes --session-max-hours --installation-key \
+     --installation-key-file --public-url --oidc-issuer \
      --oidc-client-id --oidc-client-secret --oidc-client-secret-file --oidc-label \
      --oidc-authorized-group --oidc-group-claim --portal-oidc-issuer --portal-oidc-client-id \
      --portal-oidc-client-secret --portal-oidc-client-secret-file --portal-oidc-label \
@@ -103,6 +107,7 @@ pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
         Command::Role(command) => cli::role(db, command).await,
         Command::Addon(command) => cli::addon(db, command).await,
         Command::SignIn(command) => cli::sign_in(db, command, &mut Vec::new()).await,
+        Command::InstallationKey(args) => cli::installation_key(db, args, &mut Vec::new()).await,
         Command::Import(command) => cli::import(db, command, &mut Vec::new()).await,
         Command::Serve { .. } | Command::Migrate | Command::Openapi => {
             unreachable!("it is not walked")
@@ -277,6 +282,14 @@ const WALKED: &[Change] = &[
         &[],
         &[("portal_email_link.switched_on", "portal_email_link")],
     ),
+    change(
+        "installation-key replace --installation-key --installation-key-file",
+        &[
+            "--installation-key",
+            "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+        ],
+        &[("installation_key.replaced", "setting")],
+    ),
 ];
 
 /// Every `hd` command leaves the entries of what it changed, made by the command line and from no
@@ -305,6 +318,8 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         .await
         .unwrap();
     role_with(&db, "Unused", &[]).await;
+    let key = InstallationKey::for_tests();
+    key.at_startup(&db, &Clock::system()).await.unwrap();
     let oakmont = testing::customer(&db, "Oakmont").await;
     let ada = testing::requester(&db, oakmont, "ada@oakmont.test").await;
     sqlx::query("UPDATE requesters SET name = 'Ada Reed', departed_at = now() WHERE id = $1")

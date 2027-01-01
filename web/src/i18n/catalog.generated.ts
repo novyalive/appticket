@@ -2012,6 +2012,9 @@ export interface Messages {
   "securityRecord.kind.security_record.entries_removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.setting.missing": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.setting.given": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.installation_key.replaced": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.installation_key.mismatch_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.installation_key.mismatch_ended": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.password": { plural: false; placeholders: never; tags: never }
   "securityRecord.method.openid_connect": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
@@ -2488,6 +2491,15 @@ export interface Messages {
   "portalSignIn.emailLinkCannotSend": { plural: false; placeholders: never; tags: never }
   "portalSignIn.provider": { plural: false; placeholders: never; tags: never }
   "portalSignIn.providerOff": { plural: false; placeholders: never; tags: never }
+  "installationKey.title": { plural: false; placeholders: never; tags: never }
+  "installationKey.state.working": { plural: false; placeholders: never; tags: never }
+  "installationKey.state.never_given": { plural: false; placeholders: never; tags: never }
+  "installationKey.state.no_longer_given": { plural: false; placeholders: never; tags: never }
+  "installationKey.state.not_the_one_before": { plural: false; placeholders: never; tags: never }
+  "installationKey.what.working": { plural: false; placeholders: never; tags: never }
+  "installationKey.what.never_given": { plural: false; placeholders: "setting"; tags: never }
+  "installationKey.what.no_longer_given": { plural: false; placeholders: "setting"; tags: never }
+  "installationKey.what.not_the_one_before": { plural: false; placeholders: "setting"; tags: never }
   "mailState.working": { plural: false; placeholders: never; tags: never }
   "mailState.failing": { plural: false; placeholders: never; tags: never }
   "mailState.lastFailed": { plural: false; placeholders: never; tags: never }

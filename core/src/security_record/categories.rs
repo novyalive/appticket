@@ -87,6 +87,7 @@ impl Kind {
             | Kind::RetentionChanged
             | Kind::RequesterAnonymised
             | Kind::PersonalDataRetentionChanged
+            | Kind::InstallationKeyReplaced
             | Kind::SyslogServerChanged => (Security, Warning),
             Kind::AgentAdded
             | Kind::AgentEdited
@@ -181,7 +182,8 @@ impl Kind {
             Kind::MailReadingFaultBegan
             | Kind::MailSendingFaultBegan
             | Kind::AddonFaultBegan
-            | Kind::SyslogServerFaultBegan => (Operation, Error),
+            | Kind::SyslogServerFaultBegan
+            | Kind::InstallationKeyMismatchBegan => (Operation, Error),
             // Something needs a look.
             Kind::CoreStoppedUnexpectedly | Kind::AddonEventsUndelivered | Kind::SettingMissing => {
                 (Operation, Warning)
@@ -195,7 +197,8 @@ impl Kind {
             | Kind::AddonFaultEnded
             | Kind::SyslogServerFaultEnded
             | Kind::EntriesRemoved
-            | Kind::SettingGiven => (Operation, Informational),
+            | Kind::SettingGiven
+            | Kind::InstallationKeyMismatchEnded => (Operation, Informational),
         }
     }
 
@@ -292,6 +295,9 @@ impl Kind {
         Kind::EntriesRemoved,
         Kind::SettingMissing,
         Kind::SettingGiven,
+        Kind::InstallationKeyReplaced,
+        Kind::InstallationKeyMismatchBegan,
+        Kind::InstallationKeyMismatchEnded,
         Kind::PassageRemoved,
         Kind::CustomerCreated,
         Kind::CustomerEdited,

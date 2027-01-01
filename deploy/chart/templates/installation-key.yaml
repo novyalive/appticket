@@ -1,0 +1,34 @@
+{{- if not (.Values.core.installationKey | default dict).existingSecret }}
+{{- /*
+The installation's key is generated once, as the password of the chart's own PostgreSQL is: an upgrade finds
+the Secret in the cluster and keeps what it holds. A render that cannot read the cluster (helm template, and
+the tools built on it) finds nothing and generates another one every time: core.installationKey.existingSecret
+is for those.
+*/}}
+{{- $name := include "hd.installationKeyName" . }}
+{{- $secretKey := (include "hd.installationKeySecret" . | fromYaml).key }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+{{- /* 32 random bytes as 64 hexadecimal digits, which is how the core takes it. */}}
+{{- $key := randBytes 32 | b64dec | printf "%x" | b64enc }}
+{{- if $existing }}
+{{- /* Under another name there would be another key, and the one that the secrets are encrypted with lost. */}}
+{{- if not (hasKey ($existing.data | default dict) $secretKey) }}
+{{- fail (printf "the Secret %s holds the generated key of the installation, but not under the key %q (core.installationKey.secretKey): set secretKey back to the key the Secret has, since what the help desk has encrypted is read with no other; to use another name, put the installation's key in a Secret of your own and name it in core.installationKey.existingSecret" $name $secretKey) }}
+{{- end }}
+{{- $key = index $existing.data $secretKey }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hd.labels" . | nindent 4 }}
+    app.kubernetes.io/component: core
+  annotations:
+    # helm uninstall leaves the key: what the database holds encrypted is read with no other, and installing
+    # again under the same release name takes it back.
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  {{ $secretKey }}: {{ $key | quote }}
+{{- end }}

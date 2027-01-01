@@ -53,7 +53,9 @@
 //!    references to assets, proposals closed with the change, the author's draft; the list of SLAs
 //!    ([`SLAS`]), then the SLAs and their versions, or one SLA alone, shared, as it is chosen for a
 //!    customer taken before; [`FIGURES_PER_AGENT`], with nothing else after the agent who turns
-//!    them on or off; last the mailbox's cursor, after the message read.
+//!    them on or off; the mailbox's cursor, after the message read; last of all the installation's key
+//!    (`installation_key`), shared by who encrypts a secret. A core that starts and who replaces the key take
+//!    it `FOR UPDATE`, with nothing else but the entry.
 //!
 //! Whoever writes the history of a ticket, opens one or writes on it shares [`TICKET_WORK_RECORDING`] just
 //! after, to read whether that is recorded. An Administrator who turns the recording on or off is taken

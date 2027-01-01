@@ -2169,6 +2169,44 @@
         }
       }
     },
+    "/api/admin/installation-key": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whether the installation has the key that encrypts the secrets kept in the database, and whether it is the\none used before. Shown with the state of the mail and of signing in; the key comes with the deployment and\nis in no answer.",
+        "operationId": "installation_key_state",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationKeyAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/mail": {
       "get": {
         "tags": [
@@ -2902,6 +2940,9 @@
                 "security_record.entries_removed",
                 "setting.missing",
                 "setting.given",
+                "installation_key.replaced",
+                "installation_key.mismatch_began",
+                "installation_key.mismatch_ended",
                 "ticket.passage_removed",
                 "customer.created",
                 "customer.edited",
@@ -3217,6 +3258,9 @@
                 "security_record.entries_removed",
                 "setting.missing",
                 "setting.given",
+                "installation_key.replaced",
+                "installation_key.mismatch_began",
+                "installation_key.mismatch_ended",
                 "ticket.passage_removed",
                 "customer.created",
                 "customer.edited",
@@ -16866,6 +16910,28 @@
           "past"
         ]
       },
+      "InstallationKeyAnswer": {
+        "type": "object",
+        "description": "How the key that encrypts the secrets kept in the database is.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/InstallationKeyState"
+          }
+        }
+      },
+      "InstallationKeyState": {
+        "type": "string",
+        "description": "How the key a core has stands to the one the installation uses.",
+        "enum": [
+          "working",
+          "never_given",
+          "no_longer_given",
+          "not_the_one_before"
+        ]
+      },
       "KeyRequester": {
         "type": "object",
         "description": "A requester who speaks for their customer.",
@@ -16983,6 +17049,9 @@
           "security_record.entries_removed",
           "setting.missing",
           "setting.given",
+          "installation_key.replaced",
+          "installation_key.mismatch_began",
+          "installation_key.mismatch_ended",
           "ticket.passage_removed",
           "customer.created",
           "customer.edited",

@@ -22,7 +22,8 @@
 #   6. the chart of the latest release (or of OLD_VERSION) installs with its default values, in a
 #      namespace of its own, and is upgraded to this chart with --reuse-values: the values are then
 #      the released chart's, which lack every setting added since. The rollout ends, the only core
-#      left is a new pod with the image built here, and it answers on the database.
+#      left is a new pod with the image built here, and it answers on the database; the core has the
+#      installation's key, which the chart generated, and a second upgrade keeps it.
 #
 # Step 6 catches a setting added since the release that the templates render without a default of
 # their own, when that stops Helm or the core with the chart's default values. It does not catch
@@ -593,6 +594,27 @@ core_after=$(core_pod_uid)
 [ "$core_after" != "$core_before" ] || fail "the upgrade did not start a new core"
 health
 ok "UPGRADED WITH --reuse-values from hd-$old_version: the new core ($upgraded_images) is the only one, and answers"
+
+step "6b. The upgrade gave the core the installation's key, and a second one keeps it"
+key_fingerprint() {
+  k get secret hd-installation-key -o jsonpath='{.data.installation-key}' | sha256sum | cut -c1-16
+}
+expect_key() {
+  local said
+  said=$(k exec deploy/hd-core -c core -- hd installation-key 2>&1) \
+    || fail "the core has not the installation's key: $said"
+  ok "hd installation-key in the core's pod: $said"
+}
+expect_key
+key_before=$(key_fingerprint)
+# With a changed pod, so that the core starts again and reads the key anew.
+h upgrade hd "$chart" --reuse-values "${image[@]}" --set-string core.podAnnotations.upgraded=again
+k rollout status deployment/hd-core --timeout=180s
+release_is 3 "hd-$this_version"
+[ "$(core_pod_uid)" != "$core_after" ] || fail "the second upgrade did not start a new core"
+[ "$(key_fingerprint)" = "$key_before" ] || fail "the second upgrade changed the installation's key"
+expect_key
+ok "KEY KEPT by a second upgrade (fingerprint $key_before)"
 
 echo
 echo "The upgrade guard passed: the released chart's cluster kept through the upgrade, both refusals, and the upgrade from hd-$old_version with --reuse-values."

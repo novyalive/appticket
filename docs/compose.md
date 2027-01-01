@@ -35,7 +35,7 @@ A production install, in this order; each step's section has its commands:
 3. Download, check and unpack the release's archive, and copy `.env.example` to `.env`
    ([Install](#install)).
 4. Set the install's [settings](#the-settings) in `.env`, and the mail servers' URLs in files of
-   `secrets/`.
+   `secrets/`; make [the installation's key](#the-installations-key) there, and keep a copy of it.
 5. Start it, [with its own PostgreSQL](#with-the-installs-own-postgresql) or
    [on an existing database](#with-an-existing-database).
 6. Put [HTTPS](#https) in front of the core: the proxy the host has, or the install's Caddy.
@@ -46,7 +46,7 @@ A production install, in this order; each step's section has its commands:
 9. Add [the add-ons](#the-add-ons) the help desk uses, each once the help desk runs.
 10. Check the [backups](#backups): the database dumps run every day with the install's own
     PostgreSQL (the profile `db`), and beside an existing database with the profile `dumps`;
-    copy them off the host.
+    copy them off the host, apart from the copy of the installation's key, which they do not hold.
 
 Later: [Upgrades](#upgrades), [Restore](#restore) and [Moving to Kubernetes](#moving-to-kubernetes).
 
@@ -252,6 +252,32 @@ directory of the next version finds them. A second install on the same host need
 `COMPOSE_PROJECT_NAME` in its `.env`, besides a port (`HD_HTTP_PORT`) and a subnet (`HD_SUBNET`,
 [reverse-proxy.md](../deploy/compose/reverse-proxy.md#the-proxys-address-and-hd_subnet)) of its
 own; its network and volumes are then named after that name where these pages say `hd_`.
+
+### The installation's key
+
+The key encrypts the secrets that the core keeps in the database
+([The installation's key](deploy.md#the-installations-key)). Close `secrets/` to the other users of the
+host and make it once, before the first start, or later on an install that has none:
+
+```sh
+chmod 700 secrets
+[ -e secrets/installation_key ] || openssl rand -hex 32 > secrets/installation_key
+chmod 644 secrets/installation_key
+```
+
+A key that is there is kept: what was encrypted is read with no other. Name the file in `.env`:
+
+```sh
+HD_SECRET_INSTALLATION_KEY=./secrets/installation_key
+```
+
+Keep a copy of the file off the host, apart from the dumps of the database, which do not hold the key.
+On an install that runs already, `docker compose up -d` then gives it to the core. To check it, once the
+core runs:
+
+```sh
+docker compose exec core hd installation-key
+```
 
 ### With the install's own PostgreSQL
 
@@ -526,6 +552,11 @@ the latest `HD_DUMPS_KEEP` (7). `docker compose run --rm dumps` takes one now.
 [Dumps of the Compose install](../deploy/compose/dumps.md) says how they reach the database, how
 to list them and how to copy them off the host, which they share a disk with.
 
+**The dumps do not hold the installation's key.** Keep a copy of `secrets/installation_key` too, apart
+from the dumps: whoever has both reads what the key encrypts. A dump restored without that key has
+everything but the secrets encrypted with it, which nothing brings back
+([The installation's key](deploy.md#the-installations-key)).
+
 ## Upgrades
 
 Each version is a directory of its own: the new one is unpacked beside the old, takes its `.env`,
@@ -662,7 +693,10 @@ portal's tables and keeps everything else as it was.
 ## Restore
 
 A dump restores into a database before the core first starts on it, with the version of the help
-desk that took the dump or a newer one.
+desk that took the dump or a newer one. Give the install the
+[installation's key](#the-installations-key) of the one the dump comes from, from its copy, in
+`secrets/installation_key`: with another one, or none, the core starts and says so, and the secrets
+encrypted with that key are not read.
 
 - **Into a fresh install**, on another host or on this one: copy the dump out of the dumps'
   volume ([dumps.md](../deploy/compose/dumps.md#listing-them-and-copying-them-off-the-host)),
@@ -740,6 +774,8 @@ comes along: it is all in the database. In this order:
    kubectl create namespace helpdesk
    kubectl -n helpdesk create secret generic hd-mail \
      --from-file=imap-url=secrets/imap_url --from-file=smtp-url=secrets/smtp_url
+   kubectl -n helpdesk create secret generic hd-installation \
+     --from-file=installation-key=secrets/installation_key
    kubectl -n helpdesk create secret generic hd-oidc \
      --from-file=client-secret=secrets/oidc_client_secret
    kubectl -n helpdesk create secret generic hd-portal-oidc \
@@ -758,6 +794,8 @@ comes along: it is all in the database. In this order:
 
    ```yaml
    core:
+     installationKey:
+       existingSecret: hd-installation
      mail:
        imap:
          existingSecret: hd-mail
@@ -774,7 +812,9 @@ comes along: it is all in the database. In this order:
        secretName: hd-tls
    ```
 
-   `secrets/db_password` is the password of the Compose install's database. The chart generates
+   A Compose install without the [installation's key](#the-installations-key) leaves
+   `core.installationKey` out, and the chart makes one. `secrets/db_password` is the password of the
+   Compose install's database. The chart generates
    that of its own PostgreSQL, and CloudNativePG that of its cluster; with `external`, the
    password of the database the chart is given goes in the database password Secret of
    [Secrets to create](kubernetes.md#secrets-to-create), which is that file when the Compose

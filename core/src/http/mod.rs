@@ -25,6 +25,7 @@ use crate::actor::Actor;
 use crate::anonymising::Concerns;
 use crate::anonymising::retention::AnonymisingNotConfirmed;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
+use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
@@ -372,6 +373,8 @@ pub struct AppState {
     pub sign_in_limits: SignInLimits,
     /// How long agents' sessions last.
     pub session_limits: SessionLimits,
+    /// What encrypts the secrets the core keeps of others.
+    pub installation_key: InstallationKey,
     /// The reverse proxies whose forwarded client addresses are believed.
     pub trusted_proxies: TrustedProxies,
     /// Where the installation's own pages are, which changes with a session are taken from.
@@ -473,6 +476,7 @@ impl AppState {
             passwords: Passwords::for_tests(),
             sign_in_limits: SignInLimits::for_tests(5, std::time::Duration::from_secs(15 * 60)),
             session_limits: SessionLimits::for_tests(),
+            installation_key: InstallationKey::for_tests(),
             trusted_proxies: TrustedProxies::default(),
             own_origin: OwnOrigin::default(),
             syslog_hostname: crate::security_record::hostname(Some("https://helpdesk.example.com")),

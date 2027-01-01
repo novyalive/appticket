@@ -85,6 +85,12 @@ spec:
             - name: HD_DATABASE_CA_FILE
               value: "/etc/hd/database-ca/ca.crt"
             {{- end }}
+            {{- $installationKey := include "hd.installationKeySecret" . | fromYaml }}
+            - name: HD_INSTALLATION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $installationKey.secret }}
+                  key: {{ $installationKey.key }}
             {{- if $core.mail.imap.existingSecret }}
             - name: HD_IMAP_URL
               valueFrom:

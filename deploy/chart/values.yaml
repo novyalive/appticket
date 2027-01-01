@@ -1,7 +1,7 @@
 # Values of the help desk chart. Secrets are never values here: the chart refers to Kubernetes
 # Secrets by name, which you create before installing (docs/kubernetes.md, "Secrets to create").
-# The one Secret the chart makes itself is the generated password of its own PostgreSQL
-# (postgresql.standalone).
+# The chart makes two Secrets itself: the generated password of its own PostgreSQL
+# (postgresql.standalone) and the generated key of the installation (core.installationKey).
 
 nameOverride: ""
 fullnameOverride: ""
@@ -73,6 +73,17 @@ core:
     # A message is held in memory while it is stored: a limit near the core's memory limit
     # (core.resources) needs more memory.
     maxMessageBytes: 26214400
+
+  # HD_INSTALLATION_KEY: the key that encrypts the secrets the core keeps in the database
+  # (docs/deploy.md, "The installation's key"). Empty: the chart generates it into the Secret
+  # <release>-installation-key, which upgrades keep and `helm uninstall` leaves. A tool that
+  # renders the chart without reading the cluster, such as Argo CD, would generate another one at
+  # every render: there, name a Secret of your own that holds 64 hexadecimal digits
+  # (docs/kubernetes.md, "The installation's key"). The database's dumps do not hold the key: keep
+  # a copy of it apart from them.
+  installationKey:
+    existingSecret: ""
+    secretKey: installation-key
 
   # Limits on failed sign-ins, per account and per address (docs/kubernetes.md, "Failed
   # sign-ins"). After `failures` failures within `windowSeconds`, the next four attempts wait 1,

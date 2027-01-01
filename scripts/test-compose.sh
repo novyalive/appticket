@@ -18,7 +18,10 @@
 #      docs/compose.md has the first start; /api/health answers that the database is up, also
 #      to the guide's health check, which finds the core on the port of HD_HTTP_PORT, and the
 #      database takes the file's password and refuses another. After `down` and `up -d` the
-#      core reaches it again, with the same file, which running the command again keeps;
+#      core reaches it again, with the same file, which running the command again keeps. Without the
+#      installation's key the core's log and `hd installation-key` say that there is none; with the
+#      file that the commands of docs/compose.md write, named in .env, the core has it, no one is
+#      shown it and the log does not hold it, and the commands run again keep the file;
 #   3. the profiles greenmail, assistant, zabbix and meshcentral added, their secrets in files: a
 #      message sent to the test mail server's port on the host is read by the core, and the
 #      Assistant and the Zabbix and MeshCentral add-ons, each added as docs/compose.md says
@@ -53,8 +56,9 @@
 #   6. a fresh install, its volumes removed and a new password written, restored from the last
 #      of those dumps with the commands that deploy/compose/dumps.md gives, which start db
 #      alone: the agent signs in with the password of before and reads the customer back
-#      through the API; and so again after starting over as that file says, the database's
-#      volume removed and the dumps kept;
+#      through the API; with a new installation's key the core says that it is not the one used
+#      before, and with that of the old install that the installation has its key; and so again
+#      after starting over as that file says, the database's volume removed and the dumps kept;
 #   7. the dumps without the profile db: the schedule starts only once the profile dumps is
 #      added; it and `docker compose run --rm dumps` dump the test's own PostgreSQL of step 4,
 #      and a stop ends the schedule at once; no one is shown that database's password. The dump
@@ -365,12 +369,32 @@ holds() {
 # of secrets/ named after it (secrets/imap_url) only when .env names that file, in
 # HD_SECRET_IMAP_URL and so on.
 optional_secrets="HD_IMAP_URL HD_SMTP_URL HD_OIDC_CLIENT_SECRET HD_PORTAL_OIDC_CLIENT_SECRET"
-optional_secrets="$optional_secrets HD_ASSISTANT_API_KEY"
+optional_secrets="$optional_secrets HD_ASSISTANT_API_KEY HD_INSTALLATION_KEY"
 
 # Names in the test's settings the file of the optional secret VARIABLE, as .env.example shows.
 name_secret() {
   local name=${1#HD_}
   setting "HD_SECRET_$name" "./secrets/${name,,}"
+}
+
+# Writes the installation's key as docs/compose.md says, in the install's directory, and names it in
+# .env.
+write_installation_key() {
+  local commands
+  commands=$(guide_block "$guide" "### The installation's key" sh)
+  grep -qF "openssl rand -hex 32" <<< "$commands" \
+    || fail "The installation's key in docs/compose.md gives no command to make it: $commands"
+  (cd "$install" && bash -euo pipefail -c "$commands") \
+    || fail "the commands of The installation's key in docs/compose.md failed"
+  setting HD_SECRET_INSTALLATION_KEY ./secrets/installation_key
+}
+
+# Expects `hd installation-key` in the core's container to say TEXT.
+expect_installation_key() {
+  local said
+  said=$(hd_compose exec -T core hd installation-key < /dev/null 2>&1) || true
+  grep -qF -- "$1" <<< "$said" || fail "hd installation-key did not say '$1': $said"
+  ok "hd installation-key: $1"
 }
 
 # Expects the service whose configuration is in FILE to be given VARIABLE=VALUE.
@@ -889,6 +913,7 @@ grep -A 2 -E '^      db:$' "$work/core.yaml" \
 ok "the core waits for the bundled PostgreSQL to be healthy"
 
 given core.yaml HD_DATABASE_PASSWORD_FILE /run/secrets/db_password
+given core.yaml HD_INSTALLATION_KEY_FILE /run/secrets/installation_key
 given core.yaml HD_IMAP_URL_FILE /run/secrets/imap_url
 given core.yaml HD_SMTP_URL_FILE /run/secrets/smtp_url
 given core.yaml HD_OIDC_CLIENT_SECRET_FILE /run/secrets/oidc_client_secret
@@ -983,6 +1008,27 @@ db_password_command "secrets/db_password is there: kept"
 [ "$(cat "$secrets/db_password")" = "$db_password" ] \
   || fail "running db-password again changed secrets/db_password"
 ok "running db-password again keeps secrets/db_password"
+expect_log core "the installation has no key"
+expect_installation_key "the installation has no key"
+write_installation_key
+installation_key=$(cat "$secrets/installation_key")
+[[ $installation_key =~ ^[0-9a-f]{64}$ ]] \
+  || fail "secrets/installation_key does not hold 64 hexadecimal digits"
+[ "$(stat -c %a "$secrets/installation_key")" = 644 ] \
+  || fail "secrets/installation_key has the mode $(stat -c %a "$secrets/installation_key"), not 644"
+hd_compose up -d
+health
+expect_installation_key "the installation has its key"
+no_secret_shown "$db_password" "$installation_key"
+hd_compose logs core > "$work/core-log.txt" 2>&1
+if grep -qF -- "$installation_key" "$work/core-log.txt"; then
+  fail "the core's log holds the installation's key"
+fi
+ok "the core's log does not hold the installation's key"
+write_installation_key
+[ "$(cat "$secrets/installation_key")" = "$installation_key" ] \
+  || fail "the commands of The installation's key run again changed the key"
+ok "the commands of The installation's key run again keep secrets/installation_key"
 
 # ---------------------------------------------------------------------------------------------
 step "3. Add the profiles greenmail, assistant, zabbix and meshcentral beside db, their secrets in files"
@@ -1385,6 +1431,8 @@ settings
 setting HD_DUMPS_KEEP 2
 db_password_command "secrets/db_password written"
 db_password=$(cat "$secrets/db_password")
+write_installation_key
+cp "$secrets/installation_key" "$work/installation_key"
 hd_compose up -d
 health
 expect_running dumps-schedule
@@ -1459,6 +1507,7 @@ db_password_command "secrets/db_password written"
 [ "$(cat "$secrets/db_password")" != "$db_password" ] \
   || fail "the fresh install has the same password"
 ok "a fresh install: no volume, and a new secrets/db_password"
+write_installation_key
 # The commands of deploy/compose/dumps.md, run in the install's directory with the dump there.
 hd_compose run --rm -T dumps restore < "$work/$third" > "$work/restore.txt" 2>&1 \
   || fail "the restore failed: $(cat "$work/restore.txt")"
@@ -1469,6 +1518,11 @@ hd_compose up -d
 health
 customer_reads_back
 ok "the agent signs in with the password of before and reads Brightfield Lighting back"
+expect_installation_key "the installation's key is not the one used before"
+cp "$work/installation_key" "$secrets/installation_key"
+hd_compose up -d --force-recreate core
+health
+expect_installation_key "the installation has its key"
 
 # Starting over once the core has started, as deploy/compose/dumps.md says: the database's
 # volume removed alone, and the dumps kept.

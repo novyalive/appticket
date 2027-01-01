@@ -409,6 +409,53 @@ the session has ended, the sign-in page says why and brings the agent back to th
 on. Signing out of a session opened through the identity provider also ends the provider's
 session (see below). No setting keeps a session longer, and there is no "remember me".
 
+### The installation's key
+
+The installation's key encrypts the secrets that the core keeps in the database and has to read back.
+Nothing is kept so yet: what the core needs to check the codes of agents' authenticator apps will be
+the first. The key comes with the deployment, in `HD_INSTALLATION_KEY` or in the file that
+`HD_INSTALLATION_KEY_FILE` names, and is never in the database. It is 64 hexadecimal digits, 32 random
+bytes; anything else keeps the core from starting, with a message that says what a key is and does not
+repeat what was given.
+
+- On Kubernetes the chart makes it, unless it is given a Secret of your own
+  ([The installation's key](kubernetes.md#the-installations-key) of that guide).
+- With Compose you make it, once
+  ([The installation's key](compose.md#the-installations-key) of that guide).
+- Elsewhere, `openssl rand -hex 32` makes one.
+
+**Keep a copy of the key, apart from the database's backups.** No dump or backup of the database holds
+it: a dump restored without the key has everything but the secrets encrypted with it. Apart, because
+whoever has both reads those secrets: a password manager is a good place. Make it once, and give the
+same one to every install that the database moves to.
+
+The core remembers which key it uses by a value in the database derived from it, from which the key
+cannot be found. It starts also without a key, or with another one, and everything that needs none goes
+on; it encrypts nothing until the right key is there, and says what is wrong in its log, under **Mail and
+sign-in** in Administration, in the [activity record](guide/administration.md#of-operation) and with
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd installation-key
+```
+
+which fails, with the same message, unless the installation has its key. What it says:
+
+- **The installation has no key**: it never had one. Make it, and restart the core with it.
+- **The key is missing**: there was one. Give that one back, not a new one.
+- **The key is not the one used before**: another one was made, or the database comes from another
+  install. Give the one used before, and restart the core.
+
+When the key used before is lost for good, what was encrypted with it is lost too, and nothing brings it
+back. Have the key that the core has now take its place:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
+```
+
+It works at once, without a restart, and leaves an entry in the activity record. The secrets encrypted
+with the lost key stay unreadable, and are to be made anew. Should the lost key turn up before that, the
+same command, with the core restarted with that key, puts it back.
+
 ### The requesters' portal
 
 Requesters have a portal at `/portal/` of the same address, such as

@@ -1184,7 +1184,9 @@ async fn an_upgrade_says_the_versions_and_the_migrations(db: PgPool) {
     let migrator = sqlx::migrate!();
     let all: Vec<i64> = migrator.iter().map(|migration| migration.version).collect();
     let last = *all.last().unwrap();
-    let before = last - 10;
+    // The last one before the migration from which a database keeps what was told of its upgrades.
+    let before = 100;
+    let applied = all.iter().filter(|version| **version > before).count();
     migrator.run_to(before, &db).await.unwrap();
     let clock = Clock::test();
     let core = Recording::core(&clock);
@@ -1217,7 +1219,7 @@ async fn an_upgrade_says_the_versions_and_the_migrations(db: PgPool) {
     assert_eq!(
         entries[0]["after"],
         json!({"version": "1.3.0",
-               "migrations": {"first": before + 1, "last": last, "count": 10}})
+               "migrations": {"first": before + 1, "last": last, "count": applied}})
     );
     assert_eq!(entries[1]["before"], json!({"version": "1.3.0"}));
     assert_eq!(entries[1]["after"], json!({"version": "1.3.1"}));

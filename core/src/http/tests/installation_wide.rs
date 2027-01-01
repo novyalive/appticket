@@ -23,9 +23,10 @@ use crate::testing;
 fn refusal(method: &str, path: &str) -> Option<&'static str> {
     match (method, path) {
         (_, path) if path.starts_with("/api/admin/addons") => Some("manage add-ons"),
-        ("GET", "/api/admin/mail" | "/api/admin/identity-provider") => {
-            Some("view the state of the mail and of signing in")
-        }
+        (
+            "GET",
+            "/api/admin/mail" | "/api/admin/identity-provider" | "/api/admin/installation-key",
+        ) => Some("view the state of the mail and of signing in"),
         ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
         ("GET", path) if path.starts_with("/api/admin/security-record") => {
             Some("read the activity record")
@@ -247,6 +248,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/addons",
             "GET /api/admin/addons/live-details-order",
             "GET /api/admin/identity-provider",
+            "GET /api/admin/installation-key",
             "GET /api/admin/mail",
             "GET /api/admin/personal-data/retention",
             "GET /api/admin/personal-data/retention/{months}",
