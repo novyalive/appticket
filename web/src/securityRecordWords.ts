@@ -94,6 +94,8 @@ const subjects = {
   'requester.departed': 'requesters',
   'requester.brought_back': 'requesters',
   'requester.anonymised': 'personalData',
+  'personal_data.retention_changed': 'personalData',
+  'personal_data.anonymised': 'personalData',
   'site.created': 'sites',
   'site.edited': 'sites',
   'site.retired': 'sites',
@@ -216,7 +218,33 @@ export function detailWords(t: T, entry: Detailed): string[] {
       t('securityRecord.retention.changed', { before: months(entry.before), after: months(entry.after) }),
     ]
   }
+  if (entry.kind.startsWith('personal_data.')) return personalDataWords(t, entry)
   return isExport(entry) || entry.category !== 'security' ? [] : changeWords(t, entry)
+}
+
+/** What changed of anonymising tickets and requesters by itself, or how many were. */
+function personalDataWords(t: T, { before, after }: Detailed): string[] {
+  const old = (before ?? {}) as PersonalDataValues
+  const now = (after ?? {}) as PersonalDataValues
+  const state = (on: boolean | undefined) => (on === undefined ? undefined : t(on ? 'personalData.on' : 'personalData.off'))
+  const confirmed = (is: boolean | undefined) =>
+    (is === undefined ? undefined : t(is ? 'personalData.confirmed' : 'personalData.waits'))
+  const months = (count: number | undefined) => (count === undefined ? undefined : t('securityRecord.retention.months', { count }))
+  return [
+    ...valueWords(t, t('personalData.byItself'), state(old.on) ?? confirmed(old.confirmed), state(now.on) ?? confirmed(now.confirmed)),
+    ...valueWords(t, t('personalData.retention'), months(old.retention_months), months(now.retention_months)),
+    ...(now.tickets === undefined ? [] : [t('personalData.tickets', { count: now.tickets })]),
+    ...(now.requesters === undefined ? [] : [t('personalData.requesters', { count: now.requesters })]),
+  ]
+}
+
+interface PersonalDataValues {
+  on?: boolean
+  /** Whether it no longer waited for an agent to confirm it. */
+  confirmed?: boolean
+  retention_months?: number
+  tickets?: number
+  requesters?: number
 }
 
 /** The value called `what`, from what it was to what it is, or as it is when it was not there; nothing without either. */
@@ -411,7 +439,7 @@ export const concerned = Object.keys({
   portal_email_link: true, figures_per_agent: true, ticket_work_recording: true, security_record: true, statistics: true, syslog_server: true,
   sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
   core: true, database: true, mail_reading: true, mail_sending: true, setting: true,
-  ticket: true, customer: true, requester: true, site: true, asset: true, service: true, import: true,
+  ticket: true, customer: true, requester: true, site: true, asset: true, service: true, personal_data: true, import: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]
 
 /** Every category, that of security first; a new one does not compile until it is here. */

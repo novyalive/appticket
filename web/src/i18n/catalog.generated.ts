@@ -13,6 +13,7 @@ export interface Messages {
   "error.addressOutsideDomains": { plural: false; placeholders: never; tags: never }
   "error.agreedDatePast": { plural: false; placeholders: never; tags: never }
   "error.retentionNotConfirmed": { plural: false; placeholders: never; tags: never }
+  "error.anonymisingNotConfirmed": { plural: false; placeholders: never; tags: never }
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
   "error.passageRemoved": { plural: false; placeholders: never; tags: never }
   "error.passageChanged": { plural: false; placeholders: never; tags: never }
@@ -437,6 +438,9 @@ export interface Messages {
   "filters.deadline": { plural: false; placeholders: never; tags: never }
   "filters.deadline.any": { plural: false; placeholders: never; tags: never }
   "filters.deadline.atRisk": { plural: false; placeholders: never; tags: never }
+  "filters.retention": { plural: false; placeholders: never; tags: never }
+  "filters.retention.any": { plural: false; placeholders: never; tags: never }
+  "filters.retention.passed": { plural: false; placeholders: never; tags: never }
   "filters.assignee": { plural: false; placeholders: never; tags: never }
   "filters.anyone": { plural: false; placeholders: never; tags: never }
   "filters.customer": { plural: false; placeholders: never; tags: never }
@@ -1821,6 +1825,9 @@ export interface Messages {
   "admin.mail": { plural: false; placeholders: never; tags: never }
   "admin.remoteSessions": { plural: false; placeholders: never; tags: never }
   "admin.securityRecord": { plural: false; placeholders: never; tags: never }
+  "admin.anonymisingOff": { plural: false; placeholders: never; tags: never }
+  "admin.anonymisingWaits": { plural: false; placeholders: never; tags: never }
+  "admin.personalData": { plural: false; placeholders: never; tags: never }
   "admin.sla": { plural: false; placeholders: never; tags: never }
   "admin.notAllowed": { plural: false; placeholders: never; tags: never }
   "admin.needsAllCustomers": { plural: false; placeholders: never; tags: never }
@@ -1966,6 +1973,8 @@ export interface Messages {
   "securityRecord.kind.requester.moved": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.departed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.anonymised": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.personal_data.retention_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.personal_data.anonymised": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.brought_back": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.site.created": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.site.edited": { plural: false; placeholders: never; tags: never }
@@ -2076,6 +2085,7 @@ export interface Messages {
   "securityRecord.about.site": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.asset": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.service": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.personal_data": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.import": { plural: false; placeholders: never; tags: never }
   "securityRecord.operation.version": { plural: false; placeholders: never; tags: never }
   "securityRecord.operation.lastSeen": { plural: false; placeholders: "time"; tags: never }
@@ -2191,6 +2201,41 @@ export interface Messages {
   "securityRecord.retention.whoChanges": { plural: false; placeholders: never; tags: never }
   "securityRecord.retention.months": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.retention.changed": { plural: false; placeholders: "after" | "before"; tags: never }
+  "personalData.title": { plural: false; placeholders: never; tags: never }
+  "personalData.line": { plural: false; placeholders: never; tags: never }
+  "personalData.loading": { plural: false; placeholders: never; tags: never }
+  "personalData.byItself": { plural: false; placeholders: never; tags: never }
+  "personalData.retention": { plural: false; placeholders: never; tags: never }
+  "personalData.on": { plural: false; placeholders: never; tags: never }
+  "personalData.off": { plural: false; placeholders: never; tags: never }
+  "personalData.waits": { plural: false; placeholders: never; tags: never }
+  "personalData.confirmed": { plural: false; placeholders: never; tags: never }
+  "personalData.whileWaiting": { plural: false; placeholders: never; tags: never }
+  "personalData.whileOn": { plural: false; placeholders: "months"; tags: never }
+  "personalData.whileOff": { plural: false; placeholders: never; tags: never }
+  "personalData.turnOn": { plural: false; placeholders: never; tags: never }
+  "personalData.turnOff": { plural: false; placeholders: never; tags: never }
+  "personalData.notice": { plural: false; placeholders: never; tags: never }
+  "personalData.noticeWhat": { plural: false; placeholders: "months"; tags: never }
+  "personalData.noticeForGood": { plural: false; placeholders: never; tags: never }
+  "personalData.noticeNow": { plural: false; placeholders: "requesters" | "tickets"; tags: never }
+  "personalData.counting": { plural: false; placeholders: never; tags: never }
+  "personalData.confirm": { plural: false; placeholders: never; tags: never }
+  "personalData.confirmOff": { plural: false; placeholders: never; tags: never }
+  "personalData.turnedOn": { plural: false; placeholders: never; tags: never }
+  "personalData.turnedOff": { plural: false; placeholders: never; tags: never }
+  "personalData.field": { plural: false; placeholders: "months"; tags: never }
+  "personalData.months": { plural: false; placeholders: never; tags: never }
+  "personalData.save": { plural: false; placeholders: never; tags: never }
+  "personalData.saved": { plural: false; placeholders: never; tags: never }
+  "personalData.hint": { plural: false; placeholders: "longest" | "shortest"; tags: never }
+  "personalData.confirmShorter": { plural: false; placeholders: "months" | "requesters" | "tickets"; tags: never }
+  "personalData.confirmShorterOff": { plural: false; placeholders: "months" | "requesters" | "tickets"; tags: never }
+  "personalData.tickets": { plural: true; placeholders: "count"; tags: never }
+  "personalData.requesters": { plural: true; placeholders: "count"; tags: never }
+  "personalData.neverClosedNone": { plural: false; placeholders: never; tags: never }
+  "personalData.neverClosed": { plural: true; placeholders: "count"; tags: never }
+  "personalData.neverClosedList": { plural: false; placeholders: never; tags: never }
   "syslogServer.title": { plural: false; placeholders: never; tags: never }
   "syslogServer.loading": { plural: false; placeholders: never; tags: never }
   "syslogServer.none": { plural: false; placeholders: never; tags: never }

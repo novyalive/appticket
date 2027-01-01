@@ -36,17 +36,21 @@ export function SwitchState({ on, since, children }: { on: boolean; since: React
   )
 }
 
-export function SwitchWithNotice({ on, since, words, noticeAlso, maySwitch, switchTo, reload, onSignedOut }: {
+export function SwitchWithNotice({ on, unconfirmed = false, since, words, noticeAlso, ready = true, maySwitch, switchTo, reload, onSignedOut }: {
   on: boolean
+  /** It is on, but does nothing until an agent confirms it: it can be turned on, with the notice, and off. */
+  unconfirmed?: boolean
   /** Since when, or who and when, beside the state. */
   since: ReactNode
   words: SwitchWords
   /** What else the notice says, which depends on how things are as it opens. */
   noticeAlso?: ReactNode
+  /** Whether what else the notice says is there to be read: it is not turned on before. */
+  ready?: boolean
   /** Whether the agent may turn it on or off. */
   maySwitch: boolean
   switchTo: (on: boolean) => Promise<void>
-  /** Reads again how it is, once it was turned on or off. */
+  /** Reads again how it is, once it was turned on or off, or refused. */
   reload: () => Promise<unknown>
   onSignedOut: () => void
 }) {
@@ -60,6 +64,9 @@ export function SwitchWithNotice({ on, since, words, noticeAlso, maySwitch, swit
   // to the notice as it opens and to the button as it closes.
   const moveFocus = useRef(false)
   const noticeId = useId()
+  const canTurnOn = !on || unconfirmed
+  // Another agent may have turned it on while this one read the notice.
+  if (reading && !canTurnOn) setReading(false)
 
   useEffect(() => {
     if (!moveFocus.current) return
@@ -75,38 +82,42 @@ export function SwitchWithNotice({ on, since, words, noticeAlso, maySwitch, swit
 
   function change(to: boolean) {
     // Not by disabling the button, which would lose the keyboard's place when the core refuses.
-    if (action.busy) return
+    if (action.busy || (to && !ready)) return
     if (!to && !window.confirm(words.confirmOff)) return
     void action.run(() => switchTo(to)).then(async (ok) => {
-      if (!ok) return
+      // Also when it was refused: it may no longer be as it is shown, and then the notice goes.
+      moveFocus.current = to
       await reload()
+      if (!ok) return
       toast({ message: to ? words.turnedOn : words.turnedOff })
       if (to) show(false)
+      else if (unconfirmed) button.current?.focus()
     })
   }
 
   return (
     <>
-      <SwitchState on={on} since={since}>{words.state}</SwitchState>
+      <SwitchState on={on && !unconfirmed} since={since}>{words.state}</SwitchState>
       <p>{words.meaning}</p>
-      {maySwitch && (reading && !on ? (
+      {maySwitch && (reading && canTurnOn ? (
         <div ref={notice} className="warning switch-notice" role="group" aria-labelledby={noticeId} tabIndex={-1}>
           <h3 id={noticeId}>{words.notice}</h3>
           {words.noticeParts.map((part) => <p key={part}>{part}</p>)}
           {noticeAlso}
           <Problem error={action.error} />
           <div className="role-actions">
-            <button type="button" className="primary" onClick={() => change(true)}>{words.confirm}</button>
+            <button type="button" className="primary" aria-disabled={!ready || undefined} onClick={() => change(true)}>{words.confirm}</button>
             <button type="button" className="quiet" onClick={() => { if (!action.busy) show(false) }}>{t('action.cancel')}</button>
           </div>
         </div>
       ) : (
         <>
           <Problem error={action.error} />
-          <div>
-            {on
+          <div className="role-actions">
+            {!canTurnOn
               ? <button ref={button} type="button" onClick={() => change(false)}>{words.turnOff}</button>
               : <button ref={button} type="button" onClick={() => show(true)}>{words.turnOn}</button>}
+            {unconfirmed && <button type="button" onClick={() => change(false)}>{words.turnOff}</button>}
           </div>
         </>
       ))}

@@ -503,6 +503,7 @@ describe("the filter bar's filters", () => {
     expect(named('state=all&customer=c1&site=s1&q=printer&assignee=none')).toEqual(['states', 'customer', 'site', 'q'])
     expect(named('assignee=a1&topic=t1&asset=x1')).toEqual(['assignee', 'asset', 'topic'])
     expect(named('at_risk=true&assignee=a1&state=all')).toEqual(['states', 'atRisk', 'assignee'])
+    expect(named('state=resolved&resolved_past_retention=true&q=vpn')).toEqual(['states', 'pastRetention', 'q'])
   })
 
   it('are removed alone, the others and the switch staying as they are', () => {
@@ -511,6 +512,7 @@ describe("the filter bar's filters", () => {
     expect(without(asked, 'q')).toBe('#/tickets?state=all&assignee=me&customer=c1')
     expect(without('asset=x1', 'asset')).toBe('#/tickets')
     expect(without('at_risk=true&assignee=me', 'atRisk')).toBe('#/tickets?assignee=me')
+    expect(without('state=resolved&resolved_past_retention=true', 'pastRetention')).toBe('#/tickets?state=resolved')
     expect(without('assignee=a1&topic=t1', 'assignee')).toBe('#/tickets?topic=t1')
   })
 

@@ -59,7 +59,8 @@ of your customers.
 A requester who departed can be [anonymised](personal-data.md#anonymising-a-requester) for good by who manages
 personal data, once their tickets are closed. Their page then says **Requester anonymised
 on** and the day in the place of their name, and nothing on it can change; [their
-tickets](tickets.md#anonymised-tickets) lose their texts.
+tickets](tickets.md#anonymised-tickets) lose their texts. If the help desk has it on, the same happens [by
+itself](personal-data.md#anonymising-by-itself) some months after they departed.
 
 ## Assets
 

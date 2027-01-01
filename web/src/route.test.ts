@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, noSecurityRecordFilters, onlyOfTickets, parseRoute, securityRecordHref, securityRecordQuery, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
-  type StatisticsFilters,
+  type StatisticsFilters, type TicketFilters,
 } from './route'
 
 it('the account has an address of its own, and one that leads to the switch of the single-key shortcuts', () => {
@@ -129,6 +129,17 @@ describe('the address of the tickets at risk', () => {
 
   it.each(['at_risk=', 'at_risk=false', 'at_risk=yes'])('is not one with %s, which the core is not asked', (search) => {
     expect(parseRoute(`#/tickets?${search}`)).toEqual({ view: 'tickets', filters: defaultFilters })
+  })
+})
+
+describe('the address of the resolved tickets never closed past the retention time', () => {
+  const filters: TicketFilters = { ...defaultFilters, states: ['resolved'], pastRetention: true }
+
+  it('names them, and asks the core for them', () => {
+    expect(ticketsHref(filters)).toBe('#/tickets?state=resolved&resolved_past_retention=true')
+    expect(parseRoute(ticketsHref(filters))).toEqual({ view: 'tickets', filters })
+    expect(ticketQuery(filters)).toEqual({ state: 'resolved', resolved_past_retention: 'true' })
+    expect(ticketQuery(defaultFilters).resolved_past_retention).toBeUndefined()
   })
 })
 

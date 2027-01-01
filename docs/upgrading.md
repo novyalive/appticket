@@ -109,6 +109,14 @@ the one before may not run on the database they leave: going back then means res
   nobody. From then on the database keeps who had each e-mail address and when, also once it is removed from a
   requester, to tell whose a message is when they are anonymised. Of the time before, it knows
   [only a part](deploy.md#anonymising-a-requester).
+- **Closed tickets and departed requesters can be anonymised by themselves** once a retention time has passed,
+  12 months unless changed. **It is off after the upgrade, and nothing is anonymised until somebody turns it
+  on:** who has the permission to manage personal data and access to all customers, in Administration,
+  **Personal data**, where they first read how many tickets and requesters it concerns at once ([the
+  guide](guide/personal-data.md#anonymising-by-itself)). It cannot be undone: take a backup before turning it on.
+  In a new installation it is on from the start, with 12 months. A backup of this one restored there brings its
+  own setting with it. If you load only its data, nothing is anonymised until somebody confirms it in
+  Administration. `hd personal-data retention` says how it is set.
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
@@ -198,6 +206,16 @@ the one before may not run on the database they leave: going back then means res
   `GET` has as `other_entries_months`. A shorter time also takes `removes`, how many entries it removes, which
   `GET /api/admin/security-record/retention/{months}` says, with `?entries=others` for the others; without it,
   or when it removes more, the change is refused (409, `retention_not_confirmed`).
+- `GET /api/admin/personal-data/retention` says whether closed tickets and departed requesters are anonymised
+  by themselves, in `on`, after how many months, in `months`, and whether it first waits for somebody to
+  confirm it, in `waits_to_be_confirmed`, all in `retention`; `resolved_past_retention` is how many tickets
+  were resolved longer ago and never closed, which `GET /api/tickets` lists with
+  `resolved_past_retention=true`. It needs the permission `personal_data.manage` and access to all customers,
+  as `PUT` there, which takes `{"on": true, "months": 12}` or only one of the two, and leaves the other as it
+  is. Turning it on and a shorter time also take `confirmed`, with `on` and `months` as they are set before the
+  change and the numbers that `GET /api/admin/personal-data/retention/{months}` gives for the time there is to
+  be: `{"on": false, "months": 12, "tickets": 120, "requesters": 8}`. Without it, or when any of it is otherwise by
+  then, the change is refused (409, `anonymising_not_confirmed`).
 - `GET /api/admin/security-record/syslog-server` reads the syslog server the entries are sent to, with the
   same permission and access; `syslog_server` is null when there is none. `not_arriving` is null while the
   entries arrive, and otherwise has `since`, `waiting` and `reason`; `ended_unsent` counts those whose

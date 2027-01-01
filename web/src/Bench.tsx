@@ -405,7 +405,7 @@ function FiltersInForce({ filters, choices, onFilters, onNoneLeft, onKeyDown }: 
 
 /** The name of each filter, as the filter bar has it. */
 const filterLabel = {
-  states: 'filters.state', atRisk: 'filters.deadline', assignee: 'filters.assignee', asset: 'filters.asset', customer: 'filters.customer',
+  states: 'filters.state', atRisk: 'filters.deadline', pastRetention: 'filters.retention', assignee: 'filters.assignee', asset: 'filters.asset', customer: 'filters.customer',
   site: 'filters.site', topic: 'filters.topic', q: 'filters.search',
 } as const
 

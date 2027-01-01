@@ -77,6 +77,7 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   what_if_too_long: 'error.whatIfTooLong',
   // Entries come to their end, or another Administrator changes the time, between the question and the answer.
   retention_not_confirmed: 'error.retentionNotConfirmed',
+  anonymising_not_confirmed: 'error.anonymisingNotConfirmed',
   // The form asks for the acknowledgement before it sends anything.
   unencrypted_not_acknowledged: 'error.unencryptedNotAcknowledged',
   // A text begun before a passage was removed: the composer reads the draft again by itself.

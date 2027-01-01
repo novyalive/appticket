@@ -68,6 +68,22 @@ describe('an entry of the activity record', () => {
     expect(concernsWords(t, { concerns: 'syslog_server', concerns_name: null })).toBe('The syslog server')
   })
 
+  it('says whether tickets and requesters are anonymised by themselves, after how long, and how many were', () => {
+    const kind = 'personal_data.retention_changed'
+    expect(kindWords(t, { kind })).toBe('Anonymising by itself changed')
+    const change = { before: { on: false, retention_months: 12 }, after: { on: true, retention_months: 6 } }
+    expect(detailWords(t, entry(kind, change))).toEqual([
+      'Anonymised by themselves: from Off to On', 'Retention time: from 12 months to 6 months',
+    ])
+    expect(detailWords(t, entry(kind, { before: { on: true }, after: { on: false } })))
+      .toEqual(['Anonymised by themselves: from On to Off'])
+    expect(detailWords(t, entry(kind, { before: { confirmed: false }, after: { confirmed: true } })))
+      .toEqual(['Anonymised by themselves: from Waiting to be confirmed to Confirmed'])
+    const run = entry('personal_data.anonymised', { after: { tickets: 1, requesters: 2 } })
+    expect(detailWords(t, run)).toEqual(['1 closed ticket', '2 departed requesters'])
+    expect(detailWords(tIt, run)).toEqual(['1 ticket chiuso', '2 richiedenti usciti'])
+  })
+
   it('names who did it, or says that nobody is known to have', () => {
     expect(byWhomWords(t, { by_whom: 'agent', by_name: 'Ada' })).toBe('Ada')
     expect(byWhomWords(t, { by_whom: 'nobody', by_name: null })).toBe('Nobody known')

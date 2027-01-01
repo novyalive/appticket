@@ -86,6 +86,7 @@ impl Kind {
             | Kind::TicketWorkRecordingTurnedOff
             | Kind::RetentionChanged
             | Kind::RequesterAnonymised
+            | Kind::PersonalDataRetentionChanged
             | Kind::SyslogServerChanged => (Security, Warning),
             Kind::AgentAdded
             | Kind::AgentEdited
@@ -104,6 +105,7 @@ impl Kind {
             | Kind::LocalSignInSessionsEnded
             | Kind::PortalEmailLinkSessionsEnded
             | Kind::PassageRemoved
+            | Kind::AnonymisedByTime
             | Kind::RecordExported
             | Kind::StatisticsExported
             | Kind::SyslogServerSetUp => (Security, Notice),
@@ -310,6 +312,8 @@ impl Kind {
         Kind::RequesterDeparted,
         Kind::RequesterBroughtBack,
         Kind::RequesterAnonymised,
+        Kind::PersonalDataRetentionChanged,
+        Kind::AnonymisedByTime,
         Kind::SiteCreated,
         Kind::SiteEdited,
         Kind::SiteRetired,

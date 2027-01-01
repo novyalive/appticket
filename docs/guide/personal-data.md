@@ -1,8 +1,8 @@
 # Personal data
 
-What you can do when a person asks for what the help desk keeps of them to be removed, or when you no longer
-need it. It takes the permission **Manage personal data** and access to all customers
-([Roles](administration.md#roles)): the role **Privacy and security** is made for it.
+What you can do when a person asks for what the help desk keeps of them to be removed, and how what you no
+longer need goes by itself, once a time you choose has passed. Both take the permission **Manage personal data**
+and access to all customers ([Roles](administration.md#roles)): the role **Privacy and security** is made for it.
 
 ## When a person asks for their data to be removed
 
@@ -57,6 +57,65 @@ The [activity record](administration.md#of-security) says who did it, when and t
 never who they were. Whoever runs the help desk can do the same [from the command
 line](../deploy.md#anonymising-a-requester).
 
+## Anonymising by itself
+
+Closed tickets and departed requesters can be anonymised by themselves, once a **retention time** has passed, in the
+same way and for good. You choose whether, and after how long, under **Personal data** in Administration. While it is
+on:
+
+- A closed ticket loses its title, its messages and its notes once the time has passed since it was closed.
+- A requester loses their name, their addresses and their details once the same time has passed since they
+  departed, and no ticket of theirs has texts left. One who comes back before then keeps them, and so does one
+  with a message in the inbox, until it is sorted.
+
+It is done within minutes of when the time passes. In a new help desk it is on from the start, with 12 months. In
+one that was upgraded it is off until somebody turns it on here. While it is off, the other pages of Administration
+say so to who can change it.
+
+**Waiting to be confirmed** means that it is on only because a new help desk starts so, and that there are tickets
+or requesters older than that, as when they were loaded from another. Nothing is anonymised until you press
+**Anonymise automatically…** and confirm the numbers, or save a shorter time and confirm its numbers. **Stop
+anonymising automatically** ends the waiting too, and turns it off.
+
+### Before you turn it on
+
+- Check how long you have to keep tickets, by your contracts and by law: the help desk does not know it.
+- How a problem was solved goes with the texts. Write elsewhere, without personal data, what is worth keeping.
+- Have a [backup](../deploy.md) from before, if you may need what goes at once, and give the backups an end too:
+  what is anonymised here is still in them.
+- What other people wrote on their own tickets may still name a requester, and nobody is told where when it is
+  done by itself. Where that matters, [anonymise them from their page](#anonymising-a-requester) before the time
+  passes: it lists the tickets to read.
+
+### Turning it on and off
+
+1. In **Personal data** press **Anonymise automatically…**. The notice says how many closed tickets and
+   departed requesters it concerns at once.
+2. Press **Anonymise automatically** under the notice. If the numbers have changed meanwhile, or another agent
+   has changed something here, nothing happens and you read how it is now first.
+
+With many old tickets the first time takes a while: it goes on by itself, a few at a time, while everybody works.
+
+**Stop anonymising automatically** ends it at once. What is anonymised already stays so.
+
+### How long
+
+Write the months, from 1 to 120, and save. A longer time brings nothing back. A shorter one asks first, saying
+how many tickets and requesters it concerns at once. The months are the calendar's: a ticket closed on 10 March
+with 12 months goes on 10 March of the next year.
+
+### Resolved tickets that nobody closed
+
+Only a closed ticket is anonymised. The page says how many were resolved longer ago than the retention time and
+never closed, and **See them in the ticket list** opens them, to close those that are done with. Every agent can
+open that list, and sees the tickets of their own customers.
+
+### What the activity record says of it
+
+Every change of the switch or of the time has an entry, with who made it and the value before and after. What
+was anonymised has one entry a day at most, and one of its own after such a change, with how many tickets and
+requesters, and never which.
+
 ## What it does not reach
 
 - **The mailbox the help desk reads**, where the person's e-mails still are, with their attachments: delete them
@@ -66,4 +125,5 @@ line](../deploy.md#anonymising-a-requester).
   model.
 - **Backups.** A restored one brings the data back, and it has to be anonymised again. Keep the identifiers of
   those you anonymised, which the activity record has, for as long as you keep the backups, and somewhere else
-  than in the help desk: a restored record does not have the latest.
+  than in the help desk: a restored record does not have the latest. What was anonymised by itself has no such list:
+  the help desk goes on by the switch and the time that the backup has, and anonymises again what is past it.

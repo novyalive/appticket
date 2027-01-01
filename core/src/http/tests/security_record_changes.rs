@@ -166,6 +166,8 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/admin/identity-provider",
             "GET /api/admin/mail",
             "GET /api/admin/permissions",
+            "GET /api/admin/personal-data/retention",
+            "GET /api/admin/personal-data/retention/{months}",
             "GET /api/admin/remote-sessions",
             "GET /api/admin/roles",
             "GET /api/admin/security-record",
@@ -576,6 +578,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             "/api/ticket-work-recording".to_owned(),
             Some(json!({"on": true, "acknowledged": true})),
             &["ticket_work_recording.turned_on"],
+        ),
+        change(
+            "PUT /api/admin/personal-data/retention",
+            "/api/admin/personal-data/retention".to_owned(),
+            Some(json!({"on": false, "months": 24})),
+            &["personal_data.retention_changed"],
         ),
         change(
             "PUT /api/admin/security-record/retention",

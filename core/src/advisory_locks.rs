@@ -74,6 +74,13 @@
 //! written on the tickets, as a passage being removed does, the announcements' recipients among it, and last
 //! the events and their deliveries. The failures are counted by nobody who takes anything of this.
 //!
+//! Those whose retention time has passed are anonymised by one core at a time, which takes
+//! [`ANONYMISING_BY_TIME`], without waiting for it, then the row that says whether and after how long
+//! (`personal_data_retention`), and then goes on as above, with no agent, before its count in that row. It waits
+//! for what somebody else holds, such as a message being sent, for a few seconds and then lets go of everything.
+//! Whoever changes that row is taken first, and nothing after it but the entry; whoever tells of how many were
+//! anonymised takes it with nothing else but the entry.
+//!
 //! A ticket being opened takes no lock on the SLAs, and nor does one that moves to another customer or
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.
@@ -171,6 +178,9 @@ pub const ADDON_EVENTS_REMOVAL: i32 = 15;
 /// ([`share_the_turn`]), and whoever turns the recording on or off takes it alone, so that no work under
 /// way is recorded in part.
 pub const TICKET_WORK_RECORDING: i32 = 16;
+/// Anonymising the closed tickets and the departed requesters whose retention time has passed: as for the
+/// security record, a core that finds another at it leaves it to that one ([`try_the_turn`]).
+pub const ANONYMISING_BY_TIME: i32 = 17;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`
 /// ends.

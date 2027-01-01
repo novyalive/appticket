@@ -138,9 +138,9 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   it is and makes none. It is a role like any other: the help desk changes it, renames it or
   removes it.
 - In the same way it makes the role Privacy and security, with the permissions to manage personal data
-  (see "Removing a passage") and to read the activity record, and nothing of the work on tickets. No role
-  there at the upgrade gets the permission to manage personal data; the Administrator has it, as every
-  other.
+  (see "Removing a passage" and "Anonymising") and to read the activity record, and nothing of the work on
+  tickets. No role there at the upgrade gets the permission to manage personal data; the Administrator has it,
+  as every other.
 - Changes to a role or to an agent apply from the agent's next request, without signing in again.
 - A deactivated agent cannot sign in, their sessions end at once and the tickets assigned to them
   that are not closed lose their assignee. No ticket can be assigned to a deactivated agent. A
@@ -172,7 +172,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
   exporting the activity record, changing how long the latter is kept and the syslog server it is sent
-  to, importing, asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
+  to, reading and changing whether and when tickets and requesters are anonymised by themselves, importing,
+  asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
   and reading the record of it, turning the recording of the work on tickets on and off, creating, changing
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
   system that no customer has yet, registering a customer's mail domain, sending an announcement from a parent
@@ -657,8 +658,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - A closed ticket changes no more: no state change, no assignee change, no reply, no message
   attached from the inbox. Agents can still add internal notes to it, and a passage can still be removed
   from what is written on it (see "Removing a passage").
-- A closed ticket is anonymised, with its requester or alone: its texts go for good, and nothing is added to
-  it any more (see "Anonymising").
+- A closed ticket is anonymised, with its requester or by itself once its retention time has passed: its texts
+  go for good, and nothing is added to it any more (see "Anonymising").
 - Opening a ticket from an inbox message makes the sender its requester, registered with the
   ticket's customer if new, with the name the message carries; a sender who is already a requester of another customer is refused.
 - A ticket links zero or more assets of its own customer and zero or more services its customer
@@ -921,10 +922,66 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 - A later e-mail from the address of an anonymised requester is from somebody new: a new requester where its
   mail domain is registered, and a message in the inbox otherwise. Nobody can tell that they wrote before, and
   an answer to a message that is gone answers nothing.
-- The activity record has one entry for each requester (see "Security record"): when, by whom and the
-  requester's identifier, and neither who they were nor how many tickets they had.
+- The activity record has one entry for each requester somebody anonymised (see "Security record"): when, by
+  whom and the requester's identifier, and neither who they were nor how many tickets they had. Those anonymised
+  by themselves are told together (see below).
 - What has left stays as it was: an e-mail already sent, what an add-on already received, the mailbox the help
   desk reads, a backup. After a backup is restored, anonymising is done again.
+
+### By itself
+
+- While it is switched on, the core itself anonymises in the same way every closed ticket, alone, and every
+  departed requester whose retention time has passed: one time for both, 12 months unless changed, from 1 to
+  120. The switch is on from the start in a new installation, one whose database is empty when the core first
+  starts, and off in one that is upgraded until somebody turns it on, whatever tickets it has.
+- In a new installation that is a default, and nobody's choice, until who manages personal data turns it on or
+  off, or confirms a shorter time. Meanwhile, when a ticket or a requester is older than the installation, as when
+  those of another are loaded into it, nothing is anonymised: it waits for one of these. Administration says so,
+  and the log once.
+- A ticket's time counts from when it was closed. Of one closed before the core kept that, it counts from its
+  last change, which is no earlier. A resolved ticket is never anonymised by itself, however old: only closing
+  it starts the time.
+- A requester's time counts from when they departed, the last time if they came back in between. Then they are
+  anonymised once every ticket of theirs is, or has passed its own time. One whose message waits in the inbox
+  keeps their data until an agent sorts it, as it would be discarded unread. A requester who did not depart
+  keeps theirs, with the texts gone from their old tickets.
+- The months are the calendar's, as for the entries of the activity record (see "Security record"), and a time
+  has passed once it has by the core's clock and by the database's. It counts from what was written then: the
+  closing of a ticket by the core's clock, the departure of a requester by the database's. What the other clock
+  said at that moment is kept nowhere, so a wrong clock at a closing dates it wrong for good.
+- The core looks about once a minute, and goes in small batches, the tickets first, those closed longest ago
+  before the others, and one core at a time. Each batch is done whole or not at all: what stops the core leaves
+  the rest for later, and nothing is done twice. What changed since a batch found it is looked at again before
+  anything goes: a requester who came back keeps their data, and so does everything once the switch is off or
+  the time is longer. When somebody else holds something of it for more than three seconds, as an e-mail being
+  sent may be held, the batch lets go of everything, and the next run finds it anew. After five runs in a row
+  that anonymised nothing for this, the log says so, once.
+- A ticket or a requester that the database refuses to anonymise is left aside, and the others go on. The log says
+  which, by number or internal identifier and never with a text, and it is tried again a day later. After twenty
+  tickets left aside a run goes on with the requesters, and after twenty of them it ends; when it refused them all,
+  the next run is an hour later. A failure that is not of one of them, such as a lost connection, ends the run, and
+  the next starts within about a minute.
+- A ticket that another one follows is anonymised like any other, and the one that follows it stays as it is.
+- Nobody is told on which tickets of others a requester anonymised by itself may still be named, as who
+  anonymises one is.
+- Who has the permission to manage personal data and access to all customers sees the switch and the time, in
+  Administration, and changes them, one or both: what is not being changed stays as it is by then. Nobody else
+  does either, but the list of tickets below tells an agent about how long the time is. To turn it on and to
+  shorten the time, also while it is off, they confirm how many closed tickets and departed requesters it
+  concerns at once; when they are others by then, or none were confirmed, nothing changes and they are told
+  the numbers of now. What is confirmed is the change as it was shown: when somebody else changed the switch or
+  the time since, nothing changes either, and they read how it is set now. Turning it off and a longer time
+  never take a confirmation, and bring back nothing. A batch under way ends first.
+- While nothing is anonymised by itself, the other pages of Administration say so to who can change it.
+- Administration also says how many tickets were resolved longer ago than the retention time and never closed,
+  whether the switch is on or off. The ticket list can be narrowed to them by every agent, each within their
+  customer access.
+- Each change of the switch or the time has an entry of security in the activity record, with both values that
+  changed before and after; what is set already changes nothing and has none. What was anonymised by itself
+  has one entry that says how many tickets and how many requesters, never which: at the end of a run and at
+  most one a day, or at once after a change of the switch or the time, so one entry has all that was done
+  since the one before, by a run that was interrupted too. When there was nothing to anonymise there is no
+  entry.
 
 ## Topics
 

@@ -1,5 +1,6 @@
 // Administration: one page with a tab for each of its screens (adminTabs.ts), of which only those
 // the agent may see are shown.
+import { NothingAnonymised } from './AdminPersonalData'
 import { allowedAdminTabs, shownAdminTab } from './adminTabs'
 import { useI18n } from './i18n/context'
 import { PageHead } from './PageHead'
@@ -27,6 +28,10 @@ export function Admin({ tab, item, onChanged, onSignedOut }: {
       {allowed.length > 0 && (
         <Tabs label={t('admin.title')}
           tabs={allowed.map((tab) => ({ href: adminHref(tab.id), label: t(tab.label), current: tab === shown }))} />
+      )}
+      {/* Read again at each tab, as it is changed on its own. */}
+      {!Item && shown && shown.id !== 'personal-data' && allowed.some(({ id }) => id === 'personal-data') && (
+        <NothingAnonymised key={shown.id} onSignedOut={onSignedOut} />
       )}
       {Item && item !== undefined ? <Item key={item} item={item} onChanged={onChanged} onSignedOut={onSignedOut} /> : shown
         ? <shown.Screen onChanged={onChanged} onSignedOut={onSignedOut} />

@@ -348,6 +348,8 @@ export type TicketQuery = {
   limit?: string
   /** Only the tickets at risk now. */
   at_risk?: 'true'
+  /** Only the resolved tickets never closed for longer than the retention time. */
+  resolved_past_retention?: 'true'
 }
 
 export function listTickets(query: TicketQuery = {}, ownRefresh: OwnRefresh = false): Promise<TicketSummary[]> {
@@ -1406,6 +1408,23 @@ export function getSecurityRecordRemoval(entries: EntriesKept, months: number): 
 export async function setSecurityRecordRetention(entries: EntriesKept, months: number, removes: number | null): Promise<void> {
   const request: Schemas['ChangeSecurityRecordRetention'] = { entries, months, removes }
   await call('PUT', '/api/admin/security-record/retention', request)
+}
+
+/** Whether closed tickets and departed requesters are anonymised by themselves, and after how long. */
+export function getPersonalDataRetention(): Promise<Schemas['PersonalDataKept']> {
+  return json('GET', '/api/admin/personal-data/retention')
+}
+
+export type PersonalDataConcerned = Schemas['PersonalDataConcerned']
+
+/** How many a retention time of `months` concerns now. */
+export function getPersonalDataConcerned(months: number): Promise<PersonalDataConcerned> {
+  return json('GET', `/api/admin/personal-data/retention/${months}`)
+}
+
+/** Changes what is given of it and leaves the rest as it is by then; turned on, or with a shorter time, with what the agent was `confirmed` to know that it concerns. */
+export async function setPersonalDataRetention(change: Schemas['ChangePersonalDataRetention']): Promise<void> {
+  await call('PUT', '/api/admin/personal-data/retention', change)
 }
 
 /** The syslog server the entries of the activity record are sent to, if there is one, and whether they arrive. */

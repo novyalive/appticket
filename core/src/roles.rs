@@ -71,7 +71,8 @@ pub enum Permission {
     /// Reading and exporting the activity record, with access to all customers: also who exported data.
     #[serde(rename = "security_record.view")]
     ViewSecurityRecord,
-    /// Removing a passage from a message or a note, with access to all customers (ADR 0022).
+    /// Removing a passage from a message or a note, and choosing whether and when closed tickets and departed
+    /// requesters are anonymised by themselves, with access to all customers (ADR 0022).
     #[serde(rename = "personal_data.manage")]
     ManagePersonalData,
 }

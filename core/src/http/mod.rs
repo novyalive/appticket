@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::actor::Actor;
 use crate::anonymising::Concerns;
+use crate::anonymising::retention::AnonymisingNotConfirmed;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::known_browsers::{self, Marks};
 use crate::mail_status::MailStatus;
@@ -59,6 +60,7 @@ mod identity_provider;
 mod imports;
 mod inbox;
 mod own_pages;
+mod personal_data;
 mod portal;
 mod portal_identity_provider;
 mod remote_access;
@@ -621,6 +623,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(slas::routes())
         .merge(statistics::routes())
         .merge(figures_per_agent::routes())
+        .merge(personal_data::routes())
         .merge(remote_access::routes())
         .merge(security_record::routes())
         .merge(ticket_work_recording::routes())
@@ -686,6 +689,7 @@ pub enum ApiError {
     /// A shorter retention time of the activity record that does not say how many entries it removes,
     /// or says fewer.
     RetentionNotConfirmed(RetentionNotConfirmed),
+    AnonymisingNotConfirmed(AnonymisingNotConfirmed),
     /// A syslog server without encryption that does not say that whoever asks knows what that means.
     UnencryptedNotAcknowledged,
     /// A text begun before a passage was removed from the ticket.
@@ -799,6 +803,10 @@ impl IntoResponse for ApiError {
             }
             ApiError::RetentionNotConfirmed(why) => {
                 code = Some(ProblemCode::RetentionNotConfirmed);
+                (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::AnonymisingNotConfirmed(why) => {
+                code = Some(ProblemCode::AnonymisingNotConfirmed);
                 (StatusCode::CONFLICT, why.to_string())
             }
             ApiError::UnencryptedNotAcknowledged => {
@@ -1165,6 +1173,9 @@ pub enum ProblemCode {
     /// A shorter retention time of the activity record sent without the number of entries it removes,
     /// or with a smaller one.
     RetentionNotConfirmed,
+    /// Anonymising tickets and requesters by itself turned on, or a shorter retention time of theirs, sent
+    /// without how many it concerns, or with other numbers than those of that moment.
+    AnonymisingNotConfirmed,
     /// A syslog server without encryption sent without `unencrypted_acknowledged`.
     UnencryptedNotAcknowledged,
     /// A reply, a note, a draft or another text for a ticket, begun before a passage was removed from what
@@ -1750,6 +1761,9 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Sla(why) => ApiError::Sla(why),
             crate::error::Error::Password(why) => ApiError::Password(why),
             crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
+            crate::error::Error::AnonymisingNotConfirmed(why) => {
+                ApiError::AnonymisingNotConfirmed(why)
+            }
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::PassageRemoved => ApiError::PassageRemoved,
             crate::error::Error::PassageChanged => ApiError::PassageChanged,

@@ -40,6 +40,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::actor::{Actor, Who};
+use crate::anonymising::retention::{AnonymisedByTime, PersonalDataRetention};
 use crate::asset_kinds::AssetKind;
 use crate::catalog::CustomerRef;
 use crate::clock::Clock;
@@ -532,6 +533,17 @@ pub enum Kind {
     #[serde(rename = "requester.anonymised")]
     #[sqlx(rename = "requester.anonymised")]
     RequesterAnonymised,
+    /// Whether closed tickets and departed requesters are anonymised by themselves was changed, or their
+    /// retention time: `before` and `after` have `on`, `retention_months` or both, whichever changed. When it was on
+    /// by default and waited to be confirmed, they have `confirmed` too.
+    #[serde(rename = "personal_data.retention_changed")]
+    #[sqlx(rename = "personal_data.retention_changed")]
+    PersonalDataRetentionChanged,
+    /// The core anonymised closed tickets and departed requesters whose retention time had passed: `after` says
+    /// how many since the last entry of this kind, in `tickets` and `requesters`.
+    #[serde(rename = "personal_data.anonymised")]
+    #[sqlx(rename = "personal_data.anonymised")]
+    AnonymisedByTime,
     /// A site was created: `after` has its customer in `customer_id`.
     #[serde(rename = "site.created")]
     #[sqlx(rename = "site.created")]
@@ -939,6 +951,11 @@ pub enum What<'a> {
     RequesterDeparted,
     RequesterBroughtBack,
     RequesterAnonymised,
+    PersonalDataRetentionChanged {
+        before: PersonalDataRetention,
+        after: PersonalDataRetention,
+    },
+    AnonymisedByTime(AnonymisedByTime),
     SiteCreated {
         customer: Uuid,
     },
@@ -1330,6 +1347,8 @@ impl What<'_> {
             What::RequesterDeparted => Kind::RequesterDeparted,
             What::RequesterBroughtBack => Kind::RequesterBroughtBack,
             What::RequesterAnonymised => Kind::RequesterAnonymised,
+            What::PersonalDataRetentionChanged { .. } => Kind::PersonalDataRetentionChanged,
+            What::AnonymisedByTime(_) => Kind::AnonymisedByTime,
             What::SiteCreated { .. } => Kind::SiteCreated,
             What::SiteEdited(_) => Kind::SiteEdited,
             What::SiteRetired => Kind::SiteRetired,
@@ -1649,6 +1668,14 @@ impl What<'_> {
                 (None, Some(json!({"events": events, "in_all": in_all})))
             }
             What::EntriesRemoved(removed) => (None, Some(json!({"removed": removed}))),
+            What::PersonalDataRetentionChanged { before, after } => {
+                let values = |kept: PersonalDataRetention| {
+                    let confirmed = !kept.waits_to_be_confirmed;
+                    json!({"on": kept.on, "retention_months": kept.months, "confirmed": confirmed})
+                };
+                changed(values(before), values(after), 1)
+            }
+            What::AnonymisedByTime(done) => (None, Some(json!(done))),
             What::SettingMissing(name) | What::SettingGiven(name) => {
                 (None, Some(json!({"setting": name})))
             }
@@ -1849,6 +1876,8 @@ pub enum Concerned {
     Site(Uuid),
     Asset(Uuid),
     Service(Uuid),
+    /// What is kept of people.
+    PersonalData,
     /// The importing of CSV files.
     Import,
 }
@@ -1910,6 +1939,7 @@ impl Concerned {
             Concerned::Site(id) => by_id(Concerns::Site, id),
             Concerned::Asset(id) => by_id(Concerns::Asset, id),
             Concerned::Service(id) => by_id(Concerns::Service, id),
+            Concerned::PersonalData => only_one(Concerns::PersonalData),
             Concerned::Import => only_one(Concerns::Import),
         }
     }
@@ -1985,6 +2015,8 @@ pub enum Concerns {
     Site,
     Asset,
     Service,
+    /// What is kept of people.
+    PersonalData,
     /// The importing of CSV files.
     Import,
 }

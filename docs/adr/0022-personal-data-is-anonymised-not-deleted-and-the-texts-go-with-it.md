@@ -64,6 +64,8 @@ anonymises is told where.
 - How a problem was solved is lost with the ticket's texts. What is worth keeping for longer has to
   be written elsewhere, without personal data, before then.
 - What someone else wrote on the requester's own tickets goes as well. On the tickets of others only
-  the requester's own messages go, and whoever anonymises them is shown those tickets to check.
+  the requester's own messages go, and whoever anonymises them is shown those tickets to check. Nobody is when
+  they are anonymised by themselves: a list of those tickets would keep, for as long as it is there, where that
+  person wrote.
 - A restored backup brings back what was removed since it was made, so anonymising has to be
   repeated after a restore, and backups need an end of their own.

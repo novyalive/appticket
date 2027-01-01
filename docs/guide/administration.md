@@ -54,9 +54,10 @@ catalog needs none. A help desk starts with four, and makes others as it needs:
   It is changed, renamed or removed as any other.
 - **Privacy and security** has the permissions **Manage personal data**, to
   [remove passages from messages and notes](tickets.md#removing-a-passage) and to
-  [anonymise requesters](personal-data.md), and to read the [activity record](#activity-record), for who
-  looks after personal data without working tickets. It is changed, renamed or removed as any other. For
-  **Manage personal data** the agent also needs access to all customers.
+  [anonymise requesters](personal-data.md), one at a time or [by themselves](personal-data.md#anonymising-by-itself),
+  and to read the [activity record](#activity-record), for who looks after personal data without working tickets.
+  It is changed, renamed or removed as any other. For **Manage personal data** the agent also needs access to all
+  customers.
 
 The default role, and one that some agent has, cannot be removed.
 
@@ -155,7 +156,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 
 | Category | What it has |
 |---|---|
-| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note, and who anonymised a requester |
+| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note, who anonymised a requester, and [what is anonymised by itself](personal-data.md#anonymising-by-itself) |
 | **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | [The work on tickets](#the-work-on-tickets), act by act, only while the help desk has it recorded: at first it has not |
@@ -191,6 +192,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   their tickets, or whoever runs the help desk did [from the command
   line](../deploy.md#anonymising-a-requester). The entry has the requester's identifier and never who they
   were. Older entries about them name them as anonymised too.
+- **Anonymising by itself changed**: an agent turned [anonymising by
+  itself](personal-data.md#anonymising-by-itself) on or off, or changed the retention time, with the values before
+  and after.
+- **Tickets and requesters anonymised by themselves**: how many, since the last such entry, one a day at most.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The entry also says whether they came from a [known
   browser](README.md#when-a-password-is-wrong) of that agent: if not, and the refusal is for the account
@@ -495,3 +500,11 @@ severities they choose, over an encrypted connection unless they choose otherwis
 sees which server, and is told there when entries do not arrive. [Sending the activity record to a syslog
 server](syslog.md) says how to try it and set it up, what each notice means, what the server needs and what
 each message says.
+
+## Personal data
+
+Here whoever has the permission **Manage personal data** and access to all customers chooses whether closed
+tickets and departed requesters are anonymised by themselves, and after how long. [Anonymising by
+itself](personal-data.md#anonymising-by-itself) says what goes and when, what to check before turning it on, and
+what **Waiting to be confirmed** means. While nothing is anonymised by itself the other pages of Administration say
+so, to who can change it.

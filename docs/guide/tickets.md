@@ -15,9 +15,11 @@ it is:
 - **Resolved in the last 7 days**.
 
 **Filters** narrows the queue by state, deadline, assignee, customer, site, asset and topic, or by
-words. Choosing **All** as the state shows the closed tickets too, and those resolved earlier. The
-boxes above the queue count your open tickets, those with a deadline at risk or missed, and the
-messages in the inbox; pressing one leads to them.
+words. From [**Personal data**](personal-data.md#anonymising-by-itself) in Administration it also opens
+narrowed to the tickets resolved longer ago than the retention time and never closed. Choosing
+**All** as the state shows the closed tickets too, and those resolved earlier. The boxes above the
+queue count your open tickets, those with a deadline at risk or missed, and the messages in the
+inbox; pressing one leads to them.
 
 While you are not writing, **J** and **K** go to the next and the previous ticket, **R** writes a
 reply and **N** a note. Ctrl Enter sends. The keys that act alone can be
@@ -214,6 +216,9 @@ customer, for good, when they ask for it. Their closed tickets stay, with their 
 topic, customer, assignee, links and changes, and every text goes: where the title was you read **Ticket
 anonymised on** and the day, and the same for each message and note. You still see that there were messages and
 when, and which agent wrote each reply and note.
+
+The same happens by itself to a closed ticket once its [retention
+time](personal-data.md#anonymising-by-itself) has passed, if the help desk has it on. A resolved ticket keeps its texts until somebody closes it.
 
 - Nothing can be added to an anonymised ticket: it has no box to write in.
 - On the tickets of other people only the messages the person wrote are gone. What others wrote there stays: if

@@ -27,11 +27,13 @@ export interface TicketFilters {
   topic: string
   /** Only the tickets at risk now, those with a deadline missed and not ended yet included. */
   atRisk: boolean
+  /** Only the resolved tickets never closed for longer than the retention time. */
+  pastRetention: boolean
   q: string
 }
 
 export const defaultFilters: TicketFilters = {
-  states: notClosed, assignee: '', customer: '', site: '', asset: '', topic: '', atRisk: false, q: '',
+  states: notClosed, assignee: '', customer: '', site: '', asset: '', topic: '', atRisk: false, pastRetention: false, q: '',
 }
 
 /** What the asset list is narrowed to, as the agent picked it; '' does not narrow. */
@@ -187,6 +189,7 @@ export function ticketsHref(filters: TicketFilters = defaultFilters): string {
   if (filters.asset) parts.push(`asset=${encodeURIComponent(filters.asset)}`)
   if (filters.topic) parts.push(`topic=${encodeURIComponent(filters.topic)}`)
   if (filters.atRisk) parts.push('at_risk=true')
+  if (filters.pastRetention) parts.push('resolved_past_retention=true')
   if (filters.q) parts.push(`q=${encodeURIComponent(filters.q)}`)
   return parts.length ? `#/tickets?${parts.join('&')}` : '#/tickets'
 }
@@ -201,6 +204,7 @@ export function ticketQuery(filters: TicketFilters): TicketQuery {
     asset: filters.asset || undefined,
     topic: filters.topic || undefined,
     at_risk: filters.atRisk ? 'true' : undefined,
+    resolved_past_retention: filters.pastRetention ? 'true' : undefined,
     q: filters.q || undefined,
   }
 }
@@ -333,6 +337,7 @@ function parseFilters(search: string): TicketFilters {
     asset: params.get('asset')?.trim() ?? '',
     topic: params.get('topic')?.trim() ?? '',
     atRisk: params.get('at_risk')?.trim() === 'true',
+    pastRetention: params.get('resolved_past_retention')?.trim() === 'true',
     q: params.get('q')?.trim() ?? '',
   }
 }
