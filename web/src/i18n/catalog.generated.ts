@@ -77,7 +77,7 @@ export interface Messages {
   "signIn.startsAgain.ended": { plural: false; placeholders: never; tags: never }
   "signIn.choose.title": { plural: false; placeholders: never; tags: never }
   "signIn.choose.why": { plural: false; placeholders: never; tags: never }
-  "signIn.choose.hint": { plural: true; placeholders: "count"; tags: never }
+  "signIn.choose.tooManyTries": { plural: true; placeholders: "count"; tags: never }
   "signIn.choose.submit": { plural: false; placeholders: never; tags: never }
   "signIn.choose.back": { plural: false; placeholders: never; tags: never }
   "desk.sections": { plural: false; placeholders: never; tags: never }
@@ -1756,7 +1756,8 @@ export interface Messages {
   "account.currentPassword": { plural: false; placeholders: never; tags: never }
   "account.newPassword": { plural: false; placeholders: never; tags: never }
   "account.repeatPassword": { plural: false; placeholders: never; tags: never }
-  "account.passwordHint": { plural: true; placeholders: "count"; tags: never }
+  "account.passwordRule": { plural: true; placeholders: "count"; tags: never }
+  "account.otherSessions": { plural: false; placeholders: never; tags: never }
   "account.tooShort": { plural: true; placeholders: "count"; tags: never }
   "account.mismatch": { plural: false; placeholders: never; tags: never }
   "account.wrongCurrent": { plural: false; placeholders: never; tags: never }

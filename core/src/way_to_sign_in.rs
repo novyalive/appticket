@@ -71,7 +71,10 @@ impl WayToSignIn {
         limits: &SessionLimits,
     ) -> sqlx::Result<i64> {
         let (store, opened_with) = match self {
-            WayToSignIn::Local => (SessionStore::Agents, OpenedWith::Password),
+            WayToSignIn::Local => {
+                crate::sign_in_under_way::end_all(&mut *tx).await?;
+                (SessionStore::Agents, OpenedWith::Password)
+            }
             WayToSignIn::PortalEmailLink => {
                 sqlx::query("DELETE FROM portal_sign_in_links")
                     .execute(&mut *tx)

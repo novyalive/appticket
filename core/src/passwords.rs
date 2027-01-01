@@ -51,7 +51,7 @@ pub enum PasswordRefused {
     HasHelpDeskName,
     /// A common one or close to it, or made of what is tried first.
     EasilyGuessed,
-    /// The one given to the agent, whom it is theirs to replace.
+    /// The one someone else gave the agent, who has to replace it.
     SameAsGiven,
 }
 

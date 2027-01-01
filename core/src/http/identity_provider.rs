@@ -75,10 +75,10 @@ fn marked_as_no_navigation(headers: &HeaderMap) -> bool {
 }
 
 /// Sets a sign-in out at `provider` from `address`, for a request with `headers`: the browser
-/// goes there, keeping the sign-in's state in the side's cookie, in place of the one it had under
-/// way; or back to the side's sign-in page with `failed` when the provider cannot be reached.
+/// goes there, keeping the sign-in's state in the side's cookie, in place of the one it had begun;
+/// or back to the side's sign-in page with `failed` when the provider cannot be reached.
 /// Only a navigation sets one out: anything else is refused before it takes a place among the
-/// address's sign-ins under way or the provider is asked.
+/// address's sign-ins not finished or the provider is asked.
 pub(super) async fn set_out(
     db: &PgPool,
     provider: &Provider,
@@ -98,8 +98,8 @@ pub(super) async fn set_out(
     let replaced = jar.get(side.state_cookie).map(Cookie::value);
     match provider.begin(db, address, replaced).await {
         Ok(Begin::TooMany { retry_after }) => {
-            tracing::warn!(side = side.name, %address, "too many sign-ins through the identity provider under way");
-            Err(ApiError::TooManySignInsUnderWay { retry_after })
+            tracing::warn!(side = side.name, %address, "too many sign-ins through the identity provider begun and not finished");
+            Err(ApiError::TooManySignInsBegun { retry_after })
         }
         Ok(Begin::Redirect(redirect)) => {
             let cookie = Cookie::build((side.state_cookie, redirect.state))
@@ -178,7 +178,7 @@ pub(super) async fn end_provider_session(
 }
 
 /// Sends the browser to the identity provider to sign in; it comes back to the callback. A browser
-/// that starts again replaces the sign-in it had under way.
+/// that starts again replaces the sign-in it had begun.
 #[utoipa::path(get, path = "/api/session/identity-provider", tag = "session",
     responses((status = SEE_OTHER, description = "To the identity provider, or back to the \
         sign-in page with `sign_in_error=failed` when it cannot be reached"),
@@ -187,7 +187,7 @@ pub(super) async fn end_provider_session(
         (status = NOT_FOUND, body = super::Problem, description = "No identity provider is \
         configured"),
         (status = TOO_MANY_REQUESTS, body = super::Problem, description = "Too many sign-ins \
-        under way from the client's address; `Retry-After` says when one ends")))]
+        begun from the client's address and not finished; `Retry-After` says when one ends")))]
 async fn begin(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
@@ -206,7 +206,7 @@ async fn begin(
 /// the help desk, or back to the sign-in page with `sign_in_error` saying why not:
 /// `not_in_authorized_group`, `no_email`, `email_of_another_agent`, `email_not_verified`,
 /// `not_an_agent`, `deactivated` or `failed`. Someone in the authorized group who is not an agent
-/// yet becomes one.
+/// yet becomes one. A sign-in with a password that the browser had under way ends.
 #[utoipa::path(get, path = "/api/session/identity-provider/callback", tag = "session",
     params(CallbackQuery),
     responses((status = SEE_OTHER, description = "To the help desk, signed in, or to the \
@@ -239,6 +239,9 @@ async fn callback(
     });
     match signed_in.await?? {
         Ok(token) => {
+            let under_way = super::under_way_of(&jar);
+            crate::sign_in_under_way::replaced(&state.db, under_way.as_deref()).await;
+            let jar = super::without_sign_in_under_way(jar);
             let cookie = super::session_cookie(crate::auth::SESSION_COOKIE, "/", token);
             Ok((jar.add(cookie), Redirect::to("/")))
         }
@@ -293,6 +296,7 @@ pub(super) mod tests {
 
     use crate::actor::Actor;
     use crate::http::tests::session_limits::{assert_ends_with_the_browser, session_set_cookie};
+    use crate::http::tests::sign_in_under_way::{CHOSEN, at_the_first_sign_in, choose};
     use crate::http::{AppState, router};
 
     use crate::oidc::keycloak::ISSUER;
@@ -684,6 +688,35 @@ pub(super) mod tests {
         let page = keycloak.get(&again.location).send().await.unwrap();
         assert_eq!(page.status(), StatusCode::OK);
         assert!(page.text().await.unwrap().contains("kc-form-login"));
+    }
+
+    /// An agent who was given a password and comes back signed in from Keycloak is asked for nothing, and
+    /// the sign-in with that password that their browser had under way has ended.
+    #[sqlx::test]
+    #[ignore = "needs the development Keycloak (podman compose up -d keycloak)"]
+    async fn whoever_comes_back_from_keycloak_is_not_asked_for_another_password(db: PgPool) {
+        let api = crate::http::tests::Client::new(&db).await;
+        let state = state(&db);
+        let (lena, under_way) = at_the_first_sign_in(&api, "lena.marsh@example.com").await;
+        let begun = get(&state, "/api/session/identity-provider", None).await;
+        let cookies = format!(
+            "{}; {}",
+            begun.cookie("hd_sign_in_state").unwrap(),
+            under_way.cookie
+        );
+        let back = path_of(&at_keycloak(&browser(), &begun.location, "lena").await);
+        let signed_in = get(&state, &back, Some(&cookies)).await;
+        assert_eq!(signed_in.location, "/");
+        let session = signed_in.cookie("hd_session").expect("a session");
+        let token = session.trim_start_matches("hd_session=");
+        assert_eq!(signed_in_agent(&state, token).await.unwrap().id, lena);
+        assert!(
+            signed_in.cookies.contains(&"hd_sign_in=".to_owned()),
+            "the other cookie is taken away: {:?}",
+            signed_in.cookies
+        );
+        let (status, _, _) = choose(&under_way, CHOSEN).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
     /// With local sign-in off, agents still sign in through Keycloak, and sessions opened there

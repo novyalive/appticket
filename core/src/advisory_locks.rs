@@ -13,11 +13,12 @@
 //!    [`SIGN_INS_FROM_ADDRESS`], and so [`LINK_REQUESTS_OF_ACCOUNT`] before
 //!    [`LINK_REQUESTS_FROM_ADDRESS`]), then the failures they count, and
 //!    [`PROVIDER_SIGN_INS_FROM_ADDRESS`], each in a transaction that takes nothing else but the
-//!    entry it may write in the activity record; an add-on's ticket reference as it opens a ticket;
+//!    entry it may write in the activity record; the tries at the steps of an agent's sign-ins under way, in
+//!    a statement that takes nothing else; an add-on's ticket reference as it opens a ticket;
 //!    [`ADDON_NAMES`], then the add-ons and their undelivered events; an add-on's list of names or of
 //!    conflicts, taken with nothing else.
 //! 2. The settings of the installation (`installation_settings`): whoever changes them, and a core that
-//!    starts, takes after them only the sessions, sign-ins under way and portal links that end then, so
+//!    starts, takes after them only the sign-ins under way, sessions and portal links that end then, so
 //!    that a session being opened reads them when it is written, after whose it is, and a sign-in under way
 //!    being used before it is taken, after whose it is too. The retention time of the security record is
 //!    changed as a session is opened: the agent who changes it is taken first, and nothing after the
@@ -36,7 +37,7 @@
 //!    it here, before any ticket.
 //! 7. The Administrator role, for a change that takes an agent and roles, or several roles
 //!    (`roles::lock_administrator_role`); then agents, by id, after [`FIRST_SIGN_INS`] when one signs in through
-//!    an identity provider for the first time; then their roles, sessions, sign-ins under way and
+//!    an identity provider for the first time; then their roles, sign-ins under way, sessions and
 //!    identities. An agent whom a change records, as the author of what they write or in the ticket's history, is taken
 //!    here too (`agents::lock_signed_in`), and so are the assignees a change takes off tickets, whom
 //!    the history names. One given to a ticket while its move waited for it is taken after the ticket,

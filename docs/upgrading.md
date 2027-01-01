@@ -209,12 +209,12 @@ the one before may not run on the database they leave: going back then means res
   `/api/session/under-way/password`, are at most 4 KiB.
 - **A script that signs in with a password it was given has to replace it first.** `POST /api/session` then
   answers 200 with `{"next_step": "choose_password"}` and the cookie `hd_sign_in`, not 204 and the cookie of
-  the session. The script sends that cookie with `PUT /api/session/under-way/password` and
-  `{"new_password": "…"}` within 10 minutes: 204 comes with the session's cookie, 409 with a `code` when
-  the password is refused, which is also `password_same_as_given` for the one it was given. From then on it
-  signs in with the new one, which answers 204 as before. To leave a script as it is, sign in once by hand with the password it
-  was given and give it the one you choose. Scripts whose agent had its password before the upgrade go on
-  working.
+  the session. The script sends that cookie with `PUT /api/session/under-way/password` and `{"new_password":
+  "…"}` within 10 minutes: 204 comes with the session's cookie, 409 with a `code` when the password is
+  refused, which is also `password_same_as_given` for the one it was given, and 429 with `Retry-After` after
+  20 tries in 10 minutes. From then on it signs in with the new one, which answers 204 as before. To leave a
+  script as it is, sign in once by hand with the password it was given and give it the one you choose.
+  Scripts whose agent had its password before the upgrade go on working.
 - **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
   (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
   the URL, switches add-ons on and off and sets their order for live details as before. In Administration

@@ -12,17 +12,25 @@ CREATE TABLE agent_sign_ins_under_way (
     token_hash  bytea PRIMARY KEY,
     agent_id    uuid NOT NULL REFERENCES agents (id) ON DELETE CASCADE,
     -- When the password was given, which every step counts from.
-    began_at    timestamptz NOT NULL,
-    -- How many times a step was tried.
-    tries       integer NOT NULL DEFAULT 0
+    began_at    timestamptz NOT NULL
 );
 CREATE INDEX agent_sign_ins_under_way_agent_id ON agent_sign_ins_under_way (agent_id);
 
--- It rests on the password it began with and on the agent being active: it ends with either.
+-- How many times the steps of an agent's sign-ins under way were tried since the first try that counts,
+-- over all of them, so that beginning another gives no more.
+CREATE TABLE agent_sign_in_tries (
+    agent_id  uuid PRIMARY KEY REFERENCES agents (id) ON DELETE CASCADE,
+    since     timestamptz NOT NULL,
+    tries     integer NOT NULL
+);
+
+-- It rests on the password it began with and on the agent being active: it ends with either. So do the tries
+-- there were: whoever had the password before does not hold back whoever has the new one.
 CREATE FUNCTION agent_sign_ins_under_way_end() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM agent_sign_ins_under_way WHERE agent_id = NEW.id;
+    DELETE FROM agent_sign_in_tries WHERE agent_id = NEW.id;
     RETURN NULL;
 END;
 $$;
@@ -33,7 +41,8 @@ CREATE TRIGGER agents_changed_end_sign_ins_under_way
                        OR NEW.deactivated_at IS NOT NULL)
     EXECUTE FUNCTION agent_sign_ins_under_way_end();
 
--- Switching local sign-in off ends them all, as it ends the sessions opened with a local password.
+-- Switching local sign-in off ends them all, as it ends the sessions opened with a local password. They go
+-- before those, as when an agent's password changes: triggers fire in the order of their names.
 CREATE FUNCTION local_sign_in_off_ends_those_under_way() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
@@ -42,7 +51,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER local_sign_in_off_ends_sign_ins_under_way
+CREATE TRIGGER local_sign_in_off_before_sessions_sign_ins_under_way
     AFTER UPDATE OF local_sign_in ON installation_settings
     FOR EACH ROW WHEN (NOT NEW.local_sign_in)
     EXECUTE FUNCTION local_sign_in_off_ends_those_under_way();

@@ -79,7 +79,7 @@ fn provider(state: &AppState) -> Result<&Provider, ApiError> {
 }
 
 /// Sends the browser to the identity provider for requesters to sign in to the portal; it comes
-/// back to the callback. A browser that starts again replaces the sign-in it had under way.
+/// back to the callback. A browser that starts again replaces the sign-in it had begun.
 #[utoipa::path(get, path = "/api/portal/identity-provider", tag = "portal", params(SettingOut),
     responses((status = SEE_OTHER, description = "To the identity provider, or back to the \
         portal's sign-in page with `sign_in_error=failed` when it cannot be reached"),
@@ -88,7 +88,7 @@ fn provider(state: &AppState) -> Result<&Provider, ApiError> {
         (status = NOT_FOUND, body = super::Problem, description = "No identity provider for \
         requesters is configured"),
         (status = TOO_MANY_REQUESTS, body = super::Problem, description = "Too many sign-ins \
-        to the portal under way from the client's address; `Retry-After` says when one ends")))]
+        to the portal begun from the client's address and not finished; `Retry-After` says when one ends")))]
 async fn begin(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,

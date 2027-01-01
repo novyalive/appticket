@@ -51,7 +51,7 @@ pub(super) async fn add_ada(db: &PgPool) -> Uuid {
     )
     .await
     .unwrap();
-    crate::agents::count_passwords_as_chosen(db).await;
+    crate::agents::count_password_as_chosen(db, ADA).await;
     ada.id
 }
 

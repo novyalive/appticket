@@ -1,7 +1,7 @@
 // The step of a sign-in with a password given by someone else: the agent, whose password was right, chooses
 // one of their own, and is signed in then.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { choosePassword } from './api/client'
+import { choosePassword, Refused } from './api/client'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { invalidPassword, minPasswordLength, type InvalidPassword } from './newPassword'
@@ -52,9 +52,9 @@ export function ChoosePassword({ email, onDone, onEnded, onBack }: {
         <input type="email" autoComplete="username" readOnly value={email} />
       </label>
       <NewPasswordFields next={next} repeat={repeat} onNext={setNext} onRepeat={setRepeat} first={first}
-        why={`${id}-why`} hint={t('signIn.choose.hint', { count: minPasswordLength })} />
+        why={`${id}-why`} hint={t('account.passwordRule', { count: minPasswordLength })} />
       <InvalidPasswordProblem invalid={invalid} />
-      <Problem error={action.error} />
+      <NotChosen error={action.error} />
       <WaitingButton type="submit" busy={action.busy}>{t('signIn.choose.submit')}</WaitingButton>
       <button type="button" className="quiet" onClick={onBack}>{t('signIn.choose.back')}</button>
       <div className="preferences">
@@ -63,4 +63,17 @@ export function ChoosePassword({ email, onDone, onEnded, onBack }: {
       </div>
     </form>
   )
+}
+
+/** Why the core did not take the password: 429 after too many tries, which says how long to wait. */
+function NotChosen({ error }: { error: unknown }) {
+  const { t } = useI18n()
+  if (error instanceof Refused && error.status === 429 && error.retryAfter !== null) {
+    return (
+      <p className="error" role="alert">
+        {t('signIn.choose.tooManyTries', { count: Math.ceil(error.retryAfter / 60) })}
+      </p>
+    )
+  }
+  return <Problem error={error} />
 }

@@ -41,7 +41,7 @@ async fn zoe(db: &PgPool) -> Client {
     )
     .await
     .unwrap();
-    crate::agents::count_passwords_as_chosen(db).await;
+    crate::agents::count_password_as_chosen(db, ZOE).await;
     another_session(&api, ZOE, ZOES_PASSWORD).await
 }
 
@@ -460,7 +460,7 @@ async fn who_no_longer_manages_agents_after_the_wait_sets_no_password(db: PgPool
         .await
         .unwrap()
         .id;
-        crate::agents::count_passwords_as_chosen(&db).await;
+        crate::agents::count_password_as_chosen(&db, &email).await;
         let session = another_session(&api, &email, "three lamps by the river").await;
         let busy = api.state.passwords.keep_busy().await;
         let meanwhile = async {
