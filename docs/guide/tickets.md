@@ -143,7 +143,8 @@ the messages received from those customers' requesters.
 Among the messages, the conversation says who changed the state, the priority, the customer and the
 assignee, and when. A ticket that lost its assignee says why: the agent was deactivated, lost access
 to the customer, or had none to the customer the ticket moved to. After a deactivation from the
-command line it names nobody.
+command line it names nobody, and so when a ticket was closed there to [anonymise it
+again](../deploy.md#after-a-backup-is-restored) after a backup was restored.
 
 Nobody can change or delete this history. Every agent who can read the ticket reads which agent had
 it and when, whether or not [figures per agent](administration.md#figures-per-agent) are on. Changes

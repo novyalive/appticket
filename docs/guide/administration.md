@@ -200,7 +200,9 @@ Each entry says when it happened, who did it, what it concerns and the address i
 - **Requester anonymised**: an agent [anonymised a requester](personal-data.md#anonymising-a-requester) with
   their tickets, or whoever runs the help desk did [from the command
   line](../deploy.md#anonymising-a-requester). The entry has the requester's identifier and never who they
-  were. Older entries about them name them as anonymised too.
+  were. Older entries about them name them as anonymised too. **Repeated after a backup was restored** means that
+  whoever runs the help desk [did it again](../deploy.md#after-a-backup-is-restored) because a backup had brought
+  them back; it can stand under the next one too.
 - **Customer: anonymising began**: an agent, or whoever runs the help desk [from the command
   line](../deploy.md#anonymising-a-customer), began to [anonymise a
   customer](personal-data.md#anonymising-a-customer) with its requesters and tickets. **Customer anonymised** is the

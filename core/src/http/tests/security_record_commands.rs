@@ -54,6 +54,10 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
 /// The command that goes on running and the one that reads files, with the tests that look at their entries.
 const TESTED_APART: &[(&str, &str)] = &[
     (
+        "personal-data anonymise-again --requester --customer --file --close-and-depart",
+        "the tests of anonymising_again.rs",
+    ),
+    (
         "import --customers --sites --requesters --assets --apply --left-out",
         "`an_import_by_command_is_one_entry`",
     ),
@@ -104,7 +108,9 @@ pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
         Command::Requester(command) => {
             cli::requester(db, command, &mut std::io::empty(), &mut Vec::new()).await
         }
-        Command::PersonalData(command) => cli::personal_data(db, command, &mut Vec::new()).await,
+        Command::PersonalData(command) => {
+            cli::personal_data(db, command, &mut std::io::empty(), &mut Vec::new()).await
+        }
         Command::Agent(command) => cli::agent(db, command).await,
         Command::Role(command) => cli::role(db, command).await,
         Command::Addon(command) => cli::addon(db, command).await,

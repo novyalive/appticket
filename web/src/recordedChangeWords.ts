@@ -31,6 +31,8 @@ interface Values extends Counts {
   address_from_requester_id?: string
   asset_id?: string
   into_asset_id?: string
+  /** Of an anonymising that the command line did again after a restore. */
+  repeated?: boolean
   /** The add-on's name. */
   addon?: string
 }
@@ -75,6 +77,7 @@ export function changeWords(words: Pick<I18n, 't' | 'formatTime' | 'formatDate'>
     value(t('securityRecord.changed.asset'), asset ? called(asset) : t('securityRecord.changed.since.gone'))
   }
   value(t('securityRecord.changed.addon'), now.addon)
+  if (now.repeated) lines.push(t('securityRecord.changed.repeated'))
 
   for (const [doing, word] of Object.entries(doings) as [keyof typeof doings, (typeof doings)[keyof typeof doings]][]) {
     const counts = things.flatMap((thing) => {

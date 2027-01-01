@@ -52,13 +52,17 @@
 #      after a customer is added through the core's API, `docker compose run --rm dumps` leaves
 #      complete dumps on the volume, the latest HD_DUMPS_KEEP of them and no temporary file,
 #      which hold the customers and come out of the volume unchanged; no one is shown the
-#      database's password;
+#      database's password; a requester and a customer are then anonymised through the API, and the
+#      command of docs/deploy.md makes the list of their identifiers from the core's own log;
 #   6. a fresh install, its volumes removed and a new password written, restored from the last
 #      of those dumps with the commands that deploy/compose/dumps.md gives, which start db
 #      alone: the agent signs in with the password of before and reads the customer back
 #      through the API; with a new installation's key the core says that it is not the one used
 #      before, and with that of the old install that the installation has its key; and so again
 #      after starting over as that file says, the database's volume removed and the dumps kept;
+#      the command that dumps.md gives between the restore and the start anonymises again, by that
+#      list, the requester and the customer that the dump brought back, only once it is told to
+#      end what they still have, and a second time changes nothing;
 #   7. the dumps without the profile db: the schedule starts only once the profile dumps is
 #      added; it and `docker compose run --rm dumps` dump the test's own PostgreSQL of step 4,
 #      and a stop ends the schedule at once; no one is shown that database's password. The dump
@@ -1457,6 +1461,13 @@ customer=$(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$work/answer.json")
 [ -n "$customer" ] || fail "the new customer has no id: $(cat "$work/answer.json")"
 customer_reads_back
 ok "the customer Brightfield Lighting added through the API, by the agent added with hd agent add"
+# Two that the dumps hold as they are now, and that are anonymised after the last.
+api "$session" POST "/api/customers/$customer/requesters" 201 \
+  '{"email":"zoe.larkin@brightfield.example.com","name":"Zoe Larkin"}'
+requester=$(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$work/answer.json")
+api "$session" POST /api/customers/all 201 '{"name":"Oakmont Castings","domains":["oakmont.example.com"]}'
+former=$(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$work/answer.json")
+[ -n "$requester" ] && [ -n "$former" ] || fail "no identifier: $(cat "$work/answer.json")"
 
 scheduled=$(scheduled_dump)
 ok "the schedule took $scheduled at $dump_time UTC"
@@ -1497,6 +1508,36 @@ grep -qF /run/secrets/db_password "$work/kept.txt" \
   || fail "the container of docker compose run dumps does not mount secrets/db_password"
 ok "inspect of the container of docker compose run dumps does not show the database's password"
 
+# Anonymises, through the API as the page does, what is at PATH and is called NAME.
+anonymise() {
+  local path=$1 name=$2 expected=$3 concerns
+  api "$session" GET "$path/anonymising-preview" 200
+  concerns=$(sed -n 's/.*"concerns":\({[^{}]*}\).*/\1/p' "$work/answer.json")
+  [ -n "$concerns" ] || fail "what anonymising $name concerns is not read: $(cat "$work/answer.json")"
+  api "$session" POST "$path/anonymise" "$expected" "{\"name\":\"$name\",\"concerns\":$concerns}"
+}
+api "$session" POST "/api/requesters/$requester/depart" 204
+anonymise "/api/requesters/$requester" "Zoe Larkin" 204
+api "$session" POST "/api/customers/$former/offboard" 204
+anonymise "/api/customers/$former" "Oakmont Castings" 202
+for _ in $(seq 30); do
+  api "$session" GET "/api/customers/$former" 200
+  ! grep -qF '"anonymised_at":"' "$work/answer.json" || break
+  sleep 1
+done
+grep -qF '"anonymised_at":"' "$work/answer.json" \
+  || fail "the customer is not anonymised: $(cat "$work/answer.json")"
+# The list, by the command of docs/deploy.md run where the log is, before the install goes away.
+deploy_guide="$root/docs/deploy.md"
+guide_block "$deploy_guide" "### After a backup is restored" sh 1 > "$work/list.sh"
+mkdir "$work/list"
+hd_compose logs --no-log-prefix core > "$work/list/hd.log"
+(cd "$work/list" && bash -eu "$work/list.sh")
+printf 'customer %s\nrequester %s\n' "$former" "$requester" > "$work/expected.txt"
+LC_ALL=C sort -u "$work/list/again.txt" | cmp -s - "$work/expected.txt" \
+  || fail "the list made from the log is $(cat "$work/list/again.txt")"
+ok "a requester and a customer anonymised after the dump, and their identifiers read in the core's log"
+
 # ---------------------------------------------------------------------------------------------
 step "6. A fresh install restored from that dump: the same help desk"
 hd_compose down -v
@@ -1514,9 +1555,37 @@ hd_compose run --rm -T dumps restore < "$work/$third" > "$work/restore.txt" 2>&1
 grep -qF "restored" "$work/restore.txt" || fail "the restore said: $(cat "$work/restore.txt")"
 [ "$(services_started)" = db ] || fail "the restore started $(services_started), not db alone"
 ok "restored from $third, with db alone started: before the core's first start"
+# The command of dumps.md, as it is there but for the option that docs/deploy.md adds.
+again="docker compose run --rm -T core personal-data anonymise-again --file - < again.txt"
+[ "$(guide_block "$install/dumps.md" "## Restoring into a fresh install" sh 2)" = "$again" ] \
+  || fail "dumps.md has another command to anonymise again than the one tried here"
+anonymise_again() {
+  hd_compose run --rm -T core personal-data anonymise-again --file - "$@" \
+    < "$work/list/again.txt" > "$work/again.txt" 2>&1
+}
+! anonymise_again || fail "nobody was left to anonymise: $(cat "$work/again.txt")"
+if ! grep -q "^customer $former: not anonymised: it is active" "$work/again.txt" \
+  || ! grep -q "^requester $requester: not anonymised: they have not departed" "$work/again.txt"; then
+  fail "anonymising again said: $(cat "$work/again.txt")"
+fi
+anonymise_again --close-and-depart || fail "anonymising again failed: $(cat "$work/again.txt")"
+grep -q "^2 anonymised, 0 already, 0 skipped, 0 left" "$work/again.txt" \
+  || fail "anonymising again said: $(cat "$work/again.txt")"
+anonymise_again || fail "anonymising again a second time failed: $(cat "$work/again.txt")"
+grep -q "^0 anonymised, 2 already, 0 skipped, 0 left" "$work/again.txt" \
+  || fail "anonymising again a second time said: $(cat "$work/again.txt")"
+ok "anonymised again, by the list, before the core starts: refused until told to end what they have," \
+  "and nothing more the second time"
 hd_compose up -d
 health
 customer_reads_back
+session=$(sign_in ada.agent@example.com "$agent_password")
+for path in "/api/requesters/$requester" "/api/customers/$former"; do
+  api "$session" GET "$path" 200
+  grep -qF '"anonymised_at":"' "$work/answer.json" \
+    || fail "$path is not anonymised: $(cat "$work/answer.json")"
+done
+ok "the requester and the customer are anonymised in the restored help desk"
 ok "the agent signs in with the password of before and reads Brightfield Lighting back"
 expect_installation_key "the installation's key is not the one used before"
 cp "$work/installation_key" "$secrets/installation_key"

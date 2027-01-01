@@ -19,6 +19,7 @@ use super::security_record::refuse_entries;
 use super::security_record_commands::run;
 use super::slas::{make, office_hours};
 use super::{Client, agent_with, crossed};
+use crate::anonymising::Confirmed;
 use crate::anonymising::by_time::TICKETS_AT_ONCE as BATCH;
 use crate::anonymising::customers::{self, Begun, UnderWay};
 use crate::cli::{self, CustomerCommand};
@@ -32,7 +33,7 @@ const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const CREATED: StatusCode = StatusCode::CREATED;
 const OK: StatusCode = StatusCode::OK;
 /// In everything that tells which customer Brightfield is, and its sites and assets.
-const ITS: &str = "wombat7730tangle";
+pub(super) const ITS: &str = "wombat7730tangle";
 /// What refuses a change to a customer from when it is under way.
 const REFUSED: &str =
     "The customer is anonymised, or is being anonymised: nothing of it can be changed.";
@@ -192,7 +193,7 @@ async fn proposed_about_it(desk: &Desk, asset: Uuid) -> i64 {
 /// proposal still open, the names and a conflict that the add-on lists, links asked for from its domain, a message
 /// from there in the inbox, and what was proposed about it elsewhere ([`proposed_about_it`]). It is offboarded in the
 /// end, with every ticket closed. Gives its site and its asset.
-async fn its_history(desk: &Desk) -> (Uuid, Uuid) {
+pub(super) async fn its_history(desk: &Desk) -> (Uuid, Uuid) {
     let Desk {
         db,
         marco,
@@ -1547,7 +1548,7 @@ async fn it_goes_with_what_is_past_its_time(db: PgPool) {
         &db,
         Recording::command_line(),
         desk.brightfield,
-        "Anonymised customer 1",
+        Confirmed::ByName("Anonymised customer 1"),
         None,
     );
     assert_eq!(began.await.unwrap(), Begun::Already);

@@ -32,6 +32,8 @@ pub enum Changer {
     Message(Uuid),
     /// An add-on, resolving a ticket it opened.
     Addon(Uuid),
+    /// Whoever runs the help desk, closing a ticket so that it is anonymised again after a backup was restored.
+    CommandLine,
 }
 
 /// What a ticket changes to.
@@ -328,6 +330,7 @@ pub(crate) async fn record(
         Changer::Agent(id) => (Some(id), None, None),
         Changer::Message(id) => (None, Some(id), None),
         Changer::Addon(id) => (None, None, Some(id)),
+        Changer::CommandLine => (None, None, None),
     };
     let changes: Vec<WrittenChange> = sqlx::query_as(concat!(
         "INSERT INTO ticket_history (ticket_id, changed_at, old_state, new_state,
@@ -502,8 +505,8 @@ pub enum TicketChangedBy {
         addon: String,
         display_name: Option<String>,
     },
-    /// No agent known to the core: a ticket lost its assignee as they were deactivated from the command
-    /// line.
+    /// No agent known to the core, but the command line: a ticket lost its assignee as they were deactivated
+    /// there, or was closed there to be anonymised again after a backup was restored.
     Nobody,
 }
 

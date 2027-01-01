@@ -658,6 +658,8 @@ The restore runs only once the volume is removed, never into the database as the
 left it. It starts the database alone, which creates it anew with the password of
 `secrets/db_password`, and ends with `restored`
 ([Restoring into a fresh install](../deploy/compose/dumps.md#restoring-into-a-fresh-install)).
+Whoever was anonymised by hand since that dump is to be [anonymised again](#restore) before the last command, by a
+version that has the command.
 
 With [an existing database](#with-an-existing-database) there is no volume to remove, and the
 restore goes into the database that `.env` names, which is to be emptied first: restored into
@@ -702,12 +704,22 @@ desk that took the dump or a newer one. Give the install the
 `secrets/installation_key`: with another one, or none, the core starts and says so, and the secrets
 encrypted with that key are not read.
 
+A restore also brings back the requesters and the customers that were anonymised by hand after the dump was taken. In
+each of the cases below, anonymise them again once the dump is restored and before `docker compose up -d`, with the
+list of them that
+[After a backup is restored](deploy.md#after-a-backup-is-restored) says how to make. Make it before you remove the
+install the dump comes from, as its log goes with it:
+
+```sh
+docker compose run --rm -T core personal-data anonymise-again --file - < again.txt
+```
+
 - **Into a fresh install**, on another host or on this one: copy the dump out of the dumps'
   volume ([dumps.md](../deploy/compose/dumps.md#listing-them-and-copying-them-off-the-host)),
   then [install](#install) with the profile `db` as far as the settings in `.env`, copy the dump
   into the install's directory, and restore it with the commands of
   [Restoring into a fresh install](../deploy/compose/dumps.md#restoring-into-a-fresh-install),
-  which write the database's password, restore and start. The agents sign in with the passwords
+  which write the database's password, restore, anonymise again and start. The agents sign in with the passwords
   they had. On the same host, the fresh install would find the old one's volumes, named after
   the project, with a database that the new password does not open: give it a
   `COMPOSE_PROJECT_NAME` of its own, with its own `HD_HTTP_PORT` and `HD_SUBNET`

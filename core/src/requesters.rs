@@ -753,6 +753,40 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<RequesterDetail> {
 pub async fn depart(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     lock_with_customer(&mut tx, id).await?;
+    departs(tx, recording, id).await
+}
+
+/// As [`depart`], to be anonymised again after a backup was restored ([`crate::anonymising::repeated`]): also of an
+/// offboarded customer, which the requester had departed from before or since.
+pub(crate) async fn depart_again(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let customer: Uuid = sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::NotFound("requester"))?;
+    sqlx::query("SELECT 1 FROM customers WHERE id = $1 FOR UPDATE")
+        .bind(customer)
+        .execute(&mut *tx)
+        .await?;
+    let (now, anonymised) = lock_alone(&mut tx, id)
+        .await?
+        .ok_or(Error::NotFound("requester"))?;
+    if anonymised {
+        return crate::anonymising::nothing_is_changed();
+    }
+    if now != customer {
+        return rule("the requester has just moved to another customer: try again");
+    }
+    departs(tx, recording, id).await
+}
+
+/// Marks the requester, locked after their customer in `tx`, departed, and ends `tx`.
+async fn departs(
+    mut tx: Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    id: Uuid,
+) -> Result<()> {
     crate::key_requesters::unmark_in(&mut tx, id).await?;
     crate::catalog::pass_held(&mut tx, id, None).await?;
     crate::portal::end_sessions(&mut *tx, id).await?;

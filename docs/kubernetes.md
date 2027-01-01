@@ -883,6 +883,15 @@ restore replaces all of it, and that dump is the way back. For the chart's own P
    kubectl -n helpdesk scale deploy/hd-core --replicas=1
    ```
 
+**Then anonymise again**, as soon as the core runs, the requesters and the customers that were anonymised by hand after
+the backup was made, as the restore has brought them back.
+[After a backup is restored](deploy.md#after-a-backup-is-restored) says how to make the list `again.txt`, best before
+the restore, while the core's log and the old record are still there:
+
+```sh
+kubectl -n helpdesk exec -i deploy/hd-core -- hd personal-data anonymise-again --file - < again.txt
+```
+
 The log ends with `restored hd-….dump`. In one transaction, the Job empties the database and
 restores the dump, and `psql` commits only once `pg_restore` has read the whole dump: a restore
 that fails, a dump that is broken or cut short included, changes nothing, the Job fails without
@@ -1015,7 +1024,8 @@ pod mounts no volume, so it needs no affinity. For another database, give the po
 the Job gets for it: those of [To a database of your own](#to-a-database-of-your-own), with the
 authority's volume, or the cluster's URL of
 [To a CloudNativePG cluster](#to-a-cloudnativepg-cluster) in `DATABASE_URL`, with
-`--dbname="$DATABASE_URL"`. Only the chart's own PostgreSQL has been restored into this way.
+`--dbname="$DATABASE_URL"`. Only the chart's own PostgreSQL has been restored into this way. Once the
+core runs, [anonymise again](deploy.md#after-a-backup-is-restored) as after the Job.
 
 ### CloudNativePG backups
 
@@ -1040,7 +1050,9 @@ Restoring means creating a new cluster that bootstraps from the backup (CloudNat
 `core.database.ca.existingSecret` (`<cluster>-ca`). The chart refuses `external` while the
 release's own cluster `<name>-db` exists ([The upgrade guard](#the-upgrade-guard)): once the
 restored cluster holds what you need, delete that one (`kubectl -n helpdesk delete cluster
-hd-db`), then upgrade.
+hd-db`), then upgrade. Once the core runs on the restored cluster,
+[anonymise again](deploy.md#after-a-backup-is-restored) who was anonymised by hand after the instant it was
+restored to.
 
 ## Moving to another database mode
 
@@ -1388,7 +1400,8 @@ described here. Within one major version:
    ```
 
 The previous version then runs on the database as the dump has it, with nothing of the newer
-version's schema.
+version's schema. Whoever was anonymised by hand since that dump is there again:
+[anonymise them again](deploy.md#after-a-backup-is-restored), with a version that has the command.
 
 ### A new major version of PostgreSQL
 

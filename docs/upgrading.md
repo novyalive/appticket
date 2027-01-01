@@ -140,6 +140,10 @@ the one before may not run on the database they leave: going back then means res
   tickets, sites and assets, from its page or with [`hd customer anonymise`](deploy.md#anonymising-a-customer). It cannot
   be undone. From the upgrade on, no customer can be given by hand, or by an import, a name such as
   `Anonymised customer 1`.
+- **A restored backup brings back who was anonymised since.** Whoever runs the help desk repeats it with
+  [`hd personal-data anonymise-again`](deploy.md#after-a-backup-is-restored), from the identifiers that the activity
+  record gave. They are in the core's log and on a syslog server too: if the help desk has neither kept elsewhere,
+  [set up the syslog server](guide/administration.md#a-copy-on-a-syslog-server) before you anonymise anybody.
 - **Closed tickets, departed requesters and discarded messages can be anonymised by themselves,** once a retention
   time has passed: 12 months for tickets and requesters, 30 days for messages, unless changed ([the
   guide](guide/personal-data.md#anonymising-by-itself)). **After the upgrade nothing is removed until somebody has

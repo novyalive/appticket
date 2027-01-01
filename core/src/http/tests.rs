@@ -24,6 +24,7 @@ mod addresses_in_the_log;
 mod agreed_dates;
 mod anonymised;
 mod anonymising;
+mod anonymising_again;
 mod anonymising_by_time;
 mod anonymising_customers;
 mod anonymising_discarded;

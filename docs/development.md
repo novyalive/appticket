@@ -328,6 +328,10 @@ cargo test -- --ignored       # tests that also need the test mail server, Keycl
                               # database, the test Zabbix and the test MeshCentral
 ```
 
+The test that restores a dump runs `pg_dump` and `pg_restore` in the container of the test database, with the
+command that `HD_TEST_POSTGRES_EXEC` gives, such as `podman exec -i hd-dev-db-1`, and fails without it. The one on
+the commands that read identifiers from a log needs `sh`, `sed` and `awk`, which on Windows Git Bash has.
+
 The Zabbix add-on's ignored tests start the core's binary, so build it first
 (`cargo build -p hd-core`), and reach the test Zabbix at `HD_TEST_ZABBIX_URL` (default
 `http://127.0.0.1:25180`); CI runs them in a job of their own. The tests of alerts serve the

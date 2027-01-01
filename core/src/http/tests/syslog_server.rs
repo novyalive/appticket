@@ -34,7 +34,7 @@ use crate::testing;
 const SERVER: &str = "/api/admin/security-record/syslog-server";
 const TRY: &str = "/api/admin/security-record/syslog-server/try";
 /// What the tests' server is reached at, and has its certificate for unless a test says otherwise.
-const HERE: &[&str] = &["127.0.0.1", "localhost"];
+pub(super) const HERE: &[&str] = &["127.0.0.1", "localhost"];
 const PUBLIC_URL: &str = "https://helpdesk.example.com/desk";
 
 /// A core that sends the entries of `api`'s record.

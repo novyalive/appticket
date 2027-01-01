@@ -83,4 +83,6 @@ nothing is added to it, as half of it is gone for good. What it is called goes i
   they are anonymised by themselves: a list of those tickets would keep, for as long as it is there, where that
   person wrote.
 - A restored backup brings back what was removed since it was made, so anonymising has to be
-  repeated after a restore, and backups need an end of their own.
+  repeated after a restore, and backups need an end of their own. What is anonymised by itself repeats itself.
+  The rest is repeated by a command, from the identifiers in the security record: the product keeps no list of
+  them outside its database, where the log and a syslog server already have one.

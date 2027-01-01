@@ -712,6 +712,12 @@ async fn the_database_keeps_the_history(db: PgPool) {
             "'open', 'waiting'".to_owned(),
             "ticket_history_one_maker",
         ),
+        // Nobody known closes one, from the command line, and nothing else.
+        (
+            "old_state, new_state",
+            "'open', 'resolved'".to_owned(),
+            "ticket_history_one_maker",
+        ),
         (
             "old_waiting_reason, new_waiting_reason, agent_id",
             format!("'customer', 'customer', '{marco}'"),

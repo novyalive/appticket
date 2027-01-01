@@ -2585,6 +2585,7 @@
   "securityRecord.changed.addressFrom": "L'indirizzo era di {requester}",
   "securityRecord.changed.addressFromNameless": "L'indirizzo era di un richiedente senza nome",
   "securityRecord.changed.addressFromGone": "L'indirizzo era di un richiedente che non c'è più",
+  "securityRecord.changed.repeated": "Di nuovo, dopo il ripristino di un backup",
   "securityRecord.changed.asset": "Asset",
   "securityRecord.changed.addon": "Add-on",
   "securityRecord.changed.added": "Aggiunte",

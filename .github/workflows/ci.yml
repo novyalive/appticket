@@ -85,7 +85,10 @@ jobs:
       # Includes the tests that need the test mail server, Keycloak and the TLS test database. The
       # Zabbix and MeshCentral add-ons' tests run in the jobs zabbix and meshcentral, beside the
       # Zabbix and the MeshCentral they need.
+      # One of them dumps and restores its database with the tools of the server's own container.
       - run: cargo test --locked --workspace --exclude hd-zabbix --exclude hd-meshcentral -- --include-ignored
+        env:
+          HD_TEST_POSTGRES_EXEC: docker exec -i ${{ job.services.db.id }}
       # Keycloak's log, with its sign-in events, to tell what it did when a test of signing in
       # through it failed.
       - name: Keycloak's log

@@ -136,6 +136,7 @@ impl From<Changer> for Worker {
             Changer::Agent(id) => Worker::Agent(id),
             Changer::Addon(id) => Worker::Addon(id),
             Changer::Message(_) => Worker::Message,
+            Changer::CommandLine => Worker::CommandLine,
         }
     }
 }
