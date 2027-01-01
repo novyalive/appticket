@@ -12,7 +12,7 @@ use crate::agents;
 use crate::auth::SessionLimitSettings;
 use crate::installation_key::InstallationKey;
 use crate::passwords::Passwords;
-use crate::personal_data_export::FileLimits;
+use crate::personal_data_export::{COMMAND_MEGABYTES, FileLimits, MOST_MEGABYTES};
 use crate::roles::{self, Permission};
 use crate::secret;
 use crate::security_record::{Concerned, Recording, What, record_and_commit};
@@ -155,6 +155,11 @@ pub enum RequesterCommand {
         /// The language when they never chose one in the portal: `en` or `it`.
         #[arg(long, default_value = "en", value_parser = language)]
         language: Language,
+        /// The largest file to make, in megabytes. It is held in memory: the command, and the core beside it in the
+        /// same container, need that much.
+        #[arg(long, default_value_t = COMMAND_MEGABYTES,
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(MOST_MEGABYTES)))]
+        max_megabytes: u32,
     },
 }
 
@@ -342,6 +347,7 @@ async fn export_requester(
     requester: Uuid,
     output: &Path,
     language: Language,
+    limits: FileLimits,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let file = match is_standard_output(output) {
@@ -349,7 +355,6 @@ async fn export_requester(
         false => Some(new_private_file(output)?),
     };
     let exported = async {
-        let limits = FileLimits::command_line();
         let recording = Recording::command_line();
         let saved = crate::personal_data_export::export(db, recording, requester, language, limits)
             .await
@@ -422,8 +427,14 @@ pub async fn requester(
     let name = match command {
         RequesterCommand::Anonymise { name, .. } => name,
         RequesterCommand::Export {
-            output, language, ..
-        } => return export_requester(db, id, &output, language, out).await,
+            output,
+            language,
+            max_megabytes,
+            ..
+        } => {
+            let limits = FileLimits::command_line(max_megabytes);
+            return export_requester(db, id, &output, language, limits, out).await;
+        }
     };
     let extent = crate::anonymising::extent(db, id)
         .await

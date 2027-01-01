@@ -42,6 +42,12 @@ const PAGE: &str = "personal-data.html";
 const DATA: &str = "personal-data.json";
 const NOTES: &str = "check-before-sending_internal-notes.html";
 
+const MEGABYTE: usize = 1024 * 1024;
+/// The largest file that the command makes unless it is told otherwise, and the largest it can be told: what the
+/// format of the file has room for, and more than anybody's texts.
+pub const COMMAND_MEGABYTES: u32 = 64;
+pub const MOST_MEGABYTES: u32 = 2048;
+
 /// How much one export may take.
 #[derive(Debug, Clone, Copy)]
 pub struct FileLimits {
@@ -62,12 +68,13 @@ impl FileLimits {
         }
     }
 
-    /// Of the command line, which nobody else waits behind. It is run beside the core, in the same container and
-    /// so within the same memory, which the largest file, held whole, has to fit in too.
-    pub fn command_line() -> FileLimits {
+    /// Of the command line, which nobody else waits behind: files of up to `megabytes`. It is run beside the core, in
+    /// the same container and so within the same memory, which the largest file, held whole, has to fit in too: whoever
+    /// runs it says when there is more than for [`COMMAND_MEGABYTES`].
+    pub fn command_line(megabytes: u32) -> FileLimits {
         FileLimits {
             for_the_database: Duration::from_secs(30 * 60),
-            most_bytes: 2 * spreadsheet::MAX_BYTES,
+            most_bytes: megabytes as usize * MEGABYTE,
             by_command: true,
         }
     }
@@ -410,17 +417,18 @@ impl Files {
         if self.page.len() + self.data.0.len() + self.notes.len() <= most {
             return Ok(());
         }
-        let megabytes = |bytes: usize| bytes / (1024 * 1024);
         let instead = match self.limits.by_command {
-            true => String::new(),
-            false => format!(
-                " here: whoever runs the help desk can make one of up to {} MB with the command hd requester export",
-                megabytes(FileLimits::command_line().most_bytes)
-            ),
+            true => {
+                "the most this command makes: where there is memory for more, say how much with --max-megabytes"
+            }
+            false => {
+                "the most the help desk makes here: whoever runs the help desk can make a larger one with the \
+                 command hd requester export"
+            }
         };
+        let megabytes = most / MEGABYTE;
         rule(format!(
-            "the file would be larger than {} MB, the most the help desk makes{instead}",
-            megabytes(most),
+            "the file would be larger than {megabytes} MB, {instead}"
         ))
     }
 
