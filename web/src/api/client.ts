@@ -480,7 +480,7 @@ export function statisticsTeam(query: StatisticsQuery): Promise<StatisticsTeam> 
  */
 export function statisticsExport(query: StatisticsQuery, language: string, forCustomer: boolean): Promise<{ name: string; content: Blob }> {
   const asked = { ...query, language, for_customer: forCustomer ? 'true' : undefined }
-  return csvFile(withQuery('/api/statistics/export', asked), 'tickets.csv')
+  return savedFile(withQuery('/api/statistics/export', asked), 'tickets.csv')
 }
 
 /**
@@ -491,8 +491,13 @@ export async function recordStatisticsPdf(query: StatisticsQuery, forCustomer: b
   await call('POST', withQuery('/api/statistics/export/pdf', { ...query, for_customer: forCustomer ? 'true' : undefined }))
 }
 
+/** A copy of what is kept about the requester, a ZIP file: in `language` when they never chose one in the portal. */
+export function requesterExport(id: string, language: string): Promise<{ name: string; content: Blob }> {
+  return savedFile(withQuery(`/api/requesters/${id}/export`, { language }), 'personal-data.zip')
+}
+
 /** The file that the core makes at `uri`, by the name it gives it, or else `otherwise`. */
-async function csvFile(uri: string, otherwise: string): Promise<{ name: string; content: Blob }> {
+async function savedFile(uri: string, otherwise: string): Promise<{ name: string; content: Blob }> {
   const response = await call('GET', uri)
   // As it came: read as text it would lose its byte order mark.
   const content = await response.blob().catch((cause: unknown) => { throw new BrokenOff('the file did not come whole', { cause }) })
@@ -1405,7 +1410,7 @@ export function securityRecordChoices(): Promise<SecurityRecordChoices> {
 
 /** Every entry that `query` leaves as a CSV file, its topics in `language`; its name says the period. */
 export function securityRecordExport(query: SecurityRecordQuery, language: string): Promise<{ name: string; content: Blob }> {
-  return csvFile(withQuery('/api/admin/security-record/export', { ...query, language }), 'security-record.csv')
+  return savedFile(withQuery('/api/admin/security-record/export', { ...query, language }), 'security-record.csv')
 }
 
 /** The entries that have a retention time together: those of security, or all the others. */

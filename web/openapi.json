@@ -3165,6 +3165,7 @@
                 "requester.departed",
                 "requester.brought_back",
                 "requester.anonymised",
+                "requester.exported",
                 "customer.anonymising_began",
                 "customer.anonymised",
                 "personal_data.retention_changed",
@@ -3486,6 +3487,7 @@
                 "requester.departed",
                 "requester.brought_back",
                 "requester.anonymised",
+                "requester.exported",
                 "customer.anonymising_began",
                 "customer.anonymised",
                 "personal_data.retention_changed",
@@ -8093,6 +8095,132 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/export": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "A copy of what is kept about a requester, to be given to them, as a ZIP file: a page to read and the same as\nJSON, with their details, their addresses and when each was theirs, their tickets with the conversation that\nthe portal shows them, the messages of theirs that are on no ticket of theirs, and the announcements they\nreceived; and, apart, the internal notes about them and on their tickets, in a file whose name says to check it\nbefore it is sent. In the language they chose in the portal. The export has an entry in the activity record,\nwith their identifier only; when that cannot be written, there is no file. Also of a requester who departed;\nrefused when they are anonymised, and while their customer is being. It needs the permission to manage personal\ndata and access to all customers, also once the file is made.",
+        "operationId": "export_requester",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "The language of the agent who asks: the file is in it when the requester never chose one in the portal.\n`en` when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "A language of the agents' UI.",
+              "enum": [
+                "en",
+                "it"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "headers": {
+              "content-disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`attachment`, with the name of the file, which has the requester's identifier"
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An anonymised requester, one of a customer being anonymised, or a file larger than the core makes, or one that takes it too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Other exports are being made, or read, and the turn of this one did not come in time",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before trying again"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -17707,6 +17835,7 @@
           "requester.departed",
           "requester.brought_back",
           "requester.anonymised",
+          "requester.exported",
           "customer.anonymising_began",
           "customer.anonymised",
           "personal_data.retention_changed",

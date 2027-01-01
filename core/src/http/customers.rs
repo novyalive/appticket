@@ -6,7 +6,7 @@
 //! something that does not exist (ADR 0012). Creating, offboarding and bringing back customers
 //! belong to the whole installation and need access to all customers, checked before anything is
 //! looked up. So do registering a mail domain and giving a requester an address nobody has outside
-//! the customer's mail domains, on a customer within the access, and anonymising a requester.
+//! the customer's mail domains, on a customer within the access, and anonymising or exporting a requester.
 
 use axum::{
     Json,
@@ -19,7 +19,8 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
-use super::{ApiError, AppState, Problem};
+use super::exports::{Download, hand_out};
+use super::{ApiError, AppState, Problem, asked_language};
 use crate::anonymising::{self, customers::Begun};
 use crate::auth::SignedIn;
 use crate::customers::{
@@ -28,9 +29,11 @@ use crate::customers::{
 use crate::external_references;
 use crate::key_requesters;
 use crate::name_lists::{self, NameList};
+use crate::personal_data_export::{self, Limits};
 use crate::requesters;
 use crate::roles::Permission;
 use crate::sites;
+use crate::spreadsheet::Language;
 use crate::tickets::Moved;
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -51,6 +54,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(move_requester))
         .routes(routes!(preview_anonymising))
         .routes(routes!(anonymise))
+        .routes(routes!(export_requester))
         .routes(routes!(preview_anonymising_customer))
         .routes(routes!(anonymise_customer))
         .routes(routes!(mark_key_requester, unmark_key_requester))
@@ -588,6 +592,62 @@ async fn anonymise(
             "the requester is anonymised already: nothing was changed",
         )),
     }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct RequesterExport {
+    /// The language of the agent who asks: the file is in it when the requester never chose one in the portal.
+    /// `en` when it is left out.
+    #[param(inline, value_type = Option<Language>)]
+    language: Option<String>,
+}
+
+/// A copy of what is kept about a requester, to be given to them, as a ZIP file: a page to read and the same as
+/// JSON, with their details, their addresses and when each was theirs, their tickets with the conversation that
+/// the portal shows them, the messages of theirs that are on no ticket of theirs, and the announcements they
+/// received; and, apart, the internal notes about them and on their tickets, in a file whose name says to check it
+/// before it is sent. In the language they chose in the portal. The export has an entry in the activity record,
+/// with their identifier only; when that cannot be written, there is no file. Also of a requester who departed;
+/// refused when they are anonymised, and while their customer is being. It needs the permission to manage personal
+/// data and access to all customers, also once the file is made.
+#[utoipa::path(get, path = "/api/requesters/{id}/export", tag = "customers",
+    params(("id" = Uuid, Path, description = "The requester"), RequesterExport),
+    responses((status = OK, body = Vec<u8>, content_type = "application/zip",
+            description = "The file",
+            headers(("content-disposition" = String,
+                description = "`attachment`, with the name of the file, which has the requester's identifier"))),
+        (status = SERVICE_UNAVAILABLE, body = Problem,
+            description = "Other exports are being made, or read, and the turn of this one did not \
+                           come in time",
+            headers(("Retry-After" = u64, description = "Seconds to wait before trying again"))),
+        (status = BAD_REQUEST, body = Problem),
+        (status = CONFLICT, body = Problem,
+            description = "An anonymised requester, one of a customer being anonymised, or a file larger than \
+                           the core makes, or one that takes it too long"),
+        (status = NOT_FOUND, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn export_requester(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Path(id): Path<Uuid>,
+    Query(file): Query<RequesterExport>,
+) -> Result<Download, ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
+    agent
+        .customer_access
+        .require_all(personal_data_export::EXPORT)?;
+    agent.grant.require(Permission::ManagePersonalData)?;
+    let language = asked_language(&file.language)?;
+    // Before a connection to the database, as the other exports.
+    let turn = state.exports.turn().await?;
+    let limits = Limits::for_agents(turn.for_the_database());
+    let core = state.clone();
+    let making = async move {
+        let recording = core.recording(&actor);
+        personal_data_export::export(&core.db, recording, id, language, limits).await
+    };
+    hand_out(state, turn, "application/zip", making).await
 }
 
 /// Fails unless the agent can anonymise the customer `id`.

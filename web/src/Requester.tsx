@@ -19,6 +19,7 @@ import {
 import { AnonymiseRequester } from './AnonymiseRequester'
 import { HeldAssets } from './Assets'
 import { Card } from './Card'
+import { ExportRequester } from './ExportRequester'
 import { useI18n } from './i18n/context'
 import { breakAfterAt, requesterLabel } from './people'
 import { PageHead } from './PageHead'
@@ -113,6 +114,9 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
           <MoveRequester requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />
         )}
       </div>
+      {!r.anonymised_at && canInstallationWide(session, 'personal_data.manage') && (
+        <ExportRequester requester={r} onSignedOut={onSignedOut} />
+      )}
       {canInstallationWide(session, 'personal_data.manage') && (
         // Another once they depart or come back, which changes what is missing.
         <AnonymiseRequester key={r.departed_at} requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />

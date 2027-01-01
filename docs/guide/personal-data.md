@@ -1,8 +1,70 @@
 # Personal data
 
-What you can do when a person asks for what the help desk keeps of them to be removed, or when you no longer need
-what it keeps of a former customer, and how the rest goes by itself, once a time you choose has passed. All of it
+What you can do when a person asks for a copy of what the help desk keeps of them, or for it to be removed, or when
+you no longer need what it keeps of a former customer, and how the rest goes by itself, once a time you choose has
+passed. All of it
 takes the permission **Manage personal data** and access to all customers ([Roles](administration.md#roles)): the role **Privacy and security** is made for it.
+
+## When a person asks for a copy of their data
+
+In the European Union the [General Data Protection
+Regulation](https://eur-lex.europa.eu/eli/reg/2016/679/oj) gives people a right to a copy of the data kept about
+them (Article 15) and, in some cases, to have what they provided in a form a program can read (Article 20). The copy
+must not harm the rights of others (Article 15(4)), and whoever asks is told more than what is in it, such as what the
+data is for and how long it is kept (Article 15(1)). What to answer, who answers when you work for a customer, and
+whether the internal notes go too, are questions for your own data protection adviser.
+
+1. **Make sure of who is asking.** The file has everything the help desk has of the person.
+2. **Find them,** each time they are there: someone who went from one customer to another is a requester of each, and
+   has a file for each.
+3. On their page, in the card **Copy of their data**, choose **Export**. It works for who departed too. Someone
+   [anonymised](#anonymising-a-requester) cannot be exported, as nothing that says who they were is kept.
+4. **Read the internal notes**, in `check-before-sending_internal-notes.html`, if that file is there. What agents
+   wrote for each other may say something of somebody else. Take the file out of the ZIP file unless you have decided to
+   send it: the other two are whole without it, and do not mention it.
+5. **Read the page too** before it goes. It has the messages of their tickets as they see them in the portal,
+   those of colleagues in copy included, and what people write can name others.
+6. **Look outside the help desk**, as said below.
+7. **Send it in a way that only they can read**, and delete your copy.
+
+The ZIP file has:
+
+| File | What is in it |
+|---|---|
+| `personal-data.html` | A page to read, in the language they chose in the portal, or else in yours. It opens without a network connection. |
+| `personal-data.json` | The same, for a program to read. |
+| `check-before-sending_internal-notes.html` | The internal notes about them and on their tickets, to be checked. It is there only when there are any. |
+
+The page and the JSON file have:
+
+- their name, phone numbers, job title, customer and site, when they were registered and when they departed;
+- their e-mail addresses, those they no longer have too, and when each was theirs;
+- the language they chose in the portal, when they last signed in there and the account they do it with;
+- their tickets, with the conversation as the portal shows it. A [removed
+  passage](tickets.md#removing-a-passage) reads as removed, and an [anonymised ticket](tickets.md#anonymised-tickets)
+  as anonymised;
+- what they wrote elsewhere, such as on the ticket of a colleague or in a message waiting in the inbox, without what
+  others wrote there;
+- the announcements sent to them.
+
+What is not in it:
+
+- **The mailbox the help desk reads,** where their e-mails are as they came, with the **attachments**. Look for their
+  addresses there.
+- **The backups.**
+- **What the service behind the [Assistant](../../addons/assistant/README.md)'s model keeps,** and what any other
+  add-on has received.
+- What is theirs for a key requester but of their colleagues: the tickets of others that the portal shows them.
+- Replies written but not sent yet, agents' drafts, and what add-ons proposed to agents.
+- The assets they hold, which their page lists, and what others wrote of them on other tickets.
+- Messages from an address they had, of a time when it is not known whose it was: they may be somebody else's. For
+  someone who departed, [**See what it concerns**](#anonymising-a-requester) names the tickets they are on, and
+  changes nothing by itself.
+
+It is made within the limits of the other exports, such as 32 MB. Whoever runs the help desk can make a larger one
+[from the command line](../deploy.md#exporting-what-is-kept-about-a-requester). Each export has an entry in the
+[activity record](administration.md#of-security), with who made it and the requester's identifier, and never their
+name.
 
 ## When a person asks for their data to be removed
 

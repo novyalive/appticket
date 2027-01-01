@@ -5,7 +5,7 @@ use futures_util::{Stream, TryStreamExt};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::task::coop::consume_budget;
 
-use crate::error::{Result, rule};
+use crate::error::{Error, Result, rule};
 
 /// How the database says that it gave up a query over its time limit.
 pub const GIVEN_UP: &str = "57014";
@@ -51,6 +51,16 @@ pub async fn next_row<T>(
     // Rows that are there already do not make the task wait: it lets others run every so many.
     consume_budget().await;
     Ok(row)
+}
+
+/// `read`, refused as [`next_row`] refuses when it ended as the database gave a query up: for what reads in many
+/// queries, each held to [`limit_each_query`].
+pub fn or_took_too_long<T>(read: Result<T>) -> Result<T> {
+    let given_up = matches!(&read, Err(Error::Internal(why)) if matches!(
+        why.downcast_ref(),
+        Some(sqlx::Error::Database(e)) if e.code().as_deref() == Some(GIVEN_UP)
+    ));
+    if given_up { took_too_long() } else { read }
 }
 
 /// The refusal of a file that is given up as it takes too long.

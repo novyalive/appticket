@@ -29,6 +29,11 @@ In the original of an e-mail nothing can be changed, so one still stored goes wh
 the message's text, or when only the original has it, where somebody would read it. While the message keeps the
 same words, as they may be about something else, its original stays with them.
 
+The same permission gives a person a copy of what is kept about them, as one file to read and for a program. Of
+their tickets it has what the portal shows them, by the same rules, as those already say what of others they may read.
+What agents wrote for each other is in a file apart, which somebody reads before it is sent: it is kept about the
+person, and may say something of somebody else, and only a person can tell.
+
 What the product does not use is not kept: the original of an e-mail, with its attachments, is only in the
 mailbox, and no longer stored. Those stored until an upgrade may be the only copy of an attachment, or of a message
 that could not be read, that somebody still looks for, so they go when whoever chooses the times confirms it,

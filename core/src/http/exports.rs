@@ -101,19 +101,28 @@ pub(super) async fn export(
     making: impl Future<Output = Result<(Saved, Exported)>> + Send + 'static,
 ) -> std::result::Result<Download, ApiError> {
     let core = state.clone();
-    let made = state.to_its_end(async move {
-        let recorded = async {
-            let (file, covered) = making.await?;
-            record(&core, &by, &covered).await?;
-            Ok(file)
-        };
-        (turn.make(recorded).await, turn)
-    });
+    let recorded = async move {
+        let (file, covered) = making.await?;
+        record(&core, &by, &covered).await?;
+        Ok(file)
+    };
+    hand_out(state, turn, "text/csv; charset=utf-8", recorded).await
+}
+
+/// Answers with the file of the type `content_type` that `recorded` ends with, which has its entry in the activity
+/// record by then, as [`export`] says.
+pub(super) async fn hand_out(
+    state: AppState,
+    turn: Turn,
+    content_type: &'static str,
+    recorded: impl Future<Output = Result<Saved>> + Send + 'static,
+) -> std::result::Result<Download, ApiError> {
+    let made = state.to_its_end(async move { (turn.make(recorded).await, turn) });
     let (file, turn) = made.await?;
     let file = file?;
     Ok((
         [
-            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (header::CONTENT_TYPE, content_type.to_owned()),
             (
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"{}\"", file.name),

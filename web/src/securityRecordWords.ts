@@ -98,6 +98,7 @@ const subjects = {
   'requester.departed': 'requesters',
   'requester.brought_back': 'requesters',
   'requester.anonymised': 'personalData',
+  'requester.exported': 'exports',
   'personal_data.retention_changed': 'personalData',
   'personal_data.upgrade_step_confirmed': 'personalData',
   'personal_data.anonymised': 'personalData',

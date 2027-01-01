@@ -508,6 +508,25 @@ pub async fn requester(
     Ok(Done::Anonymised)
 }
 
+/// The messages that the requester wrote, as far as is known, on whosever ticket or on none: those that
+/// anonymising them empties, for the copy of what is kept about them.
+pub(crate) async fn written_by(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+) -> Result<Vec<Uuid>> {
+    let theirs = Theirs::of(tx, &[requester]).await?;
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT m.id FROM messages m WHERE m.direction = 'inbound' AND ",
+        nothing_anonymised!("m"),
+        " AND ",
+        from_or_to_them!()
+    ))
+    .bind(&theirs.addresses)
+    .bind(&theirs.requesters)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
 /// Some requesters, with the addresses they have or had: together, whose a message is ([`from_or_to_them`]).
 #[derive(Debug, Default)]
 struct Theirs {

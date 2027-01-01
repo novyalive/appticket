@@ -17,7 +17,7 @@ use crate::sentences::PerLanguage;
 mod text;
 
 use text::{Passage, Stored};
-pub use text::{read_in, show};
+pub use text::{REMOVED, read_in, show, word_in};
 
 /// What a passage is removed from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

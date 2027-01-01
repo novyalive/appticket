@@ -894,6 +894,32 @@ NetworkPolicies let the core out to anywhere.
 Customers, their sites, their requesters and their assets can be imported from CSV files, in the
 UI or with `hd import`, as [Importing customers, sites, requesters and assets](importing.md) says.
 
+### Exporting what is kept about a requester
+
+When a person asks for a copy of what you keep about them, an agent who manages personal data makes it from the
+requester's page ([Personal data](guide/personal-data.md#when-a-person-asks-for-a-copy-of-their-data), which says what is
+in the file, what is not and what to check before you send it). You can make the same file from the command line, with one
+of their addresses or with their identifier, the last part of the address of their page:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd requester export ada@example.com --output - > personal-data.zip
+```
+
+With Compose it is `docker compose exec -T core hd requester export ada@example.com --output - > personal-data.zip`.
+
+- `--output -` writes the file to the standard output, which `>` saves on your computer. It takes a command without a
+  terminal: `kubectl exec` without `-t`, and `docker compose exec` with `-T`. Your shell decides who can read the file
+  it makes: write it where only you can.
+- With a name, as in `--output personal-data.zip`, the command makes that file where it runs, readable by its owner
+  alone, and never writes over one that is there.
+- The file is in the language the requester chose in the portal, or else in that of `--language`, `en` or `it`:
+  English when you leave it out.
+- It can be up to 256 MB, where one made from the page is up to 32 MB, and is made in memory.
+- It is refused, with the reason, for somebody who is anonymised.
+- The [activity record](guide/administration.md#activity-record) says that the command line exported it, when, and the
+  requester's identifier.
+- **Delete the file** once you have handed it over: it has everything the help desk has of the person.
+
 ### Anonymising a requester
 
 When a person asks that what you keep of them be removed, or you no longer need it, anonymise them: their name,

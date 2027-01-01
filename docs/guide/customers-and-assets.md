@@ -54,11 +54,15 @@ in to the portal.
 
 Removing an address ends at once the portal sessions opened with it. The database still keeps who had it and
 when, which no page shows: it tells whose a message is if the requester is
-[anonymised](personal-data.md#anonymising-a-requester).
+[anonymised](personal-data.md#anonymising-a-requester), and is in the [copy of their
+data](personal-data.md#when-a-person-asks-for-a-copy-of-their-data).
 
 With a list of customers as your access, you give a requester a new address only at one of the
 customer's mail domains. You can also pass them the address of a requester who departed from another
 of your customers.
+
+Who manages personal data can [export what is kept about a
+requester](personal-data.md#when-a-person-asks-for-a-copy-of-their-data), to give them a copy.
 
 A requester who departed can be [anonymised](personal-data.md#anonymising-a-requester) for good by who manages
 personal data, once their tickets are closed. Their page then says **Requester anonymised

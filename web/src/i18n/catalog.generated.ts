@@ -1152,6 +1152,11 @@ export interface Messages {
   "requester.departedOn": { plural: false; placeholders: "date"; tags: never }
   "requester.departedNotice": { plural: false; placeholders: never; tags: never }
   "requester.anonymisedNotice": { plural: false; placeholders: "date"; tags: never }
+  "requesterExport.card": { plural: false; placeholders: never; tags: never }
+  "requesterExport.hint": { plural: false; placeholders: never; tags: never }
+  "requesterExport.export": { plural: false; placeholders: never; tags: never }
+  "requesterExport.exporting": { plural: false; placeholders: never; tags: never }
+  "requesterExport.failed": { plural: false; placeholders: "reason"; tags: never }
   "requester.noAddresses": { plural: false; placeholders: never; tags: never }
   "requester.departure": { plural: false; placeholders: never; tags: never }
   "requester.departHint": { plural: false; placeholders: never; tags: never }
@@ -2014,6 +2019,7 @@ export interface Messages {
   "securityRecord.kind.requester.moved": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.departed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.anonymised": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.exported": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.personal_data.retention_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.personal_data.upgrade_step_confirmed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.personal_data.anonymised": { plural: false; placeholders: never; tags: never }
