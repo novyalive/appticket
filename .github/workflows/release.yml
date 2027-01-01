@@ -2,13 +2,24 @@ name: Release
 
 # A version tag (v1.2.3) builds the images and publishes them to the GitHub Container Registry
 # as ghcr.io/novyalive/hd-core, ghcr.io/novyalive/hd-assistant, ghcr.io/novyalive/hd-zabbix and
-# ghcr.io/novyalive/hd-meshcentral, each for amd64 and arm64, tagged with the version and,
-# for a final (not pre-release) version, `latest`; then it publishes the Helm chart with the same
-# version as oci://ghcr.io/novyalive/charts/hd; and last it creates the tag's GitHub release, a
+# ghcr.io/novyalive/hd-meshcentral, each for amd64 and arm64, tagged with the version; then it
+# publishes the Helm chart with the same version as oci://ghcr.io/novyalive/charts/hd; for a final (not
+# pre-release) version it moves the images' tag `latest`; and last it creates the tag's GitHub release, a
 # pre-release for a pre-release version, with the Compose install's archive attached,
 # hd-compose-1.2.3.tar.gz and its SHA-256 checksum, whose compose.yaml names the images of the
-# version (scripts/package-compose.sh, whose archive CI tests and installs on every pull request).
+# version (scripts/package-compose.sh, whose archive CI tests and installs on every pull request), and
+# the images' bills of materials.
 # The release's title and notes are the tag's description (scripts/release-notes.sh).
+#
+# What it publishes is signed with GitHub's attestations, which have the identity of this workflow and
+# need no key: each image with its bills of materials, the chart, and the files of the GitHub release.
+# Then the job verify runs the commands of docs/verifying.md on all of it, and only when they succeed
+# does `latest` move and the GitHub release come out. Only the three jobs sign-images, sign-chart and
+# sign-files have the right to sign, and they run nothing of the repository's. A signature needs that
+# identity, so a pre-release is where this is tried (docs/development.md, Releasing a version).
+#
+# A run that stopped goes on with `gh run rerun <run> --failed`: what is published already stays as it
+# is, and what is signed twice has two signatures, of which one is enough.
 #
 # After a final version's release it starts docs-site.yml, which publishes the documentation site.
 #
@@ -86,6 +97,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digests: ${{ steps.publish.outputs.digests }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -98,15 +111,67 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the images
+        id: publish
         run: bash scripts/publish-images.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/images" ghcr.io/novyalive
 
-  # After the images, which the chart runs by default: a chart is never published without them.
+  # Each image by the digest it was published with: where it was built, and its bill of materials for
+  # each platform. The signatures go to GitHub and, beside the image, to the registry.
+  sign-images:
+    needs: [build-images, images]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+      packages: write
+    strategy:
+      matrix:
+        image: [hd-core, hd-assistant, hd-zabbix, hd-meshcentral]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bills-of-materials
+          path: bills-of-materials
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The version, without the v of its tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Sign where the image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/novyalive/${{ matrix.image }}
+          subject-digest: ${{ fromJSON(needs.images.outputs.digests)[matrix.image] }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign its bill of materials for amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/novyalive/${{ matrix.image }}
+          subject-digest: ${{ fromJSON(needs.images.outputs.digests)[matrix.image] }}
+          sbom-path: bills-of-materials/${{ matrix.image }}-${{ steps.version.outputs.version }}-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign its bill of materials for arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/novyalive/${{ matrix.image }}
+          subject-digest: ${{ fromJSON(needs.images.outputs.digests)[matrix.image] }}
+          sbom-path: bills-of-materials/${{ matrix.image }}-${{ steps.version.outputs.version }}-arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+  # After the images, which the chart runs by default: a chart is never published without them, signed.
   chart:
-    needs: images
+    needs: sign-images
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -117,29 +182,124 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the chart
-        run: bash scripts/publish-chart.sh "${GITHUB_REF_NAME#v}" oci://ghcr.io/novyalive/charts
+        id: publish
+        run: bash scripts/publish-chart.sh "${GITHUB_REF_NAME#v}" oci://ghcr.io/novyalive/charts chart
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chart
+          path: chart/
+          if-no-files-found: error
+          # A job that is started again by hand finds the one of the first time.
+          overwrite: true
 
-  # Last, once the images and the chart are published: the GitHub release of the tag, with the
-  # Compose archive. A pre-release version (1.2.3-rc.1) is a pre-release here too, as it has no
-  # `latest` image; GitHub marks a new final release Latest, as the images are tagged `latest`.
-  # When the release is already there, from an earlier run of this job or made by hand, the
-  # archive is uploaded to it again, replacing the one of the same name, and the release is left
-  # as it is: a re-run succeeds.
+  # The chart as the registry has it, by its digest there.
+  sign-chart:
+    needs: chart
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/novyalive/charts/hd
+          subject-digest: ${{ needs.chart.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  # The files: the chart's as `helm pull` downloads it, and those of the GitHub release, the Compose
+  # archive and the bills of materials.
+  sign-files:
+    needs: [compose-archive, build-images, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{chart,compose-archive,bills-of-materials}"
+          path: dist
+          merge-multiple: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tgz
+            dist/*.tar.gz
+            dist/*.spdx.json
+
+  # What is published and signed, with the commands that the guide gives to whoever installs it
+  # (docs/verifying.md). What comes after, which announces the release, waits for it.
+  verify:
+    needs: [compose-archive, build-images, sign-images, sign-chart, sign-files]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+      packages: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{compose-archive,bills-of-materials}"
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      # An image published for the first time is private until someone makes it public.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the release as the guide says
+        run: bash scripts/verify-release.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The images' tag `latest`, for a final version.
+  latest:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move latest to this version, unless it is a pre-release
+        run: bash scripts/publish-images.sh --latest "${GITHUB_REF_NAME#v}" ghcr.io/novyalive
+
+  # Last, once everything is published and verified: the GitHub release of the tag, with the Compose
+  # archive and the bills of materials. A pre-release version (1.2.3-rc.1) is a pre-release here too, as
+  # it has no `latest` image; GitHub marks a new final release Latest, as the images are tagged `latest`.
+  # When the release is already there, from an earlier run of this job or made by hand, the files are
+  # uploaded to it again, replacing those of the same name, and the release is left as it is: a re-run
+  # succeeds.
   release:
-    needs: [compose-archive, release-notes, chart]
+    needs: [compose-archive, build-images, release-notes, latest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: compose-archive
+          pattern: "{compose-archive,bills-of-materials}"
           path: dist
+          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: notes
-      - name: Create the GitHub release, or upload the archive to it
+      - name: Create the GitHub release, or upload the files to it
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null; then
             gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

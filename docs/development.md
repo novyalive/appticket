@@ -438,8 +438,10 @@ and stops nothing. The severity is the one that the scanner gives: for a package
 Debian's when it has one. One that has a fix and no severity yet is shown apart and stops nothing: look at
 it and decide.
 
-The scan does not see the libraries compiled into the programs and into the UI. `cargo audit` and
-`npm audit` check those, from the lock files: see [Advisories](#advisories).
+The scan also sees the crates compiled into the programs and the npm packages in the UI, by the lists that the
+images carry ([below](#the-bills-of-materials)), and the same rules hold for them. An advisory reaches the
+scanner's database and those of `cargo audit` and `npm audit` ([Advisories](#advisories)) at different times,
+and only the scan stops a release.
 
 | When | What is scanned | What happens |
 |---|---|---|
@@ -449,7 +451,7 @@ The scan does not see the libraries compiled into the programs and into the UI. 
 
 Each of them fails, too, when it has not looked: the scanner's database cannot be downloaded or is more
 than five days old, an image cannot be read or lacks a platform, or no package of the system is found in
-it. When it was the network, run it again (`gh run rerun <run> --failed`).
+it, nor, in one just built, any crate. When it was the network, run it again (`gh run rerun <run> --failed`).
 
 The images start from a base image fixed to a digest, and `deploy/Dockerfile` updates its packages at
 every build, also when the builder has the rest in its cache: the workflows give `HD_SYSTEM_UPDATE`
@@ -471,7 +473,9 @@ fixes it and the images it is in.
    Debian has now. For a release that stopped, `gh run rerun <run> --failed` is enough: nothing was
    published. If it is still there, the mirror does not have the fix yet: wait for it, or write an
    exception.
-2. **An exception past its end, or that nothing needs any more:** look at it again, and remove it or
+2. **A crate or an npm package:** update it in the lock file ([Advisories](#advisories)), or write an
+   exception. Either is a change, for the next version.
+3. **An exception past its end, or that nothing needs any more:** look at it again, and remove it or
    write why it stays and until when.
 
 What changes a file of the repository, an exception included, does not reach a release that stopped: its
@@ -517,6 +521,37 @@ with the change is out.
 The repository is public: the reason says why the product can go out, and nothing that would help to
 use the vulnerability.
 
+## The bills of materials
+
+Each image says what is in it, to whoever scans it, and a release makes a bill of materials of it for each
+platform, in SPDX. `deploy/Dockerfile` has where each part comes from:
+
+- **the packages of the system:** the list that Debian's `dpkg` keeps in the image;
+- **the crates:** the binaries are built with [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable),
+  which writes into each the list of the crates compiled into it, with their versions: a few kilobytes that
+  the program does not read;
+- **the npm packages:** the UI's build writes a `package.json` with name, version and licence for each
+  package whose code or styles are in the bundle (`web/scripts/bundled-packages.ts`), and the core's image has
+  them in `/usr/share/hd/ui-packages`, which the core does not serve. Those that only build or test the UI
+  are not there. A package of styles is imported from TypeScript, as the fonts are: the build fails on one
+  that a stylesheet imports, which the list would lack.
+
+`.github/workflows/images.yml` makes the files with `scripts/bills-of-materials.sh`, which runs
+[Syft](https://github.com/anchore/syft), and checks them with `scripts/check-bills-of-materials.sh`: that they
+are valid SPDX, by the [tools of who writes it](https://github.com/spdx/tools-java), that they have a known
+package of each kind, and that every crate and npm package is at the version of its lock file. It does so on
+every pull request, whose run has the files as its artifact `bills-of-materials`. By hand, on the images of a
+run, on Linux with Podman, skopeo, jq and Java:
+
+```sh
+gh run download <run> -n images -D images
+CONTAINER_ENGINE=podman bash scripts/bills-of-materials.sh 0.0.0-ci images bills
+bash scripts/check-bills-of-materials.sh 0.0.0-ci bills
+```
+
+A crate or a package that the check names is renamed there when the product stops using it.
+[Verifying a release](verifying.md#the-bills-of-materials) tells whoever installs the product how to use them.
+
 ## Publishing an advisory
 
 A vulnerability fixed in the product, in its own code or in the way it uses a library, has an advisory
@@ -558,8 +593,9 @@ and [publishing it](https://docs.github.com/en/code-security/how-tos/report-and-
 
 Every action the workflows use is fixed to a commit, with its version beside it, and every base
 image of `deploy/Dockerfile` to a digest, with its tag. So are the tools that build and publish the
-images and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. And so is the
-scanner of the images, to the digest of its own. `scripts/fixed-versions.sh`, which CI runs, fails
+images and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. And so are the
+scanner of the images and the tool that makes their bills of materials, to the digest of their own, and, to a
+checksum, cargo-auditable and the tool that checks the bills. `scripts/fixed-versions.sh`, which CI runs, fails
 on one that is not, and its header says what it leaves out.
 
 GitHub's Dependabot proposes the updates, as `.github/dependabot.yml` asks: on Mondays, in one pull
@@ -633,13 +669,20 @@ exclusion or an override names may make it unneeded: see [Advisories](#advisorie
 - The tools in the workflows, which Dependabot does not see: QEMU's image (`image` of
   `docker/setup-qemu-action`), BuildKit's (`driver-opts` of `docker/setup-buildx-action`), Helm
   (`version` of `azure/setup-helm`, with a Helm 3 in the job `chart-helm3`), Grype (`scanner_image` of
-  `scripts/scan-images.sh`) and `cargo-audit`. By hand,
+  `scripts/scan-images.sh`), Syft (`syft_image` of `scripts/bills-of-materials.sh`), SPDX's tools
+  (`spdx_tools_url` and its checksum in `scripts/check-bills-of-materials.sh`), cargo-auditable (the `ADD` of
+  `deploy/Dockerfile`, with its checksum) and `cargo-audit`. By hand,
   now and then and when one of them publishes a fix: write the new version at each place that has it.
   The versions are those of the images [tonistiigi/binfmt](https://hub.docker.com/r/tonistiigi/binfmt/tags)
-  (`qemu-v…`), [moby/buildkit](https://hub.docker.com/r/moby/buildkit/tags) and
-  [anchore/grype](https://hub.docker.com/r/anchore/grype/tags) (`v…`), whose digests the
+  (`qemu-v…`), [moby/buildkit](https://hub.docker.com/r/moby/buildkit/tags),
+  [anchore/grype](https://hub.docker.com/r/anchore/grype/tags) and
+  [anchore/syft](https://hub.docker.com/r/anchore/syft/tags) (`v…`), whose digests the
   command above reads (`repositories/moby/buildkit/tags/v0.35.2`), and of
-  [Helm's releases](https://github.com/helm/helm/releases).
+  [Helm's releases](https://github.com/helm/helm/releases). The checksum of cargo-auditable is the one
+  crates.io gives for the version
+  (`curl -s https://index.crates.io/ca/rg/cargo-auditable | grep '"vers":"0.7.8"'`, in `cksum`), and that of
+  SPDX's tools the one of the file downloaded (`sha256sum`), from
+  [Maven Central](https://repo1.maven.org/maven2/org/spdx/tools-java/).
 - The images that the chart, `deploy/compose`, `compose.yaml` and the tests run, updated by hand.
 
 ## The time-zone database
@@ -695,10 +738,20 @@ support the TypeScript 7 the UI is built with.
 ## Releasing a version
 
 A version is released by pushing its tag, `v1.2.3`, on the commit of `main` that sets the version.
-`.github/workflows/release.yml` then builds and scans the images and, when nothing stops it
-([Vulnerabilities in the images](#vulnerabilities-in-the-images)), publishes them, the chart and the
-GitHub release, whose title and notes are the tag's description. The run of *CI* on that commit of
-`main` shows beforehand what the scan finds. Write the description first, in a file outside the
+`.github/workflows/release.yml` then:
+
+1. builds the images, scans them and makes their [bills of materials](#the-bills-of-materials); it goes on
+   when nothing stops it ([Vulnerabilities in the images](#vulnerabilities-in-the-images));
+2. publishes the images and then the chart under the version, and signs each of them, and the files of the
+   GitHub release, with [GitHub's attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations);
+3. verifies all of it with the commands of [Verifying a release](verifying.md), which it reads from that page;
+4. only then moves the images' tag `latest`, for a final version, and makes the GitHub release, whose title
+   and notes are the tag's description, with the Compose archive and the bills of materials.
+
+The run of *CI* on that commit of `main` shows beforehand what the scan finds, and runs all of this but the
+signing, which needs the identity that GitHub gives to a release alone. **So try a pre-release first** (`v1.2.3-rc.1`,
+[below](#trying-a-pre-release-first)) when `release.yml`, `images.yml`, a script they run or `docs/verifying.md` has
+changed since the last release. Write the description first, in a file outside the
 repository:
 
 ```markdown
@@ -727,6 +780,32 @@ Without `--cleanup=whitespace` git takes the lines that start with `#` for comme
 headings. A tag without a description, without the title or without notes publishes nothing
 (`scripts/release-notes.sh`). A release already published keeps its notes when the workflow runs
 again; `gh release edit v1.2.3 --notes-file` changes them.
+
+### Trying a pre-release first
+
+A pre-release goes through the same jobs as a final version, signatures included. What it publishes has its own
+version: `latest`, the chart's latest version for who does not ask for pre-releases and the documentation site
+stay as they are. The chart may already have the version it leads to: `v1.2.3-rc.1` goes with 1.2.3 in
+`Chart.yaml`. Make its tag as above, `v1.2.3-rc.1`, and when its run is green:
+
+1. run the commands of [Verifying a release](verifying.md) on your machine with `version=1.2.3-rc.1`;
+2. look at the GitHub release, a pre-release, for its files: the archive, its checksum and a bill of
+   materials for each image and platform.
+
+The images, the chart and the signatures of a pre-release stay published.
+
+### When a release stops
+
+The version is not announced until its signatures are verified, although its images and chart are in the registry
+from a little before. `gh run rerun <run> --failed` goes on from the job that failed, within seven days:
+
+- the images and the chart that are published already stay as they are, with their digests;
+- what is signed twice has two signatures, and one that says the right thing is enough;
+- the files of the GitHub release are uploaded again over those of the same name.
+
+When the verification itself says that something is not as it should be (not a network error), and says it
+again, do not announce the version: find out why, and release another one. *Re-run all jobs* does not help
+once the images are in the registry: it builds others, which are refused.
 
 ## The documentation site
 

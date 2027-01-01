@@ -162,4 +162,27 @@ chart_at "$work/commented" "$final" " # a comment"
 CHART="$work/commented" bash "$publish" --check "$final"
 echo "ok 8 - a chart whose version is followed by a comment agrees with $final"
 
+# 9. A version that is there stays as it is: the same chart goes through again, as when a run that
+# stopped goes on, with the digest and the file of the one that is there, and another is refused.
+# manifest: the digest of the chart's version as the registry has it.
+manifest() {
+  curl -sSf -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+    "http://$registry/v2/charts/hd/manifests/$chart_version" | sha256sum | cut -d ' ' -f 1
+}
+before=$(manifest)
+cp -r "$chart" "$work/again"
+touch "$work/again/Chart.yaml"
+CHART="$work/again" GITHUB_OUTPUT="$work/output" \
+  bash "$publish" --plain-http "$chart_version" "oci://$registry/charts" "$work/again-out"
+[ "$(manifest)" = "$before" ] || fail "the chart's version $chart_version has changed"
+[ "$(cat "$work/output")" = "digest=sha256:$before" ] || fail "its digest is not given: $(cat "$work/output")"
+cmp "$work/again-out/hd-$chart_version.tgz" "$work/pulled-$chart_version/hd-$chart_version.tgz" \
+  || fail "the file given is not the one that was published"
+echo "# changed" >> "$work/again/values.yaml"
+CHART="$work/again" refused_with "is there already and is another chart: nothing is published" \
+  bash "$publish" --plain-http "$chart_version" "oci://$registry/charts"
+[ "$(manifest)" = "$before" ] || fail "the chart's version $chart_version has changed"
+refused_with "does not say whether it has" bash "$publish" --plain-http "$chart_version" oci://127.0.0.1:9/charts
+echo "ok 9 - a version that is there stays as it is, and a run that stopped goes on"
+
 echo "all cases passed"

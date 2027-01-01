@@ -27,6 +27,12 @@ the one before may not run on the database they leave: going back then means res
   have them tried again with `hd addon set-url` and the URL the add-on has already. Administration shows how
   many are undelivered.
 
+- **Check what you install, if you want to.** From this version on the images, the chart and the Compose
+  archive are signed by the build that made them, and each image has a bill of materials, the list of what is
+  in it. [Verifying a release](verifying.md) has the commands. Nothing changes for who does not use them.
+  0.14.0 and the versions before it are not signed: a policy in your cluster that asks for signatures refuses
+  them, so switch it on after the upgrade, and mind that going back to them needs it off.
+
 - **Give the installation a key.** The core now has an [installation's
   key](deploy.md#the-installations-key), which the secrets of agents' authenticator apps will be encrypted
   with. Who has something to do:

@@ -113,13 +113,29 @@ for image in "${images[@]}"; do
 done
 echo "ok 4 - a pre-release, with the digests of what was built and scanned"
 
-# 5. A final version is the latest too.
-publish 1.2.4 "$built" "$registry" > /dev/null
+# 5. A final version becomes the latest only when it is asked for, after what it publishes is verified;
+# a pre-release does not, nor a version that is not whole. The jobs that sign get each digest.
+GITHUB_OUTPUT="$work/output" publish 1.2.4 "$built" "$registry" > /dev/null
 for image in "${images[@]}"; do
   [ "$(digest_of "$image:1.2.4")" = "$(digest_of "$image:1.2.4-rc.1")" ] || fail "$image:1.2.4 is another image"
+  [ -z "$(digest_of "$image:latest")" ] || fail "$image:1.2.4 is the latest before it is verified"
+  [ "$(sed -n 's/^digests=//p' "$work/output" | jq -r --arg image "$image" '.[$image]')" \
+    = "sha256:$(digest_of "$image:1.2.4")" ] || fail "the digest of $image is not given: $(cat "$work/output")"
+done
+bash "$root/scripts/publish-images.sh" --latest --plain-http 1.2.4-rc.1 "$registry" > /dev/null
+skopeo copy --quiet --all --dest-tls-verify=false "oci-archive:$built/${images[0]}.tar" \
+  "docker://$registry/${images[0]}:1.2.3"
+if output=$(bash "$root/scripts/publish-images.sh" --latest --plain-http 1.2.3 "$registry" 2>&1); then
+  fail "a version that is not whole is the latest: $output"
+fi
+for image in "${images[@]}"; do
+  [ -z "$(digest_of "$image:latest")" ] || fail "a pre-release or a version that is not whole is the latest $image"
+done
+bash "$root/scripts/publish-images.sh" --latest --plain-http 1.2.4 "$registry" > /dev/null
+for image in "${images[@]}"; do
   [ "$(digest_of "$image:latest")" = "$(digest_of "$image:1.2.4")" ] || fail "$image:1.2.4 is not the latest"
 done
-echo "ok 5 - a final version, which is the latest"
+echo "ok 5 - a final version, which is the latest once it is asked for"
 
 # 6. What is published does not change: other images under the same version are refused, also when only
 # the last one differs, and the same ones go through again, as when a run that stopped goes on.

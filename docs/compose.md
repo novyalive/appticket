@@ -217,6 +217,9 @@ cd "hd-compose-$version"
 cp .env.example .env
 ```
 
+The checksum says that the download is whole. To check that the archive and the images are this project's, see
+[Verifying a release](verifying.md).
+
 The archive unpacks into `hd-compose-<version>/`, whose `compose.yaml` runs the images of that
 version. Keep the directory where it is: the next version unpacks beside it
 ([Upgrades](#upgrades)).
