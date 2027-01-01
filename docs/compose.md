@@ -153,7 +153,8 @@ every install needs, above.
    ```
 
 4. Open <http://localhost:8080> in Chrome or Firefox on the same machine (see below), and sign
-   in with that address and password. A requester's message, sent to the test mail server's port
+   in with that address and password. The page then asks for a password of your own, in place of the one
+   printed. A requester's message, sent to the test mail server's port
    on the host, is in the inbox within half a minute, the core reading the mailbox every 30
    seconds:
 
@@ -355,7 +356,9 @@ docker compose exec core hd customer add "Northgate Studio" --help-desk --domain
 docker compose exec core hd agent add agent@example.com --name "Ada Agent"
 ```
 
-The agent then signs in at `HD_PUBLIC_URL`. [Deploying the help desk](deploy.md#first-steps)
+The agent then signs in at `HD_PUBLIC_URL`, where the page asks for a password of their own in place of
+the one printed ([Your first sign-in](guide/README.md#your-first-sign-in)).
+[Deploying the help desk](deploy.md#first-steps)
 goes on from there, the same for every install, with the commands shown for Kubernetes, and so
 does [importing customers](importing.md): where they have
 `kubectl -n helpdesk exec deploy/hd-core -- hd …`, run `docker compose exec core hd …`, and

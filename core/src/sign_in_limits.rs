@@ -56,6 +56,17 @@ pub struct Attempt {
     delay: Duration,
 }
 
+/// What checking the password of an attempt came to.
+pub enum Checked<T> {
+    /// The password is wrong, or the account unknown: a failure.
+    Wrong,
+    /// The password is right, but the sign-in has steps left: no failure, and nothing that clears those
+    /// there, which the last step does ([`SignInLimits::clear_failures`]).
+    StepsLeft(T),
+    /// All that was asked for is done.
+    Completed(T),
+}
+
 impl SignInLimits {
     pub fn new(failures: u32, window: Duration, links_per_domain: u32) -> SignInLimits {
         SignInLimits::with_clock(failures, window, links_per_domain, Clock::system())
@@ -110,7 +121,7 @@ impl SignInLimits {
     }
 
     /// Runs `check`, the password check of `attempt`, and counts what became of it, which it returns:
-    /// `None` when the password is wrong or the account unknown. A failure has its entry in the
+    /// `None` when it is [`Checked::Wrong`]. A failure has its entry in the
     /// security record, by `recording`; when it cannot be written, it is not answered as such, and
     /// nobody is signed in. A request carries this to its end even when nobody waits for the answer.
     pub async fn conclude<T>(
@@ -118,7 +129,7 @@ impl SignInLimits {
         db: &PgPool,
         recording: Recording<'_>,
         attempt: Attempt,
-        check: impl Future<Output = anyhow::Result<Option<T>>>,
+        check: impl Future<Output = anyhow::Result<Checked<T>>>,
     ) -> anyhow::Result<Option<T>> {
         let Attempt {
             id: attempt,
@@ -134,28 +145,15 @@ impl SignInLimits {
             }
         };
         match checked {
-            Some(value) => {
-                // The account's earlier failures were the person's own: the account forgets
-                // them. The address keeps them, as they may be someone else's guesses, and
-                // requests for links to the account's address are no failures of theirs.
-                let mut tx = db.begin().await?;
-                // Of two attempts that succeed together one forgets them after the other: each
-                // clears the other's attempt too.
-                advisory_locks::take_turn(&mut tx, advisory_locks::SIGN_INS_OF_ACCOUNT, &account.0)
-                    .await?;
-                withdraw(&mut *tx, attempt).await?;
-                sqlx::query(
-                    "UPDATE sign_in_failures SET account = NULL
-                     WHERE counted_as = $1 AND account = $2",
-                )
-                .bind(Counted::Password)
-                .bind(&account.0)
-                .execute(&mut *tx)
-                .await?;
-                tx.commit().await?;
+            Checked::Completed(value) => {
+                clear(db, &account, Some(attempt)).await?;
                 Ok(Some(value))
             }
-            None => {
+            Checked::StepsLeft(value) => {
+                withdraw(db, attempt).await?;
+                Ok(Some(value))
+            }
+            Checked::Wrong => {
                 // The same statements whether or not an agent has the account, and none that waits
                 // for a change of the agent, so that how long the answer takes tells nothing. The
                 // failure stays counted if they fail.
@@ -168,6 +166,12 @@ impl SignInLimits {
                 Ok(None)
             }
         }
+    }
+
+    /// Clears the failed sign-ins of `account`, as the last step of a sign-in to it does, whose password was
+    /// checked before.
+    pub async fn clear_failures(&self, db: &PgPool, account: &str) -> anyhow::Result<()> {
+        clear(db, &AccountKey::new(account), None).await
     }
 
     /// Counts a request for a link to sign in to the portal, sent to `account` and asked from
@@ -434,6 +438,28 @@ async fn concerned(
     }
 }
 
+/// Makes the account forget its failures, which were the person's own, and withdraws `attempt`, the one that
+/// succeeded. The address keeps them, as they may be someone else's guesses, and requests for links to the
+/// account's address are no failures of theirs.
+async fn clear(db: &PgPool, account: &AccountKey, attempt: Option<Uuid>) -> anyhow::Result<()> {
+    let mut tx = db.begin().await?;
+    // Of two attempts that succeed together one forgets them after the other: each clears the other's
+    // attempt too.
+    advisory_locks::take_turn(&mut tx, advisory_locks::SIGN_INS_OF_ACCOUNT, &account.0).await?;
+    if let Some(attempt) = attempt {
+        withdraw(&mut *tx, attempt).await?;
+    }
+    sqlx::query(
+        "UPDATE sign_in_failures SET account = NULL WHERE counted_as = $1 AND account = $2",
+    )
+    .bind(Counted::Password)
+    .bind(&account.0)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// An attempt counted for an account or an address.
 #[derive(sqlx::FromRow)]
 struct Failure {
@@ -631,6 +657,7 @@ impl SignInLimits {
             CountedAttempt::Refused { retry_after } => Ok(Guarded::Refused { retry_after }),
             CountedAttempt::Allowed(attempt) => {
                 self.wait(&attempt).await;
+                let check = async { Ok(check.await?.map_or(Checked::Wrong, Checked::Completed)) };
                 let concluded = self.conclude(db, recording, attempt, check).await?;
                 Ok(concluded.map_or(Guarded::Failed, Guarded::Passed))
             }

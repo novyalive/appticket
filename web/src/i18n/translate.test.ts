@@ -67,6 +67,9 @@ describe('what a refusal says', () => {
     ['password_easily_guessed',
       "The new password is easily guessed: it is a common one or close to it, or made of few words, repetitions, sequences or dates. Choose another, such as a phrase of four or more words that do not usually go together.",
       "La nuova password è facile da indovinare: è una password comune o le somiglia, oppure è fatta di poche parole, ripetizioni, sequenze o date. Scegline un'altra, per esempio una frase di quattro o più parole che di solito non stanno insieme."],
+    ['password_same_as_given',
+      'This is the password you were given: choose one of your own.',
+      'Questa è la password che ti è stata data: scegline una tua.'],
     ['too_many_exports', 'Other exports are being made: try again in a minute.', 'Sono in corso altre esportazioni: riprova tra un minuto.'],
   ] as const)('%s in each language', (code, english, italian) => {
     expect(said(code)).toEqual([english, italian])

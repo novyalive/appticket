@@ -13,6 +13,7 @@ use super::own_password::{ADA, ADAS_PASSWORD, add_ada, another_session};
 use super::security_record::{
     OFFICE, all_entries, go_away_while_it_waits, identity, refuse_entries, told,
 };
+use super::sign_in_under_way::at_the_first_sign_in;
 use super::{Client, Logs, before_the_upgrade, role_with, with_identity_provider};
 use crate::actor::Actor;
 use crate::customer_access::CustomerAccess;
@@ -379,6 +380,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     through_the_provider(&api, &identity("sub-ada", ADA, true))
         .await
         .unwrap();
+    let (lena, first_sign_in) = at_the_first_sign_in(&api, "lena@northgate.test").await;
     // Linked, she is not edited by hand.
     let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
@@ -487,6 +489,15 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                     "new_password": "a long new password",
                 })),
                 &["agent.password_changed"],
+            )
+        }),
+        once(Change {
+            by: Some((&first_sign_in, lena)),
+            ..change(
+                "PUT /api/session/under-way/password",
+                "/api/session/under-way/password".to_owned(),
+                Some(json!({"new_password": "a green ladder over the river"})),
+                &["agent.password_changed", "agent.signed_in"],
             )
         }),
         once(change(

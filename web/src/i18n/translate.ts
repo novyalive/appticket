@@ -44,6 +44,7 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   password_has_email: 'error.passwordHasEmail',
   password_has_help_desk_name: 'error.passwordHasHelpDeskName',
   password_easily_guessed: 'error.passwordEasilyGuessed',
+  password_same_as_given: 'error.passwordSameAsGiven',
   // An SLA as it is made, renamed and edited.
   sla_name_missing: 'error.slaNameMissing',
   sla_name_too_long: 'error.slaNameTooLong',

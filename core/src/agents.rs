@@ -14,7 +14,7 @@ use crate::customer_access::{
     CustomerAccess, CustomerAccessChange, CustomerAccessView, DefaultCustomerAccess,
 };
 use crate::error::{Error, Result, rule};
-use crate::passwords::{Owner, Turn};
+use crate::passwords::{Owner, PasswordRefused, Turn};
 use crate::roles::{self, Grant, Permission};
 use crate::security_record::{self, Concerned, NameAndEmail, NamedRole, Recording, What, Written};
 use crate::ticket_history::NewAssignee;
@@ -223,7 +223,8 @@ pub async fn set_default_customer_access(
 }
 
 /// Inserts an agent with `role`, and with the hash of their local password or none: every new
-/// agent goes through here, whoever makes them. The address and the name are kept as every
+/// agent goes through here, whoever makes them, so that a password is always one given to them, which they
+/// replace at their first sign-in with it. The address and the name are kept as every
 /// agent's are, and no other agent may have the address. The agent gets the installation's default
 /// customer access, or access to all customers with the Administrator role. Returns them with their
 /// entry in the security record, to log once `tx` is committed.
@@ -243,8 +244,9 @@ pub(crate) async fn insert(
     }
     let id = Uuid::new_v4();
     let all_customers: bool = sqlx::query_scalar(
-        "INSERT INTO agents (id, email, name, password_hash, role_id, all_customers)
-         SELECT $1, $2, $3, $4, $5, s.new_agents_have_all_customers
+        "INSERT INTO agents
+             (id, email, name, password_hash, password_to_replace, role_id, all_customers)
+         SELECT $1, $2, $3, $4, $4 IS NOT NULL, $5, s.new_agents_have_all_customers
              OR EXISTS (SELECT 1 FROM roles WHERE id = $5 AND is_administrator)
          FROM installation_settings s
          RETURNING all_customers",
@@ -711,9 +713,9 @@ async fn stored_access(
 }
 
 /// Sets another agent's password, the given one or a generated one (returned), and ends all of
-/// that agent's sessions. An agent changes their own password with [`change_own_password`]
-/// instead; the command line sets anyone's. Whoever resets it must still manage agents once the
-/// password has had its `turn`.
+/// that agent's sessions. The agent replaces it at their first sign-in with it. An agent changes their
+/// own password with [`change_own_password`] instead; the command line sets anyone's. Whoever resets it
+/// must still manage agents once the password has had its `turn`.
 pub async fn reset_password(
     db: &PgPool,
     turn: Turn,
@@ -744,7 +746,7 @@ pub async fn reset_password(
     let allowed = still_managing_agents(&mut tx, by, Some(agent)).await?;
     lock_for_change(&mut tx, &allowed, agent, "reset the password of this agent").await?;
     let (had_one, _) = ways_to_sign_in(&mut tx, agent).await?;
-    sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
+    sqlx::query("UPDATE agents SET password_hash = $2, password_to_replace = true WHERE id = $1")
         .bind(agent)
         .bind(hash)
         .execute(&mut *tx)
@@ -791,15 +793,23 @@ async fn work_out_own_change(
     current: &str,
     new: &str,
 ) -> Result<OwnChange> {
-    let (name, email, before): (String, String, Option<String>) =
-        sqlx::query_as("SELECT name, email, password_hash FROM agents WHERE id = $1")
-            .bind(agent)
-            .fetch_optional(db)
-            .await?
-            .ok_or(Error::NotFound("agent"))?;
+    let (name, email, before, given): (String, String, Option<String>, bool) = sqlx::query_as(
+        "SELECT name, email, password_hash, password_to_replace FROM agents WHERE id = $1",
+    )
+    .bind(agent)
+    .fetch_optional(db)
+    .await?
+    .ok_or(Error::NotFound("agent"))?;
     let after = match before.as_deref() {
         None => Err(no_local_password()),
         Some(kept) if turn.matches(current, Some(kept)).await? => {
+            // From here on it counts as chosen by the agent, as it does not when it stays.
+            if given && new == current {
+                return Ok(OwnChange {
+                    before,
+                    after: Err(PasswordRefused::SameAsGiven.into()),
+                });
+            }
             let owner = Owner {
                 name: &name,
                 email: &email,
@@ -844,7 +854,7 @@ pub async fn change_own_password(
     let Some(hash) = change.after? else {
         return Ok(None);
     };
-    sqlx::query("UPDATE agents SET password_hash = $2 WHERE id = $1")
+    sqlx::query("UPDATE agents SET password_hash = $2, password_to_replace = false WHERE id = $1")
         .bind(agent)
         .bind(hash)
         .execute(&mut *tx)
@@ -1025,10 +1035,12 @@ pub async fn remove_local_password(
         );
     }
     // The database ends the sessions opened with the password (migration 0030).
-    sqlx::query("UPDATE agents SET password_hash = NULL WHERE id = $1")
-        .bind(agent)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE agents SET password_hash = NULL, password_to_replace = false WHERE id = $1",
+    )
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
     let entry = write_entry_of_agent(&mut tx, recording, What::AgentPasswordRemoved, agent).await?;
     tx.commit().await?;
     entry.log();
@@ -1055,10 +1067,19 @@ pub async fn reactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> R
     Ok(())
 }
 
+/// Counts the passwords given so far as chosen by their agents, for the tests of what comes after.
+#[cfg(test)]
+pub async fn count_passwords_as_chosen(db: &PgPool) {
+    sqlx::query("UPDATE agents SET password_to_replace = false WHERE password_to_replace")
+        .execute(db)
+        .await
+        .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passwords::{PasswordRefused, turn_for_tests};
+    use crate::passwords::turn_for_tests;
     use crate::testing;
 
     fn grant(permissions: &[Permission]) -> Grant {

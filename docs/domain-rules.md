@@ -263,9 +263,22 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   are not. The UI warns before either limit, and the warning before the inactivity limit lets the
   agent stay signed in; the maximum cannot be extended. After either the agent signs in again and
   comes back to the page they were on.
-- A request with a session, an agent's or a requester's, that changes something is taken only from
-  the installation's own pages: one that the browser says another site started is refused before
-  anything is read or changed. A client that says nothing, as a command-line one, is taken.
+- A right password with something left to do opens no session. It opens a **sign-in under way**, with a cookie
+  of its own, which serves only for what is left: no other route takes it. The answer says which step is next,
+  and the session opens when nothing is left. It ends 10 minutes after the password, when it is used, after 20
+  tries at its steps, when whoever began it leaves it, when the password changes again, when the agent is
+  deactivated and when local sign-in is switched off; then the agent signs in again. Used twice at once, it
+  opens one session. The steps are looked for again after each one and when the session opens, so that none
+  is skipped.
+- A local password set by another agent or from the command line, that of the first agent included, is
+  replaced at the first sign-in with it: the agent chooses another, by the rule below, that is not the one
+  given. One that the agent changes in their account counts as chosen, and so do those there when this rule
+  came. Signing in through the identity provider asks for nothing, also of an agent who was given a local
+  password. The new one ends the agent's other sessions, as any change of their own password does.
+- A request with a session, an agent's or a requester's, or with a sign-in under way, that changes
+  something is taken only from the installation's own pages: one that the browser says another site
+  started is refused before anything is read or changed. A client that says nothing, as a command-line
+  one, is taken.
 - Signing out ends the product's session and, for a session opened through an identity provider
   that offers it, the provider's session too. A session that ends on its own ends only the
   product's.
@@ -281,7 +294,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   failure. A refused attempt is answered the same way whether or not the account exists, and is not
   counted. A password that could not be checked is no failure, but an attempt whose client goes away
   while it waits is not checked and stays counted. Signing in clears the account's failures, not the
-  address's. The account is what was typed in, trimmed and in lower case, whether
+  address's, once it is completed: the right password with steps left is no failure, and clears none.
+  The account is what was typed in, trimmed and in lower case, whether
   or not an agent has it; a password for the directory counts also for the person it finds, by their
   stable identifier, so that their username and their e-mail share one count. An IPv6 address counts
   by its /64 network.
@@ -387,6 +401,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   record itself is kept and of the syslog server it is sent to. A session that ends on its own is no
   sign-out. Requesters' sign-ins to the portal are no part of it. The record starts empty: nothing from
   before the upgrade that brings it is in it.
+- A sign-in with steps left has its entry when the session opens, after that of the password chosen in it; the
+  right password before has none.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs, or a person the identity provider names whom the
   help desk refuses. Three things are none: a password while local sign-in is off, which is not

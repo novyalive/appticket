@@ -189,7 +189,8 @@ HD_AGENT_PASSWORD="three lamps by the river" cargo run -p hd-core -- agent add m
 cargo run -p hd-core -- serve
 ```
 
-As the first agent, Marco gets the Administrator role (`hd role list` and `hd agent --help` show
+At the first sign-in the page asks Marco for a password of his own in place of this one. As the first
+agent, he gets the Administrator role (`hd role list` and `hd agent --help` show
 the rest). The password follows the rule for agents' passwords
 ([Your password](guide/README.md#your-password)), as every one that a guide, a script or an example
 gives an agent must: a test of the core reads them.

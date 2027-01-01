@@ -11,6 +11,7 @@ use crate::customer_access::CustomerAccess;
 use crate::passwords::Turn;
 use crate::roles::Grant;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
+use crate::sign_in_under_way::{self, SignIn};
 
 /// Name of the cookie that carries an agent's session token.
 pub const SESSION_COOKIE: &str = "hd_session";
@@ -425,11 +426,12 @@ pub async fn forget_ended_sessions(db: &PgPool, limits: &SessionLimits) {
     }
 }
 
-/// Deletes the sessions and the portal's sign-in links that have ended, again and again, `every`
-/// so often.
+/// Deletes the sessions, the sign-ins under way and the portal's sign-in links that have ended, again and
+/// again, `every` so often.
 pub async fn forget_ended_every(db: PgPool, limits: SessionLimits, every: std::time::Duration) {
     loop {
         forget_ended_sessions(&db, &limits).await;
+        sign_in_under_way::forget_ended(&db, limits.now()).await;
         crate::portal::forget_ended_links(&db, limits.now()).await;
         tokio::time::sleep(every).await;
     }
@@ -439,8 +441,8 @@ pub(crate) fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-/// Checks the credentials and opens a session at `now`, with its entry in the security record.
-/// Returns the session token. An agent without a local password is answered as a wrong password is, and
+/// Checks the credentials and opens a session at `now`, with its entry in the security record, or a sign-in
+/// under way when steps are left. An agent without a local password is answered as a wrong password is, and
 /// so is one whose password was changed, or who was deactivated, while it was being checked; whoever
 /// limits the attempts records those that fail.
 pub async fn sign_in(
@@ -450,7 +452,7 @@ pub async fn sign_in(
     email: &str,
     password: &str,
     now: OffsetDateTime,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<SignIn>> {
     let agent: Option<(Uuid, Option<String>)> = sqlx::query_as(
         "SELECT id, password_hash FROM agents WHERE email = $1 AND deactivated_at IS NULL",
     )
@@ -480,11 +482,10 @@ pub async fn sign_in(
     if still_theirs.is_none() {
         return Ok(None);
     }
-    let method = SignInMethod::Password;
-    let (token, entry) = open_session(&mut tx, recording, agent_id, method, None, now).await?;
+    let (sign_in, entry) = sign_in_under_way::go_on(&mut tx, recording, agent_id, now, now).await?;
     tx.commit().await?;
-    entry.log();
-    Ok(Some(token))
+    security_record::log(entry);
+    Ok(Some(sign_in))
 }
 
 /// A session ended while it was still live.
@@ -636,18 +637,19 @@ pub(crate) mod tests {
     use crate::actor::Actor;
 
     /// Signs in with a local password as [`super::sign_in`] does, from an address of the
-    /// documentation.
+    /// documentation, with no step left: a password that was given counts as chosen first.
     pub async fn sign_in(
         db: &PgPool,
         email: &str,
         password: &str,
         now: OffsetDateTime,
     ) -> anyhow::Result<Option<String>> {
+        crate::agents::count_passwords_as_chosen(db).await;
         let recording = Recording {
             by: &Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1])),
             clock: &Clock::system(),
         };
-        super::sign_in(
+        let signed_in = super::sign_in(
             db,
             crate::passwords::turn_for_tests().await,
             recording,
@@ -655,7 +657,11 @@ pub(crate) mod tests {
             password,
             now,
         )
-        .await
+        .await?;
+        Ok(signed_in.map(|sign_in| match sign_in {
+            SignIn::Completed(token) => token,
+            SignIn::UnderWay { step, .. } => panic!("{step:?} is left"),
+        }))
     }
 
     /// Opens a session for the agent without its entry in the security record, for tests of

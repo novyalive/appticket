@@ -203,7 +203,9 @@ async fn send(client: &Client, operation: &Operation, headers: &HeaderMap) -> (S
 async fn a_change_another_site_starts_with_a_session_is_refused_on_every_route(db: PgPool) {
     let desk = Desk::new(&db).await;
     let before = desk.all_that_is_read().await;
-    for client in [&desk.agent, &desk.requester] {
+    // A sign-in under way too, on the routes its cookie goes to and on any other.
+    let under_way = Client::with_cookie(desk.agent.state.clone(), "hd_sign_in=invented");
+    for client in [&desk.agent, &desk.requester, &under_way] {
         for change in desk.changes() {
             let answer = send(client, &change, &from_another_site()).await;
             assert_eq!(answer, refusal(), "{} {}", change.method, change.uri);
@@ -258,9 +260,10 @@ async fn a_change_from_the_own_pages_or_without_the_headers_reaches_every_route(
             let what = format!("{} {} with {given:?}", change.method, change.uri);
             let answer = send(client, &change, &given).await;
             assert!(!is_refusal(&answer), "{what}");
-            // The session opens the route, but for the add-ons', and signing in, which asks for
-            // more than one.
+            // The session opens the route, but for the add-ons', and signing in with its steps, which
+            // ask for more than one.
             let asks_for_more = change.path.starts_with("/api/addon/")
+                || change.path.starts_with("/api/session/under-way/")
                 || (change.method == "POST" && change.path.ends_with("/session"));
             assert!(
                 asks_for_more || answer.0 != StatusCode::UNAUTHORIZED,

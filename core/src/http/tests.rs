@@ -80,6 +80,7 @@ mod security_record_search;
 mod security_record_settings;
 mod services_within_access;
 pub mod session_limits;
+mod sign_in_under_way;
 mod single_key_shortcuts;
 mod sla_what_if;
 mod slas;
@@ -757,7 +758,7 @@ async fn with_local_sign_in_off_a_password_is_refused_the_same_way_for_every_acc
 
 /// An installation with local sign-in off whose identity provider cannot be reached is recovered
 /// with the command line alone: local sign-in switched back on, a password set, and the agent
-/// signs in with it.
+/// signs in with it, to choose their own.
 #[sqlx::test]
 async fn local_sign_in_off_and_an_unreachable_provider_are_recovered_with_the_command_line(
     db: PgPool,
@@ -823,12 +824,8 @@ async fn local_sign_in_off_and_an_unreachable_provider_are_recovered_with_the_co
     };
     crate::cli::agent(&db, set_password).await.unwrap();
     let signed_in = sign_in_from(&state, "192.0.2.1", &[], "marco@northgate.test", password).await;
-    assert_eq!(
-        signed_in.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        signed_in.body
-    );
+    assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.body);
+    assert_eq!(signed_in.body["next_step"], "choose_password");
 }
 
 fn numbers(list: &Value) -> Vec<i64> {

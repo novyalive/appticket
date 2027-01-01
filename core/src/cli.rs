@@ -110,8 +110,9 @@ impl HelpDeskName {
 #[derive(Subcommand)]
 pub enum AgentCommand {
     /// Add an agent. The password is read from HD_AGENT_PASSWORD or HD_AGENT_PASSWORD_FILE, or
-    /// generated and printed once when neither is set. Without --role, the very first agent gets
-    /// the Administrator role and later ones the default role.
+    /// generated and printed once when neither is set; the agent replaces it at their first sign-in.
+    /// Without --role, the very first agent gets the Administrator role and later ones the default
+    /// role.
     Add {
         /// The agent's e-mail address, used to sign in.
         email: String,
@@ -136,7 +137,8 @@ pub enum AgentCommand {
         role: String,
     },
     /// Set an agent's password, from HD_AGENT_PASSWORD or HD_AGENT_PASSWORD_FILE or generated
-    /// and printed once, and end the agent's sessions.
+    /// and printed once, and end the agent's sessions. The agent replaces it at their first sign-in
+    /// with it.
     SetPassword {
         /// The agent's e-mail address.
         email: String,
@@ -256,7 +258,7 @@ while local sign-in is off:
   hd sign-in local on
   hd agent set-password <e-mail>     # generated and printed, or from HD_AGENT_PASSWORD
 
-and that agent signs in with the password.";
+and that agent signs in with the password, and chooses one of their own.";
 
 const EMAIL_LINK_HELP: &str = "\
 The e-mail link is on until switched off. Switching it off voids the links sent and not yet

@@ -108,10 +108,10 @@ address, finds it stopped by the policy.
 
 ### Requests from other sites
 
-A request that comes with a session, an agent's or a requester's, and changes something is taken
-only when it starts from the help desk's own pages. The core checks it on every route, signing out
-included, before it reads or changes anything, beside the browser's own rule for the session
-cookies (`SameSite=Lax`):
+A request that comes with a session, an agent's or a requester's, or with a sign-in under way, and
+changes something is taken only when it starts from the help desk's own pages. The core checks it on
+every route, signing out included, before it reads or changes anything, beside the browser's own rule for
+these cookies (`SameSite=Lax`):
 
 | What the browser sends | The core |
 |---|---|
@@ -215,7 +215,8 @@ To choose the password yourself instead, pass it through the environment of the 
 `kubectl -n helpdesk exec deploy/hd-core -- env HD_AGENT_PASSWORD='…' hd agent add …`, or name a file
 holding it with `HD_AGENT_PASSWORD_FILE` or `--password-file`. It follows
 [the rule for agents' passwords](guide/README.md#your-password); when it does not, the command says why
-and changes nothing. One the command generates is always taken.
+and changes nothing. One the command generates is always taken. Either way the agent replaces it with one
+of their own at the first sign-in with it ([Your first sign-in](guide/README.md#your-first-sign-in)).
 Customers, their domains, assets and services can then be managed in the UI, and so can agents and
 roles, under Administration: [the guide for agents and administrators](guide/README.md) says how to
 work with the help desk, and this page how to run it.
@@ -267,6 +268,9 @@ hd agent set-password bo@example.com     # generated and printed, or from HD_AGE
 hd agent deactivate bo@example.com       # cannot sign in; their open tickets are unassigned
 hd agent reactivate bo@example.com
 ```
+
+A password set here, with `hd agent add` or `hd agent set-password`, is replaced by the agent at their first
+sign-in with it, as is one given in Administration.
 
 The core always keeps one active agent with the Administrator role. If nobody who can still sign
 in has it, `hd agent set-role <e-mail> Administrator` gives it back; the command line is not
@@ -802,7 +806,7 @@ the provider cannot be reached, or its settings were removed, while local sign-i
    kubectl -n helpdesk exec deploy/hd-core -- hd agent set-password agent@example.com   # generated and printed
    ```
 
-2. That agent signs in with the password.
+2. That agent signs in with the password, and chooses one of their own.
 
 The core starts even with local sign-in off and no identity provider configured, so that `hd` can
 be run in its container; it then logs an error, and the sign-in page says that nobody can sign in
