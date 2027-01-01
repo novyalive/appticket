@@ -22,10 +22,10 @@ the addresses the controller's pods connect from in core.signIn.trustedProxies
 
 {{- $installationKey := include "hd.installationKeySecret" . | fromYaml }}
 {{- if (.Values.core.installationKey | default dict).existingSecret }}
-The installation's key, which encrypts the secrets kept in the database, is in the Secret
+The installation's key, which encrypts the secrets of agents' apps, is in the Secret
 {{ $installationKey.secret }}.
 {{- else }}
-The installation's key, which encrypts the secrets kept in the database, was generated into the
+The installation's key, which encrypts the secrets of agents' apps, was generated into the
 Secret {{ $installationKey.secret }}, which upgrades keep and `helm uninstall` leaves. A
 tool that renders the chart without reading the cluster, such as Argo CD, generates another key at
 every render and needs a Secret of your own instead: core.installationKey.existingSecret

@@ -29,7 +29,8 @@ A new install with real mail, in this order; each step's section has its command
 3. Create [the namespace](#the-namespace) `helpdesk`.
 4. Create the [Secrets](#secrets-to-create) the install names: the mail Secret, the TLS Secret
    for a certificate of your own, and the database's for a database of your own. A tool that renders
-   the chart without reading the cluster needs [two more](#gitops-tools-argo-cd).
+   the chart without reading the cluster needs the installation's key too and, with the chart's own
+   PostgreSQL, its password ([GitOps tools](#gitops-tools-argo-cd)).
 5. Write `my-values.yaml`, with the addresses of the ingress controller's pods as trusted
    proxies and, with ingress-nginx, the annotation that lets imports of 10 MiB through, and
    install the chart ([Install](#install)).
@@ -86,6 +87,8 @@ And, each only for what uses it:
 - For `networkPolicy.enabled`, a network plugin (CNI) that enforces NetworkPolicies, such as
   Calico or Cilium: Kubernetes accepts the chart's policies whatever the plugin, and one that does
   not enforce them, such as flannel alone, lets every connection through.
+- For a Secret of your own with [the installation's key](#the-installations-key), `openssl`, which makes
+  the key.
 - For the Assistant, a model service: an endpoint that the Assistant's pod reaches, such as a
   self-hosted model, or a hosted provider and its API key
   ([The Assistant](deploy.md#the-assistant)).
@@ -401,7 +404,7 @@ owned by the user `hd`.
 
 ### The installation's key
 
-The key encrypts the secrets that the core keeps in the database
+The key encrypts the secrets of agents' apps
 ([The installation's key](deploy.md#the-installations-key)). On the first install, or the first upgrade
 to a chart that has it, the chart generates it into the Secret `hd-installation-key`; upgrades find that
 Secret and keep what it holds, and `helm uninstall` leaves it, so that installing again under the same
@@ -439,7 +442,34 @@ core:
 ```
 
 The core reads the key as it starts: after a change of the Secret,
-`kubectl -n helpdesk rollout restart deploy/hd-core`.
+`kubectl -n helpdesk rollout restart deploy/hd-core`. Where the Secret, or the key in it, is not there, the
+core starts all the same and says that the key is missing.
+
+**The Secret that the chart generates does not change.** It is immutable: the cluster refuses another key in
+it, which the running core would not notice, and which would be there in the place of the right one at its
+next start. Another key is given on purpose only, once the one in use is lost for good: what was encrypted
+with that one is then read no more. Delete the Secret:
+
+```sh
+kubectl -n helpdesk delete secret hd-installation-key
+```
+
+Upgrade the release to the version it has, with its values ([Upgrades](#upgrades)): the chart generates
+another key. Then start the core with it, and have it take the place of the one before:
+
+```sh
+kubectl -n helpdesk scale deploy/hd-core --replicas=0
+kubectl -n helpdesk wait --for=delete pod -l app.kubernetes.io/component=core --timeout=120s
+kubectl -n helpdesk scale deploy/hd-core --replicas=1
+kubectl -n helpdesk rollout status deploy/hd-core --timeout=300s
+kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
+```
+
+To give back a key of which there is a copy, name a Secret of your own with it instead.
+
+`helm upgrade --dry-run=server` and `helm get manifest` print what the chart renders, the generated key and
+the generated password included, and the release's history in the cluster holds it. Add `--hide-secret` to the
+dry run, from Helm 3.15 on, before its output goes anywhere else.
 
 ### The upgrade guard
 
@@ -496,7 +526,7 @@ the guard finds nothing and refuses nothing:
 - **`helm template`**, and **`helm upgrade --dry-run`** unless it is `--dry-run=server`, which
   reads the cluster and shows the guard's answer without changing anything. `--dry-run=server`
   needs Helm 3.13 or later: earlier versions have only the dry run that does not read the
-  cluster.
+  cluster. It prints the generated Secrets too, unless `--hide-secret` is there, from Helm 3.15 on.
 
 ### HTTPS
 
@@ -631,8 +661,9 @@ not happen:
   ```
 
 - **The generated installation's key is not found** ([The installation's key](#the-installations-key)):
-  in every database mode the chart would generate another key at every sync, and a core that starts with
-  it says that it is not the one used before, and reads nothing of what was encrypted. Create a Secret of
+  in every database mode the chart would generate another key at every sync. The cluster refuses it, as the
+  generated Secret is immutable, and the sync fails; a tool that deletes the Secret and makes it again gives
+  the core a key that is not the one used before, at its next start and not earlier. Create a Secret of
   your own before the first sync, or before the first one with a chart that has the key, as
   [The installation's key](#the-installations-key) says, and name it in
   `core.installationKey.existingSecret`. For a release that Helm installed before, put in it the key of
@@ -651,8 +682,7 @@ postgresql:
 ```
 
 With `cloudnativepg` and `external`, the mode and the installation's key are all there is to set. A
-release that moves to 0.4.0
-under such a tool sets the mode **before** it moves
+release that moves to 0.4.0 under such a tool sets the mode **before** it moves
 ([Upgrading from 0.3](#upgrading-from-03-standalone-is-the-default-database-mode)).
 
 ## Staging with the test mail server

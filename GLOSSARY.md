@@ -456,7 +456,7 @@ or informational, as syslog names them.
 _Avoid_: Priority (that is a ticket's), level, importance
 
 **Installation's key**:
-What the secrets that the help desk keeps and has to read back are encrypted with. Whoever runs the help desk
+What the secrets of agents' authenticator apps are encrypted with in the database. Whoever runs the help desk
 gives it to the core and keeps a copy; the database never has it.
 _Avoid_: Master key, encryption password, secret key
 

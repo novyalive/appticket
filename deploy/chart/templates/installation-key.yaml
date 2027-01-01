@@ -29,6 +29,9 @@ metadata:
     # again under the same release name takes it back.
     helm.sh/resource-policy: keep
 type: Opaque
+# The cluster refuses another key in this Secret: the core would go on with the one it started with, and have
+# the other from its next start. docs/kubernetes.md, "The installation's key", says how to give one on purpose.
+immutable: true
 data:
   {{ $secretKey }}: {{ $key | quote }}
 {{- end }}

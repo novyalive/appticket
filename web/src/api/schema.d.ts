@@ -751,7 +751,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Whether the installation has the key that encrypts the secrets kept in the database, and whether it is the
+         * Whether the installation has the key that encrypts the secrets of agents' apps, and whether it is the
          *     one used before. Shown with the state of the mail and of signing in; the key comes with the deployment and
          *     is in no answer.
          */
@@ -5613,7 +5613,7 @@ export interface components {
          * @enum {string}
          */
         InboxTimeLimitState: "in_time" | "near" | "past";
-        /** @description How the key that encrypts the secrets kept in the database is. */
+        /** @description How the key that encrypts the secrets of agents' apps is. */
         InstallationKeyAnswer: {
             state: components["schemas"]["InstallationKeyState"];
         };

@@ -1,4 +1,4 @@
--- The installation's key encrypts the secrets the core keeps of others, and comes with the deployment: it is
+-- The installation's key encrypts the secrets of agents' apps, and comes with the deployment: it is
 -- never here (docs/domain-rules.md, "The installation's key"). What is here is a value derived from the one in
 -- use, one way and for this alone, by which a core that starts knows whether its key is the same. There is no
 -- row until a core first starts with a key.

@@ -1,6 +1,6 @@
-//! The installation's key (docs/domain-rules.md, "The installation's key"): the one place where a secret that
-//! the core keeps of someone, and has to read back, is encrypted and decrypted. The key comes with the
-//! deployment and is never in the database, so that neither the database nor a dump of it gives the secrets.
+//! The installation's key (docs/domain-rules.md, "The installation's key"): the one place where the secrets of
+//! agents' apps are encrypted and decrypted. The key comes with the deployment and is never in the database, so
+//! that neither the database nor a dump of it gives them.
 //!
 //! What the database has is a check value, derived from the key in use one way and for that alone. A core that
 //! starts without a key, or with another one, says so and goes on: it encrypts nothing until the right key is
@@ -79,7 +79,7 @@ impl State {
         match self {
             State::Working => None,
             State::NeverGiven => Some(
-                "the installation has no key for the secrets it keeps encrypted: make one and give it in \
+                "the installation has no key for the secrets of agents' apps: make one and give it in \
                  HD_INSTALLATION_KEY or HD_INSTALLATION_KEY_FILE (docs/deploy.md, \"The installation's key\")",
             ),
             State::NoLongerGiven => Some(
@@ -131,17 +131,25 @@ impl InstallationKey {
     /// The key that `given` has, if any. One that is not 64 hexadecimal digits is refused, without saying
     /// anything of it.
     pub fn read(given: secret::InstallationKey) -> anyhow::Result<InstallationKey> {
-        let Some(digits) = given.read()? else {
+        let not_a_key = || {
+            anyhow::anyhow!(
+                "{SETTING} is not a key: it is to be 64 hexadecimal digits, as `openssl rand -hex 32` makes \
+                 them, in {SETTING} or in the file that {SETTING}_FILE names"
+            )
+        };
+        let given = given.read().map_err(|why| {
+            // A file that is not even a text, such as the 32 bytes themselves.
+            let no_text = why
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::InvalidData);
+            if no_text { not_a_key() } else { why }
+        })?;
+        let Some(digits) = given else {
             return Ok(InstallationKey(None));
         };
         let mut key = [0; 32];
         // The error would tell the digit that is wrong.
-        if hex::decode_to_slice(digits, &mut key).is_err() {
-            anyhow::bail!(
-                "{SETTING} is not a key: it is to be 64 hexadecimal digits, as `openssl rand -hex 32` makes \
-                 them, in {SETTING} or in the file that {SETTING}_FILE names"
-            );
-        }
+        hex::decode_to_slice(digits, &mut key).map_err(|_| not_a_key())?;
         Ok(InstallationKey(Some(Arc::new(Derived::from(&key)))))
     }
 
@@ -285,7 +293,7 @@ impl Derived {
     /// Makes it the key in use where there is none yet, and says whether it is the one in use, which stays so
     /// until `tx` ends. Of two cores that start together with a key each, the first to come decides.
     async fn remember(&self, tx: &mut PgConnection) -> sqlx::Result<bool> {
-        self.first(tx).await?;
+        self.insert_if_none(tx).await?;
         let in_use: Vec<u8> =
             sqlx::query_scalar("SELECT check_value FROM installation_key FOR SHARE")
                 .fetch_one(tx)
@@ -295,7 +303,7 @@ impl Derived {
 
     /// The same for whoever then changes it, with since when a core starts with another key.
     async fn hold(&self, tx: &mut PgConnection) -> sqlx::Result<(bool, Option<OffsetDateTime>)> {
-        self.first(tx).await?;
+        self.insert_if_none(tx).await?;
         let (in_use, other_since): (Vec<u8>, _) =
             sqlx::query_as("SELECT check_value, other_key_since FROM installation_key FOR UPDATE")
                 .fetch_one(tx)
@@ -303,7 +311,7 @@ impl Derived {
         Ok((self.check_value[..] == in_use, other_since))
     }
 
-    async fn first(&self, tx: &mut PgConnection) -> sqlx::Result<()> {
+    async fn insert_if_none(&self, tx: &mut PgConnection) -> sqlx::Result<()> {
         sqlx::query(
             "INSERT INTO installation_key (check_value) VALUES ($1) ON CONFLICT DO NOTHING",
         )
@@ -410,6 +418,31 @@ mod tests {
         }
     }
 
+    /// A file that is no key is told as any other, and no error has its path: somebody may have given the key
+    /// itself in its place.
+    #[test]
+    fn a_file_that_holds_no_key_is_refused_without_its_path() {
+        let file = std::env::temp_dir().join(format!("hd-installation-key-{}", Uuid::new_v4()));
+        let refused = |file: &std::path::Path| {
+            let given = secret::InstallationKey::from_file(file.to_owned());
+            let why = format!("{:?}", InstallationKey::read(given).unwrap_err());
+            let name = file.file_name().unwrap().to_str().unwrap();
+            assert!(!why.contains(name), "{why}");
+            assert!(why.contains("HD_INSTALLATION_KEY_FILE"), "{why}");
+            why
+        };
+        for no_key in [&[0xff; 32][..], b"four tall lamps"] {
+            std::fs::write(&file, no_key).unwrap();
+            let why = refused(&file);
+            assert!(why.contains("64 hexadecimal digits"), "{why}");
+        }
+        std::fs::write(&file, "\n").unwrap();
+        assert!(refused(&file).contains("is empty"));
+        std::fs::remove_file(&file).unwrap();
+        assert!(refused(&file).contains("reading the file"));
+        refused(std::path::Path::new(DIGITS));
+    }
+
     #[test]
     fn the_key_is_not_written_out() {
         assert_eq!(format!("{:?}", key(DIGITS)), r#"InstallationKey("***")"#);
@@ -419,8 +452,8 @@ mod tests {
         );
     }
 
-    /// Both values were made with another library (Node's crypto), as docs/domain-rules.md says: what is
-    /// stored is read, and the key in use known again, by every later version.
+    /// Both values were made with another library (Node's crypto), as this module's documentation and the
+    /// constants above say: what is stored is read, and the key in use known again, by every later version.
     #[test]
     fn the_form_stored_stays_the_same() {
         let stored = "01000102030405060708090a0b993b6f7dd96d982ea4691363f154dc46078265a1ce5b866e99afc279\

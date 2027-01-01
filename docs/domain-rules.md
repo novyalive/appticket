@@ -360,9 +360,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 
 ## The installation's key
 
-- A secret that the core keeps of someone and has to read back, as a password or a token is not, is
-  encrypted with the installation's key. The key comes with the deployment and is never in the database, nor
-  in a dump of it, and no log line, answer or error holds it.
+- The secrets of agents' authenticator apps, which the core has to read back to check a code, are encrypted
+  with the installation's key. The key comes with the deployment and is never in the database, nor in a dump
+  of it, and no log line, answer or error holds it.
 - A secret is encrypted for whom it belongs to and for what it is: moved to somebody else, used for something
   else or changed, it is not read.
 - The first key an installation is given is the one it uses. The database has a value derived from it, which

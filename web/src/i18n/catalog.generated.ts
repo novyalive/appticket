@@ -2499,7 +2499,7 @@ export interface Messages {
   "installationKey.what.working": { plural: false; placeholders: never; tags: never }
   "installationKey.what.never_given": { plural: false; placeholders: "setting"; tags: never }
   "installationKey.what.no_longer_given": { plural: false; placeholders: "setting"; tags: never }
-  "installationKey.what.not_the_one_before": { plural: false; placeholders: "setting"; tags: never }
+  "installationKey.what.not_the_one_before": { plural: false; placeholders: "command" | "setting"; tags: never }
   "mailState.working": { plural: false; placeholders: never; tags: never }
   "mailState.failing": { plural: false; placeholders: never; tags: never }
   "mailState.lastFailed": { plural: false; placeholders: never; tags: never }

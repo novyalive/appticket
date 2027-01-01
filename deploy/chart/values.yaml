@@ -74,7 +74,7 @@ core:
     # (core.resources) needs more memory.
     maxMessageBytes: 26214400
 
-  # HD_INSTALLATION_KEY: the key that encrypts the secrets the core keeps in the database
+  # HD_INSTALLATION_KEY: the key that encrypts the secrets of agents' apps
   # (docs/deploy.md, "The installation's key"). Empty: the chart generates it into the Secret
   # <release>-installation-key, which upgrades keep and `helm uninstall` leaves. A tool that
   # renders the chart without reading the cluster, such as Argo CD, would generate another one at

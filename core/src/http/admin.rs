@@ -773,13 +773,13 @@ async fn identity_provider_state(
     }))
 }
 
-/// How the key that encrypts the secrets kept in the database is.
+/// How the key that encrypts the secrets of agents' apps is.
 #[derive(Serialize, ToSchema)]
 pub struct InstallationKeyAnswer {
     state: crate::installation_key::State,
 }
 
-/// Whether the installation has the key that encrypts the secrets kept in the database, and whether it is the
+/// Whether the installation has the key that encrypts the secrets of agents' apps, and whether it is the
 /// one used before. Shown with the state of the mail and of signing in; the key comes with the deployment and
 /// is in no answer.
 #[utoipa::path(get, path = "/api/admin/installation-key", tag = "admin",

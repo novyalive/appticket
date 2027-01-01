@@ -41,7 +41,7 @@ export type DraftMode = Schemas['DraftMode']
 export type FoundRequester = Schemas['FoundRequester']
 export type FailingReply = Schemas['FailingReply']
 export type IdentityProviderState = Schemas['IdentityProviderState']
-export type InstallationKey = Schemas['InstallationKeyAnswer']
+export type InstallationKeyAnswer = Schemas['InstallationKeyAnswer']
 export type ImportFile = Schemas['ImportFile']
 export type ImportKind = Schemas['ImportKind']
 export type ImportReport = Schemas['ImportReport']
@@ -1455,7 +1455,7 @@ export function getMailState(ownRefresh: OwnRefresh = false): Promise<MailState>
 }
 
 /** How the installation's key that the core has stands to the one in use. */
-export function getInstallationKeyState(ownRefresh: OwnRefresh = false): Promise<InstallationKey> {
+export function getInstallationKeyState(ownRefresh: OwnRefresh = false): Promise<InstallationKeyAnswer> {
   return json('GET', '/api/admin/installation-key', undefined, { ownRefresh })
 }
 

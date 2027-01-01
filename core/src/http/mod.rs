@@ -373,7 +373,7 @@ pub struct AppState {
     pub sign_in_limits: SignInLimits,
     /// How long agents' sessions last.
     pub session_limits: SessionLimits,
-    /// What encrypts the secrets the core keeps of others.
+    /// What encrypts the secrets of agents' apps.
     pub installation_key: InstallationKey,
     /// The reverse proxies whose forwarded client addresses are believed.
     pub trusted_proxies: TrustedProxies,
