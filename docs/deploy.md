@@ -1038,7 +1038,7 @@ internal identifiers, which the [activity record](guide/administration.md#activi
 this order:
 
 1. [Make the list](#the-list-of-whom-to-anonymise-again), before the restore: the core's log goes with its container.
-2. [Take off it the customers that somebody had left](#who-had-left-a-customer) before they were anonymised.
+2. [Take off it those that somebody or a ticket had left](#who-or-what-had-left-them) before they were anonymised.
 3. Restore, and [anonymise again](#anonymising-again) before the core starts.
 4. [Look for what else came back](#what-else-came-back).
 
@@ -1102,11 +1102,16 @@ requester 0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11
 customer 5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20
 ```
 
-#### Who had left a customer
+#### Who or what had left them
 
-Anonymising a customer takes its requesters and its tickets **as the backup has them**. A requester, or a ticket, that
-was moved to another customer after the backup and before the anonymising is back at the customer, and would go with it
-for good, though nobody asked for that. So look for the moves before you anonymise a customer again:
+Anonymising takes the tickets of a requester, and the requesters and the tickets of a customer, **as the backup has
+them**. What was moved to another customer after the backup and before the anonymising is back where it was, and would
+go for good, though nobody asked for that:
+
+- a requester, who moves with all their tickets, is back at the customer they had left;
+- a ticket that was moved without its requester is back at the customer, and is that requester's again.
+
+So look for the moves before you anonymise anybody again:
 
 - **Requesters**: this shows the entries of a move that name a customer on the list. One that has it in `before` is of a
   requester (`concerns_id`) who left it, and `after` has where they went.
@@ -1121,17 +1126,25 @@ for good, though nobody asked for that. So look for the moves before you anonymi
 - **Single tickets**: a move has an entry, `ticket.customer_changed`, only while [the work on
   tickets](guide/administration.md#the-work-on-tickets) is recorded. It is never in the core's log, only in an export
   and, if it is sent that category, on the syslog server. If yours was not recorded, ask the agents who followed that
-  customer; while the old database answers, the history of a ticket has the move too.
+  customer or that requester; while the old database answers, the history of a ticket has the move too.
 
-If somebody or something had left a customer after the backup:
+  The entry has the ticket's number and the customers, and not whose ticket it was. The command tells you that: run
+  without `--end-first`, it changes nothing of whoever has a ticket that is not closed, and names those tickets by
+  number. **Every ticket moved without its requester is among them**, as a closed ticket does not move by itself. So
+  compare those numbers with the moves before you add `--end-first`.
 
-1. Take that customer off `again.txt`, and go on with the others. What was on its way to its people when the backup was
+If somebody or something had left one on the list after the backup:
+
+1. Take that requester or customer off `again.txt`, and go on with the others. A requester whose ticket had left goes
+   with their customer too: take it off as well, if it is on the list. What was on its way to them when the backup was
    made leaves as the core starts.
-2. Once the core runs, make the move again: of the requester from their page, of the ticket from its own.
-3. Then anonymise the customer again, by itself: `hd personal-data anonymise-again --customer IDENTIFIER`.
+2. Once the core runs, make the move again: of the requester from their page, of the ticket from its own, without its
+   requester.
+3. Then anonymise whom you had taken off, by themselves: `hd personal-data anonymise-again`, with
+   `--requester IDENTIFIER` or `--customer IDENTIFIER`.
 
-Without `--end-first` the command says of a customer that was active in the backup, or had tickets open, how many
-requesters and tickets would go with it. **If they are more than you expect, look for a move before you go on.**
+Without `--end-first` the command also says how many tickets would go with each that is not ready, and how many
+requesters with a customer. **If they are more than you expect, look for a move before you go on.**
 
 #### Anonymising again
 
@@ -1154,7 +1167,8 @@ customer 5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20: not anonymised: it is active, and
   What stays, and may say who it was:
   - the name of its SLA, to change if it does: Brightfield Gold
 requester 0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11: anonymised
-1 anonymised, 0 already, 0 skipped, 1 left
+requester 9b2e7d04-6c35-4f18-8a7e-2d5c1b0f4e63: not anonymised: they have not departed, and 1 ticket is not closed (#1057); with them would go 3 tickets; nothing was changed
+1 anonymised, 0 already, 0 skipped, 2 left
 ```
 
 - **Who was still there when the backup was made** is left as they are, and the command says why: a requester who had
@@ -1163,7 +1177,7 @@ requester 0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11: anonymised
   gets an e-mail about it, and no add-on is told. The history of those tickets says that they were closed, and not by
   whom.
 - **It cannot be undone,** and the command asks for no name: check that the list is the one you made, and that [nobody
-  had left those customers](#who-had-left-a-customer).
+  and no ticket had left them](#who-or-what-had-left-them).
 - **What stays** is said for each, as by `hd requester anonymise` and `hd customer anonymise`: the tickets of others to
   read, and the names of the help desk's that may say which customer it was. They are the names of when the backup was
   made.

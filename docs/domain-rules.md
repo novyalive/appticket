@@ -1007,9 +1007,9 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 - In the statistics such a ticket is as one closed without being resolved: it does not count as resolved by that, and
   its deadlines that had not ended end as it is closed. One past its due instant by then is missed, though the ticket
   may have been solved in time after the backup was made; one not missed counts neither as met nor as missed.
-- A customer goes with the requesters and the tickets that the backup has at it, also one moved to another customer
-  since: the command says how many they are before it ends anything, and whoever runs the help desk makes that move
-  again first. It says too what stays and may say who it was, and never the name of whom it anonymises.
+- A customer goes with the requesters and the tickets that the backup has at it, and a requester with the tickets that
+  it has as theirs, also one moved to another customer since: the command says how many they are, and names the tickets
+  not closed, before it ends anything, and whoever runs the help desk makes that move again first. It says too what stays and may say who it was, and never the name of whom it anonymises.
 - The entries of what was repeated say so, and that it was the command line.
 
 ### A customer

@@ -382,6 +382,11 @@ impl Concerns {
         Ok(())
     }
 
+    /// How many tickets of theirs go with them, in words.
+    fn own_tickets(&self) -> String {
+        counted(self.tickets, "ticket", "tickets")
+    }
+
     /// What stays and may say who they are, a line each; `those` are the tickets of others they wrote on, and
     /// what to do with them.
     fn stays(&self, those: &str) -> Vec<String> {

@@ -219,7 +219,7 @@ impl Extent {
         format!(
             "{} and {}",
             counted(concerns.requesters, "requester", "requesters"),
-            counted(concerns.of_requesters.tickets, "ticket", "tickets")
+            concerns.of_requesters.own_tickets()
         )
     }
 
