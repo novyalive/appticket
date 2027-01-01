@@ -84,6 +84,7 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   passage_changed: 'error.passageChanged',
   // The panel reads what it concerns again, and shows it.
   anonymising_changed: 'error.anonymisingChanged',
+  already_anonymised: 'error.alreadyAnonymised',
   too_many_syslog_tries: 'error.tooManySyslogTries',
 }
 

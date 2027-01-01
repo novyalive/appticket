@@ -2,25 +2,27 @@
 // data: what goes, what stays and is to be checked, and their name to type, as it cannot be undone. Who they
 // are, and how the core is asked, is given by the page it opens on.
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { canBeAnonymised, isTheName, nothingToCheck, type ToCheck } from './anonymising'
-import { Refused, Unauthorized, type AnonymisingConcerns, type AnonymisingPreview } from './api/client'
+import { afterFailure, canBeAnonymised, isTheName, nothingToCheck, type ToCheck } from './anonymising'
+import { Unauthorized, type AnonymisingConcerns, type AnonymisingPreview } from './api/client'
 import { Dialog } from './Dialog'
 import { useI18n } from './i18n/context'
 import { ticketHref } from './route'
 
-export function AnonymisePanel({ preview, who, missing, onConfirm, onRead, onDone, fallback, onClosed, onSignedOut }: {
-  /** What it concerns, as last read. */
+export function AnonymisePanel({ preview, confirmed, toCheck, who, missing, onConfirm, onRead, fallback, onClosed, onSignedOut }: {
+  /** What it concerns, as last read; once they are anonymised, whoever did it, the panel says so. */
   preview: AnonymisingPreview
+  /** Whether `onConfirm` did it. */
+  confirmed: boolean
+  /** What the agent has to check once it is done, or null when they confirmed nothing. */
+  toCheck: ToCheck | null
   /** What goes of who they are, in a few words. */
   who: string
   /** Why it cannot be done as they are now. */
   missing: ReactNode
   /** Asks the core to do it, for what the agent saw. */
   onConfirm: (name: string, seen: AnonymisingConcerns) => Promise<void>
-  /** Reads `preview` again. */
-  onRead: () => Promise<void>
-  /** It is done, for what the agent saw. */
-  onDone: (seen: AnonymisingConcerns) => void
+  /** Reads `preview` again, and returns it, or as it was when it cannot be read. */
+  onRead: () => Promise<AnonymisingPreview>
   /** What takes the keyboard back when it closes, if what opened it is gone. */
   fallback: RefObject<HTMLElement | null>
   onClosed: () => void
@@ -32,11 +34,11 @@ export function AnonymisePanel({ preview, who, missing, onConfirm, onRead, onDon
   const [wrongName, setWrongName] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const [done, setDone] = useState<AnonymisingConcerns | null>(null)
   const start = useRef<HTMLHeadingElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const { name, concerns } = preview
   const ready = canBeAnonymised(preview)
+  const done = confirmed || preview.anonymised_at !== null
 
   // It starts at what is to be read, and again once it is done.
   useEffect(() => { start.current?.focus() }, [done])
@@ -58,17 +60,16 @@ export function AnonymisePanel({ preview, who, missing, onConfirm, onRead, onDon
     setBusy(true)
     try {
       await onConfirm(typed, concerns)
-      setDone(concerns)
-      onDone(concerns)
     } catch (e) {
       if (e instanceof Unauthorized) return onSignedOut()
-      setError(e)
-      if (e instanceof Refused) {
-        // Something is not as it was: it is read again, and confirmed again from the start.
-        await onRead()
+      // Something is not as it was, or the answer was lost and it may be done: it is read again.
+      const after = afterFailure(e, preview, await onRead())
+      setError(after.error)
+      if (after.again) {
+        // And confirmed again from the start.
         setTyped('')
         start.current?.focus()
-      }
+      } else field.current?.focus()
     } finally {
       setBusy(false)
     }
@@ -87,7 +88,7 @@ export function AnonymisePanel({ preview, who, missing, onConfirm, onRead, onDon
         <>
           <div className="fields">
             <p>{t('anonymising.gone')}</p>
-            <LeftToCheck check={done} />
+            <LeftToCheck check={toCheck} already={!confirmed} />
           </div>
           <footer>
             <button type="button" className="primary" onClick={close}>{t('action.close')}</button>
@@ -96,7 +97,6 @@ export function AnonymisePanel({ preview, who, missing, onConfirm, onRead, onDon
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); void confirm() }}>
           <div className="fields">
-            {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
             {ready ? <>
               <Goes who={who} concerns={concerns} />
               {!nothingToCheck(concerns) && (
@@ -119,6 +119,7 @@ export function AnonymisePanel({ preview, who, missing, onConfirm, onRead, onDon
             </> : missing}
           </div>
           <footer>
+            {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
             <button type="button" className="quiet" disabled={busy} onClick={close}>{t('action.cancel')}</button>
             {/* Not the form's own, which is drawn as what is expected to be done. */}
             {ready && <button type="button" className="danger" disabled={busy} onClick={() => void confirm()}>{t('anonymising.confirm')}</button>}
@@ -161,12 +162,17 @@ function Stays({ check }: { check: ToCheck }) {
   )
 }
 
-/** Once it is done: what the agent still has to check, which no page can tell later. */
-export function LeftToCheck({ check }: { check: ToCheck }) {
+/**
+ * Once it is done: what the agent still has to check, which no page can tell later. `already` when it was found
+ * done, and perhaps by somebody else, who may have been shown more than `check`.
+ */
+export function LeftToCheck({ check, already = false }: { check: ToCheck | null; already?: boolean }) {
   const { t } = useI18n()
-  if (nothingToCheck(check)) return <p>{t('anonymising.nothingToCheck')}</p>
+  const nothing = !check || nothingToCheck(check)
+  if (nothing) return <p>{t(already ? 'anonymising.already' : 'anonymising.nothingToCheck')}</p>
   return (
     <>
+      {already && <p>{t('anonymising.already')}</p>}
       <p>{t('anonymising.toCheck')}</p>
       <Stays check={check} />
       <p className="hint">{t('anonymising.keptHere')}</p>

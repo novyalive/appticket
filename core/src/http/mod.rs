@@ -690,6 +690,8 @@ pub enum ApiError {
     PassageChanged,
     /// Anonymising confirmed for something else than what it concerns now.
     AnonymisingChanged(Concerns),
+    /// Anonymising confirmed for who is anonymised already.
+    AlreadyAnonymised,
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -821,6 +823,13 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::CONFLICT,
                     crate::error::Error::AnonymisingChanged(now).to_string(),
+                )
+            }
+            ApiError::AlreadyAnonymised => {
+                code = Some(ProblemCode::AlreadyAnonymised);
+                (
+                    StatusCode::CONFLICT,
+                    "the requester is anonymised already: nothing was changed".to_owned(),
                 )
             }
             ApiError::NotFromOwnPages => {
@@ -1163,6 +1172,8 @@ pub enum ProblemCode {
     /// Anonymising confirmed for something else than what it concerns now, which `error` says in short:
     /// nothing was changed.
     AnonymisingChanged,
+    /// Anonymising confirmed for a requester who is anonymised already: nothing was changed.
+    AlreadyAnonymised,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.
     NotFromOwnPages,

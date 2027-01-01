@@ -176,8 +176,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   and reading the record of it, turning the recording of the work on tickets on and off, creating, changing
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
   system that no customer has yet, registering a customer's mail domain, sending an announcement from a parent
-  ticket, resolving its children and removing a passage from a message or a note, which goes from its copies
-  on other tickets too.
+  ticket, resolving its children, removing a passage from a message or a note, which goes from its copies
+  on other tickets too, and anonymising a requester, who may have written on any customer's tickets.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -848,11 +848,14 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   requester's page, and whoever runs the help desk from the command line (`hd requester anonymise`). Both show
   first whom and what it concerns and want their name typed. It cannot be undone.
 - An agent confirms what they saw: when it concerns something else by then, nothing changes, and they see what
-  it is now and confirm again.
+  it is now and confirm again. An e-mail being sent is waited for, and counts as sent. Whether the agent may do
+  it is asked again once nothing else is changing what it concerns.
 - Once it is done nothing tells on which tickets of others they wrote: the core does not keep the list, which
-  would lead back to the person. Only the browser tab of the agent who did it has it, until it is closed.
+  would lead back to the person. Only the browser tab of an agent who confirmed it has it, until it is closed,
+  also when no answer said whether it was done; it is forgotten when the core answers that it was not.
 - It is for a requester who departed, with every ticket of theirs closed; otherwise it is refused, with the
-  reason, and nothing changes. It is done all at once or not at all, and done again it changes nothing more.
+  reason, and nothing changes. It is done all at once or not at all, and done again it changes nothing more: an
+  agent who confirms it after somebody else is told that it was done already.
 - An anonymised ticket loses its title, its messages, whoever wrote them, with their subjects, senders,
   recipients and identifiers, its internal notes, the agents' drafts and what add-ons proposed there with their
   reasons. Everything else stays as it was: its number, instants, states, priority, topic, customer, assignee,

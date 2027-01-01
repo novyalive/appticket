@@ -22,6 +22,7 @@ use crate::security_record::Recording;
 use crate::testing;
 
 pub(super) const HOLD_TICKET: &str = "SELECT 1 FROM tickets WHERE id = $1 FOR UPDATE";
+pub(super) const HOLD_CUSTOMER: &str = "SELECT 1 FROM customers WHERE id = $1 FOR UPDATE";
 const HOLD_REQUESTER: &str = "SELECT 1 FROM requesters WHERE id = $1 FOR UPDATE";
 
 /// Anonymises the ticket alone, as an answer of the API is given to [`crossed`].
@@ -156,10 +157,20 @@ async fn arriving(db: &PgPool, first: bool) -> (Desk, i64) {
 }
 
 /// A mail server that takes a message and answers only when told to.
-struct Slow {
-    server: AsyncStubTransport,
-    taken: Arc<Notify>,
-    answers: Arc<Notify>,
+pub(super) struct Slow {
+    pub(super) server: AsyncStubTransport,
+    pub(super) taken: Arc<Notify>,
+    pub(super) answers: Arc<Notify>,
+}
+
+impl Slow {
+    pub(super) fn new() -> Slow {
+        Slow {
+            server: AsyncStubTransport::new_ok(),
+            taken: Arc::default(),
+            answers: Arc::default(),
+        }
+    }
 }
 
 impl lettre::AsyncTransport for Slow {
@@ -205,11 +216,7 @@ async fn an_e_mail_being_sent_arrives_and_then_goes(db: PgPool) {
     }
     desk.closes(number).await;
     desk.departs(desk.ada).await;
-    let server = Slow {
-        server: AsyncStubTransport::new_ok(),
-        taken: Arc::default(),
-        answers: Arc::default(),
-    };
+    let server = Slow::new();
     let clock = Clock::shifted();
     let sends = crate::outbound::deliver_due(&db, &server, &clock, None);
     let anonymised = async {
@@ -290,10 +297,7 @@ async fn a_requester_merged_meanwhile_is_not_found(db: PgPool) {
     let number = desk.adas_ticket("one").await;
     desk.closes(number).await;
     desk.departs(desk.ada).await;
-    let hold = (
-        "SELECT 1 FROM customers WHERE id = $1 FOR UPDATE",
-        desk.brightfield,
-    );
+    let hold = (HOLD_CUSTOMER, desk.brightfield);
     let path = format!("/api/requesters/{}/merge", desk.bo);
     let merged = desk
         .marco

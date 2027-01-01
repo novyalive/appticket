@@ -1,8 +1,6 @@
 //! Anonymising requesters and tickets (docs/domain-rules.md, "Anonymising"; ADR 0022): for good, what tells
 //! who a person was and every text of their tickets goes from everywhere the core keeps it, and the rows stay
-//! for what the statistics count. [`anonymise`] is the one way to do it, for a ticket as for many requesters.
-
-use std::collections::BTreeSet;
+//! for what the statistics count. [`empty`] is the one way to do it, for a ticket as for many requesters.
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -10,7 +8,9 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::actor::Actor;
 use crate::error::{Error, Result, rule};
+use crate::roles::Permission;
 use crate::security_record::{self, Concerned, Recording, What};
 use crate::triage::attributed_customer;
 
@@ -104,15 +104,18 @@ pub struct Extent {
 
 /// What goes for good when someone is anonymised, and what stays and may say who they are. Tickets are given by
 /// number, in order.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 #[schema(as = AnonymisingConcerns)]
 pub struct Concerns {
     /// How many tickets of theirs lose their title and every text.
+    #[sqlx(skip)]
     tickets: i64,
     /// How many messages are emptied: those on their tickets, whoever wrote them, and those they wrote
     /// elsewhere, on tickets of others or on none.
+    #[sqlx(skip)]
     messages: i64,
     /// How many internal notes are emptied, all on their tickets.
+    #[sqlx(skip)]
     notes: i64,
     /// The tickets of others that have messages of theirs: what others wrote there stays.
     on_tickets_of_others: Vec<i64>,
@@ -127,18 +130,6 @@ pub struct Concerns {
     /// whose it was.
     unclear_on: Vec<i64>,
     /// How many of these messages are on no ticket.
-    unclear_elsewhere: i64,
-}
-
-/// The part of [`Concerns`] that the messages on no ticket of theirs, and those not sent, tell.
-#[derive(sqlx::FromRow)]
-struct Messages {
-    on_tickets_of_others: Vec<i64>,
-    waiting_in_the_inbox: i64,
-    not_sent: i64,
-    /// The tickets opened from an address of theirs that are not theirs any more.
-    opened_by_them: Vec<i64>,
-    unclear_on: Vec<i64>,
     unclear_elsewhere: i64,
 }
 
@@ -207,15 +198,18 @@ async fn extent_in(tx: &mut Transaction<'_, Postgres>, requester: Uuid) -> Resul
     .bind(requester)
     .fetch_all(&mut **tx)
     .await?;
-    let messages: Messages = sqlx::query_as(concat!(
+    extent.concerns = sqlx::query_as(concat!(
         "SELECT coalesce(array_agg(DISTINCT number ORDER BY number) FILTER (
                     WHERE theirs AND inbound AND on_one_of_others), '{}') AS on_tickets_of_others,
                 count(*) FILTER (WHERE theirs AND inbound AND ticket_id IS NULL
                                        AND discarded_at IS NULL) AS waiting_in_the_inbox,
                 count(*) FILTER (WHERE NOT inbound AND (theirs OR on_their_own) AND sent_at IS NULL
                                        AND sent_with IS NULL) AS not_sent,
-                coalesce(array_agg(DISTINCT number ORDER BY number) FILTER (
-                    WHERE (theirs OR unclear) AND on_one_of_others AND opened), '{}') AS opened_by_them,
+                ARRAY(SELECT DISTINCT title FROM unnest(
+                          $4 || coalesce(array_agg(number) FILTER (
+                                    WHERE (theirs OR unclear) AND on_one_of_others AND opened), '{}'))
+                          AS titles (title)
+                      ORDER BY title) AS titles_that_stay,
                 coalesce(array_agg(DISTINCT number ORDER BY number) FILTER (
                     WHERE unclear AND on_one_of_others), '{}') AS unclear_on,
                 count(*) FILTER (WHERE unclear AND ticket_id IS NULL) AS unclear_elsewhere
@@ -244,23 +238,12 @@ async fn extent_in(tx: &mut Transaction<'_, Postgres>, requester: Uuid) -> Resul
     .bind(&theirs.addresses)
     .bind(&theirs.requesters)
     .bind(requester)
+    .bind(follow_theirs)
     .fetch_one(&mut **tx)
     .await?;
-    let titles: BTreeSet<i64> = follow_theirs
-        .into_iter()
-        .chain(messages.opened_by_them)
-        .collect();
-    extent.concerns = Concerns {
-        tickets: own.len() as i64,
-        messages: emptied.len() as i64,
-        notes,
-        on_tickets_of_others: messages.on_tickets_of_others,
-        waiting_in_the_inbox: messages.waiting_in_the_inbox,
-        not_sent: messages.not_sent,
-        titles_that_stay: titles.into_iter().collect(),
-        unclear_on: messages.unclear_on,
-        unclear_elsewhere: messages.unclear_elsewhere,
-    };
+    extent.concerns.tickets = own.len() as i64;
+    extent.concerns.messages = emptied.len() as i64;
+    extent.concerns.notes = notes;
     Ok(extent)
 }
 
@@ -388,6 +371,14 @@ fn require_closed(not_closed: &[i64]) -> Result<()> {
     ))
 }
 
+/// Fails unless `typed` is `name`, the one to type.
+fn require_name(typed: &str, name: &str) -> Result<()> {
+    if shown(typed) == name {
+        return Ok(());
+    }
+    rule("that is not the requester's name, which is to be typed as shown: nothing was changed")
+}
+
 /// Whether [`requester`] did anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Done {
@@ -407,39 +398,29 @@ pub async fn requester(
     seen: Option<&Concerns>,
 ) -> Result<Done> {
     let mut tx = db.begin().await?;
-    let read = async |tx: &mut Transaction<'_, Postgres>| -> Result<(String, bool)> {
-        let found: Option<(String, bool)> = sqlx::query_as(concat!(
-            "SELECT ",
-            name_to_type!(),
-            ", r.anonymised_at IS NOT NULL FROM requesters r WHERE r.id = $1"
-        ))
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?;
-        found.ok_or(Error::NotFound("requester"))
+    // A wrong name is refused before anything is waited for, and compared again once all of it is held.
+    let theirs: Option<String> = sqlx::query_scalar(concat!(
+        "SELECT ",
+        name_to_type!(),
+        " FROM requesters r WHERE r.id = $1 AND r.anonymised_at IS NULL"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(theirs) = theirs {
+        require_name(name, &to_type(&theirs, id))?;
+    }
+    let held = hold_and_end_sign_ins(&mut tx, recording.by, &[id], &[]).await?;
+    // Not found when merged into another meanwhile, where all that was theirs is now.
+    let now = extent_in(&mut tx, id).await?;
+    let Some(held) = held else {
+        return Ok(Done::Already);
     };
-    let (theirs, already) = read(&mut tx).await?;
-    if already {
-        return Ok(Done::Already);
+    require_name(name, &now.name)?;
+    if seen.is_some_and(|seen| now.concerns != *seen) {
+        return Err(Error::AnonymisingChanged(now.concerns));
     }
-    if shown(name) != to_type(&theirs, id) {
-        return rule(
-            "that is not the requester's name, which is to be typed as shown: nothing was changed",
-        );
-    }
-    if let Some(seen) = seen {
-        // Held first, so that what is compared is what `anonymise`, which holds the same, then finds.
-        let held = hold(&mut tx, &[id], &[]).await?;
-        let now = extent_in(&mut tx, id).await?.concerns;
-        if held.is_some() && now != *seen {
-            return Err(Error::AnonymisingChanged(now));
-        }
-    }
-    if !anonymise(&mut tx, recording.clock.now(), &[id], &[]).await? {
-        // Anonymised meanwhile, or merged into another, where all that was theirs is now: not found.
-        read(&mut tx).await?;
-        return Ok(Done::Already);
-    }
+    empty(&mut tx, recording.clock.now(), held).await?;
     let what = What::RequesterAnonymised;
     security_record::record_and_commit(tx, recording, what, &Concerned::Requester(id)).await?;
     Ok(Done::Anonymised)
@@ -528,13 +509,17 @@ macro_rules! customer_of_the_address {
 /// them yet.
 ///
 /// Every message is read a few times to find these, however many are anonymised together.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for what the core anonymises by itself")
+)]
 pub(crate) async fn anonymise(
     tx: &mut Transaction<'_, Postgres>,
     at: OffsetDateTime,
     requesters: &[Uuid],
     tickets: &[Uuid],
 ) -> Result<bool> {
-    let Some(held) = hold(tx, requesters, tickets).await? else {
+    let Some(held) = hold_and_end_sign_ins(tx, &Actor::core(), requesters, tickets).await? else {
         return Ok(false);
     };
     empty(tx, at, held).await?;
@@ -550,10 +535,12 @@ struct Held {
     of_others: Vec<Uuid>,
 }
 
-/// Holds what [`anonymise`] is to empty, and ends the sign-ins of `requesters`; none when all of it is
-/// anonymised already. Refused as it is.
-async fn hold(
+/// Holds what is to be emptied of `requesters` and `tickets`, and takes their sign-ins from the requesters, which
+/// come before their tickets in the order of locks. None when all of it is anonymised already. Refused when a
+/// requester has not departed or a ticket is not closed, and when `by` is an agent who by now may no longer do it.
+async fn hold_and_end_sign_ins(
     tx: &mut Transaction<'_, Postgres>,
+    by: &Actor,
     requesters: &[Uuid],
     tickets: &[Uuid],
 ) -> Result<Option<Held>> {
@@ -565,11 +552,13 @@ async fn hold(
     let requesters = lock_requesters(tx, requesters).await?;
     let theirs = Theirs::of(tx, &requesters).await?;
     end_sign_ins(tx, &theirs).await?;
+    crate::agents::require_still(tx, by, Permission::ManagePersonalData, ANONYMISE).await?;
     let own = tickets_of(tx, &requesters, tickets).await?;
     let of_others = lock_tickets(tx, &theirs, &own).await?;
     if requesters.is_empty() && own.is_empty() {
         return Ok(None);
     }
+    lock_messages(tx, &theirs, &own).await?;
     Ok(Some(Held {
         theirs,
         own,
@@ -822,10 +811,32 @@ async fn lock_tickets(
     Ok(of_others)
 }
 
+/// Holds the messages to empty and those that wait to be sent to `theirs`. One being sent is waited for, so that
+/// what is then counted as never to be sent is so.
+async fn lock_messages(
+    tx: &mut Transaction<'_, Postgres>,
+    theirs: &Theirs,
+    own: &[Uuid],
+) -> Result<()> {
+    let to_empty = messages_to_empty(tx, theirs, own).await?;
+    sqlx::query(concat!(
+        "SELECT 1 FROM messages m
+         WHERE m.id = ANY($3) OR (m.direction = 'outbound' AND m.sent_at IS NULL AND ",
+        from_or_to_them!(),
+        ") ORDER BY m.id FOR UPDATE"
+    ))
+    .bind(&theirs.addresses)
+    .bind(&theirs.requesters)
+    .bind(to_empty)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Empties the messages on the tickets `own` and those received from `theirs`, which it returns; takes the
 /// addresses from what was sent to them elsewhere, and the Message-IDs that are gone from what answers them. The
 /// originals still stored of what others wrote there, or in answer, go too: nothing reads them, and their headers
-/// and quotes may tell who it was. A message being sent is waited for.
+/// and quotes may tell who it was.
 async fn empty_messages(
     tx: &mut Transaction<'_, Postgres>,
     at: OffsetDateTime,

@@ -82,7 +82,7 @@ impl Desk {
     }
 
     /// What the command says of `requester` before it asks for the name.
-    pub(super) async fn is_told(&self, requester: Uuid) -> String {
+    async fn is_told(&self, requester: Uuid) -> String {
         self.command(&requester.to_string(), "\n").await.1
     }
 }

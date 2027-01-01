@@ -435,6 +435,34 @@ async fn still_managing_agents(
                 .require_all("manage agents")?;
         }
     }
+    allowed_now(tx, by, acting_agent, Permission::ManageAgents).await
+}
+
+/// Fails unless `by`, when it is an agent, may still make a change that needs `permission` and access to all
+/// customers, and that may have waited since they asked for it: they must be active and signed in. Locks them,
+/// before any ticket. `what` is as for [`CustomerAccess::require_all`].
+pub(crate) async fn require_still(
+    tx: &mut Transaction<'_, Postgres>,
+    by: &Actor,
+    permission: Permission,
+    what: &str,
+) -> Result<()> {
+    let Some(agent) = by.agent_id() else {
+        return Ok(());
+    };
+    lock_signed_in(tx, agent).await?.require_all(what)?;
+    allowed_now(tx, by, agent, permission).await?;
+    Ok(())
+}
+
+/// What the role of the agent `acting_agent`, who is `by` and whom the caller locked, allows now. Fails when it
+/// does not allow `permission`, or when the session they asked from has ended.
+async fn allowed_now(
+    tx: &mut Transaction<'_, Postgres>,
+    by: &Actor,
+    acting_agent: Uuid,
+    permission: Permission,
+) -> Result<Grant> {
     if let Some(session) = by.session() {
         require_session(tx, acting_agent, session).await?;
     }
@@ -446,7 +474,7 @@ async fn still_managing_agents(
     .fetch_one(&mut **tx)
     .await?;
     let allowed = Grant::from_stored(administrator, &permissions);
-    allowed.require(Permission::ManageAgents)?;
+    allowed.require(permission)?;
     Ok(allowed)
 }
 

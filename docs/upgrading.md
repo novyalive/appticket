@@ -152,8 +152,8 @@ the one before may not run on the database they leave: going back then means res
   file's language.
 - `GET /api/requesters/{id}/anonymising-preview` says what anonymising a requester concerns, and
   `POST /api/requesters/{id}/anonymise` does it, given their name and what the preview said. When that is no
-  longer so it is refused (409) with the `code` `anonymising_changed`. Both need the permission
-  `personal_data.manage` and access to all customers.
+  longer so it is refused (409) with the `code` `anonymising_changed`, and with `already_anonymised` when they
+  are anonymised already. Both need the permission `personal_data.manage` and access to all customers.
 - A note, a message, a draft or a proposal on an anonymised ticket, and a change to an anonymised requester, are
   refused (409).
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.

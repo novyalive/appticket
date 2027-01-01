@@ -286,9 +286,10 @@ monitoring workers may apply to turning them on. The guide says what the
 [what to weigh first](guide/administration.md#figures-per-agent).
 
 A third one, `Privacy and security`, holds the permissions to manage personal data
-(`personal_data.manage`), which allows removing passages from messages and notes, and to read the activity
-record (`security_record.view`). Besides it only the Administrator has the first. What removing a passage
-does not reach, backups among it, is in [the guide](guide/tickets.md#removing-a-passage).
+(`personal_data.manage`), which allows removing passages from messages and notes and
+[anonymising requesters](guide/personal-data.md), and to read the activity record (`security_record.view`).
+Besides it only the Administrator has the first. What removing a passage does not reach, backups among it, is
+in [the guide](guide/tickets.md#removing-a-passage).
 
 Controlling assets remotely (`assets.remote_control`) opens the desktop, terminal or files of an
 asset, beside its live details, through an add-on that offers remote access
@@ -845,9 +846,9 @@ statistics stay as they are. Nobody can undo it, and nobody can tell afterwards 
 ([what goes and what stays](domain-rules.md#anonymising)).
 
 An agent who manages personal data does it from the requester's page
-([Personal data](guide/personal-data.md), which also says what to do when a person asks for it). From the
-command line, an agent first closes their tickets and marks them as departed on their page. Then run the command with one of their addresses, or
-with their identifier, the last part of the address of their page:
+([Personal data](guide/personal-data.md), which also says what to do when a person asks for it). You can do it
+from the command line too, once an agent has closed their tickets and marked them as departed on their page. Run
+the command with one of their addresses, or with their identifier, the last part of the address of their page:
 
 ```sh
 kubectl -n helpdesk exec -it deploy/hd-core -- hd requester anonymise ada@example.com

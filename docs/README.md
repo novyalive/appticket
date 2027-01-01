@@ -3,7 +3,7 @@
 For whoever uses the help desk:
 
 - [The guide for agents and administrators](guide/README.md): the inbox, tickets, customers and
-  assets, SLAs, statistics, and the administration.
+  assets, SLAs, statistics, personal data, and the administration.
 - [Glossary](../GLOSSARY.md): the words the product and these pages use.
 
 For whoever installs and runs it:

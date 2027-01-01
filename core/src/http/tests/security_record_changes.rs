@@ -708,12 +708,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             Some(json!({"note_id": note, "start": 11, "passage": "1234"})),
             &["ticket.passage_removed"],
         )),
-        change(
+        once(change(
             "POST /api/requesters/{id}/anonymise",
             format!("{departed}/anonymise"),
             Some(json!({"name": seen["name"], "concerns": seen["concerns"]})),
             &["requester.anonymised"],
-        ),
+        )),
         once(change(
             "GET /api/admin/security-record/export",
             "/api/admin/security-record/export".to_owned(),
