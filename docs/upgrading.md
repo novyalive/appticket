@@ -142,8 +142,10 @@ the one before may not run on the database they leave: going back then means res
   `Anonymised customer 1`.
 - **A restored backup brings back who was anonymised since.** Whoever runs the help desk repeats it with
   [`hd personal-data anonymise-again`](deploy.md#after-a-backup-is-restored), from the identifiers that the activity
-  record gave. They are in the core's log and on a syslog server too: if the help desk has neither kept elsewhere,
-  [set up the syslog server](guide/administration.md#a-copy-on-a-syslog-server) before you anonymise anybody.
+  record gave. A restored record does not have the latest, so they have to be somewhere else: [set up the syslog
+  server](guide/administration.md#a-copy-on-a-syslog-server), which gets them all, before you anonymise anybody, or make
+  an export of the record each time. The core's log has them too, but not those of an `hd` command, which writes them
+  where it is run, nor any while `HD_LOG` leaves out the level `info`.
 - **Closed tickets, departed requesters and discarded messages can be anonymised by themselves,** once a retention
   time has passed: 12 months for tickets and requesters, 30 days for messages, unless changed ([the
   guide](guide/personal-data.md#anonymising-by-itself)). **After the upgrade nothing is removed until somebody has
@@ -234,6 +236,10 @@ below before that too.
   `working`, `never_given`, `no_longer_given` or `not_the_one_before`. It needs the permission `mail.view` and
   access to all customers. `hd installation-key` says the same on the command line, and fails unless the key is
   the right one.
+- In the activity record an entry `requester.anonymised` or `customer.anonymising_began` has `{"repeated": true}` in
+  `after` when it was [done again after a restore](deploy.md#after-a-backup-is-restored). The tickets that were closed
+  for it have `made_by` of the `kind` `nobody` on that change of state in `GET /api/tickets/{number}/history`, where
+  until now only a change of assignee could have it, and no `ticket.state_changed` is sent for them.
 - `GET /api/admin/addons` also gives, for each add-on, `ended_undelivered`, how many events ended undelivered,
   and `ended_undelivered_since`, null while there is none; and `not_answering_since`, null while the add-on
   answers.

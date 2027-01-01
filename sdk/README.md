@@ -144,7 +144,9 @@ A ticket moved from one state to another (`open`, `waiting`, `resolved`, `closed
 the same transaction as the change. A move that leaves the state as it was sends nothing, and a
 closed ticket never moves again. A ticket is closed only once resolved, so an agent who finishes
 with one that is open or waiting sends you two changes, first to `resolved` and then to `closed`; by a
-core older than this rule, one closed from another state sends `closed` alone.
+core older than this rule, one closed from another state sends `closed` alone. Nothing is sent for the one closing
+that nobody works on: whoever runs the help desk closes a ticket, from whatever state, to anonymise somebody again after
+a backup is restored.
 
 ```json
 { "ticket_number": 42, "old_state": "waiting", "new_state": "open",

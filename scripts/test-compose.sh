@@ -1568,7 +1568,7 @@ if ! grep -q "^customer $former: not anonymised: it is active" "$work/again.txt"
   || ! grep -q "^requester $requester: not anonymised: they have not departed" "$work/again.txt"; then
   fail "anonymising again said: $(cat "$work/again.txt")"
 fi
-anonymise_again --close-and-depart || fail "anonymising again failed: $(cat "$work/again.txt")"
+anonymise_again --end-first || fail "anonymising again failed: $(cat "$work/again.txt")"
 grep -q "^2 anonymised, 0 already, 0 skipped, 0 left" "$work/again.txt" \
   || fail "anonymising again said: $(cat "$work/again.txt")"
 anonymise_again || fail "anonymising again a second time failed: $(cat "$work/again.txt")"

@@ -13,10 +13,10 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::by_time::{Rounds, Whose, anonymise_all};
+use super::by_time::{Rounds, Whose, anonymise_all, told};
 use super::{
-    ADDRESS, Concerns, Confirmed, Held, Theirs, by_number, concerns_of, counted, require_closed,
-    shown, to_type,
+    ADDRESS, Concerns, Confirmed, Held, Missing, Theirs, by_number, concerns_of, counted,
+    refuse_the_first, shown, to_type,
 };
 use crate::advisory_locks::{ANONYMISING_BY_TIME, take_the_turn};
 use crate::clock::Clock;
@@ -82,7 +82,7 @@ pub struct CustomerConcerns {
     /// it, or did when they were sorted, are theirs.
     #[serde(flatten)]
     #[sqlx(skip)]
-    of_requesters: Concerns,
+    pub(super) of_requesters: Concerns,
 }
 
 /// What anonymising the customer concerns now.
@@ -196,38 +196,61 @@ impl Extent {
         &self.not_closed
     }
 
+    /// What keeps it from being anonymised as it is now, in the order it is said.
+    pub(super) fn missing(&self) -> Vec<Missing<'_>> {
+        let own = self.is_help_desk.then_some(Missing::IsTheHelpDesk);
+        let active = (!self.offboarded()).then_some(Missing::Active);
+        let nested = self.nested_in_others.first();
+        own.into_iter()
+            .chain(active)
+            .chain(Missing::not_closed(&self.not_closed))
+            .chain(nested.map(|reference| Missing::Nested(reference)))
+            .collect()
+    }
+
     /// Fails with why the customer is not anonymised as it is now, if it is not.
     pub fn require_ready(&self) -> Result<()> {
-        self.require_a_customer()?;
-        if self.offboarded_at.is_none() {
-            return rule("the customer is active: offboard it first");
+        refuse_the_first(&self.missing())
+    }
+
+    /// How much goes with it that is of somebody: whoever was at it then, and not only when it was anonymised before.
+    pub(super) fn with_it(&self) -> String {
+        let concerns = &self.concerns;
+        format!(
+            "{} and {}",
+            counted(concerns.requesters, "requester", "requesters"),
+            counted(concerns.of_requesters.tickets, "ticket", "tickets")
+        )
+    }
+
+    /// What stays and may say which customer it was, a line each; `change` is what to do with a name of the help desk's.
+    pub(super) fn stays(&self, change: &str) -> Vec<String> {
+        let mut stays = Vec::new();
+        let moved = &self.concerns.moved_to_others;
+        if !moved.is_empty() {
+            let many = moved.len() as i64;
+            let tickets = counted(
+                many,
+                "ticket moved to another customer",
+                "tickets moved to other customers",
+            );
+            stays.push(format!("all of {tickets}: {}", by_number(moved)));
         }
-        require_closed(&self.not_closed)?;
-        self.require_nested_in_none()
-    }
-
-    /// Fails with why the customer is not anonymised even once it is offboarded and its tickets are closed.
-    pub(super) fn require_possible(&self) -> Result<()> {
-        self.require_a_customer()?;
-        self.require_nested_in_none()
-    }
-
-    fn require_a_customer(&self) -> Result<()> {
-        if self.is_help_desk {
-            return rule("the help desk's own organization cannot be anonymised");
+        // Names can come from anywhere a name is typed.
+        if let Some(sla) = &self.sla {
+            stays.push(format!(
+                "the name of its SLA, {change} if it does: {}",
+                shown(sla)
+            ));
         }
-        Ok(())
-    }
-
-    fn require_nested_in_none(&self) -> Result<()> {
-        let Some(first) = self.nested_in_others.first() else {
-            return Ok(());
-        };
-        rule(format!(
-            "an add-on lists the external reference {first:?} of this customer nested in a name of an active customer: \
-             once this one is anonymised, it would import what is in it for that one; take it out of there in the \
-             add-on's system first, and wait until the add-on has sent its names again"
-        ))
+        if !self.services.is_empty() {
+            let services: Vec<String> = self.services.iter().map(|name| shown(name)).collect();
+            stays.push(format!(
+                "the names of the services it uses, {change} if they do: {}",
+                services.join(", ")
+            ));
+        }
+        stays
     }
 }
 
@@ -272,39 +295,12 @@ impl std::fmt::Display for Extent {
             counted(of.tickets, "ticket of its own", "tickets of its own")
         )?;
         of.and_elsewhere(f)?;
-        let moved = &concerns.moved_to_others;
-        if moved.is_empty() && self.sla.is_none() && self.services.is_empty() {
-            return Ok(());
+        let stays = self.stays("to change first");
+        if !stays.is_empty() {
+            write!(f, "\nWhat stays, and may say which customer it was:")?;
         }
-        write!(f, "\nWhat stays, and may say which customer it was:")?;
-        if !moved.is_empty() {
-            let many = moved.len() as i64;
-            write!(
-                f,
-                "\n- all of {}: {}",
-                counted(
-                    many,
-                    "ticket moved to another customer",
-                    "tickets moved to other customers"
-                ),
-                by_number(moved)
-            )?;
-        }
-        // Names can come from anywhere a name is typed.
-        if let Some(sla) = &self.sla {
-            write!(
-                f,
-                "\n- the name of its SLA, to change first if it does: {}",
-                shown(sla)
-            )?;
-        }
-        if !self.services.is_empty() {
-            let services: Vec<String> = self.services.iter().map(|name| shown(name)).collect();
-            write!(
-                f,
-                "\n- the names of the services it uses, to change first if they do: {}",
-                services.join(", ")
-            )?;
+        for line in stays {
+            write!(f, "\n- {line}")?;
         }
         Ok(())
     }
@@ -552,7 +548,12 @@ pub async fn finish_or_tell(db: &PgPool, clock: &Clock, id: Uuid, rounds: &mut R
         Ok(done) => done,
         Err(error) => {
             let customer = tracing::field::display(id);
-            tracing::warn!(customer, %error, "anonymising a customer failed: trying again later");
+            let error = told(&error);
+            tracing::warn!(
+                customer,
+                error,
+                "anonymising a customer failed: trying again later"
+            );
             false
         }
     }

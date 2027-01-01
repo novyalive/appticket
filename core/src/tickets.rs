@@ -628,6 +628,7 @@ pub enum StateChangedBy {
 /// history and as `ticket.state_changed` for the add-ons registered for that event, and the turn it
 /// is counts from then (`turn_since`). A waiting ticket that gets another reason or date changes in
 /// that alone: its history records it, but the ticket waits since when it did and no add-on is told.
+/// Nor is any of a closing from the command line, to anonymise somebody again ([`close_again`]).
 /// The ticket's deadlines follow its state (`ticket_deadlines::follow`). `at` is the instant of the
 /// change (`ticket_history::instant_on`), and `written` what is written on the ticket with it: the
 /// change is refused where `solution::judge` says so. Every change of a ticket's state goes through

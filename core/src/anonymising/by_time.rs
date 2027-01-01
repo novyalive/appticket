@@ -238,7 +238,7 @@ enum Batch {
 
 /// Why the database refused what it was given, without its words, which may have some of a text in them.
 #[derive(Debug)]
-struct Refusal {
+pub(super) struct Refusal {
     code: String,
     constraint: Option<String>,
 }
@@ -247,7 +247,7 @@ impl Refusal {
     /// None for what is no fault of the rows, such as a connection that is lost or a disk that is full: the others
     /// would go the same way. What is of the rows are the classes of a wrong cardinality or value, of a constraint,
     /// of a limit, of an exception of a function, and of data that cannot be read.
-    fn of(error: &Error) -> Option<Refusal> {
+    pub(super) fn of(error: &Error) -> Option<Refusal> {
         let error = of_the_database(error)?;
         let code = error.code()?;
         ["21", "22", "23", "44", "54", "P0", "XX"]
@@ -258,6 +258,28 @@ impl Refusal {
                 constraint: error.constraint().map(str::to_owned),
             })
     }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "code {}", self.code)?;
+        match &self.constraint {
+            Some(constraint) => write!(f, ", constraint {constraint}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `error` without the words of the database, as a [`Refusal`].
+pub fn told(error: &Error) -> String {
+    let Some(database) = of_the_database(error) else {
+        return error.to_string();
+    };
+    let refusal = Refusal {
+        code: database.code().unwrap_or_default().into_owned(),
+        constraint: database.constraint().map(str::to_owned),
+    };
+    format!("the database answered with an error ({refusal})")
 }
 
 fn of_the_database(error: &Error) -> Option<&dyn sqlx::error::DatabaseError> {

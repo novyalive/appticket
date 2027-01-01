@@ -14,6 +14,7 @@ use super::anonymising::{ADA, BO, DONE, Desk, NAME, TELLING, e_mail, uri};
 use super::anonymising_customers::{ITS, its_history};
 use super::removed_passages::columns_with;
 use super::security_record::{all_entries, refuse_entries, told};
+use super::slas::{make, office_hours};
 use super::syslog_server::receiver::{Authority, Behaviour, Receiver};
 use super::syslog_server::{HERE, a_core, server, set};
 use super::{Client, Logs, addon};
@@ -25,7 +26,7 @@ use crate::security_record::Recording;
 use crate::testing;
 
 const AGAIN: [&str; 2] = ["personal-data", "anonymise-again"];
-const ENDING: &str = "--close-and-depart";
+const ENDING: &str = "--end-first";
 
 /// What `hd personal-data anonymise-again` says, given `args` and `input`, and how it ends.
 async fn again(db: &PgPool, args: &[&str], input: &str) -> (Result<(), String>, String) {
@@ -44,6 +45,15 @@ async fn again(db: &PgPool, args: &[&str], input: &str) -> (Result<(), String>, 
 /// As [`again`], of a list that is read from the standard input.
 async fn of_the_list(db: &PgPool, list: &str, more: &[&str]) -> (Result<(), String>, String) {
     again(db, &[&["--file", "-"], more].concat(), list).await
+}
+
+impl Desk {
+    async fn moves_to(&self, requester: Uuid, customer: Uuid) {
+        let path = format!("/api/requesters/{requester}/move");
+        let to = json!({"customer_id": customer});
+        let (status, answer) = self.marco.call("POST", &path, Some(to)).await;
+        assert!(status.is_success(), "{answer}");
+    }
 }
 
 /// The entries of the record as [`told`] tells them, but for those of the work on tickets, from the one at `first`.
@@ -328,7 +338,8 @@ async fn a_customer_that_was_active_goes_only_when_it_is_said(db: PgPool) {
     assert_eq!(said.lines().count(), 3, "{said}");
     let why = format!(
         "customer {brightfield}: not anonymised: it is active, and 4 tickets are not closed (#{open}, #{waiting}, \
-         #{resolved}, #{bos}); nothing was changed\nrequester {ada}: not anonymised: "
+         #{resolved}, #{bos}); with it would go 2 requesters and 4 tickets; nothing was changed\nrequester {ada}: not \
+         anonymised: "
     );
     assert!(said.starts_with(&why), "{said}");
     assert!(before == desk.everything().await, "something changed");
@@ -454,13 +465,18 @@ async fn it_goes_on_from_where_it_stopped(db: PgPool) {
     );
     refuse_entries(&db, false).await;
 
-    // After it marked her as departed and closed one of the three tickets.
+    // After it marked her as departed and closed one of the three tickets. This alone sends nothing: what was on its
+    // way left before, as anonymising her would have stopped it.
+    desk.sends_what_is_due().await;
+    let changes = testing::state_changes(&db).await;
     crate::requesters::depart_again(&db, line, desk.ada)
         .await
         .unwrap();
     crate::tickets::close_again(&db, line.clock, open)
         .await
         .unwrap();
+    assert_eq!(desk.sends_what_is_due().await, []);
+    assert_eq!(testing::state_changes(&db).await, changes);
     let done = repeated::anonymise(&db, line, ada, false).await.unwrap();
     assert!(
         done.to_string()
@@ -468,7 +484,7 @@ async fn it_goes_on_from_where_it_stopped(db: PgPool) {
         "{done}"
     );
     let done = repeated::anonymise(&db, line, ada, true).await.unwrap();
-    assert!(matches!(done, Outcome::Anonymised), "{done:?}");
+    assert!(matches!(done, Outcome::Anonymised(_)), "{done:?}");
 
     // A customer whose anonymising had begun, also when the backup was made: it only goes on.
     let bos = desk.bos_ticket("bos").await;
@@ -484,7 +500,7 @@ async fn it_goes_on_from_where_it_stopped(db: PgPool) {
     assert_eq!(began.await.unwrap(), Begun::Now);
     let brightfield = Whom::Customer(desk.brightfield);
     let done = repeated::anonymise(&db, line, brightfield, false).await;
-    assert!(matches!(done.unwrap(), Outcome::Anonymised));
+    assert!(matches!(done.unwrap(), Outcome::Anonymised(_)));
     assert_eq!(
         desk.page(desk.brightfield).await["name"],
         "Anonymised customer 1"
@@ -576,10 +592,99 @@ async fn a_customer_that_is_refused_stays_as_it_was(db: PgPool) {
     let (ended, said) = again(&db, &["--customer", &brightfield, ENDING], "").await;
     assert!(ended.is_err());
     assert!(
-        said.contains(": not anonymised: an add-on lists the external reference"),
+        said.contains(": not anonymised: an add-on lists an external reference of it"),
         "{said}"
     );
+    assert!(!said.contains("Oakmont"), "{said}");
     assert!(before == desk.everything().await, "something changed");
+}
+
+/// Somebody who was at the customer when the backup was made, and had moved to another when it was anonymised, would go
+/// with it: who decides reads how many would. Of what stays they read the names of the help desk's that may say which
+/// customer it was, so as to change them, and never the customer's own.
+#[sqlx::test]
+async fn it_says_what_would_go_with_a_customer_and_what_stays(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    let number = desk.adas_ticket("one").await;
+    let sla = make(&desk.marco, "Brightfield Gold", office_hours()).await;
+    let named = json!({"choice": "named", "sla_id": sla});
+    let path = format!("/api/customers/{}/sla", desk.brightfield);
+    desk.marco.does("PUT", &path, named, DONE).await;
+    let brightfield = desk.brightfield.to_string();
+    let (_, said) = again(&db, &["--customer", &brightfield], "").await;
+    let stays = "  What stays, and may say who it was:\n  - the name of its SLA, to change if it does: Brightfield Gold\n";
+    assert_eq!(
+        said,
+        format!(
+            "customer {brightfield}: not anonymised: it is active, and 1 ticket is not closed (#{number}); with it \
+             would go 2 requesters and 1 ticket; nothing was changed\n{stays}\
+             0 anonymised, 0 already, 0 skipped, 1 left\n"
+        )
+    );
+    // Ada's move is made again, as the guide has it, before the customer is.
+    desk.moves_to(desk.ada, oakmont).await;
+    let (_, said) = again(&db, &["--customer", &brightfield], "").await;
+    assert!(
+        said.contains(": it is active; with it would go 1 requester and 0 tickets; "),
+        "{said}"
+    );
+    let (ended, said) = again(&db, &["--customer", &brightfield, ENDING], "").await;
+    ended.unwrap();
+    for line in [
+        format!("customer {brightfield}: anonymised\n"),
+        format!("\n  - all of 1 ticket moved to another customer: #{number}\n"),
+        "if it does: Brightfield Gold\n".to_owned(),
+    ] {
+        assert!(said.contains(&line), "{line}\n{said}");
+    }
+    let ada = format!("/api/requesters/{}", desk.ada);
+    assert_eq!(desk.marco.get(&ada).await["anonymised_at"], Value::Null);
+}
+
+/// What the database refuses of one is said by its code, never by its words, and the others go; what it answers of
+/// itself, such as that it has no room, stops the command there.
+#[sqlx::test]
+async fn a_refusal_of_the_database_is_told_by_its_code(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    for requester in [desk.ada, desk.bo] {
+        desk.departs(requester).await;
+    }
+    let refuse = async |code: &str, whom: &str| {
+        let statement = format!(
+            "CREATE OR REPLACE FUNCTION refuses() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'not {TELLING}' USING ERRCODE = '{code}'; END $$;
+             DROP TRIGGER IF EXISTS refuses ON requesters;
+             CREATE TRIGGER refuses BEFORE UPDATE ON requesters FOR EACH ROW WHEN ({whom}) EXECUTE FUNCTION refuses()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+            .execute(&db)
+            .await
+            .unwrap();
+    };
+    let list = format!("requester {}\nrequester {}\n", desk.ada, desk.bo);
+    refuse("53100", "true").await;
+    let (ended, said) = of_the_list(&db, &list, &[]).await;
+    let why = ended.unwrap_err();
+    assert!(
+        why.starts_with("stopped at requester ") && why.contains("(code 53100)"),
+        "{why}"
+    );
+    assert!(!why.contains(TELLING) && said.is_empty(), "{why}\n{said}");
+
+    refuse("23514", &format!("OLD.id = '{}'", desk.ada)).await;
+    let (ended, said) = of_the_list(&db, &list, &[]).await;
+    assert_eq!(ended, Err("1 of 2 left to anonymise, as said above".into()));
+    for line in [
+        format!(
+            "requester {}: not anonymised: the database refused it (code 23514)\n",
+            desk.ada
+        ),
+        format!("requester {}: anonymised\n", desk.bo),
+    ] {
+        assert!(said.contains(&line), "{line}\n{said}");
+    }
+    assert!(!said.contains(TELLING), "{said}");
 }
 
 /// The blocks of commands under `heading` in docs/deploy.md.
@@ -619,6 +724,9 @@ async fn the_guide_s_command_makes_the_list_from_the_log_the_syslog_server_and_a
     }
     let logs = Logs::default();
     let guard = logs.capture();
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    let cy = testing::requester(&db, desk.brightfield, "cy@brightfield.test").await;
+    desk.moves_to(cy, oakmont).await;
     // By an agent, from the page; and from the command line, as when it is done again.
     let preview = format!("/api/requesters/{}/anonymising-preview", desk.ada);
     let shown = desk.marco.get(&preview).await;
@@ -635,40 +743,42 @@ async fn the_guide_s_command_makes_the_list_from_the_log_the_syslog_server_and_a
     let received: Vec<String> = receiver.take().into_iter().map(|one| one.raw).collect();
     let (_, _, export) = desk
         .marco
-        .download("/api/admin/security-record/export?kind=requester.anonymised")
+        .download("/api/admin/security-record/export")
         .await;
 
-    let expected = |customer: bool| {
-        let mut all = vec![
-            format!("requester {}", desk.ada),
-            format!("requester {}", desk.bo),
-        ];
-        if customer {
-            // When it began and when it ended.
-            let brightfield = format!("customer {}", desk.brightfield);
-            all.extend([brightfield.clone(), brightfield]);
-        }
-        all.sort();
-        all
-    };
+    // The customer when it began and when it ended.
+    let brightfield = format!("customer {}", desk.brightfield);
+    let expected = [
+        brightfield.clone(),
+        brightfield,
+        format!("requester {}", desk.ada.min(desk.bo)),
+        format!("requester {}", desk.ada.max(desk.bo)),
+    ];
+    // Texts from outside that read as an entry, in a line of something else.
+    let as_logged = format!(
+        "2027-01-01T20:42:12.488660Z  INFO hd::security_record: security record entry={forged} at=2027-01-01 20:42:12 \
+         +00:00:00 category=\"security\" kind=\"requester.anonymised\" severity=\"warning\" by_whom=\"core\" \
+         concerns=\"requester\" concerns_id={forged}"
+    );
+    let as_sent = format!(
+        "<84>1 2027-01-01T20:42:12Z host hd-core - security_record [hd-security-record@32473 id=\"{forged}\" \
+         category=\"security\" kind=\"requester.anonymised\" by_whom=\"core\" concerns=\"requester\" \
+         concerns_id=\"{forged}\"] x"
+    );
+    let log = format!(
+        "{}2027-01-01T20:42:13.000000Z  WARN hd::imap: a message subject={as_logged}\n",
+        logs.text()
+    );
+    let received = format!(
+        "{}\n<20>1 2027-01-01T20:42:13Z host mailer - - - subject {as_sent}\n",
+        received.join("\n")
+    );
     let commands = documented("### After a backup is restored");
     let export = String::from_utf8(export).unwrap();
-    for (what, file, text, command, expected) in [
-        ("log", "hd.log", logs.text(), commands[0], expected(true)),
-        (
-            "syslog",
-            "hd.log",
-            received.join("\n") + "\n",
-            commands[0],
-            expected(true),
-        ),
-        (
-            "export",
-            "security-record.csv",
-            export,
-            commands[1],
-            expected(false),
-        ),
+    for (what, file, text, command) in [
+        ("log", "hd.log", log, commands[0]),
+        ("syslog", "hd.log", received, commands[0]),
+        ("export", "security-record.csv", export, commands[1]),
     ] {
         assert!(text.contains(&forged.to_string()), "{what}: {text}");
         let folder = std::env::temp_dir().join(format!("hd-again-{}", Uuid::new_v4()));
@@ -680,6 +790,16 @@ async fn the_guide_s_command_makes_the_list_from_the_log_the_syslog_server_and_a
             .status()
             .unwrap();
         let list = std::fs::read_to_string(folder.join("again.txt")).unwrap();
+        // Who had moved away from the customer: in an export the customers have their names.
+        if file == "hd.log" {
+            let mut moves = Process::new("sh");
+            moves.args(["-euc", commands[2]]).current_dir(&folder);
+            let moves = moves.output().unwrap().stdout;
+            let moves = String::from_utf8(moves).unwrap();
+            assert_eq!(moves.lines().count(), 1, "{what}: {moves}");
+            assert!(moves.contains(&cy.to_string()), "{what}: {moves}");
+            std::fs::remove_file(folder.join("customers.txt")).unwrap();
+        }
         for file in [file, "again.txt"] {
             std::fs::remove_file(folder.join(file)).unwrap();
         }
