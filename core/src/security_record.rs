@@ -549,6 +549,11 @@ pub enum Kind {
     #[serde(rename = "requester.anonymised")]
     #[sqlx(rename = "requester.anonymised")]
     RequesterAnonymised,
+    /// What is kept about a requester was exported to a file: the entry has their identifier only. It is of
+    /// security, as the other exports are.
+    #[serde(rename = "requester.exported")]
+    #[sqlx(rename = "requester.exported")]
+    RequesterExported,
     /// Anonymising an offboarded customer began, with its requesters and its tickets, which cannot be undone: the
     /// entry has its identifier only, and says who asked for it.
     #[serde(rename = "customer.anonymising_began")]
@@ -991,6 +996,7 @@ pub enum What<'a> {
     RequesterDeparted,
     RequesterBroughtBack,
     RequesterAnonymised,
+    RequesterExported,
     CustomerAnonymisingBegan,
     CustomerAnonymised,
     PersonalDataRetentionChanged {
@@ -1402,6 +1408,7 @@ impl What<'_> {
             What::RequesterDeparted => Kind::RequesterDeparted,
             What::RequesterBroughtBack => Kind::RequesterBroughtBack,
             What::RequesterAnonymised => Kind::RequesterAnonymised,
+            What::RequesterExported => Kind::RequesterExported,
             What::CustomerAnonymisingBegan => Kind::CustomerAnonymisingBegan,
             What::CustomerAnonymised => Kind::CustomerAnonymised,
             What::PersonalDataRetentionChanged { .. }
@@ -1522,6 +1529,7 @@ impl What<'_> {
             | What::RequesterDeparted
             | What::RequesterBroughtBack
             | What::RequesterAnonymised
+            | What::RequesterExported
             | What::CustomerAnonymisingBegan
             | What::CustomerAnonymised
             | What::SiteRetired

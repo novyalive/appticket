@@ -189,6 +189,11 @@ const WALKED: &[Change] = &[
         ],
     )),
     once(change(
+        "requester export REQUESTER --output --language",
+        &["ada@oakmont.test", "--output", "-"],
+        &[("requester.exported", "requester")],
+    )),
+    once(change(
         "requester anonymise REQUESTER --name",
         &["ada@oakmont.test", "--name", "Ada Reed"],
         &[("requester.anonymised", "requester")],

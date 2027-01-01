@@ -125,6 +125,10 @@ the one before may not run on the database they leave: going back then means res
   Administrator role allows it, as it allows every other.
 - It makes the role `Privacy and security`, with that permission and the one to read the activity record,
   unless a role of that name, in whatever case, exists already, which stays as it is. It is given to nobody.
+- Who has the same permission and access to all customers can [export what is kept about a
+  requester](guide/personal-data.md#when-a-person-asks-for-a-copy-of-their-data) from their page, as a ZIP file to give
+  them, and so can whoever runs the help desk, with
+  [`hd requester export`](deploy.md#exporting-what-is-kept-about-a-requester).
 - Who has the same permission and access to all customers can [anonymise a
   requester](guide/personal-data.md#anonymising-a-requester) who departed, with all their closed tickets, from
   their page, and whoever runs the help desk with
@@ -243,6 +247,9 @@ below before that too.
   `[anonymised]` and `(anonymised)`, the last where an address was: a script that writes to the addresses it
   reads leaves those out. In the CSV file of the statistics the title says it and since which day, in the
   file's language.
+- `GET /api/requesters/{id}/export` gives what is kept about a requester as a ZIP file, and leaves an entry
+  `requester.exported` in the activity record. It is refused (409) when they are anonymised, and takes its turn with
+  the other exports. It needs the permission `personal_data.manage` and access to all customers.
 - `GET /api/requesters/{id}/anonymising-preview` says what anonymising a requester concerns, and
   `POST /api/requesters/{id}/anonymise` does it, given their name and what the preview said. When that is no
   longer so it is refused (409) with the `code` `anonymising_changed`, and with `already_anonymised` when they

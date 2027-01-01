@@ -12,7 +12,7 @@ use crate::working_time::TimeZone;
 /// The largest file made for agents to save, in bytes: over a hundred thousand tickets. It is made in
 /// memory, so that the connection to the database goes back before the agent's browser reads any of it,
 /// however slowly.
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// What Excel tells a file in UTF-8 by: it puts it at the start of its own "CSV UTF-8" files.
 pub const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";

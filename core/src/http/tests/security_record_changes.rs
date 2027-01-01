@@ -740,6 +740,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             &["ticket.passage_removed"],
         )),
         once(change(
+            "GET /api/requesters/{id}/export",
+            format!("{departed}/export"),
+            None,
+            &["requester.exported"],
+        )),
+        once(change(
             "POST /api/requesters/{id}/anonymise",
             format!("{departed}/anonymise"),
             Some(json!({"name": seen["name"], "concerns": seen["concerns"]})),

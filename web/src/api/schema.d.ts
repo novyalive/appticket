@@ -2612,6 +2612,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requesters/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A copy of what is kept about a requester, to be given to them, as a ZIP file: a page to read and the same as
+         *     JSON, with their details, their addresses and when each was theirs, their tickets with the conversation that
+         *     the portal shows them, the messages of theirs that are on no ticket of theirs, and the announcements they
+         *     received; and, apart, the internal notes about them and on their tickets, in a file whose name says to check it
+         *     before it is sent. In the language they chose in the portal. The export has an entry in the activity record,
+         *     with their identifier only; when that cannot be written, there is no file. Also of a requester who departed;
+         *     refused when they are anonymised, and while their customer is being. It needs the permission to manage personal
+         *     data and access to all customers, also once the file is made.
+         */
+        get: operations["export_requester"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/requesters/{id}/key": {
         parameters: {
             query?: never;
@@ -5922,7 +5948,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -11769,7 +11795,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -11882,7 +11908,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -15550,6 +15576,89 @@ export interface operations {
             };
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_requester: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The language of the agent who asks: the file is in it when the requester never chose one in the portal.
+                 *     `en` when it is left out.
+                 */
+                language?: "en" | "it";
+            };
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    /** @description `attachment`, with the name of the file, which has the requester's identifier */
+                    "content-disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An anonymised requester, one of a customer being anonymised, or a file larger than the core makes, or one that takes it too long */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Other exports are being made, or read, and the turn of this one did not come in time */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

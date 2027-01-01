@@ -1,7 +1,7 @@
 //! Administrative commands run from the command line.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use clap::Subcommand;
@@ -12,9 +12,11 @@ use crate::agents;
 use crate::auth::SessionLimitSettings;
 use crate::installation_key::InstallationKey;
 use crate::passwords::Passwords;
+use crate::personal_data_export::Limits;
 use crate::roles::{self, Permission};
 use crate::secret;
 use crate::security_record::{Concerned, Recording, What, record_and_commit};
+use crate::spreadsheet::Language;
 
 #[derive(Subcommand)]
 pub enum CustomerCommand {
@@ -141,6 +143,47 @@ pub enum RequesterCommand {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Make a copy of what is kept about a requester, to be given to them: a ZIP file with a page to read, the same
+    /// as JSON and, apart, the internal notes, to be checked before they are sent. Also of one who departed, and
+    /// not of one who is anonymised.
+    Export {
+        /// One of their addresses, or their identifier: the last part of their page's address in the UI.
+        requester: String,
+        /// The file to write, which is not to be there yet; `-` writes it to the standard output.
+        #[arg(long)]
+        output: PathBuf,
+        /// The language when they never chose one in the portal: `en` or `it`.
+        #[arg(long, default_value = "en", value_parser = language)]
+        language: Language,
+    },
+}
+
+fn language(tag: &str) -> Result<Language, String> {
+    Language::named(tag).ok_or_else(|| {
+        let known = Language::ALL.map(Language::tag).join(" or ");
+        format!("the language must be {known}")
+    })
+}
+
+/// Refuses a command that would write a file to the standard output when that is a terminal, which would show
+/// what nobody can read and may change it on the way, as `kubectl exec -t` does.
+pub fn refuse_a_file_on_a_terminal(
+    command: &RequesterCommand,
+    terminal: bool,
+) -> anyhow::Result<()> {
+    match command {
+        RequesterCommand::Export { output, .. } if terminal && is_standard_output(output) => {
+            anyhow::bail!(
+                "the standard output is a terminal, and this is a file: send it to one with `>`, without a \
+                 terminal in between (`kubectl exec` without -t, `docker compose exec` with -T)"
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
+fn is_standard_output(path: &Path) -> bool {
+    path.as_os_str() == "-"
 }
 
 #[derive(Subcommand)]
@@ -281,6 +324,89 @@ fn typed_name(
     Ok(typed)
 }
 
+/// As the command line says what went wrong with the requester it was given.
+fn no_requester(e: crate::error::Error) -> anyhow::Error {
+    match e {
+        crate::error::Error::NotFound(_) => {
+            anyhow::anyhow!("requester not found: give one of their addresses or their identifier")
+        }
+        e => anyhow::anyhow!("{e}"),
+    }
+}
+
+/// `hd requester export`. The file is made before anything is exported, so that one that is there already, or that
+/// cannot be written, is refused with no entry in the activity record; what is left of it goes when the export
+/// fails.
+async fn export_requester(
+    db: &PgPool,
+    requester: Uuid,
+    output: &Path,
+    language: Language,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let file = match is_standard_output(output) {
+        true => None,
+        false => Some(new_private_file(output)?),
+    };
+    let exported = async {
+        let limits = Limits::command_line();
+        let recording = Recording::command_line();
+        let saved = crate::personal_data_export::export(db, recording, requester, language, limits)
+            .await
+            .map_err(no_requester)?;
+        match &file {
+            Some(file) => {
+                let mut file: &std::fs::File = file;
+                file.write_all(&saved.content)?;
+                file.sync_all()
+                    .with_context(|| format!("writing {}", output.display()))
+            }
+            None => {
+                out.write_all(&saved.content)?;
+                out.flush().context("writing the file")
+            }
+        }
+    }
+    .await;
+    if let Err(why) = exported {
+        if file.is_some() {
+            // Windows removes no file that is open.
+            drop(file);
+            std::fs::remove_file(output).with_context(|| {
+                format!(
+                    "{why}; {} is not whole, and could not be removed",
+                    output.display()
+                )
+            })?;
+        }
+        return Err(why);
+    }
+    if file.is_some() {
+        writeln!(
+            out,
+            "written to {}: read the internal notes in it, if there are any, before you send it",
+            output.display()
+        )?;
+    }
+    Ok(())
+}
+
+/// Makes the file `path`, which whoever runs the command alone can read where the system has such permissions, and
+/// never takes one that is there.
+fn new_private_file(path: &Path) -> anyhow::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).map_err(|why| match why.kind() {
+        std::io::ErrorKind::AlreadyExists => anyhow::anyhow!(
+            "{} is there already, and is not written over: give the name of a new file",
+            path.display()
+        ),
+        _ => anyhow::Error::new(why).context(format!("making {}", path.display())),
+    })
+}
+
 /// `hd requester`, which reads the name that confirms it from `input`.
 pub async fn requester(
     db: &PgPool,
@@ -288,13 +414,20 @@ pub async fn requester(
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let fail = |e: crate::error::Error| match e {
-        crate::error::Error::NotFound(_) => {
-            anyhow::anyhow!("requester not found: give one of their addresses or their identifier")
+    let fail = no_requester;
+    let (requester, name) = match command {
+        RequesterCommand::Anonymise { requester, name } => (requester, name),
+        RequesterCommand::Export {
+            requester,
+            output,
+            language,
+        } => {
+            let id = crate::requesters::named(db, &requester)
+                .await
+                .map_err(fail)?;
+            return export_requester(db, id, &output, language, out).await;
         }
-        e => anyhow::anyhow!("{e}"),
     };
-    let RequesterCommand::Anonymise { requester, name } = command;
     let id = crate::requesters::named(db, &requester)
         .await
         .map_err(fail)?;

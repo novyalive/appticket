@@ -112,6 +112,7 @@ impl Kind {
             | Kind::CustomerAnonymised
             | Kind::RecordExported
             | Kind::StatisticsExported
+            | Kind::RequesterExported
             | Kind::SyslogServerSetUp => (Security, Notice),
             Kind::SignedIn | Kind::SignedOut => (Security, Informational),
             // Everyone works by what these say from then on.
@@ -321,6 +322,7 @@ impl Kind {
         Kind::RequesterDeparted,
         Kind::RequesterBroughtBack,
         Kind::RequesterAnonymised,
+        Kind::RequesterExported,
         Kind::CustomerAnonymisingBegan,
         Kind::CustomerAnonymised,
         Kind::PersonalDataRetentionChanged,

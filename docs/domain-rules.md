@@ -178,8 +178,9 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
   system that no customer has yet, registering a customer's mail domain, sending an announcement from a parent
   ticket, resolving its children, removing a passage from a message or a note, which goes from its copies
-  on other tickets too, and anonymising a requester, who may have written on any customer's tickets, or a
-  customer with all of its own.
+  on other tickets too, exporting what is kept about a requester and anonymising one, who may have written on any
+  customer's tickets, or a customer with all of its own. A limited agent gets no part of such an export, rather than
+  one that passes for the whole.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -535,6 +536,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - A passage removed from a message or a note has one entry of security, however many copies it went from:
   who, when, the ticket by its number, the message or the note by its internal identifier and the other
   tickets whose messages or notes lost it. Never the passage, nor where it was in the text.
+- Every copy of a person's data that is made leaves an entry, also from the command line: who, when and the requester's
+  internal identifier. It is written as that of the other exports, before any of the file goes out.
 - Every export that agents make leaves an entry, whoever makes it: that of the statistics, as a CSV
   file or as a PDF, the report for the customer included, and that of the record itself. It says the
   days the export covers and what it was asked for with: a customer by its internal identifier only,
@@ -883,6 +886,34 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   not, is taken as written after. What an agent has typed is not lost for that: it stays in front of them
   where it can, and is not saved again until they change it or send it.
 
+## A copy of a person's data
+
+Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md).
+
+- An agent who manages personal data and has access to all customers exports what is kept about a requester from the
+  requester's page, and whoever runs the help desk from the command line (`hd requester export`): one file, to be given
+  to the person. Whether the agent may do it is asked again once the file is made.
+- It has a page that a person reads and the same for a program, in the language the requester chose in the portal or,
+  without one, in that of who asks. The page loads nothing and runs nothing, and what somebody wrote is there as text.
+- It has who they are, as it is kept: name, phone numbers, job title, customer, site, every address with when it was
+  theirs, whether they are a key requester, and how and when they signed in to the portal.
+- It has their tickets, all of them, with what the portal shows them of each, by the portal's own rules (see "Portal"),
+  and with no more than their own tickets for a key requester too. A parent ticket is never there.
+- It has the other messages known to be theirs, by the rule that anonymising follows, such as on the tickets of others
+  or in the inbox: with the ticket's number, and nothing of what others wrote there, nor its title. One that may be
+  somebody else's is not there.
+- It has the announcements they were a recipient of, with the address each was sent to.
+- The internal notes about them and on their tickets, parents included, are in a file apart, whose name and first lines
+  say to check it before it is sent. The others do not mention it. Without notes there is no such file.
+- A removed passage reads as removed and an anonymised ticket as anonymised, with since when.
+- A requester who departed is exported, and one who is anonymised is not, as nothing that says who they were is kept. One
+  of a customer being anonymised is not either: part of it is gone already. The refusal says why.
+- What is kept about a requester and is not in the file is listed in the code with why, and the build fails when
+  something new is in neither: agents' drafts and add-ons' proposals, the second copies of a message, what signs them in,
+  the identifiers of e-mails, the original of an e-mail, and where a reply was sent.
+- It takes its turn with the other exports and is held to their limits (see "Statistics"); the command line makes larger
+  ones. A file that would be larger, or takes too long, is refused and never cut.
+
 ## Anonymising
 
 Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md).
@@ -925,7 +956,7 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   address, which for the first ends when they departed, and one from before the core kept who had each address
   when nobody is known to have had it then. It keeps its sender's name and address, and is looked at by hand.
 - For this the database keeps who had each address, from when to when, also once it was removed or passed to
-  somebody else, and a merge gives it all to the requester who remains. Nothing shows it. When the requester is
+  somebody else, and a merge gives it all to the requester who remains. Only a copy of their data shows it. When the requester is
   anonymised it goes, but for an address that a message which stays is from or to: of that one it keeps when
   somebody had it, not who.
 - Their messages that wait in the inbox leave it, discarded, and count in no figure of the messages sorted in

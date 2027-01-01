@@ -65,6 +65,7 @@ mod own_pages;
 mod own_password;
 mod parents_within_access;
 mod password_rule;
+mod personal_data_export;
 mod portal_identity_provider;
 mod portal_messages;
 mod portal_open_ticket;

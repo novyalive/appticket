@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -162,6 +162,8 @@ enum Which<'a> {
     InStates(Option<&'a [TicketState]>),
     /// The one with this number.
     Numbered(i64),
+    /// All of them, however many, by number.
+    Every,
 }
 
 /// Whose tickets a requester sees: the tickets they are the requester of or, for a key requester,
@@ -246,11 +248,19 @@ async fn seen(db: impl PgExecutor<'_>, whose: Whose, which: Which<'_>) -> Result
         (Which::Numbered(_), Whose::OfCustomer(customer)) => {
             (seen_query!("t.customer_id", " AND t.number = $2"), customer)
         }
+        (Which::Every, Whose::Own(requester)) => (
+            seen_query!("t.requester_id", " ORDER BY t.number"),
+            requester,
+        ),
+        (Which::Every, Whose::OfCustomer(customer)) => {
+            (seen_query!("t.customer_id", " ORDER BY t.number"), customer)
+        }
     };
     let query = sqlx::query_as(sql).bind(by);
     let query = match which {
         Which::InStates(states) => query.bind(states).bind(LIST_LIMIT),
         Which::Numbered(number) => query.bind(number),
+        Which::Every => query,
     };
     Ok(query.fetch_all(db).await?)
 }
@@ -340,6 +350,54 @@ pub async fn detail(
         .await?
         .pop()
         .ok_or(Error::NotFound("ticket"))?;
+    let conversation = conversation(db, requester.id, whose, &ticket).await?;
+    // The portal reads the ticket again on a timer: the topics only for a ticket that has one.
+    let topic = match ticket.topic_id {
+        Some(_) => topic_path(&crate::topics::by_id(db).await?, ticket.topic_id),
+        None => None,
+    };
+    Ok(ticket.told(topic, conversation))
+}
+
+/// Every ticket `requester` is the requester of, as the portal shows it to them and to nobody else of their
+/// customer, whether or not they could sign in there now: for the copy of what is kept about them
+/// (`personal_data_export`).
+pub struct EveryOwn {
+    requester: Uuid,
+    left: std::vec::IntoIter<Seen>,
+    topics: HashMap<Uuid, TicketTopic>,
+}
+
+impl EveryOwn {
+    pub async fn of(db: &mut PgConnection, requester: Uuid) -> Result<EveryOwn> {
+        Ok(EveryOwn {
+            requester,
+            left: seen(&mut *db, Whose::Own(requester), Which::Every)
+                .await?
+                .into_iter(),
+            topics: crate::topics::by_id(db).await?,
+        })
+    }
+
+    /// The next, by number, with its conversation; none after the last.
+    pub async fn next(&mut self, db: &mut PgConnection) -> Result<Option<PortalTicketDetail>> {
+        let Some(ticket) = self.left.next() else {
+            return Ok(None);
+        };
+        let whose = Whose::Own(self.requester);
+        let conversation = conversation(db, self.requester, whose, &ticket).await?;
+        let topic = topic_path(&self.topics, ticket.topic_id);
+        Ok(Some(ticket.told(topic, conversation)))
+    }
+}
+
+/// The conversation of `ticket`, which is among the tickets of `whose`, as the portal shows it to `reader`.
+async fn conversation(
+    db: impl PgExecutor<'_>,
+    reader: Uuid,
+    whose: Whose,
+    ticket: &Seen,
+) -> Result<Vec<PortalMessage>> {
     // Every message received on the ticket is shown, but one from an address that now belongs to a
     // person of another customer than the ticket's, departed or not: so, once a ticket is moved to
     // another customer without its people, what they wrote is not, while a message from an address
@@ -396,7 +454,7 @@ pub async fn detail(
          ORDER BY created_at, id",
     )
     .bind(ticket.id)
-    .bind(requester.id)
+    .bind(reader)
     .bind(whose.key_customer())
     .bind(ticket.customer_id)
     .bind(ticket.anonymised_at.is_some())
@@ -405,23 +463,28 @@ pub async fn detail(
     for message in &mut conversation {
         removed_passages::show(&mut message.body, &mut message.removed_passages);
     }
-    // The portal reads the ticket again on a timer: the topics only for a ticket that has one.
-    let topic = match ticket.topic_id {
-        Some(_) => topic_path(&crate::topics::by_id(db).await?, ticket.topic_id),
-        None => None,
-    };
-    Ok(PortalTicketDetail {
-        number: ticket.number,
-        title: ticket.title,
-        anonymised_at: ticket.anonymised_at,
-        state: ticket.state,
-        waiting_reason: ticket.waiting_reason,
-        agreed_date: ticket.agreed_date,
-        topic,
-        created_at: ticket.created_at,
-        updated_at: ticket.updated_at,
-        conversation,
-    })
+    Ok(conversation)
+}
+
+impl Seen {
+    fn told(
+        self,
+        topic: Option<PerLanguage>,
+        conversation: Vec<PortalMessage>,
+    ) -> PortalTicketDetail {
+        PortalTicketDetail {
+            number: self.number,
+            title: self.title,
+            anonymised_at: self.anonymised_at,
+            state: self.state,
+            waiting_reason: self.waiting_reason,
+            agreed_date: self.agreed_date,
+            topic,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            conversation,
+        }
+    }
 }
 
 /// A ticket a requester opens in the portal: always their own, of their customer.

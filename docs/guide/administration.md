@@ -53,7 +53,8 @@ catalog needs none. A help desk starts with four, and makes others as it needs:
 - **Supervisor** has what **Agent** starts with, and the permission to see the figures of other agents.
   It is changed, renamed or removed as any other.
 - **Privacy and security** has the permissions **Manage personal data**, to
-  [remove passages from messages and notes](tickets.md#removing-a-passage) and to
+  [remove passages from messages and notes](tickets.md#removing-a-passage), to [export what is kept about a
+  requester](personal-data.md#when-a-person-asks-for-a-copy-of-their-data) and to
   [anonymise requesters](personal-data.md), one at a time or [by themselves](personal-data.md#anonymising-by-itself), and
   [customers](personal-data.md#anonymising-a-customer),
   and to read the [activity record](#activity-record), for who looks after personal data without working tickets.
@@ -190,6 +191,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   which filters and, of the statistics, which customers the agent had access to unless they chose one of
   them. It is there also when the download was then broken off or the print dialog closed, and there is no
   export without it. A page printed with the browser's own command has no entry.
+- **Requester's data exported**: an agent, or whoever runs the help desk [from the command
+  line](../deploy.md#exporting-what-is-kept-about-a-requester), [exported what is kept about a
+  requester](personal-data.md#when-a-person-asks-for-a-copy-of-their-data). The entry has the requester's identifier
+  and never their name.
 - **Passage removed**: an agent [removed a passage](tickets.md#removing-a-passage) from a message or a note.
   The entry says on which ticket, and on which others its copies were. It never says what was removed.
 - **Requester anonymised**: an agent [anonymised a requester](personal-data.md#anonymising-a-requester) with

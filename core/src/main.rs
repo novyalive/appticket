@@ -63,6 +63,7 @@ mod outbound;
 mod pages;
 mod parents;
 mod passwords;
+mod personal_data_export;
 mod portal;
 mod portal_tickets;
 mod postgres_version;
@@ -278,6 +279,8 @@ async fn main() -> anyhow::Result<()> {
             cli::customer(&db, command, input, out).await
         }
         Command::Requester(command) => {
+            let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            cli::refuse_a_file_on_a_terminal(&command, terminal)?;
             let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
             cli::requester(&db, command, input, out).await
         }
