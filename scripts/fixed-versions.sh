@@ -11,7 +11,10 @@
 #   docker-image://, wherever a workflow has it;
 # - the tools that three of the actions used here fetch, by what the step gives the action: the
 #   emulator of docker/setup-qemu-action (image) and the builder of docker/setup-buildx-action
-#   (driver-opts) to a digest, the Helm of azure/setup-helm (version) to a version.
+#   (driver-opts) to a digest, the Helm of azure/setup-helm (version) to a version;
+# - an image that a script in scripts/ runs on what is published, as the scanner of
+#   scripts/scan-images.sh, which the script names in a variable of its own, <name>_image=, to a
+#   digest.
 #
 # It reads the workflows in .github/workflows, every action.yml and every file named as a Dockerfile
 # or Containerfile, as git lists them. A stage of the same Dockerfile and an action of this
@@ -273,6 +276,24 @@ for file in "${files[@]}"; do
     else
       problem "$line"
     fi
+  done <<< "$output"
+  finish "$file"
+done
+
+# A value that starts with a $ comes from elsewhere: whoever runs the script gives it.
+for file in "${files[@]}"; do
+  [[ "$file" =~ ^scripts/[^/]+\.sh$ && "$file" != scripts/test-* && -f "$file" ]] || continue
+  grep -qE '^ *[a-z_]+_image=["'\'']?[A-Za-z0-9]' "$file" || continue
+  output=$(awk "$image_check"'
+    { sub(/\r$/, "") }
+    /^ *[a-z_]+_image=["\047]?[A-Za-z0-9]/ {
+      sub(/^[^=]*=["\047]?/, "")
+      sub(/["\047 \t;].*$/, "")
+      found(FNR, image_problem($0))
+    }
+  ' "./$file")
+  while IFS= read -r line; do
+    [ -z "$line" ] || problem "$line"
   done <<< "$output"
   finish "$file"
 done

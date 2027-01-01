@@ -426,12 +426,127 @@ such list; a vulnerability there is fixed by an update, or by an `overrides` ent
 `site/package.json` has one for svgo, which Astro depends on: it goes when svgo itself asks for
 css-select 7 or later.
 
+## Vulnerabilities in the images
+
+The four images are scanned for known vulnerabilities, for amd64 and for arm64, with
+[Grype](https://oss.anchore.com/docs/guides/vulnerability/) (`scripts/scan-images.sh`). One of high or
+critical severity that has a fix stops a release. One without a fix, or of a lower severity, is listed
+and stops nothing. The severity is the one that the scanner gives: for a package of the system,
+Debian's when it has one.
+
+| When | What is scanned | What happens |
+|---|---|---|
+| A version tag (`release.yml`) | the images just built, before anything is published | it stops: no image, chart, archive or GitHub release comes out |
+| A pull request and each commit on `main` (`ci.yml`) | the images built from it | it is shown, as a warning of the run *CI*, and stops nothing |
+| Every Monday and by hand (`gh workflow run advisories.yml`) | the images of the latest release, as published | the workflow *Advisories* fails, with the list |
+
+Each of them fails, too, when it has not looked: the scanner's database cannot be downloaded or is more
+than five days old, or an image cannot be read or lacks a platform. When it was the network, run it
+again (`gh run rerun <run> --failed`).
+
+The images start from a base image fixed to a digest, and `deploy/Dockerfile` updates its packages at
+every build, also when the builder has the rest in its cache: the workflows give `HD_SYSTEM_UPDATE`
+another value each time.
+
+The same scan by hand, on Linux (on Windows, in WSL) with Podman, skopeo and jq, of a published image or
+of an archive in the OCI format:
+
+```sh
+CONTAINER_ENGINE=podman bash scripts/scan-images.sh ghcr.io/novyalive/hd-core:1.2.3
+```
+
+### When the scan fails
+
+The last lines name each vulnerability that stops it, with the package, its version, the version that
+fixes it and the images it is in.
+
+1. **A package of the system** (`libssl3t64`, `zlib1g`): build again, which takes the packages that
+   Debian has now. For a release that stopped, `gh run rerun <run> --failed` is enough: nothing was
+   published. If it is still there, the mirror does not have the fix yet: wait for it, or write an
+   exception.
+2. **A library of the product:** update it ([Advisories](#advisories)) in a pull request. A tag is never
+   moved, so the release goes out with the next version number.
+3. **An exception past its end, or that nothing needs any more:** look at it again, and remove it or
+   write why it stays and until when.
+
+When it is the weekly scan that fails, the fix reaches whoever installs the product only with a new
+version: release one, whose build takes the newer packages.
+
+### Writing an exception
+
+A release can go out with a vulnerability that has a fix only when both are true:
+
+- the fix cannot be taken now, or taking it would hold up something more urgent;
+- what the vulnerability describes does not reach the way the product uses the package, checked in the
+  code and in how the images run.
+
+Add it to the list in `deploy/scan-exceptions.json`, in a pull request, with the identifier and the
+package as the scan prints them:
+
+```json
+[
+  {
+    "vulnerability": "CVE-2000-0001",
+    "package": "libexample1",
+    "until": "2000-03-31",
+    "reason": "Only its command reads files of this kind, and the image has the library alone. Goes with Debian's next update of the package."
+  }
+]
+```
+
+All four fields are needed. It is for that vulnerability in that package, in every image; `until` is the
+last day it holds, in UTC: take the nearest one by which the fix can be in. After that day the scan
+fails again. It fails as well when the exception matches nothing that would stop a release, so that
+none is left behind: remove it in the pull request that brings the fix. Since the weekly scan reads the
+exceptions of `main` and the images of the latest release, it says so too until the release that goes
+with the change is out.
+
+The repository is public: the reason says why the product can go out, and nothing that would help to
+use the vulnerability.
+
+## Publishing an advisory
+
+A vulnerability fixed in the product, in its own code or in the way it uses a library, has an advisory
+on GitHub when its severity is medium or higher, so that whoever installed it can tell whether to
+upgrade now. Below that, a line in the release's notes is enough. The advisory says which version fixes
+it, and comes out with that version, not before: until then nothing in a commit, a pull request or an
+issue says what it is ([SECURITY.md](../SECURITY.md)).
+
+In the repository on GitHub, as novyadev:
+
+1. Open *Security and quality*, *Advisories*. A vulnerability reported privately is there already:
+   accept it, which makes it a draft. Otherwise choose *New draft security advisory*. Only the
+   repository's administrators and who is added to it see a draft.
+2. Fill it in:
+   - **Title** and **Description:** what someone could do and with which rights, which installs are
+     concerned (an add-on, a setting), what to do (upgrade, and what to do in the meantime when there is
+     something), without the steps to use it;
+   - **Affected products:** ecosystem *Other*, package `hd-core` or the image concerned, affected
+     versions such as `>= 1.1.0, < 1.2.3`, patched version `1.2.3`;
+   - **Severity:** *Assess severity using CVSS*, whose score gives it: 4.0 and above is medium;
+   - **Weaknesses:** its CWE;
+   - **Credits:** who reported it, if they wish;
+   - **CVE identifier:** *Request CVE ID later*, unless it has one.
+3. Prepare the fix. When its text alone would tell what the vulnerability is, do it in the draft's
+   *temporary private fork*: no workflow runs there, so run the checks on your machine, and merge it
+   from the draft just before the release.
+4. Choose *Request CVE*, which asks GitHub for an identifier. GitHub looks at the request first: do not
+   keep a fix waiting for it.
+5. Release the version ([Releasing a version](#releasing-a-version)), with a line in its notes that says
+   to upgrade and how severe the vulnerability is.
+6. Once the version is out, choose *Publish advisory* and add the advisory's address to the release's
+   notes (`gh release edit v1.2.3 --notes-file`). The private fork goes away with it.
+
+GitHub's own pages say more about
+[writing an advisory](https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/write-security-advisories)
+and [publishing it](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/fix-reported-vulnerabilities/publish-repository-advisory).
+
 ## Updates
 
 Every action the workflows use is fixed to a commit, with its version beside it, and every base image
 of `deploy/Dockerfile` to a digest, with its tag. So are the tools that build and publish the images
-and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. `scripts/fixed-versions.sh`,
-which CI runs, fails on one that is not, and its header says what it leaves out.
+and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. And so is the scanner of the
+images, to the digest of its own. `scripts/fixed-versions.sh`, which CI runs, fails on one that is not, and its header says what it leaves out.
 
 GitHub's Dependabot proposes the updates, as `.github/dependabot.yml` asks: on Mondays, in one pull
 request for each kind (crates, npm packages of the UI, npm packages of the documentation site, actions
@@ -503,10 +618,12 @@ exclusion or an override names may make it unneeded: see [Advisories](#advisorie
   that openapi-typescript runs on ([API specification](#api-specification)).
 - The tools in the workflows, which Dependabot does not see: QEMU's image (`image` of
   `docker/setup-qemu-action`), BuildKit's (`driver-opts` of `docker/setup-buildx-action`), Helm
-  (`version` of `azure/setup-helm`, with a Helm 3 in the job `chart-helm3`) and `cargo-audit`. By hand,
+  (`version` of `azure/setup-helm`, with a Helm 3 in the job `chart-helm3`), Grype (`scanner_image` of
+  `scripts/scan-images.sh`) and `cargo-audit`. By hand,
   now and then and when one of them publishes a fix: write the new version at each place that has it.
   The versions are those of the images [tonistiigi/binfmt](https://hub.docker.com/r/tonistiigi/binfmt/tags)
-  (`qemu-v…`) and [moby/buildkit](https://hub.docker.com/r/moby/buildkit/tags) (`v…`), whose digests the
+  (`qemu-v…`), [moby/buildkit](https://hub.docker.com/r/moby/buildkit/tags) and
+  [anchore/grype](https://hub.docker.com/r/anchore/grype/tags) (`v…`), whose digests the
   command above reads (`repositories/moby/buildkit/tags/v0.35.2`), and of
   [Helm's releases](https://github.com/helm/helm/releases).
 - The images that the chart, `deploy/compose`, `compose.yaml` and the tests run, updated by hand.
@@ -564,8 +681,10 @@ support the TypeScript 7 the UI is built with.
 ## Releasing a version
 
 A version is released by pushing its tag, `v1.2.3`, on the commit of `main` that sets the version.
-`.github/workflows/release.yml` then publishes the images, the chart and the GitHub release, whose
-title and notes are the tag's description. Write the description first, in a file outside the
+`.github/workflows/release.yml` then builds and scans the images and, when nothing stops it
+([Vulnerabilities in the images](#vulnerabilities-in-the-images)), publishes them, the chart and the
+GitHub release, whose title and notes are the tag's description. The run of *CI* on that commit of
+`main` shows beforehand what the scan finds. Write the description first, in a file outside the
 repository:
 
 ```markdown

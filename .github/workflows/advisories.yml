@@ -4,7 +4,8 @@ name: Advisories
 # the UI, of the documentation site and of what writes the UI's API types in npm's. A vulnerability
 # fails it; crates that are unmaintained, unsound or yanked are listed and do not.
 # What it leaves out, and why, is in .cargo/audit.toml; docs/development.md (Advisories) says how
-# to run it here and what to do when it fails.
+# to run it here and what to do when it fails. The images of the latest release are looked at too,
+# with the exceptions of deploy/scan-exceptions.json (Vulnerabilities in the images, there).
 #
 # A workflow of its own, not a job of ci.yml: an advisory published today must not stop work that
 # has nothing to do with it. A pull request runs it only when it changes a lock file, what is left
@@ -81,3 +82,15 @@ jobs:
         with:
           node-version: 24
       - run: npm audit
+
+  # The images of the latest release, as published, with the rules that stop a release
+  # (scripts/scan-release.sh). Every week and by hand only: a change of the lock files does not
+  # change them.
+  images:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: bash scripts/scan-release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

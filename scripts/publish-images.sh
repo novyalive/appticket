@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Publishes the four images to a registry, each for amd64 and arm64, under a release's version and,
+# for a final version (1.2.3, not 1.2.3-rc.1), `latest`. It builds nothing: it copies the archives
+# that were built and scanned before (.github/workflows/images.yml), so that what is published is
+# what was scanned, and checks that the registry has them with the same digest. The release workflow
+# runs it (.github/workflows/release.yml) and CI runs it against a throwaway registry
+# (scripts/test-publish-images.sh).
+#
+# Usage:
+#   bash scripts/publish-images.sh [--plain-http] VERSION DIRECTORY REGISTRY
+#
+# DIRECTORY has <image>.tar for each image, in the OCI format; REGISTRY is where they go, such as
+# ghcr.io/novyalive, which gives ghcr.io/novyalive/hd-core:VERSION. Log in first, with docker or
+# skopeo. --plain-http is for a test registry over HTTP. Nothing is published when an archive is
+# missing, cannot be read or lacks a platform. Needs skopeo, which GitHub's runners have, and jq.
+set -euo pipefail
+
+plain_http=()
+if [ "${1:-}" = --plain-http ]; then
+  plain_http=(tls-verify=false)
+  shift
+fi
+if [ $# -ne 3 ] || [[ "$1" == -* ]]; then
+  echo "usage: $0 [--plain-http] VERSION DIRECTORY REGISTRY" >&2
+  exit 2
+fi
+version=$1
+directory=$2
+registry=$3
+# shellcheck source=scripts/images.sh
+source "$(dirname "$0")/images.sh"
+
+refuse() {
+  echo "publish-images: $*" >&2
+  exit 1
+}
+
+tags=("$version")
+case "$version" in
+  *-*) ;;
+  *) tags+=(latest) ;;
+esac
+
+# digest_of IMAGE [OPTION...]: the digest of the image as it is there, for all its platforms.
+digest_of() {
+  skopeo inspect --raw "${@:2}" "$1" | sha256sum | cut -d ' ' -f 1
+}
+
+declare -A digests
+for image in "${images[@]}"; do
+  archive=$directory/$image.tar
+  [ -f "$archive" ] || refuse "there is no $archive: nothing is published"
+  platforms=$(skopeo inspect --raw "oci-archive:$archive" \
+    | jq -r '[.manifests[]?.platform | "\(.os)/\(.architecture)"] | join(" ")') \
+    || refuse "$archive cannot be read: nothing is published"
+  for platform in linux/amd64 linux/arm64; do
+    [[ " $platforms " == *" $platform "* ]] \
+      || refuse "$archive lacks $platform: nothing is published"
+  done
+  digests[$image]=$(digest_of "oci-archive:$archive")
+done
+
+# The version of every image first: `latest` moves once all of them are there.
+for tag in "${tags[@]}"; do
+  for image in "${images[@]}"; do
+    target=$registry/$image:$tag
+    skopeo copy --quiet --all --preserve-digests "${plain_http[@]/#/--dest-}" \
+      "oci-archive:$directory/$image.tar" "docker://$target"
+    published=$(digest_of "docker://$target" "${plain_http[@]/#/--}")
+    [ "$published" = "${digests[$image]}" ] \
+      || refuse "$target has the digest sha256:$published, not sha256:${digests[$image]}, which was built"
+    echo "published $target, sha256:$published"
+  done
+done

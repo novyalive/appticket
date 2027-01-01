@@ -19,7 +19,9 @@ for amd64 only), run as the non-root user 10001 and stop cleanly on SIGTERM. The
 (`1.2.3`, or `1.2.3-rc.1` for a pre-release), and last creates the tag's GitHub release, a
 pre-release for a pre-release version, with the tag's description as its notes and the Compose
 archive attached. It publishes nothing when the tag disagrees with the version in
-`deploy/chart/Chart.yaml` or has no description, or when the archive cannot be built.
+`deploy/chart/Chart.yaml` or has no description, when the archive cannot be built, or when an image has
+a known vulnerability of high or critical severity that already has a fix: the images take the newest
+packages of Debian at each build, and are scanned before they are published.
 
 ## Quick start
 

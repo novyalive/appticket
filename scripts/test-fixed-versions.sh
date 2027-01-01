@@ -292,6 +292,22 @@ mv "$workflow" "$work/kept.yml"
 refused "nothing to check is no success, of the workflows either" "no workflow"
 mv "$work/kept.yml" "$workflow"
 
+# The images that a script runs on what is published.
+mkdir -p "$REPO/scripts"
+for image in docker.example.com/scanner:1.2 docker.example.com/scanner:latest \
+  "docker.example.com/scanner@$digest" "\"docker.example.com/scanner:1.2\" # a comment"; do
+  good
+  printf 'set -e\nscanner_image=%s\n' "$image" > "$REPO/scripts/scan.sh"
+  refused "a script's image, $image" "scripts/scan.sh:2: " "sha256"
+done
+good
+cat > "$REPO/scripts/scan.sh" <<SCRIPT
+scanner_image=docker.example.com/scanner:1.2@$digest
+core_image=\${1:?usage}
+SCRIPT
+taken "a script's image fixed to its digest, and one that whoever runs it gives"
+rm -r "$REPO/scripts"
+
 # Node.js: the files of this repository that name its version, each changed alone.
 script=node-version.sh
 rm -rf "$REPO/.github" "$REPO/images"
