@@ -257,7 +257,7 @@ async fn who_had_not_departed_goes_only_when_it_is_said(db: PgPool) {
         said,
         format!(
             "requester {}: not anonymised: they have not departed, and 3 tickets are not closed (#{open}, #{waiting}, \
-             #{resolved}); nothing was changed\n0 anonymised, 0 already, 0 skipped, 1 left\n",
+             #{resolved}); with them would go 3 tickets; nothing was changed\n0 anonymised, 0 already, 0 skipped, 1 left\n",
             desk.ada
         )
     );
@@ -640,6 +640,46 @@ async fn it_says_what_would_go_with_a_customer_and_what_stays(db: PgPool) {
     }
     let ada = format!("/api/requesters/{}", desk.ada);
     assert_eq!(desk.marco.get(&ada).await["anonymised_at"], Value::Null);
+}
+
+/// A ticket that had left a requester, as it was moved without them, is theirs again in the backup: it is among those
+/// named as not closed, as no closed ticket moves by itself, and stays once the move is made again.
+#[sqlx::test]
+async fn a_ticket_that_had_left_a_requester_stays_once_it_is_moved_again(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    let closed = desk.adas_ticket("closed").await;
+    desk.closes(closed).await;
+    let left = desk.adas_ticket("left").await;
+    let away = json!({"customer_id": oakmont, "requester": "remove"});
+    let refused = axum::http::StatusCode::CONFLICT;
+    desk.marco
+        .does("PUT", &uri(closed, "customer"), away.clone(), refused)
+        .await;
+    let ada = desk.ada.to_string();
+    let (_, said) = again(&db, &["--requester", &ada], "").await;
+    assert!(
+        said.contains(&format!(
+            "1 ticket is not closed (#{left}); with them would go 2 tickets; "
+        )),
+        "{said}"
+    );
+    desk.marco
+        .does(
+            "PUT",
+            &uri(left, "customer"),
+            away,
+            axum::http::StatusCode::OK,
+        )
+        .await;
+    again(&db, &["--requester", &ada, ENDING], "")
+        .await
+        .0
+        .unwrap();
+    for (number, gone) in [(closed, true), (left, false)] {
+        let ticket = desk.marco.get(&format!("/api/tickets/{number}")).await;
+        assert_eq!(ticket["anonymised_at"].is_string(), gone, "{ticket}");
+    }
 }
 
 /// What the database refuses of one is said by its code, never by its words, and the others go; what it answers of

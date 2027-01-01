@@ -82,8 +82,8 @@ pub enum Outcome {
     NotReady {
         /// What there is still to end, which whoever asks did not say to end.
         why: Vec<String>,
-        /// Of a customer, what goes with it.
-        with_it: Option<String>,
+        /// What would go with them, in words: also what had been moved away from them since.
+        with_them: String,
         stays: Vec<String>,
     },
     /// It is refused, or failed, for this. What was ended before stays so, and it can be asked for again.
@@ -110,14 +110,11 @@ impl fmt::Display for Outcome {
             )?,
             Outcome::NotReady {
                 why,
-                with_it,
+                with_them,
                 stays,
             } => {
                 write!(f, "not anonymised: {}", why.join(", and "))?;
-                if let Some(with_it) = with_it {
-                    write!(f, "; with it would go {with_it}")?;
-                }
-                f.write_str("; nothing was changed")?;
+                write!(f, "; {with_them}; nothing was changed")?;
                 staying = stays;
             }
             Outcome::Refused(why) => write!(f, "not anonymised: {why}")?,
@@ -232,7 +229,7 @@ async fn requester(db: &PgPool, recording: Recording<'_>, id: Uuid, ends: bool) 
         if !ends {
             return Ok(Outcome::NotReady {
                 why,
-                with_it: None,
+                with_them: format!("with them would go {}", now.concerns.own_tickets()),
                 stays,
             });
         }
@@ -280,10 +277,9 @@ async fn customer(db: &PgPool, recording: Recording<'_>, id: Uuid, ends: bool) -
         }
         if !why.is_empty() {
             if !ends {
-                let with_it = Some(now.with_it());
                 return Ok(Outcome::NotReady {
                     why,
-                    with_it,
+                    with_them: format!("with it would go {}", now.with_it()),
                     stays,
                 });
             }
