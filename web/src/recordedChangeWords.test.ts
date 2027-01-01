@@ -104,8 +104,8 @@ describe('a change to what the help desk serves', () => {
 
 describe('what an entry concerns', () => {
   type Became = 'departed' | 'merged' | 'retired' | 'offboarded' | null
-  const concerned = (became: Became, of: string | null = 'Brightfield', concerns: SecurityRecordEntry['concerns'] = 'requester', { t } = words) =>
-    concernedNowWords(t, { concerns, concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: 'Ada', customer_name: of, became }] })
+  const concerned = (became: Became, of: string | null = 'Brightfield', concerns: SecurityRecordEntry['concerns'] = 'requester', spoken = words) =>
+    concernedNowWords(spoken, { concerns, concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: 'Ada', customer_name: of, became }] })
 
   it('has the name of now, whose it is and what became of it', () => {
     expect(concerned(null)).toEqual({ name: 'Ada', about: ['Of Brightfield'] })
@@ -120,15 +120,25 @@ describe('what an entry concerns', () => {
 
   it('is only said to be a requester without a name and an address, and an agent has the name of then', () => {
     const nameless = { concerns: 'requester' as const, concerns_id: 'r-1', mentioned: [{ id: 'r-1', name: null, customer_name: 'Brightfield', became: 'departed' as const }] }
-    expect(concernedNowWords(words.t, nameless)).toEqual({ name: null, about: ['Of Brightfield', 'Departed'] })
+    expect(concernedNowWords(words, nameless)).toEqual({ name: null, about: ['Of Brightfield', 'Departed'] })
     expect(concernsWords(words.t, { concerns: 'requester', concerns_name: null })).toBe('A requester')
-    expect(concernedNowWords(words.t, { concerns: 'agent', concerns_id: 'b', mentioned: [] })).toEqual({ name: null, about: [] })
-    expect(concernedNowWords(words.t, { concerns: 'import', concerns_id: null, mentioned: [] })).toEqual({ name: null, about: [] })
+    expect(concernedNowWords(words, { concerns: 'agent', concerns_id: 'b', mentioned: [] })).toEqual({ name: null, about: [] })
+    expect(concernedNowWords(words, { concerns: 'import', concerns_id: null, mentioned: [] })).toEqual({ name: null, about: [] })
+  })
+
+  it('is said to be anonymised and since when, in the language of who reads', () => {
+    const at = '2026-12-24T12:00:00Z'
+    const anonymised = {
+      concerns: 'requester' as const, concerns_id: 'r-1',
+      mentioned: [{ id: 'r-1', name: 'Anonymised requester', customer_name: 'Brightfield', became: 'departed' as const, anonymised_at: at }],
+    }
+    expect(concernedNowWords(words, anonymised).name).toBe(`Requester anonymised on ${words.formatDate(at)}`)
+    expect(concernedNowWords(inItalian, anonymised).name).toBe(`Richiedente anonimizzato il ${inItalian.formatDate(at)}`)
   })
 
   it('is said to be no longer there when nothing has its identifier', () => {
     const gone = { concerns: 'asset' as const, concerns_id: 'x-1', mentioned: [] }
-    expect(concernedNowWords(words.t, gone)).toEqual({ name: null, about: ['No longer there'] })
-    expect(concernedNowWords(inItalian.t, gone).about).toEqual(["Non c'è più"])
+    expect(concernedNowWords(words, gone)).toEqual({ name: null, about: ['No longer there'] })
+    expect(concernedNowWords(inItalian, gone).about).toEqual(["Non c'è più"])
   })
 })

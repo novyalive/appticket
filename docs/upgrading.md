@@ -97,6 +97,11 @@ the one before may not run on the database they leave: going back then means res
   Administrator role allows it, as it allows every other.
 - It makes the role `Privacy and security`, with that permission and the one to read the activity record,
   unless a role of that name, in whatever case, exists already, which stays as it is. It is given to nobody.
+- Whoever runs the help desk can [anonymise a requester](deploy.md#anonymising-a-requester) who departed, with
+  all their closed tickets, with `hd requester anonymise`. It cannot be undone. The upgrade itself anonymises
+  nobody. From then on the database keeps who had each e-mail address and when, also once it is removed from a
+  requester, to tell whose a message is when they are anonymised. Of the time before, it knows
+  [only a part](deploy.md#anonymising-a-requester).
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
@@ -134,6 +139,17 @@ the one before may not run on the database they leave: going back then means res
   `{"why": "unreadable"}`. Of the e-mails received from now on, the text in its place, in English, no longer says
   `Only its headers were kept.`, and one that could not be read has `[This message could not be read.]` where the
   text was empty.
+- Whatever gives a ticket or a requester also gives `anonymised_at`, since when it is
+  [anonymised](domain-rules.md#anonymising), null while it is not: the tickets and the requesters themselves and
+  in lists, the tickets they refer to, the recipients of an announcement, the portal's tickets, the statistics
+  and what an entry of the activity record mentions. So do messages and notes, and a reply has
+  `to_anonymised_at` when only whom it was sent to is. The list of tickets has `requester_anonymised_at` too.
+  In the place of what is gone there are words in English, such as `Anonymised ticket`, `Anonymised requester`,
+  `[anonymised]` and `(anonymised)`, the last where an address was: a script that writes to the addresses it
+  reads leaves those out. In the CSV file of the statistics the title says it and since which day, in the
+  file's language.
+- A note, a message, a draft or a proposal on an anonymised ticket, and a change to an anonymised requester, are
+  refused (409).
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.
 - `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
   name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission

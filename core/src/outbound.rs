@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::address_mask::without_addresses;
+use crate::anonymising::nothing_anonymised;
 use crate::connection_failure::{ConnectionFailure, of_connection};
 use crate::faults::{self, Answered, Attempted, Reason};
 
@@ -388,7 +389,7 @@ impl Queue {
                 .await
             }
             Queue::Messages => {
-                sqlx::query_as(
+                sqlx::query_as(concat!(
                     r#"SELECT id AS message_id, NULL::bytea AS link_token_hash, rfc_message_id,
                               in_reply_to, "references", from_address, from_name, to_address,
                               subject, body_text, removed_passages,
@@ -398,12 +399,15 @@ impl Queue {
                               send_attempts
                        FROM messages
                        WHERE direction = 'outbound' AND sent_at IS NULL AND sent_with IS NULL
+                         AND "#,
+                    nothing_anonymised!("messages"),
+                    r#"
                          AND send_attempts < $1
                          AND (next_attempt_at IS NULL OR next_attempt_at <= now())
                        ORDER BY created_at
                        LIMIT 1
-                       FOR UPDATE SKIP LOCKED"#,
-                )
+                       FOR UPDATE SKIP LOCKED"#
+                ))
                 .bind(MAX_ATTEMPTS)
                 .fetch_optional(tx)
                 .await

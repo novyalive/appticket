@@ -183,6 +183,7 @@ export interface Messages {
   "portal.tickets.noneHere": { plural: false; placeholders: "all"; tags: never }
   "portal.tickets.ofCustomer": { plural: false; placeholders: "customer"; tags: never }
   "portal.tickets.requester": { plural: false; placeholders: "name"; tags: never }
+  "portal.tickets.requesterAnonymised": { plural: false; placeholders: "date"; tags: never }
   "portal.tickets.yours": { plural: false; placeholders: never; tags: never }
   "portal.tickets.noRequester": { plural: false; placeholders: never; tags: never }
   "portal.tickets.unnamed": { plural: false; placeholders: never; tags: never }
@@ -202,6 +203,7 @@ export interface Messages {
   "portal.ticket.lastChange": { plural: false; placeholders: never; tags: never }
   "portal.ticket.conversation": { plural: false; placeholders: never; tags: never }
   "portal.ticket.noMessages": { plural: false; placeholders: never; tags: never }
+  "portal.ticket.anonymised": { plural: false; placeholders: "action" | "date"; tags: never }
   "portal.ticket.noMessagesWrite": { plural: false; placeholders: never; tags: never }
   "portal.ticket.notFound": { plural: false; placeholders: "number"; tags: never }
   "portal.ticket.notFoundOfCustomer": { plural: false; placeholders: "customer" | "number"; tags: never }
@@ -251,6 +253,11 @@ export interface Messages {
   "marker.retired": { plural: false; placeholders: never; tags: never }
   "marker.departed": { plural: false; placeholders: never; tags: never }
   "marker.departedFrom": { plural: false; placeholders: "customer"; tags: never }
+  "anonymised.ticket": { plural: false; placeholders: "date"; tags: never }
+  "anonymised.requester": { plural: false; placeholders: "date"; tags: never }
+  "anonymised.someone": { plural: false; placeholders: never; tags: never }
+  "anonymised.address": { plural: false; placeholders: never; tags: never }
+  "anonymised.text": { plural: false; placeholders: "date"; tags: never }
   "marker.deactivated": { plural: false; placeholders: never; tags: never }
   "state.open": { plural: false; placeholders: never; tags: never }
   "state.waiting": { plural: false; placeholders: never; tags: never }
@@ -487,6 +494,7 @@ export interface Messages {
   "ticket.emptyTimeline": { plural: false; placeholders: never; tags: never }
   "ticket.emptyTimelineWrite": { plural: false; placeholders: never; tags: never }
   "ticket.closedNotice": { plural: false; placeholders: never; tags: never }
+  "ticket.anonymisedNotice": { plural: false; placeholders: "date"; tags: never }
   "entry.reply": { plural: false; placeholders: "address"; tags: never }
   "entry.replySentOn": { plural: false; placeholders: "address" | "number"; tags: "link" }
   "entry.noteForAgents": { plural: false; placeholders: never; tags: never }
@@ -1070,6 +1078,7 @@ export interface Messages {
   "requester.unnamed": { plural: false; placeholders: never; tags: never }
   "requester.departedOn": { plural: false; placeholders: "date"; tags: never }
   "requester.departedNotice": { plural: false; placeholders: never; tags: never }
+  "requester.anonymisedNotice": { plural: false; placeholders: "date"; tags: never }
   "requester.noAddresses": { plural: false; placeholders: never; tags: never }
   "requester.departure": { plural: false; placeholders: never; tags: never }
   "requester.departHint": { plural: false; placeholders: never; tags: never }
@@ -1922,6 +1931,7 @@ export interface Messages {
   "securityRecord.kind.requester.merged": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.moved": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.departed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.requester.anonymised": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.brought_back": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.site.created": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.site.edited": { plural: false; placeholders: never; tags: never }

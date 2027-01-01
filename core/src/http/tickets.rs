@@ -59,6 +59,10 @@ pub struct TicketSummary {
     /// The number agents and requesters see.
     number: i64,
     title: String,
+    /// Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+    /// Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    anonymised_at: Option<OffsetDateTime>,
     state: TicketState,
     priority: Priority,
     #[serde(skip)]
@@ -74,6 +78,9 @@ pub struct TicketSummary {
     requester_name: Option<String>,
     /// The ticket's requester has left their customer.
     requester_departed: bool,
+    /// Since when the ticket's requester is anonymised, which their name says; null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    requester_anonymised_at: Option<OffsetDateTime>,
     assignee_name: Option<String>,
     /// How the ticket came to be.
     origin: TicketOrigin,
@@ -568,9 +575,11 @@ macro_rules! bench_place {
 macro_rules! list_query {
     ($after:expr, $order:expr) => {
         concat!(
-            "SELECT t.id, t.number, t.title, t.state, t.priority, t.topic_id, c.name AS customer_name,
+            "SELECT t.id, t.number, t.title, t.anonymised_at, t.state, t.priority, t.topic_id,
+                    c.name AS customer_name,
                     ticket_requester_address(t.id) AS requester_email, r.name AS requester_name,
                     coalesce(r.departed_at IS NOT NULL, false) AS requester_departed,
+                    r.anonymised_at AS requester_anonymised_at,
                     a.name AS assignee_name, t.origin,
                     t.waiting_reason, t.agreed_date, ad.name AS opened_by_addon,
                     ad.display_name AS opened_by_addon_display_name,

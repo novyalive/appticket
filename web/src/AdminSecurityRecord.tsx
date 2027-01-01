@@ -243,7 +243,7 @@ const underneath = (line: string, n: number) => <Fragment key={n}> <span classNa
 function Row({ entry }: { entry: SecurityRecordEntry }) {
   const i18n = useI18n()
   const { t, formatTime } = i18n
-  const now = concernedNowWords(t, entry)
+  const now = concernedNowWords(i18n, entry)
   const refused = entry.kind === 'agent.sign_in_failed' || entry.kind === 'agent.sign_in_refused'
   return (
     <tr>

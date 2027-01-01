@@ -21,6 +21,7 @@ mod address_mask;
 mod advisory_locks;
 mod agents;
 mod announcements;
+mod anonymising;
 mod asset_kinds;
 mod asset_link_proposals;
 mod asset_states;
@@ -185,6 +186,9 @@ enum Command {
     /// Manage customers.
     #[command(subcommand)]
     Customer(cli::CustomerCommand),
+    /// Anonymise requesters who left their customer.
+    #[command(subcommand)]
+    Requester(cli::RequesterCommand),
     /// Manage agents.
     #[command(subcommand)]
     Agent(cli::AgentCommand),
@@ -260,6 +264,10 @@ async fn main() -> anyhow::Result<()> {
     match command {
         Command::Migrate | Command::Openapi => Ok(()),
         Command::Customer(command) => cli::customer(&db, command).await,
+        Command::Requester(command) => {
+            let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
+            cli::requester(&db, command, input, out).await
+        }
         Command::Agent(command) => cli::agent(&db, command).await,
         Command::Role(command) => cli::role(&db, command).await,
         Command::Addon(command) => cli::addon(&db, command).await,

@@ -626,6 +626,9 @@ pub struct FoundRequester {
     pub customer_offboarded: bool,
     /// Whether they left their customer.
     pub departed: bool,
+    /// Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 /// The most requesters [`find`] gives: who looks for one writes more of the name rather than
@@ -643,7 +646,7 @@ pub async fn find(db: &PgPool, text: &str, access: &CustomerAccess) -> Result<Ve
     Ok(sqlx::query_as(
         "SELECT r.id, r.name, a.address, c.name AS customer_name,
                 c.offboarded_at IS NOT NULL AS customer_offboarded,
-                r.departed_at IS NOT NULL AS departed
+                r.departed_at IS NOT NULL AS departed, r.anonymised_at
          FROM requesters r
          JOIN customers c ON c.id = r.customer_id
          LEFT JOIN LATERAL (
@@ -653,7 +656,7 @@ pub async fn find(db: &PgPool, text: &str, access: &CustomerAccess) -> Result<Ve
            AND (r.name ILIKE $2
                 OR EXISTS (SELECT 1 FROM requester_addresses ra
                            WHERE ra.requester_id = r.id AND ra.address ILIKE $2))
-         ORDER BY departed, lower(coalesce(r.name, a.address)), r.id
+         ORDER BY departed, r.anonymised_at IS NOT NULL, lower(coalesce(r.name, a.address)), r.id
          LIMIT $3",
     )
     .bind(access.narrowing())
@@ -680,6 +683,10 @@ pub struct RequesterDetail {
     /// gets no tickets and their messages wait in the inbox.
     #[serde(with = "time::serde::rfc3339::option")]
     pub departed_at: Option<OffsetDateTime>,
+    /// Since when the requester is anonymised: none of their details are left, and nothing of theirs can be
+    /// changed. Null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     /// When the requester last signed in to the portal; empty while they never have.
     #[serde(with = "time::serde::rfc3339::option")]
     pub portal_signed_in_at: Option<OffsetDateTime>,
@@ -701,12 +708,14 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<RequesterDetail> {
         site_id: Option<Uuid>,
         site_name: Option<String>,
         departed_at: Option<OffsetDateTime>,
+        anonymised_at: Option<OffsetDateTime>,
         portal_signed_in_at: Option<OffsetDateTime>,
     }
     let row: Row = sqlx::query_as(
         "SELECT r.customer_id, c.name AS customer_name, c.offboarded_at IS NOT NULL AS offboarded,
                 r.name, r.phone_numbers, r.job_title, r.notes,
-                r.site_id, s.name AS site_name, r.departed_at, r.portal_signed_in_at
+                r.site_id, s.name AS site_name, r.departed_at, r.anonymised_at,
+                r.portal_signed_in_at
          FROM requesters r
          JOIN customers c ON c.id = r.customer_id
          LEFT JOIN sites s ON s.id = r.site_id
@@ -733,6 +742,7 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<RequesterDetail> {
             .zip(row.site_name)
             .map(|(id, name)| SiteRef { id, name }),
         departed_at: row.departed_at,
+        anonymised_at: row.anonymised_at,
         portal_signed_in_at: row.portal_signed_in_at,
         held_assets: crate::catalog::held_by(db, id).await?,
     })
@@ -818,12 +828,11 @@ pub async fn merge(db: &PgPool, recording: Recording<'_>, kept: Uuid, merged: Uu
     if other != customer {
         return rule("requesters of different customers are never merged");
     }
-    let other: Option<Uuid> =
-        sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1 FOR UPDATE")
-            .bind(merged)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if other != Some(customer) {
+    let other = lock_alone(&mut tx, merged).await?;
+    if let Some((_, true)) = other {
+        return crate::anonymising::nothing_is_changed();
+    }
+    if other.map(|(customer, _)| customer) != Some(customer) {
         return rule("the requester has just moved to another customer; reload and try again");
     }
     sqlx::query("INSERT INTO requester_merges (merged_id, kept_id) VALUES ($1, $2)")
@@ -967,16 +976,15 @@ pub(crate) async fn lock_for_move(
     for c in both {
         crate::customers::lock_active(tx, c).await?;
     }
-    let now: Option<Uuid> =
-        sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1 FOR UPDATE")
-            .bind(requester)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let now = lock_alone(tx, requester).await?;
     // Moved out of the access while this move waited for the requester.
-    if let Some(now) = now {
+    if let Some((now, anonymised)) = now {
         access.require_customer(now, what)?;
+        if anonymised {
+            return crate::anonymising::nothing_is_changed();
+        }
     }
-    if now != Some(current) {
+    if now.map(|(customer, _)| customer) != Some(current) {
         return rule("the requester has just changed; reload and try again");
     }
     // A key requester stops being one when moved; their row is taken now, before any ticket.
@@ -1235,8 +1243,35 @@ pub(crate) async fn update_in(
     Ok(changed)
 }
 
+/// The requester that `named` tells by one of their addresses or by their identifier.
+pub async fn named(db: &PgPool, named: &str) -> Result<Uuid> {
+    if let Ok(id) = named.trim().parse() {
+        return Ok(id);
+    }
+    sqlx::query_scalar("SELECT requester_id FROM requester_addresses WHERE address = $1")
+        .bind(clean_address(named)?)
+        .fetch_optional(db)
+        .await?
+        .ok_or(Error::NotFound("requester"))
+}
+
+/// Locks the requester, whose customer the caller has locked: their customer now and whether they are
+/// anonymised. None when they were merged into another requester, and are gone.
+async fn lock_alone(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+) -> sqlx::Result<Option<(Uuid, bool)>> {
+    sqlx::query_as(
+        "SELECT customer_id, anonymised_at IS NOT NULL FROM requesters WHERE id = $1 FOR UPDATE",
+    )
+    .bind(requester)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
 /// Locks the requester's customer, which must not be offboarded, then the requester, for any
-/// change to the requester; retiring a site locks the customer first too. Returns the customer.
+/// change to the requester; retiring a site locks the customer first too. Returns the customer. An
+/// anonymised requester is refused: they never change again.
 pub(crate) async fn lock_with_customer(
     tx: &mut Transaction<'_, Postgres>,
     requester: Uuid,
@@ -1249,12 +1284,12 @@ pub(crate) async fn lock_with_customer(
     crate::customers::lock_active(tx, customer).await?;
     // A requester can be moved to another customer in between: check under the lock.
     // It can also have been merged into another requester, and be gone.
-    let now: Uuid =
-        sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1 FOR UPDATE")
-            .bind(requester)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or(Error::NotFound("requester"))?;
+    let (now, anonymised) = lock_alone(tx, requester)
+        .await?
+        .ok_or(Error::NotFound("requester"))?;
+    if anonymised {
+        return crate::anonymising::nothing_is_changed();
+    }
     if now != customer {
         return rule("the requester has just moved to another customer; reload and try again");
     }

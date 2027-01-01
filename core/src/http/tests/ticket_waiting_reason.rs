@@ -524,25 +524,25 @@ async fn the_portal_says_what_a_ticket_waits_for(db: PgPool) {
             (&ada, json!({"kind": "you"})),
             (
                 &kim,
-                json!({"kind": "colleague", "name": "ada@brightfield.test"}),
+                json!({"kind": "colleague", "name": "ada@brightfield.test", "anonymised_at": null}),
             ),
         ] {
             let ticket = who.get(&one).await;
             let expected = json!({
-                "number": number, "title": "Printer jams", "state": change["state"],
+                "number": number, "title": "Printer jams", "anonymised_at": null, "state": change["state"],
                 "waiting_reason": change["waiting_reason"], "agreed_date": day, "topic": null,
                 "created_at": ticket["created_at"], "updated_at": ticket["updated_at"],
                 "conversation": [{
                     "id": ticket["conversation"][0]["id"], "direction": "inbound",
                     "author": "Ada Fenwright", "yours": whose["kind"] == "you",
-                    "removed_passages": [],
+                    "removed_passages": [], "anonymised_at": null,
                     "automatic": false, "body": "Written by e-mail.\r\n",
                     "created_at": ticket["conversation"][0]["created_at"],
                 }],
             });
             assert_eq!(ticket, expected);
             let row = json!({
-                "number": number, "title": "Printer jams", "state": change["state"],
+                "number": number, "title": "Printer jams", "anonymised_at": null, "state": change["state"],
                 "waiting_reason": change["waiting_reason"], "agreed_date": day, "topic": null,
                 "requester": whose, "updated_at": ticket["updated_at"],
             });

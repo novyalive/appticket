@@ -63,6 +63,12 @@
 //! messages (one being sent is waited for: the outbox holds nothing else), notes, drafts and proposals, and
 //! last the events that say what the messages said.
 //!
+//! Requesters and tickets being anonymised take the messages of the inbox from them, or that answer theirs,
+//! the requesters' customers, their addresses and the requesters, whose links, failures and sessions they
+//! remove, and their tickets and those of others with messages from or to their addresses `FOR UPDATE`; then
+//! what is written on them, as a passage being removed does, the announcements' recipients among it, and last
+//! the events and their deliveries. The failures are counted by nobody who takes anything of this.
+//!
 //! A ticket being opened takes no lock on the SLAs, and nor does one that moves to another customer or
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.

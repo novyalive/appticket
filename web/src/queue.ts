@@ -399,6 +399,7 @@ export function withTicket(readings: Readings, ticket: TicketDetail): Readings {
   const row: TicketSummary = {
     ...held,
     title: ticket.title,
+    anonymised_at: ticket.anonymised_at,
     state: ticket.state,
     waiting_reason: ticket.waiting_reason,
     agreed_date: ticket.agreed_date,
@@ -409,6 +410,7 @@ export function withTicket(readings: Readings, ticket: TicketDetail): Readings {
     requester_name: ticket.requester?.name ?? null,
     requester_email: ticket.requester?.email ?? null,
     requester_departed: ticket.requester?.departed ?? false,
+    requester_anonymised_at: ticket.requester?.anonymised_at ?? null,
     assignee_name: ticket.assignee?.name ?? null,
     sites: ticket.sites,
     sla: ticket.sla,

@@ -2,6 +2,7 @@
 // tickets, its usual time to the solution and its share of deadlines met, in a row that filters the page
 // on it; the tickets opened by topic; and the requesters and the assets with the most tickets.
 import { useId, type ReactNode } from 'react'
+import { requesterCalled } from './anonymised'
 import type { StatisticsCustomers, StatisticsPartOfOpenedFigure, StatisticsQuery } from './api/client'
 import { BarCard } from './BarCard'
 import { Card } from './Card'
@@ -15,7 +16,6 @@ import { MeasureBar } from './MeasureBar'
 import { PageLink } from './PageLink'
 import { useOnPaper } from './paper'
 import { PartBox } from './PartBox'
-import { requesterLabel } from './people'
 import { assetHref, go, requesterHref } from './route'
 import { ShareCell } from './ShareCell'
 import type { FilteredOn } from './statisticsTabs'
@@ -177,15 +177,16 @@ function Topics({ rows }: { rows: StatisticsCustomers['by_topic'] }) {
 }
 
 function Requesters({ answer: { of, requesters } }: { answer: StatisticsCustomers['requesters'] }) {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   const { shown, more } = useFirstRows(requesters, 'statistics.customers.allRequesters', { of })
   return (
     <MostTickets title={t('statistics.customers.requesters')} line={t('statistics.customers.openedLine')}
       none={t('statistics.customers.noRequester')} headings={[t('statistics.customers.requester'), t('filters.customer')]}
       most={requesters[0]?.tickets ?? 0} listed={requesters.length} of={of} more={more}
-      rows={shown.map(({ id, name, address, departed, customer_name: customer, tickets }) => ({
+      rows={shown.map(({ id, name, address, anonymised_at, departed, customer_name: customer, tickets }) => ({
         id, tickets, href: requesterHref(id), cells: [customer],
-        name: <><PageLink href={requesterHref(id)}>{requesterLabel(t, name, address)}</PageLink>{departed && <DepartedMarker />}</>,
+        name: <><PageLink href={requesterHref(id)}>{requesterCalled(i18n, { name, anonymised_at }, address)}</PageLink>{departed && <DepartedMarker />}</>,
       }))} />
   )
 }

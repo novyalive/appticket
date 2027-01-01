@@ -837,6 +837,62 @@ NetworkPolicies let the core out to anywhere.
 Customers, their sites, their requesters and their assets can be imported from CSV files, in the
 UI or with `hd import`, as [Importing customers, sites, requesters and assets](importing.md) says.
 
+### Anonymising a requester
+
+When a person asks that what you keep of them be removed, or you no longer need it, anonymise them: their name,
+addresses and details go for good, with the title, the messages and the notes of all their tickets, and the
+statistics stay as they are. Nobody can undo it, and nobody can tell afterwards who they were
+([what goes and what stays](domain-rules.md#anonymising)).
+
+First an agent closes their tickets and marks them as departed on their page
+([Requesters](guide/customers-and-assets.md#requesters)). Then run the command with one of their addresses, or
+with their identifier, the last part of the address of their page:
+
+```sh
+kubectl -n helpdesk exec -it deploy/hd-core -- hd requester anonymise ada@example.com
+```
+
+With Compose it is `docker compose exec core hd requester anonymise ada@example.com`. It shows who they are and
+what it concerns, and goes on once you type their name as it is shown:
+
+```text
+Ada Fenwright, a requester of Brightfield
+What goes for good:
+- their name, addresses and details, and how they sign in to the portal
+- the title, the messages and the notes of 3 tickets of theirs
+- what they wrote on 1 ticket of others: #1042
+What stays, and may say who they are:
+- what others wrote on those tickets: read them first
+- the title of 1 ticket of others, opened from an address of theirs or following a ticket of theirs: #1057
+This cannot be undone. To go on, type their name:
+```
+
+- Read the tickets of others it names: what other people wrote there stays, and may say who the person is. An
+  agent [removes those passages](guide/tickets.md#removing-a-passage). A title cannot be changed: it goes only
+  when that ticket is anonymised too.
+- On the tickets of others, and in the inbox, only messages known to be theirs are emptied: those of when they
+  had the address. One from or to an address of theirs that may be somebody else's stays, with its sender's name
+  and address, and the command names the tickets: read those too. Those on no ticket wait in the inbox, or were
+  discarded from it. Only a passage of their text can be removed by hand.
+- **The core keeps who had each address from the upgrade that brought this command on.** Of the time before, it
+  knows since when each requester has the addresses they have, and it takes nothing older for theirs: it names
+  the tickets where such messages are. An address removed or passed on before the upgrade it knows only from a
+  ticket it opened, or from a reply sent to it. If there was none, or an agent opened the ticket from the inbox
+  before version 0.14, messages from it on the tickets of others stay and the command cannot say so.
+- It needs a terminal to type the name in, which `-it` gives. In a script give the name with
+  `--name "Ada Fenwright"`, and nothing is asked. Another name changes nothing, and the command fails.
+- It is refused, with the reason, for somebody who has not departed or who has a ticket that is not closed.
+- It is done all at once: if it stops midway nothing has changed, and you run it again. Run again after it is
+  done, with the identifier, it says so and changes nothing.
+- The [activity record](guide/administration.md#activity-record) says that the command line anonymised a
+  requester, when, and their identifier.
+- PostgreSQL keeps in its files what was overwritten, and samples of it for its planner, until it cleans up, which
+  it does by itself sooner or later. To have it done at once, run `VACUUM (ANALYZE);` in the help desk's
+  database afterwards, with the user the core connects as.
+- **The mailbox the help desk reads, the backups, the mail already sent and what an add-on already received are
+  not changed.** Remove the person's e-mails from the mailbox yourself. Keep the identifiers of those you
+  anonymise for as long as you keep your backups: a restored one brings them back, and you anonymise them again.
+
 ## The Assistant
 
 The Assistant needs credentials that only exist once it is registered on the core, so it comes

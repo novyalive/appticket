@@ -47,6 +47,10 @@ pub struct AnnouncementRecipient {
     pub sent_at: Option<OffsetDateTime>,
     /// The outbox stopped trying: their message will not be sent.
     pub gave_up: bool,
+    /// Since when they are anonymised: they have no name, and `(anonymised)` is in place of their address,
+    /// while the announcement stays as it was sent. Null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 /// The customers an announcement from the ticket goes to, each once, by id: those of its children
@@ -279,8 +283,9 @@ async fn load(
     .fetch_all(db)
     .await?;
     let recipients: Vec<RecipientOf> = sqlx::query_as(
-        "SELECT r.announcement_id, r.requester_id, r.name, r.address, r.customer_id,
-                c.name AS customer_name, m.sent_at, message_gave_up(m, $3) AS gave_up
+        "SELECT r.announcement_id, r.requester_id, r.name,
+                CASE WHEN r.anonymised_at IS NULL THEN r.address ELSE $5 END AS address, r.customer_id,
+                c.name AS customer_name, m.sent_at, message_gave_up(m, $3) AS gave_up, r.anonymised_at
          FROM announcements n
          JOIN announcement_recipients r ON r.announcement_id = n.id
          JOIN customers c ON c.id = r.customer_id
@@ -293,6 +298,7 @@ async fn load(
     .bind(only)
     .bind(crate::outbound::MAX_ATTEMPTS)
     .bind(recipients_of)
+    .bind(crate::anonymising::ADDRESS)
     .fetch_all(db)
     .await?;
     let mut by_announcement: HashMap<Uuid, Vec<AnnouncementRecipient>> = HashMap::new();

@@ -542,7 +542,8 @@ async fn an_addon_resolves_a_ticket_nobody_worked_on() {
         ticket.followed_by,
         [FollowedTicket {
             number: 33,
-            title: Some("SRV-01: disk full again".into())
+            title: Some("SRV-01: disk full again".into()),
+            anonymised_at: None
         }]
     );
     client.resolve_ticket(31).await.unwrap();

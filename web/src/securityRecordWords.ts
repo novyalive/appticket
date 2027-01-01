@@ -93,6 +93,7 @@ const subjects = {
   'requester.moved': 'requesters',
   'requester.departed': 'requesters',
   'requester.brought_back': 'requesters',
+  'requester.anonymised': 'personalData',
   'site.created': 'sites',
   'site.edited': 'sites',
   'site.retired': 'sites',

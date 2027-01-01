@@ -283,6 +283,10 @@ pub struct Ticket {
     /// Messages and notes, oldest first.
     #[serde(default)]
     pub timeline: Vec<TimelineEntry>,
+    /// Since when the ticket is anonymised: its title and its messages are gone for good and only say so,
+    /// and nothing can be written on it. Empty while it is not, and from a core older than this field.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 /// A topic of the help desk's list, which says what a ticket is about.
@@ -323,6 +327,10 @@ pub struct Requester {
     pub last_picked: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    /// Since when they are anonymised: they have no address, and their name only says so. Empty while they
+    /// are not, and from a core older than this field.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 /// The closed ticket a ticket follows, a ticket that follows a closed one, or the one a reply was sent
@@ -333,6 +341,10 @@ pub struct FollowedTicket {
     /// Always given to add-ons, which are not limited to some customers.
     #[serde(default)]
     pub title: Option<String>,
+    /// Since when it is anonymised, which its title then only says. Empty while it is not, and from a core
+    /// older than this field.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,6 +427,14 @@ pub struct TimelineMessage {
     /// Empty for any other message, and from a core older than this field.
     #[serde(default)]
     pub sent_on_ticket: Option<FollowedTicket>,
+    /// Since when it is anonymised: its texts are gone for good and only say so, and `(anonymised)` is in
+    /// place of an address. Empty while it is not, and from a core older than this field.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
+    /// Since when whom a reply was sent to is anonymised, with its text still there. Empty for any other
+    /// message, and from a core older than this field.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub to_anonymised_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -453,6 +473,56 @@ mod tests {
         assert_eq!(sent_on(&json), None);
         json["sent_on_ticket"] = serde_json::json!({"number": 6, "title": "No mail"});
         assert_eq!(sent_on(&json).unwrap().number, 6);
+    }
+
+    #[test]
+    fn what_is_anonymised_says_since_when_when_the_core_does() {
+        let since = "2026-12-31T09:00:00Z";
+        let at = OffsetDateTime::parse(since, &time::format_description::well_known::Rfc3339);
+        let at = Some(at.unwrap());
+        let id = "6f1c2a52-6d0e-4bd6-9a5e-0c1f3f7b9a01";
+        let mut json = serde_json::json!({
+            "number": 7, "title": "Anonymised ticket", "state": "closed", "priority": "normal",
+            "customer": {"id": id, "name": "Brightfield"},
+            "requester": {"id": id, "email": "", "name": "Anonymised requester"},
+            "follows": {"number": 6, "title": "Anonymised ticket"},
+            "timeline": [{"kind": "message", "id": id, "direction": "outbound",
+                "from_address": "helpdesk@example.com", "created_at": "2026-12-28T09:00:00Z"}],
+        });
+        let read = |json: &serde_json::Value| -> [Option<OffsetDateTime>; 5] {
+            let ticket: Ticket = serde_json::from_value(json.clone()).unwrap();
+            let TimelineEntry::Message(message) = &ticket.timeline[0] else {
+                panic!("{:?}", ticket.timeline);
+            };
+            [
+                ticket.anonymised_at,
+                ticket.requester.as_ref().unwrap().anonymised_at,
+                ticket.follows.as_ref().unwrap().anonymised_at,
+                message.anonymised_at,
+                message.to_anonymised_at,
+            ]
+        };
+        assert_eq!(read(&json), [None; 5], "an older core");
+        for (place, field) in [
+            ("", "anonymised_at"),
+            ("/requester", "anonymised_at"),
+            ("/follows", "anonymised_at"),
+            ("/timeline/0", "anonymised_at"),
+            ("/timeline/0", "to_anonymised_at"),
+        ] {
+            json.pointer_mut(place).unwrap()[field] = serde_json::Value::Null;
+        }
+        assert_eq!(read(&json), [None; 5]);
+        for (place, field) in [
+            ("", "anonymised_at"),
+            ("/requester", "anonymised_at"),
+            ("/follows", "anonymised_at"),
+            ("/timeline/0", "anonymised_at"),
+            ("/timeline/0", "to_anonymised_at"),
+        ] {
+            json.pointer_mut(place).unwrap()[field] = serde_json::json!(since);
+        }
+        assert_eq!(read(&json), [at; 5]);
     }
 
     #[test]

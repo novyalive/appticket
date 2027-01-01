@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ticketTitle } from './anonymised'
 import type { TicketState, TicketSummary } from './api/client'
 import { CustomerOptions, TopicOptions } from './FilterOptions'
 import { useI18n } from './i18n/context'
@@ -28,7 +29,8 @@ const searchDelay = 300
  * time when pressed.
  */
 export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   return (
     <table className="tickets opening">
       <thead>
@@ -45,7 +47,7 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
           // The title is the link; the rest of the row is a larger target for the mouse.
           <tr key={ticket.id} className={ticket.state} onClick={() => go(ticketHref(ticket.number))}>
             <td className="number">{ticket.number}</td>
-            <td className="title"><a href={ticketHref(ticket.number)}>{ticket.title}</a></td>
+            <td className="title"><a href={ticketHref(ticket.number)}>{ticketTitle(i18n, ticket)}</a></td>
             <td>{ticket.topic ? <TopicPath topic={ticket.topic} /> : '—'}</td>
             <td>{ticket.customer_name}</td>
             <td>{ticket.sites.length > 0 ? ticket.sites.map((s) => s.name).join(', ') : '—'}</td>

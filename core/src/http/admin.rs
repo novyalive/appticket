@@ -20,6 +20,7 @@ use uuid::Uuid;
 use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
 use crate::agents::{self, AgentAccount};
+use crate::anonymising::nothing_anonymised;
 use crate::auth::SignedIn;
 use crate::customer_access::{CustomerAccessChange, DefaultCustomerAccess};
 use crate::faults::{self, Attempted};
@@ -659,19 +660,21 @@ async fn mail_state(
         .customer_access
         .require_all("view the state of the mail and of signing in")?;
     agent.grant.require(Permission::ViewMail)?;
-    let (waiting, oldest_waiting_at): (i64, Option<OffsetDateTime>) = sqlx::query_as(
-        "SELECT count(*), min(created_at) FROM messages
-         WHERE direction = 'outbound' AND sent_at IS NULL AND sent_with IS NULL",
-    )
+    let (waiting, oldest_waiting_at): (i64, Option<OffsetDateTime>) = sqlx::query_as(concat!(
+        "SELECT count(*), min(m.created_at) FROM messages m
+             WHERE m.direction = 'outbound' AND m.sent_at IS NULL AND m.sent_with IS NULL AND ",
+        nothing_anonymised!("m")
+    ))
     .fetch_one(&state.db)
     .await?;
-    let failing = sqlx::query_as(
+    let failing = sqlx::query_as(concat!(
         "SELECT t.number AS ticket_number, m.to_address, m.subject, m.send_attempts AS attempts,
                 m.send_attempts >= $1 AS given_up, m.last_error, m.next_attempt_at
          FROM messages m LEFT JOIN tickets t ON t.id = m.ticket_id
-         WHERE m.direction = 'outbound' AND m.sent_at IS NULL AND m.send_attempts > 0
-         ORDER BY m.send_attempts DESC, m.created_at LIMIT 50",
-    )
+         WHERE m.direction = 'outbound' AND m.sent_at IS NULL AND m.send_attempts > 0 AND ",
+        nothing_anonymised!("m"),
+        " ORDER BY m.send_attempts DESC, m.created_at LIMIT 50",
+    ))
     .bind(crate::outbound::MAX_ATTEMPTS)
     .fetch_all(&state.db)
     .await?;

@@ -100,6 +100,9 @@ pub struct RequesterEntry {
     pub site_id: Option<Uuid>,
     /// The requester has left the customer.
     pub departed: bool,
+    /// Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     /// Set while the requester is one of the customer's key requesters: the address the replies
     /// on its tickets without a requester, and the messages about failures that affect it, go to.
     pub contact_address: Option<String>,
@@ -202,7 +205,7 @@ pub async fn detail(db: &PgPool, id: Uuid) -> Result<CustomerDetail> {
     .await?;
     let own = sla_values(db, id).await?;
     let requester_list = sqlx::query_as(
-        "SELECT r.id, r.name, r.site_id, r.departed_at IS NOT NULL AS departed,
+        "SELECT r.id, r.name, r.site_id, r.departed_at IS NOT NULL AS departed, r.anonymised_at,
                 coalesce((SELECT array_agg(a.address ORDER BY a.created_at, a.address)
                  FROM requester_addresses a WHERE a.requester_id = r.id), '{}') AS addresses,
                 (SELECT count(*) FROM tickets t WHERE t.requester_id = r.id) AS tickets,

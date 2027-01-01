@@ -3,6 +3,7 @@
 // them.
 import { useRef, useState, type ReactNode } from 'react'
 import { addonName } from './addon'
+import { requesterCalled, textGone } from './anonymised'
 import type { TicketChange, TicketDetail, TimelineEntry } from './api/client'
 import { Avatar } from './Avatar'
 import { Card } from './Card'
@@ -42,7 +43,7 @@ export function Conversation({ ticket, writable, history, removing }: {
       : t('removedPassage.from.message', { name: entry.from_name || entry.from_address, time: at })
   }
   const offer = (entry: TimelineEntry) => {
-    if (!removing || !(entry.kind === 'note' || entry.kind === 'message')) return null
+    if (!removing || !(entry.kind === 'note' || entry.kind === 'message') || entry.anonymised_at) return null
     // What stands in for a text that was not kept is nobody's words.
     if (entry.kind === 'message' && entry.text_not_kept) return null
     if (!(entry.kind === 'note' ? entry.body : entry.body_text).trim()) return null
@@ -125,7 +126,7 @@ function Entry({ entry, requester, offer }: {
         who={entry.by_addon ? addonName(entry.author_name, entry.addon_display_name) : entry.author_name}
         what={t(entry.by_addon ? 'entry.writer.addon' : 'entry.writer.agent')}>
         <p className="conversation-kind">{t('entry.noteForAgents')}</p>
-        <p className="body"><WithMarks text={entry.body} marks={entry.removed_passages} /></p>
+        <p className="body">{textGone(i18n, entry) ?? <WithMarks text={entry.body} marks={entry.removed_passages} />}</p>
         {offer}
       </Written>
     )
@@ -146,7 +147,7 @@ function Entry({ entry, requester, offer }: {
           <ul>
             {entry.recipients.map((r) => (
               <li key={r.requester_id}>
-                <span>{r.name ? <>{r.name} <span className="muted">&lt;{r.address}&gt;</span></> : r.address}</span>
+                <span>{r.anonymised_at ? requesterCalled(i18n, { anonymised_at: r.anonymised_at }) : r.name ? <>{r.name} <span className="muted">&lt;{r.address}&gt;</span></> : r.address}</span>
                 <span className="muted">{r.customer_name}</span>
                 <SendStatus sentAt={r.sent_at} gaveUp={r.gave_up} />
               </li>
@@ -170,7 +171,10 @@ function Entry({ entry, requester, offer }: {
       </Written>
     )
   }
+  const gone = textGone(i18n, entry)
   if (entry.direction === 'outbound') {
+    const recipientGone = gone !== null || Boolean(entry.to_anonymised_at)
+    const to = entry.to_address && recipientGone ? t('anonymised.address') : entry.to_address ?? '—'
     return (
       <Written look="reply" at={entry.created_at} who={entry.author_name ?? (entry.from_name || entry.from_address)}
         what={entry.author_name ? t('entry.writer.agent') : undefined}>
@@ -178,17 +182,17 @@ function Entry({ entry, requester, offer }: {
           <span>
             {entry.sent_on_ticket
               ? rich('entry.replySentOn', {
-                address: entry.to_address ?? '—', number: String(entry.sent_on_ticket.number),
+                address: to, number: String(entry.sent_on_ticket.number),
                 // By its number only where the agent cannot open it.
                 link: (inner) => (entry.sent_on_ticket?.title ? <a href={ticketHref(entry.sent_on_ticket.number)}>{inner}</a> : inner),
               })
-              : t('entry.reply', { address: entry.to_address ?? '—' })}
+              : t('entry.reply', { address: to })}
           </span>{' '}
-          <SendStatus sentAt={entry.sent_at} gaveUp={entry.gave_up} />
+          {(entry.sent_at || !recipientGone) && <SendStatus sentAt={entry.sent_at} gaveUp={entry.gave_up} />}
         </p>
-        {entry.subject && <p className="subject">{entry.subject}</p>}
-        <p className="body"><WithMarks text={entry.body_text} marks={entry.removed_passages} /></p>
-        {!entry.sent_at && entry.gave_up && (
+        {gone === null && entry.subject && <p className="subject">{entry.subject}</p>}
+        <p className="body">{gone ?? <WithMarks text={entry.body_text} marks={entry.removed_passages} />}</p>
+        {!recipientGone && !entry.sent_at && entry.gave_up && (
           <p className="error" role="alert">
             {t('entry.gaveUp', { error: entry.last_error ?? t('entry.unknownError') })}
           </p>
@@ -201,16 +205,16 @@ function Entry({ entry, requester, offer }: {
     )
   }
   return (
-    <Written look="received" at={entry.created_at} who={entry.from_name || entry.from_address}
+    <Written look="received" at={entry.created_at} who={gone !== null ? t('anonymised.someone') : entry.from_name || entry.from_address}
       address={entry.from_name ? entry.from_address : undefined}
-      what={t(writtenByRequester(entry.from_address, requester) ? 'entry.writer.requester' : 'entry.writer.sender')}>
+      what={gone !== null ? undefined : t(writtenByRequester(entry.from_address, requester) ? 'entry.writer.requester' : 'entry.writer.sender')}>
       {(entry.written_in_portal || entry.automatic) && (
         <p className="conversation-kind"><Tag>{t(entry.written_in_portal ? 'entry.writtenInPortal' : 'entry.automatic')}</Tag></p>
       )}
-      {entry.subject && <p className="subject">{entry.subject}</p>}
+      {gone === null && entry.subject && <p className="subject">{entry.subject}</p>}
       <p className="body">
-        {entry.text_not_kept ? textNotKeptWords(entry.text_not_kept, i18n)
-          : <WithMarks text={entry.body_text} marks={entry.removed_passages} />}
+        {gone ?? (entry.text_not_kept ? textNotKeptWords(entry.text_not_kept, i18n)
+          : <WithMarks text={entry.body_text} marks={entry.removed_passages} />)}
       </p>
       {offer}
     </Written>

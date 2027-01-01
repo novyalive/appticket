@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -23,6 +24,10 @@ pub struct Mentioned {
     pub customer_name: Option<String>,
     /// What became of it; null while it is in use.
     pub became: Option<Became>,
+    /// Since when a requester, or the one they were merged into, is anonymised, which the name says; null
+    /// while they are not, and for anything else.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 /// What became of a customer, a requester, a site, an asset or a service.
@@ -74,24 +79,26 @@ pub(super) async fn find(db: &PgPool, entries: &mut [SecurityRecordEntry]) -> Re
     // after more of them (`requesters::merge`).
     let found: Vec<Mentioned> = sqlx::query_as(
         "SELECT id, name, NULL AS customer_name,
-                CASE WHEN offboarded_at IS NOT NULL THEN 'offboarded' END AS became
+                CASE WHEN offboarded_at IS NOT NULL THEN 'offboarded' END AS became,
+                NULL::timestamptz AS anonymised_at
          FROM customers WHERE id = ANY($1)
          UNION ALL
          SELECT r.id, coalesce(r.name, requester_first_address(r.id)), c.name,
-                CASE WHEN r.departed_at IS NOT NULL THEN 'departed' END
+                CASE WHEN r.departed_at IS NOT NULL THEN 'departed' END, r.anonymised_at
          FROM requesters r JOIN customers c ON c.id = r.customer_id WHERE r.id = ANY($1)
          UNION ALL
-         SELECT m.merged_id, coalesce(r.name, requester_first_address(r.id)), c.name, 'merged'
+         SELECT m.merged_id, coalesce(r.name, requester_first_address(r.id)), c.name, 'merged',
+                r.anonymised_at
          FROM requester_merges m JOIN requesters r ON r.id = m.kept_id
          JOIN customers c ON c.id = r.customer_id WHERE m.merged_id = ANY($1)
          UNION ALL
-         SELECT s.id, s.name, c.name, CASE WHEN s.retired_at IS NOT NULL THEN 'retired' END
+         SELECT s.id, s.name, c.name, CASE WHEN s.retired_at IS NOT NULL THEN 'retired' END, NULL
          FROM sites s JOIN customers c ON c.id = s.customer_id WHERE s.id = ANY($1)
          UNION ALL
-         SELECT a.id, a.name, c.name, CASE WHEN a.retired_at IS NOT NULL THEN 'retired' END
+         SELECT a.id, a.name, c.name, CASE WHEN a.retired_at IS NOT NULL THEN 'retired' END, NULL
          FROM assets a JOIN customers c ON c.id = a.customer_id WHERE a.id = ANY($1)
          UNION ALL
-         SELECT id, name, NULL, CASE WHEN retired_at IS NOT NULL THEN 'retired' END
+         SELECT id, name, NULL, CASE WHEN retired_at IS NOT NULL THEN 'retired' END, NULL
          FROM services WHERE id = ANY($1)",
     )
     .bind(&all)

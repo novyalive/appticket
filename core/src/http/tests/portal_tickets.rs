@@ -244,6 +244,7 @@ async fn the_list_gives_number_title_state_whose_topic_and_last_change(db: PgPoo
             "tickets": [{
                 "number": desk.ada_closed,
                 "title": "Old badge",
+                "anonymised_at": null,
                 "state": "closed",
                 "waiting_reason": null,
                 "agreed_date": null,
@@ -465,6 +466,7 @@ async fn the_conversation_is_the_messages_received_and_the_replies_sent(db: PgPo
         json!({
             "number": number,
             "title": "Printer jams",
+            "anonymised_at": null,
             "state": "waiting",
             "waiting_reason": "customer",
             "agreed_date": null,
@@ -474,19 +476,19 @@ async fn the_conversation_is_the_messages_received_and_the_replies_sent(db: PgPo
             "conversation": [
                 {"id": id(0), "direction": "inbound", "author": "someone@brightfield.test",
                     "yours": false, "automatic": false, "body": "It jams.",
-                    "removed_passages": [],
+                    "removed_passages": [], "anonymised_at": null,
                     "created_at": at(0)},
                 {"id": id(1), "direction": "inbound", "author": "Ada Fenwright",
                     "yours": true, "automatic": false, "body": "It jams on every page.",
-                    "removed_passages": [],
+                    "removed_passages": [], "anonymised_at": null,
                     "created_at": at(1)},
                 {"id": id(2), "direction": "outbound", "author": "Help desk",
                     "yours": false, "automatic": false, "body": "Please open tray 2.",
-                    "removed_passages": [],
+                    "removed_passages": [], "anonymised_at": null,
                     "created_at": at(2)},
                 {"id": id(3), "direction": "inbound", "author": "kim@brightfield.test",
                     "yours": false, "automatic": false, "body": "Same here.",
-                    "removed_passages": [],
+                    "removed_passages": [], "anonymised_at": null,
                     "created_at": at(3)},
             ],
         })
@@ -725,7 +727,7 @@ async fn a_key_requester_s_list_says_whose_each_ticket_is(db: PgPool) {
     .await;
     let ivo_s = ticket(&db, desk.brightfield, Some(ivo), "Badge reader").await;
 
-    let ada = json!({"kind": "colleague", "name": "Ada Brook"});
+    let ada = json!({"kind": "colleague", "name": "Ada Brook", "anonymised_at": null});
     assert_eq!(
         whose(&desk.kim, "/api/portal/tickets").await,
         (
@@ -733,7 +735,7 @@ async fn a_key_requester_s_list_says_whose_each_ticket_is(db: PgPool) {
             vec![
                 (
                     ivo_s,
-                    json!({"kind": "colleague", "name": "ivo@brightfield.test"})
+                    json!({"kind": "colleague", "name": "ivo@brightfield.test", "anonymised_at": null})
                 ),
                 (desk.ada_child, ada.clone()),
                 (desk.ada_open, ada.clone()),
@@ -779,14 +781,17 @@ async fn a_departed_colleague_is_named_while_they_have_a_name_or_an_address(db: 
     assert_eq!(
         tickets,
         [
-            (ivo_s, json!({"kind": "colleague", "name": null})),
+            (
+                ivo_s,
+                json!({"kind": "colleague", "name": null, "anonymised_at": null})
+            ),
             (
                 desk.ada_child,
-                json!({"kind": "colleague", "name": "Ada Brook"})
+                json!({"kind": "colleague", "name": "Ada Brook", "anonymised_at": null})
             ),
             (
                 desk.ada_open,
-                json!({"kind": "colleague", "name": "Ada Brook"})
+                json!({"kind": "colleague", "name": "Ada Brook", "anonymised_at": null})
             ),
             (desk.nobody_s_ticket, json!({"kind": "none"})),
             (desk.kim_ticket, json!({"kind": "you"})),

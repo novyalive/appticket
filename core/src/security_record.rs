@@ -3,9 +3,9 @@
 //! sign-ins, the failed and refused ones, their sign-outs, the changes to agents, roles, customer access
 //! and add-ons, of whether people can sign in with a local password or an e-mail link and figures per agent
 //! are on, of how long the record itself is kept and of the syslog server it is sent to, the passages
-//! removed from messages and notes, whether the work on tickets is recorded, and what agents export; of
-//! configuration, the changes to the installation's other settings and to customers, requesters, sites,
-//! assets and services; of tickets, the work on them, once the help desk has it recorded
+//! removed from messages and notes, the requesters anonymised, whether the work on tickets is recorded, and
+//! what agents export; of configuration, the changes to the installation's other settings and to customers,
+//! requesters, sites, assets and services; of tickets, the work on them, once the help desk has it recorded
 //! ([`ticket_work`]); of operation, how the product runs: the core's starts and stops
 //! ([`crate::core_runs`]) and what fails and works again ([`crate::faults`]). Nobody changes an entry, and
 //! only the core removes it, once its retention time has passed ([`retention`]).
@@ -527,6 +527,11 @@ pub enum Kind {
     #[serde(rename = "requester.brought_back")]
     #[sqlx(rename = "requester.brought_back")]
     RequesterBroughtBack,
+    /// A departed requester was anonymised, with all their tickets, for good: the entry has their
+    /// identifier only. It is of security, as what is kept of people is.
+    #[serde(rename = "requester.anonymised")]
+    #[sqlx(rename = "requester.anonymised")]
+    RequesterAnonymised,
     /// A site was created: `after` has its customer in `customer_id`.
     #[serde(rename = "site.created")]
     #[sqlx(rename = "site.created")]
@@ -929,6 +934,7 @@ pub enum What<'a> {
     },
     RequesterDeparted,
     RequesterBroughtBack,
+    RequesterAnonymised,
     SiteCreated {
         customer: Uuid,
     },
@@ -1319,6 +1325,7 @@ impl What<'_> {
             What::RequesterMoved { .. } => Kind::RequesterMoved,
             What::RequesterDeparted => Kind::RequesterDeparted,
             What::RequesterBroughtBack => Kind::RequesterBroughtBack,
+            What::RequesterAnonymised => Kind::RequesterAnonymised,
             What::SiteCreated { .. } => Kind::SiteCreated,
             What::SiteEdited(_) => Kind::SiteEdited,
             What::SiteRetired => Kind::SiteRetired,
@@ -1432,6 +1439,7 @@ impl What<'_> {
             | What::RequesterNoLongerKeyRequester
             | What::RequesterDeparted
             | What::RequesterBroughtBack
+            | What::RequesterAnonymised
             | What::SiteRetired
             | What::AssetRetired
             | What::ServiceCreated

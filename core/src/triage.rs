@@ -21,12 +21,14 @@ use crate::tickets::{FollowedTicket, Opener, Opening, Priority};
 /// requester or a customer brought back takes their messages back to those agents. Its aliases
 /// start with `sender_` so that they shadow none of the query it is put into; `sender_row` is a
 /// single empty row for the left joins to start from, so that a sender nobody knows still gives
-/// a row, with null. The domain is taken from the address in a query of its own, once for the message
-/// rather than once for each domain it is compared with, which over a full inbox takes seconds.
-/// Expands to a literal, to put into `concat!`.
+/// a row, with null. One anonymised since, or whose sender was, keeps the customer it was attributed to then. The domain is
+/// taken from the address in a query of its own, once for the message rather than once for each domain
+/// it is compared with, which over a full inbox takes seconds. Expands to a literal, to put into
+/// `concat!`.
 macro_rules! attributed_customer {
     () => {
-        "(SELECT CASE WHEN (sender_requester.departed_at IS NOT NULL
+        "(SELECT CASE WHEN m.anonymised_at IS NOT NULL OR m.anonymised_customer_id IS NOT NULL THEN m.anonymised_customer_id
+                      WHEN (sender_requester.departed_at IS NOT NULL
                             OR sender_requester_customer.offboarded_at IS NOT NULL
                             OR sender_domain_customer.offboarded_at IS NOT NULL)
                        AND (sender_requester.customer_id IS NULL
@@ -87,7 +89,9 @@ pub async fn answered_closed(
     sqlx::query_as(concat!(
         "SELECT m.id AS message, t.id, t.number, ",
         crate::tickets::title_within_access!("t"),
-        " AS title
+        " AS title, ",
+        crate::tickets::anonymised_within_access!("t"),
+        " AS anonymised_at
          FROM messages m
          JOIN tickets t ON t.state = 'closed' AND t.id = ",
         crate::mail::answered_ticket!(
@@ -203,11 +207,13 @@ enum Sorted {
 
 /// Takes a message locked by [`lock_waiting`] out of the inbox, sorted `at` that instant, or as it
 /// arrived when the clock of the replica that received it runs ahead. Every way out of the inbox
-/// goes through here, so that when and how is always kept; the database refuses one that does not.
+/// goes through here, so that when and how is always kept, but for the messages of a requester who is
+/// anonymised, which nobody sorts (`anonymising`); the database refuses one that does not keep them.
 ///
 /// Kept with it is what tells whether that was within the inbox time limit, and to whom the inbox showed
 /// it: a limit that cannot be counted keeps no message from being sorted, which is then without one.
-/// Whoever sorts it onto a ticket has taken that customer before the ticket.
+/// Whoever sorts it onto a ticket has taken that customer before the ticket. On a ticket it is shown as
+/// any other message there, not by the customer of a sender anonymised since.
 async fn leave_inbox(
     tx: &mut Transaction<'_, Postgres>,
     message: &Waiting,
@@ -224,7 +230,8 @@ async fn leave_inbox(
         "UPDATE messages
          SET ticket_id = $2, sorted_as = $3, sorted_at = greatest($4, created_at),
              discarded_at = CASE WHEN $3 = 'discarded' THEN greatest($4, created_at) END,
-             to_be_sorted_by = $5, sorted_for_customer_id = $6
+             to_be_sorted_by = $5, sorted_for_customer_id = $6,
+             anonymised_customer_id = CASE WHEN $2::uuid IS NULL THEN anonymised_customer_id END
          WHERE id = $1",
     )
     .bind(message.id)

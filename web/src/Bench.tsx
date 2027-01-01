@@ -2,6 +2,7 @@
 // it, so that an agent answers one ticket after another without leaving the page (.bench in
 // index.css).
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { avatarName, requesterCalled, ticketTitle } from './anonymised'
 import { countMyOpenTickets, countTicketsAtRisk, Refused, type AtRiskCount, type InboxCount, type OwnRefresh, type TicketState, type TicketSummary } from './api/client'
 import { addonName } from './addon'
 import { Avatar } from './Avatar'
@@ -68,7 +69,8 @@ interface Props {
 }
 
 export function Bench({ filters, number, listHref, inbox, newTicket, onNewTicket, onCloseNewTicket, onFilters, onOpen, onOpenNew, onShortcuts, undoings, onUndoable, onChanged, onSignedOut }: Props) {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   // Opening tickets by hand is a permission of its own; reading the queue is not.
   const { agent, can } = useSession()
   const canOpen = can('tickets.open')
@@ -133,7 +135,7 @@ export function Bench({ filters, number, listHref, inbox, newTicket, onNewTicket
       toast({ message: t('newTicket.filtersDropped', { number: ticket.number }) })
     }
     changed()
-    onOpenNew(ticketHref(ticket.number), ticketName(ticket.number, ticket.title))
+    onOpenNew(ticketHref(ticket.number), ticketName(ticket.number, ticketTitle(i18n, ticket)))
   }
   // An undoing changed a ticket, which need not be the open one.
   const undone = lastEnded(undoings)
@@ -457,19 +459,22 @@ function QueueRow({ row, open, withAssignee, now }: {
   withAssignee: boolean
   now: number
 }) {
-  const { t, locale, formatTime } = useI18n()
+  const i18n = useI18n()
+  const { t, locale, formatTime } = i18n
   const reason = waitingWords(row, { t, locale })
   // The words say that the date agreed has passed, and the colour repeats that it asks for attention.
   const attention = row.agreed_date_reached === 'passed' ? 'warn' : undefined
   // The icon says that the solution time is stopped: a ticket without one has the reason alone.
   const stopped = row.deadlines.some((deadline) => deadline.state === 'stopped')
-  const who = row.requester_name?.trim() || row.requester_email
+  const who = (row.requester_anonymised_at
+    ? requesterCalled(i18n, { anonymised_at: row.requester_anonymised_at })
+    : row.requester_name?.trim() || row.requester_email)
     || (row.opened_by_addon ? addonName(row.opened_by_addon, row.opened_by_addon_display_name) : null)
   // Open or waiting: there is work left on the ticket.
   const waits = row.state === 'open' || row.state === 'waiting'
   return (
     <a className="bench-row" href={ticketHref(row.number)} data-ticket={row.number} aria-current={open ? 'true' : undefined}>
-      <Avatar name={who ?? ''} />
+      <Avatar name={avatarName(i18n, { anonymised_at: row.requester_anonymised_at }, who ?? '')} />
       <span className="bench-row-who">
         {who ?? t('bench.row.noRequester')}
         {row.requester_departed && <DepartedMarker />}
@@ -483,7 +488,7 @@ function QueueRow({ row, open, withAssignee, now }: {
         dateTime={row.turn_since} title={formatTime(row.turn_since)}>
         {rowWhen(row, now, locale, t)}
       </time>
-      <span className="bench-row-title">{row.title}</span>
+      <span className="bench-row-title">{ticketTitle(i18n, row)}</span>
       <span className="bench-row-about">#{row.number}, {row.customer_name}</span>
       <span className="bench-row-tags">
         {(row.priority === 'high' || row.priority === 'urgent') && <PriorityTag priority={row.priority} />}

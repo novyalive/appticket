@@ -1,4 +1,5 @@
 import { useCallback, useId, useState, type FormEvent } from 'react'
+import { requesterCalled } from './anonymised'
 import {
   addRequesterAddress,
   bringBackRequester,
@@ -43,7 +44,8 @@ interface PageProps {
  * then their tickets.
  */
 export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
-  const { t, formatTime } = useI18n()
+  const i18n = useI18n()
+  const { t, formatTime, formatDate } = i18n
   const { can } = useSession()
   const load = useCallback(() => getRequester(id), [id])
   const requester = useLoad(load, onSignedOut)
@@ -70,38 +72,42 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
       </div>
     )
   }
-  // An offboarded customer's requesters stay as they were.
-  const readOnly = r.customer.offboarded || !can('customers.manage')
+  // An offboarded customer's requesters stay as they were, and an anonymised one for good.
+  const readOnly = r.customer.offboarded || Boolean(r.anonymised_at) || !can('customers.manage')
   return (
     <div className="page requester-page">
       <PageHead back={{ href: customerHref(r.customer.id, 'sites-and-requesters'), label: t('requester.back', { customer: r.customer.name }) }}
-        title={requesterLabel(t, r.name, r.addresses[0])} line={(r.departed_at || r.customer.offboarded) ? <>
+        title={requesterCalled(i18n, r, r.addresses[0])} line={(r.departed_at || r.customer.offboarded) ? <>
           {r.departed_at && <Tag tone="ended">{t('requester.departedOn', { date: formatTime(r.departed_at) })}</Tag>}
           {r.customer.offboarded && <Tag tone="ended">{t('marker.offboarded')}</Tag>}
         </> : null} />
-      {r.departed_at && <p className="notice">{t('requester.departedNotice')}</p>}
+      {r.anonymised_at ? <p className="notice">{t('requester.anonymisedNotice', { date: formatDate(r.anonymised_at) })}</p>
+        : r.departed_at && <p className="notice">{t('requester.departedNotice')}</p>}
       <Problem error={requester.error} />
-      <div className="card-columns">
-        <Details requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
-        <div>
-          <Addresses requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
-          <Card title={t('requester.portal')}>
-            {r.portal_signed_in_at
-              ? <p>{t('requester.portalSignedIn', { date: formatTime(r.portal_signed_in_at) })}</p>
-              : <p className="muted">{t('requester.portalNever')}</p>}
-          </Card>
+      {/* Nothing is left of an anonymised one but their tickets. */}
+      {!r.anonymised_at && <>
+        <div className="card-columns">
+          <Details requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
+          <div>
+            <Addresses requester={r} readOnly={readOnly} onChanged={changed} onSignedOut={onSignedOut} />
+            <Card title={t('requester.portal')}>
+              {r.portal_signed_in_at
+                ? <p>{t('requester.portalSignedIn', { date: formatTime(r.portal_signed_in_at) })}</p>
+                : <p className="muted">{t('requester.portalNever')}</p>}
+            </Card>
+          </div>
         </div>
-      </div>
-      <Card title={t('requester.heldAssets')}>
-        <HeldAssets assets={r.held_assets}
-          settable={can('catalog.manage') && !r.departed_at && !r.customer.offboarded} />
-      </Card>
+        <Card title={t('requester.heldAssets')}>
+          <HeldAssets assets={r.held_assets}
+            settable={can('catalog.manage') && !r.departed_at && !r.customer.offboarded} />
+        </Card>
+      </>}
       {/* Side by side as they come, since which of them there are depends on the agent and the requester. */}
       <div className="card-columns">
         {!readOnly && <Departure requester={r} onChanged={changed} onSignedOut={onSignedOut} />}
         {/* A departed requester does not remain from a merge: they come back first, or are merged into another. */}
         {!readOnly && !r.departed_at && <Merge requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />}
-        {!r.customer.offboarded && can('tickets.move') && (
+        {!r.customer.offboarded && !r.anonymised_at && can('tickets.move') && (
           <MoveRequester requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />
         )}
       </div>
@@ -332,8 +338,9 @@ function Merge({ requester: r, onChanged, onSignedOut }: Omit<PartProps, 'readOn
   // Who was last merged into this requester, to say so.
   const [merged, setMerged] = useState<string | null>(null)
   const name = requesterLabel(t, r.name, r.addresses[0])
-  // Any other requester of the same customer can be merged into this one, a departed one too.
-  const candidates = customer.data?.requester_list.filter((q) => q.id !== r.id) ?? []
+  // Any other requester of the same customer can be merged into this one, a departed one too, but not an
+  // anonymised one.
+  const candidates = customer.data?.requester_list.filter((q) => q.id !== r.id && !q.anonymised_at) ?? []
   const label = (q: (typeof candidates)[number]) => {
     const who = q.name && q.addresses[0] ? `${q.name} <${q.addresses[0]}>` : requesterLabel(t, q.name, q.addresses[0])
     return q.departed ? `${who} (${t('marker.departed')})` : who

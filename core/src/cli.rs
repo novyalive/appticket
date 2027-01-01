@@ -1,6 +1,6 @@
 //! Administrative commands run from the command line.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use anyhow::Context;
@@ -105,6 +105,77 @@ impl HelpDeskName {
             mail_from_name: "Help desk".to_owned(),
         }
     }
+}
+
+#[derive(Subcommand)]
+pub enum RequesterCommand {
+    /// Anonymise a requester who departed from their customer, with all their tickets, which have to be
+    /// closed: who they were and every text of their tickets go for good, and the statistics stay. Shows
+    /// what it concerns first, and asks for their name to go on.
+    Anonymise {
+        /// One of their addresses, or their identifier: the last part of their page's address in the UI.
+        requester: String,
+        /// Their name, as the command shows it, to go on without being asked, as in a script.
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
+
+/// `hd requester`, which reads the name that confirms it from `input`.
+pub async fn requester(
+    db: &PgPool,
+    command: RequesterCommand,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let fail = |e: crate::error::Error| match e {
+        crate::error::Error::NotFound(_) => {
+            anyhow::anyhow!("requester not found: give one of their addresses or their identifier")
+        }
+        e => anyhow::anyhow!("{e}"),
+    };
+    let RequesterCommand::Anonymise { requester, name } = command;
+    let id = crate::requesters::named(db, &requester)
+        .await
+        .map_err(fail)?;
+    let extent = crate::anonymising::extent(db, id).await.map_err(fail)?;
+    if let Some(since) = extent.anonymised_at {
+        writeln!(
+            out,
+            "already anonymised, on {}: nothing was changed",
+            since.date()
+        )?;
+        return Ok(());
+    }
+    extent.require_ready().map_err(fail)?;
+    writeln!(out, "{extent}")?;
+    let name = match name {
+        Some(name) => name,
+        None => {
+            write!(out, "This cannot be undone. To go on, type their name: ")?;
+            out.flush()?;
+            let mut typed = String::new();
+            if input.read_line(&mut typed).context("reading the name")? == 0 {
+                anyhow::bail!(
+                    "nobody can type the name here: run the command in a terminal, or give the name with \
+                     --name; nothing was changed"
+                );
+            }
+            typed
+        }
+    };
+    let done = crate::anonymising::requester(db, Recording::command_line(), id, &name)
+        .await
+        .map_err(fail)?;
+    writeln!(
+        out,
+        "{}",
+        match done {
+            crate::anonymising::Done::Anonymised => "anonymised",
+            crate::anonymising::Done::Already => "already anonymised: nothing was changed",
+        }
+    )?;
+    Ok(())
 }
 
 #[derive(Subcommand)]

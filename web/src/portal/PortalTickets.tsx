@@ -7,6 +7,7 @@ import {
   useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type FormEvent, type ReactNode, type RefObject,
 } from 'react'
+import { textGone, ticketTitle } from '../anonymised'
 import {
   getPortalTicket,
   listPortalTickets,
@@ -63,12 +64,13 @@ function PortalState({ ticket }: { ticket: WaitsFor & { state: TicketState } }) 
 
 /** Whose a ticket in the list is: the requester's own, a colleague's in a key requester's list, or nobody's. */
 function Whose({ requester }: { requester: PortalTicketRequester }) {
-  const { t } = useI18n()
+  const { t, formatDate } = useI18n()
   return (
     <span>
       {requester.kind === 'you' ? t('portal.tickets.yours')
         : requester.kind === 'none' ? t('portal.tickets.noRequester')
-          : t('portal.tickets.requester', { name: requester.name ?? t('portal.tickets.unnamed') })}
+          : requester.anonymised_at ? t('portal.tickets.requesterAnonymised', { date: formatDate(requester.anonymised_at) })
+            : t('portal.tickets.requester', { name: requester.name ?? t('portal.tickets.unnamed') })}
     </span>
   )
 }
@@ -213,7 +215,8 @@ function TicketList({ list, heading, open, filter, onFilter, ofCustomer }: {
   onFilter: (filter: ListFilter) => void
   ofCustomer: OfCustomer
 }) {
-  const { t, rich, errorText } = useI18n()
+  const i18n = useI18n()
+  const { t, rich, errorText } = i18n
   const id = useId()
   const tickets = list.data?.tickets ?? null
   return (
@@ -239,7 +242,7 @@ function TicketList({ list, heading, open, filter, onFilter, ofCustomer }: {
             <li key={ticket.number}>
               <Card className={ticket.state === 'closed' ? 'portal-ticket closed' : 'portal-ticket'}>
                 <a href={portalTicketHref(ticket.number)} aria-current={ticket.number === open ? 'true' : undefined}>
-                  <span className="title">#{ticket.number} {ticket.title}</span>
+                  <span className="title">#{ticket.number} {ticketTitle(i18n, ticket)}</span>
                   <span className="about">
                     {ticket.topic && (
                       <span>
@@ -359,7 +362,8 @@ function NotAmong({ numberInAddress, ofCustomer }: Pick<OpenProps, 'numberInAddr
 function Ticket({ number, numberInAddress, ofCustomer, listSettled, writings, onWritten, onSignedOut }: OpenProps & {
   number: number
 }) {
-  const { t, formatTime, errorText } = useI18n()
+  const i18n = useI18n()
+  const { t, formatTime, errorText, formatDate } = i18n
   const conversation = useId()
   const load = useCallback((ownRefresh: boolean) => getPortalTicket(number, ownRefresh), [number])
   const { data, error, reload } = useLoad(load, onSignedOut)
@@ -383,7 +387,7 @@ function Ticket({ number, numberInAddress, ofCustomer, listSettled, writings, on
   }, [sending, reload])
   const called = ticket === null
     ? t('portal.ticket.heading', { number: numberInAddress })
-    : <><span className="number">#{ticket.number}</span> {ticket.title}</>
+    : <><span className="number">#{ticket.number}</span> {ticketTitle(i18n, ticket)}</>
   return (
     <OpenTicket heading={called} title={heading} listSettled={listSettled} ticketSettled={data !== null || error !== null}
       ofCustomer={ofCustomer}>
@@ -415,6 +419,12 @@ function Ticket({ number, numberInAddress, ofCustomer, listSettled, writings, on
               <dd><time dateTime={ticket.updated_at}>{formatTime(ticket.updated_at)}</time></dd>
             </div>
           </dl>
+          {ticket.anonymised_at ? (
+            <>
+              <p className="notice">{t('portal.ticket.anonymised', { date: formatDate(ticket.anonymised_at), action: t('portal.tickets.new') })}</p>
+              <NotSent number={number} writings={writings} />
+            </>
+          ) : <>
           <section className="portal-conversation" aria-labelledby={conversation}>
             <h3 id={conversation}>{t('portal.ticket.conversation')}</h3>
             {ticket.conversation.length === 0
@@ -425,6 +435,7 @@ function Ticket({ number, numberInAddress, ofCustomer, listSettled, writings, on
           </section>
           <WriteMessage number={ticket.number} closed={ticket.state === 'closed'} ofCustomer={ofCustomer} writings={writings}
             onWritten={onWritten} onSignedOut={onSignedOut} />
+          </>}
         </>
       )}
     </OpenTicket>
@@ -529,11 +540,13 @@ function WriteMessage({ number, closed, ofCustomer, writings, onWritten, onSigne
  * accent. Each says in its tag which it is.
  */
 function Message({ message }: { message: PortalMessage }) {
-  const { t, formatTime } = useI18n()
+  const i18n = useI18n()
+  const { t, formatTime } = i18n
+  const gone = textGone(i18n, message)
   const reply = message.direction === 'outbound'
   const who = reply
     ? message.author ?? t('portal.message.helpDesk')
-    : message.yours ? t('portal.message.you') : message.author ?? '—'
+    : message.yours ? t('portal.message.you') : gone !== null ? t('anonymised.someone') : message.author ?? '—'
   return (
     <li className={reply ? 'portal-message reply' : 'portal-message'}>
       <div className="portal-message-head">
@@ -544,7 +557,7 @@ function Message({ message }: { message: PortalMessage }) {
         <span className="author">{who}</span>
         <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
       </div>
-      <p><WithMarks text={message.body} marks={message.removed_passages} /></p>
+      <p>{gone ?? <WithMarks text={message.body} marks={message.removed_passages} />}</p>
     </li>
   )
 }

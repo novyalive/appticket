@@ -2,12 +2,13 @@
 // they are, and what else they are waiting for (.requester-who and
 // .requester-tickets in index.css).
 import { useCallback, useState } from 'react'
+import { avatarName, requesterCalled, ticketTitle } from './anonymised'
 import { getRequester, type OwnRefresh, type TicketDetail } from './api/client'
 import { Avatar } from './Avatar'
 import { Card } from './Card'
 import { DepartedMarker } from './DepartedMarker'
 import { useI18n } from './i18n/context'
-import { breakAfterAt, requesterLabel } from './people'
+import { breakAfterAt } from './people'
 import { Problem } from './Problem'
 import { otherTickets, ticketsOfRequester } from './requesterTickets'
 import { customerHref, requesterHref, ticketHref } from './route'
@@ -28,7 +29,8 @@ export function RequesterCard({ ticket, requester, onSignedOut }: {
   requester: NonNullable<TicketDetail['requester']>
   onSignedOut: () => void
 }) {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   const { id } = requester
   const { customer } = ticket
   // The ticket says at which sites it is, which are its assets' when it links some: the
@@ -43,12 +45,12 @@ export function RequesterCard({ ticket, requester, onSignedOut }: {
   const [all, setAll] = useState(false)
   const { shown, more } = otherTickets(tickets.data ?? [], ticket.number, all)
   const reading = tickets.data === null && tickets.error === null
-  const name = requesterLabel(t, requester.name, requester.email)
+  const name = requesterCalled(i18n, requester, requester.email)
 
   return (
     <Card title={t('ticket.requester')}>
       <div className="requester-who">
-        <Avatar name={name} large />
+        <Avatar name={avatarName(i18n, requester, name)} large />
         <div>
           <p className="requester-name">
             <a href={requesterHref(id)}>{breakAfterAt(name)}</a>
@@ -77,7 +79,7 @@ export function RequesterCard({ ticket, requester, onSignedOut }: {
           <ul className="requester-tickets">
             {shown.map((other) => (
               <li key={other.number}>
-                <a href={ticketHref(other.number)}><span className="number">#{other.number}</span> {other.title}</a>
+                <a href={ticketHref(other.number)}><span className="number">#{other.number}</span> {ticketTitle(i18n, other)}</a>
                 <TicketStateMark state={other.state} />
               </li>
             ))}

@@ -293,7 +293,7 @@ async fn on_a_closed_ticket_a_message_opens_a_new_ticket_for_the_writer(db: PgPo
         is["requester"]["ticket_count"] = was["requester"]["ticket_count"].clone();
         assert_eq!(
             is["followed_by"],
-            json!([{"number": new, "title": was["title"]}])
+            json!([{"number": new, "title": was["title"], "anonymised_at": null}])
         );
         is["followed_by"] = was["followed_by"].clone();
         assert_eq!(is, was, "the closed ticket changed");
@@ -303,7 +303,7 @@ async fn on_a_closed_ticket_a_message_opens_a_new_ticket_for_the_writer(db: PgPo
         assert_eq!(opened["title"], was["title"]);
         assert_eq!(
             opened["follows"],
-            json!({"number": closed, "title": was["title"]}),
+            json!({"number": closed, "title": was["title"], "anonymised_at": null}),
             "the new ticket follows the closed one"
         );
         assert_eq!(opened["customer"]["id"], desk.brightfield.to_string());
@@ -344,7 +344,7 @@ async fn a_followed_ticket_moved_out_of_the_access_shows_its_number_only(db: PgP
 
     assert_eq!(
         ticket(&desk, new).await["follows"],
-        json!({"number": closed, "title": "Monitor flickers"})
+        json!({"number": closed, "title": "Monitor flickers", "anonymised_at": null})
     );
     let brightfield_only = agent_with(
         &db,
@@ -354,7 +354,10 @@ async fn a_followed_ticket_moved_out_of_the_access_shows_its_number_only(db: PgP
     )
     .await;
     let seen = brightfield_only.get(&format!("/api/tickets/{new}")).await;
-    assert_eq!(seen["follows"], json!({"number": closed, "title": null}));
+    assert_eq!(
+        seen["follows"],
+        json!({"number": closed, "title": null, "anonymised_at": null})
+    );
 }
 
 /// A key requester writes on every ticket of their customer they see, a colleague's and one

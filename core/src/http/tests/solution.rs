@@ -563,7 +563,7 @@ async fn resolving_the_children_gives_each_its_solution(db: PgPool) {
             .clone()
     };
     assert_eq!(last(first).await["sent_on_ticket"], Value::Null);
-    let sent_on = json!({"number": first, "title": "Printer jams"});
+    let sent_on = json!({"number": first, "title": "Printer jams", "anonymised_at": null});
     assert_eq!(last(second).await["sent_on_ticket"], sent_on);
     let subject = format!("Re: Printer jams [#{second}]");
     assert_eq!(last(second).await["subject"], subject, "its own");
@@ -599,7 +599,7 @@ async fn resolving_the_children_gives_each_its_solution(db: PgPool) {
     let told = seen["timeline"].as_array().unwrap().last().unwrap();
     assert_eq!(
         told["sent_on_ticket"],
-        json!({"number": first, "title": null})
+        json!({"number": first, "title": null, "anonymised_at": null})
     );
 }
 

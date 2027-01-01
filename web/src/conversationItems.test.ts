@@ -131,6 +131,14 @@ describe('a change, in one sentence', () => {
     expect(said(reopened, message('later'))).toEqual(words)
   })
 
+  it('names nobody for a message that is anonymised since, in either language', () => {
+    const gone = { ...received('m4', '', '(anonymised)'), anonymised_at: '2026-12-24T12:00:00Z' }
+    expect(said(reopened, message('m4'), { ...ticket, timeline: [gone] })).toEqual([
+      'A received message changed the state from Waiting to Open',
+      'Un messaggio ricevuto ha portato il ticket dallo stato In attesa allo stato Aperto',
+    ])
+  })
+
   it('says the priorities and the agent who changed them', () => {
     expect(said({ kind: 'priority', old: 'normal', new: 'high' }, nora)).toEqual([
       'Nora changed the priority from Normal to High', 'Nora ha portato il ticket dalla priorità Normale alla priorità Alta',

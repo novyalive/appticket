@@ -154,7 +154,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 
 | Category | What it has |
 |---|---|
-| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note |
+| **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note, and who anonymised a requester |
 | **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | [The work on tickets](#the-work-on-tickets), act by act, only while the help desk has it recorded: at first it has not |
@@ -186,6 +186,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   export without it. A page printed with the browser's own command has no entry.
 - **Passage removed**: an agent [removed a passage](tickets.md#removing-a-passage) from a message or a note.
   The entry says on which ticket, and on which others its copies were. It never says what was removed.
+- **Requester anonymised**: whoever runs the help desk
+  [anonymised a requester](../deploy.md#anonymising-a-requester) with their tickets, from the command line. The
+  entry has the requester's identifier and never who they were. Older entries about them name them as
+  anonymised too.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { ticketTitle } from './anonymised'
 import {
   getDraft,
   getTicket,
@@ -67,7 +68,8 @@ function keepingTyping(change: () => void) {
 }
 
 export function TicketView({ number, backHref, now, row, onRead, undoings, onUndoable, onChanged, onSignedOut }: Props) {
-  const { t, errorText } = useI18n()
+  const i18n = useI18n()
+  const { t, errorText, formatDate } = i18n
   const { can, allCustomers } = useSession()
   const canWork = can('tickets.work')
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
@@ -383,7 +385,9 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
   // Notes on a parent are about every customer the failure affects: a limited agent neither sees
   // nor writes them there.
   const notesClosed = ticket.is_parent && !allCustomers
-  const mayWrite: MayWrite = { reply: can('tickets.reply'), note: canWork && !notesClosed }
+  // Nothing is added to an anonymised ticket.
+  const anonymised = Boolean(ticket.anonymised_at)
+  const mayWrite: MayWrite = { reply: can('tickets.reply') && !anonymised, note: canWork && !notesClosed && !anonymised }
   const canReply = replyPossible(ticket, mayWrite)
   const mode = composerMode(ticket, chosen, mayWrite, written)
   const writable = mayWrite.note || canReply
@@ -415,7 +419,7 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
   return (
     <div className="ticket">
       <PageHead back={{ href: backHref, label: t('ticket.back') }}
-        above={<TicketAbout ticket={ticket} />} title={ticket.title} />
+        above={<TicketAbout ticket={ticket} />} title={ticketTitle(i18n, ticket)} />
       {loadError !== null && <p className="error" role="alert">{errorText(loadError)}</p>}
 
       <div className="conversation">
@@ -455,12 +459,14 @@ export function TicketView({ number, backHref, now, row, onRead, undoings, onUnd
             onSignedOut,
           } : null} />
 
-        {closed && (
+        {ticket.anonymised_at ? (
+          <p className="notice" ref={notice} tabIndex={-1}>{t('ticket.anonymisedNotice', { date: formatDate(ticket.anonymised_at) })}</p>
+        ) : closed && (
           <p className="notice">{t('ticket.closedNotice')}</p>
         )}
         {draftError !== null && <p className="error" role="alert">{errorText(draftError)}</p>}
         {textBecame && <p className="notice" role="alert">{t(textBecame === 'kept' ? 'error.passageRemoved' : `composer.afterRemoval.${textBecame}`)}</p>}
-        {!writable && <p className="notice" ref={notice} tabIndex={-1}>{t(canWork && notesClosed ? 'composer.parentNotesNeedAllCustomers' : mayWrite.reply && !closed && !ticket.can_send_mail ? 'composer.noMailToReplyBy' : 'composer.notAllowed')}</p>}
+        {!writable && !anonymised && <p className="notice" ref={notice} tabIndex={-1}>{t(canWork && notesClosed ? 'composer.parentNotesNeedAllCustomers' : mayWrite.reply && !closed && !ticket.can_send_mail ? 'composer.noMailToReplyBy' : 'composer.notAllowed')}</p>}
         {/* An add-on's draft is there to read, or to discard, also where nothing can be written. */}
         {!writable && (
           <ReplyDrafts ticket={ticket} usable={false} draftInUse={false}

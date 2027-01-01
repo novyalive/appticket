@@ -72,7 +72,7 @@ async fn an_e_mail_on_a_closed_ticket_opens_one_that_follows_it(db: PgPool) {
     let opened = desk.agent.get(&format!("/api/tickets/{new}")).await;
     assert_eq!(
         opened["follows"],
-        json!({"number": closed, "title": "Printer jams"})
+        json!({"number": closed, "title": "Printer jams", "anonymised_at": null})
     );
     assert_eq!(opened["requester"]["id"], desk.ada.to_string());
     // All the same but Ada's count of tickets, the new one being hers too, and who follows it.
@@ -81,7 +81,7 @@ async fn an_e_mail_on_a_closed_ticket_opens_one_that_follows_it(db: PgPool) {
     assert_eq!(is["requester"]["ticket_count"], 2);
     assert_eq!(
         is["followed_by"],
-        json!([{"number": new, "title": format!("Re: Printer jams [#{closed}]")}])
+        json!([{"number": new, "title": format!("Re: Printer jams [#{closed}]"), "anonymised_at": null}])
     );
     is["requester"]["ticket_count"] = was["requester"]["ticket_count"].clone();
     is["followed_by"] = was["followed_by"].clone();
@@ -94,7 +94,7 @@ async fn an_e_mail_on_a_closed_ticket_opens_one_that_follows_it(db: PgPool) {
     let read = reader.get(&format!("/api/addon/tickets/{closed}")).await;
     assert_eq!(
         read["followed_by"],
-        json!([{"number": new, "title": format!("Re: Printer jams [#{closed}]")}])
+        json!([{"number": new, "title": format!("Re: Printer jams [#{closed}]"), "anonymised_at": null}])
     );
 }
 
@@ -128,9 +128,9 @@ async fn a_closed_ticket_lists_the_tickets_that_follow_it_newest_first(db: PgPoo
     assert_eq!(
         read["followed_by"],
         json!([
-            {"number": last, "title": "Still jams"},
-            {"number": of_oakmont, "title": "Ours too"},
-            {"number": first, "title": "Jams again"},
+            {"number": last, "title": "Still jams", "anonymised_at": null},
+            {"number": of_oakmont, "title": "Ours too", "anonymised_at": null},
+            {"number": first, "title": "Jams again", "anonymised_at": null},
         ])
     );
 
@@ -145,9 +145,9 @@ async fn a_closed_ticket_lists_the_tickets_that_follow_it_newest_first(db: PgPoo
     assert_eq!(
         seen["followed_by"],
         json!([
-            {"number": last, "title": "Still jams"},
-            {"number": of_oakmont, "title": null},
-            {"number": first, "title": "Jams again"},
+            {"number": last, "title": "Still jams", "anonymised_at": null},
+            {"number": of_oakmont, "title": null, "anonymised_at": null},
+            {"number": first, "title": "Jams again", "anonymised_at": null},
         ])
     );
     let (status, _) = lia
@@ -259,7 +259,7 @@ async fn a_ticket_opened_from_an_inbox_message_on_a_closed_ticket_follows_it(db:
     let on_an_open_one = opened(on_an_open_one, desk.oakmont).await;
     let on_none = opened(on_none, desk.brightfield).await;
 
-    let followed = json!({"number": closed, "title": "Printer jams"});
+    let followed = json!({"number": closed, "title": "Printer jams", "anonymised_at": null});
     assert_eq!(guest_s["follows"], followed);
     assert_eq!(ada_s["follows"], followed);
     assert_eq!(ada_s["customer"]["id"], desk.oakmont.to_string());
@@ -269,8 +269,8 @@ async fn a_ticket_opened_from_an_inbox_message_on_a_closed_ticket_follows_it(db:
     assert_eq!(
         read["followed_by"],
         json!([
-            {"number": ada_s["number"], "title": "Re: Printer jams"},
-            {"number": guest_s["number"], "title": "Fwd: Printer jams"},
+            {"number": ada_s["number"], "title": "Re: Printer jams", "anonymised_at": null},
+            {"number": guest_s["number"], "title": "Fwd: Printer jams", "anonymised_at": null},
         ])
     );
 }
@@ -332,7 +332,8 @@ async fn an_inbox_message_gives_the_closed_ticket_that_a_ticket_opened_from_it_f
         waiting_messages
             .push(waiting(&db, agent, "ada@brightfield.test", subject, answering).await);
     }
-    let printer_jams = json!({"number": desk.closed, "title": "Printer jams"});
+    let printer_jams =
+        json!({"number": desk.closed, "title": "Printer jams", "anonymised_at": null});
     // What the inbox gives, `later` for each message whose latest ticket is closed afterwards.
     let expected = |later: &Value| {
         let none = &Value::Null;
@@ -346,7 +347,7 @@ async fn an_inbox_message_gives_the_closed_ticket_that_a_ticket_opened_from_it_f
         .await
         .unwrap();
     let now = answers_closed(agent).await;
-    let later = json!({"number": closed_later, "title": "Printer jams"});
+    let later = json!({"number": closed_later, "title": "Printer jams", "anonymised_at": null});
     assert_eq!(now, expected(&later));
     for (message, (subject, answered)) in waiting_messages.into_iter().zip(now) {
         let (status, opened) = agent
@@ -436,7 +437,7 @@ async fn tickets_opened_from_the_inbox_by_a_limited_agent_follow_a_closed_ticket
     };
     assert_eq!(
         answers_closed(&nina).await,
-        gives(json!({"number": closed, "title": null}))
+        gives(json!({"number": closed, "title": null, "anonymised_at": null}))
     );
     let bruno = agent_with(
         &db,
@@ -445,7 +446,7 @@ async fn tickets_opened_from_the_inbox_by_a_limited_agent_follow_a_closed_ticket
         &CustomerAccess::Only(vec![desk.brightfield, desk.oakmont]),
     )
     .await;
-    let read = gives(json!({"number": closed, "title": "Printer jams"}));
+    let read = gives(json!({"number": closed, "title": "Printer jams", "anonymised_at": null}));
     assert_eq!(answers_closed(&bruno).await, read);
 
     let (status, opened) = nina
@@ -473,7 +474,7 @@ async fn tickets_opened_from_the_inbox_by_a_limited_agent_follow_a_closed_ticket
         assert_eq!(seen["customer"]["id"], coldwater.to_string(), "{way}");
         assert_eq!(
             seen["follows"],
-            json!({"number": closed, "title": null}),
+            json!({"number": closed, "title": null, "anonymised_at": null}),
             "{way}"
         );
     }
@@ -485,8 +486,8 @@ async fn tickets_opened_from_the_inbox_by_a_limited_agent_follow_a_closed_ticket
     assert_eq!(
         read["followed_by"],
         json!([
-            {"number": accepted["ticket_number"], "title": "Re: Printer jams again"},
-            {"number": opened["number"], "title": "Re: Printer jams"},
+            {"number": accepted["ticket_number"], "title": "Re: Printer jams again", "anonymised_at": null},
+            {"number": opened["number"], "title": "Re: Printer jams", "anonymised_at": null},
         ])
     );
 }
@@ -513,7 +514,7 @@ async fn a_followed_ticket_outside_the_access_shows_its_number_only(db: PgPool) 
     assert_eq!(opened["requester"]["id"], desk.otto.to_string());
     assert_eq!(
         opened["follows"],
-        json!({"number": closed, "title": "Printer jams"})
+        json!({"number": closed, "title": "Printer jams", "anonymised_at": null})
     );
 
     let nina = agent_with(
@@ -524,7 +525,10 @@ async fn a_followed_ticket_outside_the_access_shows_its_number_only(db: PgPool) 
     )
     .await;
     let seen = nina.get(&format!("/api/tickets/{new}")).await;
-    assert_eq!(seen["follows"], json!({"number": closed, "title": null}));
+    assert_eq!(
+        seen["follows"],
+        json!({"number": closed, "title": null, "anonymised_at": null})
+    );
     let (status, _) = nina
         .call("GET", &format!("/api/tickets/{closed}"), None)
         .await;
@@ -621,7 +625,7 @@ async fn tickets_opened_any_other_way_follow_none(db: PgPool) {
 
     assert_eq!(
         follows(reply).await,
-        json!({"number": desk.closed, "title": "Printer jams"}),
+        json!({"number": desk.closed, "title": "Printer jams", "anonymised_at": null}),
         "only a message on a closed ticket opens one that follows it"
     );
     for (way, number) in [

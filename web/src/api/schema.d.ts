@@ -4233,6 +4233,12 @@ export interface components {
             number: number;
         };
         AddonTicketSummary: {
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+             *     Null while it is not.
+             */
+            anonymised_at?: string | null;
             /** Format: uuid */
             customer_id: string;
             /** Format: int64 */
@@ -4388,6 +4394,12 @@ export interface components {
         AnnouncementRecipient: {
             /** @description Their contact address when it was sent. */
             address: string;
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised: they have no name, and `(anonymised)` is in place of their address,
+             *     while the announcement stays as it was sent. Null while they are not.
+             */
+            anonymised_at?: string | null;
             /** Format: uuid */
             customer_id: string;
             customer_name: string;
@@ -5199,6 +5211,12 @@ export interface components {
          *     such as when it was moved since or is another customer's, sees its number only, and cannot open it.
          */
         FollowedTicket: {
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised, which its title says; null while it is not, and when the title
+             *     is.
+             */
+            anonymised_at?: string | null;
             /** Format: int64 */
             number: number;
             /** @description Empty when the ticket's customer is outside the agent's customer access. */
@@ -5211,6 +5229,11 @@ export interface components {
              *     departed requester whose addresses passed to others.
              */
             address?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+             */
+            anonymised_at?: string | null;
             customer_name: string;
             customer_offboarded: boolean;
             /** @description Whether they left their customer. */
@@ -5398,7 +5421,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -5519,6 +5542,12 @@ export interface components {
         };
         /** @description What an entry has by its identifier alone, as it is when the entry is read. */
         Mentioned: {
+            /**
+             * Format: date-time
+             * @description Since when a requester, or the one they were merged into, is anonymised, which the name says; null
+             *     while they are not, and for anything else.
+             */
+            anonymised_at?: string | null;
             became?: components["schemas"]["Became"] | null;
             /** @description The customer a requester, a site or an asset is of now; null for the others. */
             customer_name?: string | null;
@@ -5542,6 +5571,12 @@ export interface components {
             requester_id: string;
         };
         MessageEntry: {
+            /**
+             * Format: date-time
+             * @description Since when it is anonymised: its subject and its text say so, and `(anonymised)` is in place of the
+             *     requester's address. Null while it is not.
+             */
+            anonymised_at?: string | null;
             /** @description The agent who wrote an outbound message. */
             author_name?: string | null;
             /**
@@ -5576,6 +5611,12 @@ export interface components {
             subject: string;
             text_not_kept?: components["schemas"]["TextNotKept"] | null;
             to_address?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when whoever a reply was sent to is anonymised, with `(anonymised)` in place of their address,
+             *     while the agent's text stays; null otherwise.
+             */
+            to_anonymised_at?: string | null;
             /** @description The requester wrote it in the portal, signed in with `from_address`, rather than by e-mail. */
             written_in_portal: boolean;
         };
@@ -5826,6 +5867,11 @@ export interface components {
              *     `author_name`.
              */
             addon_display_name?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when it is anonymised, which its text says; null while it is not.
+             */
+            anonymised_at?: string | null;
             /** @description The name of the agent who wrote it, or of the add-on. */
             author_name: string;
             body: string;
@@ -5893,6 +5939,12 @@ export interface components {
          *     that they know the failure is handled elsewhere, and cannot open it.
          */
         ParentTicket: {
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+             *     Null while it is not.
+             */
+            anonymised_at?: string | null;
             /** @description Empty when the parent's customer is outside the agent's customer access. */
             customer_name?: string | null;
             /** Format: int64 */
@@ -5948,6 +6000,11 @@ export interface components {
         };
         /** @description A message of a ticket's conversation, as the requester reads it. */
         PortalMessage: {
+            /**
+             * Format: date-time
+             * @description Since when it is anonymised, as its author: its text says so. Null while it is not.
+             */
+            anonymised_at?: string | null;
             /**
              * @description Who wrote it, as its e-mail named them: for a message received, its sender's name, else
              *     their address; for a reply, the help desk's name, if it has one.
@@ -6019,6 +6076,12 @@ export interface components {
              *     with any other reason.
              */
             agreed_date?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title says so, its conversation is gone, and nothing is
+             *     written on it. Null while it is not.
+             */
+            anonymised_at?: string | null;
             /** Format: int64 */
             number: number;
             /** @description Whose ticket it is: always the requester's own in a list that is not a key requester's. */
@@ -6041,12 +6104,17 @@ export interface components {
              */
             agreed_date?: string | null;
             /**
+             * Format: date-time
+             * @description As in the list.
+             */
+            anonymised_at?: string | null;
+            /**
              * @description The messages the help desk received on the ticket and the replies it sent to the requester,
              *     at one of their addresses, oldest first; to a key requester, the replies sent to anyone of
              *     their customer, each once. Never a message received from an address that belongs to a
              *     person of another customer than the ticket's, as on a ticket moved without its people, an
              *     internal note, a draft, a proposal, a reply still waiting to leave or sent to someone else,
-             *     nor an announcement.
+             *     nor an announcement. Empty on an anonymised ticket.
              */
             conversation: components["schemas"]["PortalMessage"][];
             /** Format: date-time */
@@ -6079,6 +6147,11 @@ export interface components {
             /** @enum {string} */
             kind: "you";
         } | {
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised, which their name says; null while they are not.
+             */
+            anonymised_at?: string | null;
             /** @enum {string} */
             kind: "colleague";
             name?: string | null;
@@ -6187,6 +6260,12 @@ export interface components {
          */
         RefusedFor: "account" | "address";
         RelatedTicket: {
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+             *     Null while it is not.
+             */
+            anonymised_at?: string | null;
             customer_name: string;
             /** Format: int64 */
             number: number;
@@ -6344,6 +6423,11 @@ export interface components {
         Requester: {
             /** @description All the requester's addresses, the first registered first. */
             addresses: string[];
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+             */
+            anonymised_at?: string | null;
             /** @description The requester has left their customer: their messages wait in the inbox. */
             departed: boolean;
             /**
@@ -6384,6 +6468,12 @@ export interface components {
         RequesterDetail: {
             /** @description The requester's addresses, the first registered first. */
             addresses: string[];
+            /**
+             * Format: date-time
+             * @description Since when the requester is anonymised: none of their details are left, and nothing of theirs can be
+             *     changed. Null while they are not.
+             */
+            anonymised_at?: string | null;
             customer: components["schemas"]["RequesterCustomer"];
             /**
              * Format: date-time
@@ -6427,6 +6517,11 @@ export interface components {
              *     the requester has departed.
              */
             addresses: string[];
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+             */
+            anonymised_at?: string | null;
             /**
              * @description Set while the requester is one of the customer's key requesters: the address the replies
              *     on its tickets without a requester, and the messages about failures that affect it, go to.
@@ -7233,6 +7328,12 @@ export interface components {
         StatisticsLoadOfAgent: components["schemas"]["StatisticsAgent"] & components["schemas"]["StatisticsLoad"];
         /** @description A deadline missed in the period. */
         StatisticsMissedDeadline: {
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+             *     Null while it is not.
+             */
+            anonymised_at?: string | null;
             /** @description Whether that is by the clock. */
             at_all_hours: boolean;
             /** @description The customer and the priority the ticket has now. */
@@ -7461,6 +7562,11 @@ export interface components {
              *     to others.
              */
             address?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+             */
+            anonymised_at?: string | null;
             customer_name: string;
             /** @description Whether they left their customer. */
             departed: boolean;
@@ -8063,6 +8169,12 @@ export interface components {
         TicketDeadlineState: "running" | "at_risk" | "missed" | "stopped" | "met";
         /** @description A ticket with everything written on it. */
         TicketDetail: {
+            /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+             *     Null while it is not.
+             */
+            anonymised_at?: string | null;
             /** @description Assets of the ticket's customer the ticket is about. */
             assets: components["schemas"]["LinkedAsset"][];
             assignee?: components["schemas"]["Party"] | null;
@@ -8197,6 +8309,12 @@ export interface components {
             agreed_date?: string | null;
             agreed_date_reached?: components["schemas"]["AgreedDateReached"] | null;
             /**
+             * Format: date-time
+             * @description Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+             *     Null while it is not.
+             */
+            anonymised_at?: string | null;
+            /**
              * @description One of the ticket's assets has a problem: its asset state is `problem` in the list of
              *     assets now, from the same bulk reads of the add-ons, for which this list waits no longer
              *     than that one does. False when none has, and when the add-ons that would say so do not
@@ -8233,6 +8351,11 @@ export interface components {
             /** @description How the ticket came to be. */
             origin: components["schemas"]["TicketOrigin"];
             priority: components["schemas"]["Priority"];
+            /**
+             * Format: date-time
+             * @description Since when the ticket's requester is anonymised, which their name says; null while they are not.
+             */
+            requester_anonymised_at?: string | null;
             /** @description The ticket's requester has left their customer. */
             requester_departed: boolean;
             /**
@@ -10656,7 +10779,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -10769,7 +10892,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */

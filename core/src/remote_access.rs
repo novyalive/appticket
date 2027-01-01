@@ -383,13 +383,16 @@ struct Target {
     ticket_customer: Option<Uuid>,
     /// Whether the ticket named links the asset.
     on_ticket: bool,
+    /// Whether the ticket named is anonymised.
+    ticket_anonymised: bool,
 }
 
 /// Opens remote access as `opening` asks: checks the agent's permission and customer access, that
 /// the asset is active, that its add-on is switched on and offers the view on a device it can
 /// reach now, records the remote session and asks the add-on for the link. Every refusal of an
 /// asset that exists is recorded with its reason, and so is one by the add-on; a ticket that does
-/// not exist is not found, unrecorded.
+/// not exist is not found, unrecorded, and nothing is opened from an anonymised one, to which a record
+/// would be added.
 pub async fn open(db: &PgPool, client: &reqwest::Client, opening: &Opening<'_>) -> Result<Link> {
     let target: Option<Target> = sqlx::query_as(
         "SELECT a.name, a.customer_id, a.retired_at IS NOT NULL AS retired,
@@ -399,7 +402,8 @@ pub async fn open(db: &PgPool, client: &reqwest::Client, opening: &Opening<'_>) 
                            WHERE l.asset_id = a.id AND l.addon = $2) AS reached,
                 t.id AS ticket_id, t.customer_id AS ticket_customer,
                 EXISTS (SELECT 1 FROM ticket_assets ta
-                        WHERE ta.ticket_id = t.id AND ta.asset_id = a.id) AS on_ticket
+                        WHERE ta.ticket_id = t.id AND ta.asset_id = a.id) AS on_ticket,
+                t.anonymised_at IS NOT NULL AS ticket_anonymised
          FROM assets a
          JOIN customers c ON c.id = a.customer_id
          LEFT JOIN tickets t ON t.number = $3
@@ -430,6 +434,9 @@ pub async fn open(db: &PgPool, client: &reqwest::Client, opening: &Opening<'_>) 
             record(db, opening, &target, Some(Refusal::NoCustomerAccess)).await?;
             return Err(Error::NotFound("ticket"));
         }
+    }
+    if target.ticket_anonymised {
+        return crate::anonymising::nothing_is_added();
     }
     let asset = target.name.as_str();
     let addon = opening.addon;
