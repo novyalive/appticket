@@ -291,12 +291,13 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
         &[("announcements", &["subject", "body"])],
     ),
     (
-        "the help desk's own agents, roles, settings and lists",
+        "a value derived from the installation's key, and the help desk's own agents, roles, settings and lists",
         &[
             ("agent_identities", &["issuer", "subject"]),
             ("agent_sessions", &["token_hash", "id_token"]),
             ("agents", &["email", "name", "password_hash"]),
             ("asset_kinds", &["name", "icon"]),
+            ("installation_key", &["check_value"]),
             (
                 "installation_settings",
                 &["live_details_order", "country", "time_zone"],

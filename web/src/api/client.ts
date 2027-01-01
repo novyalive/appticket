@@ -41,6 +41,7 @@ export type DraftMode = Schemas['DraftMode']
 export type FoundRequester = Schemas['FoundRequester']
 export type FailingReply = Schemas['FailingReply']
 export type IdentityProviderState = Schemas['IdentityProviderState']
+export type InstallationKey = Schemas['InstallationKeyAnswer']
 export type ImportFile = Schemas['ImportFile']
 export type ImportKind = Schemas['ImportKind']
 export type ImportReport = Schemas['ImportReport']
@@ -1451,6 +1452,11 @@ export async function removeSyslogServer(): Promise<void> {
 /** How reading and sending mail went lately, and what waits in the outbox. */
 export function getMailState(ownRefresh: OwnRefresh = false): Promise<MailState> {
   return json('GET', '/api/admin/mail', undefined, { ownRefresh })
+}
+
+/** How the installation's key that the core has stands to the one in use. */
+export function getInstallationKeyState(ownRefresh: OwnRefresh = false): Promise<InstallationKey> {
+  return json('GET', '/api/admin/installation-key', undefined, { ownRefresh })
 }
 
 /** Whether an identity provider is configured and how signing in through it went lately. */

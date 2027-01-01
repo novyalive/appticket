@@ -47,6 +47,7 @@ mod identities;
 mod imap;
 mod import;
 mod inbox_time_limit;
+mod installation_key;
 mod key_requesters;
 mod known_browsers;
 mod linked_addons;
@@ -170,6 +171,8 @@ enum Command {
         trusted_proxies: http::TrustedProxies,
         #[command(flatten)]
         session_limits: auth::SessionLimitSettings,
+        #[command(flatten)]
+        installation_key: Box<secret::InstallationKey>,
         /// The address agents open the help desk at, such as https://helpdesk.example.com:
         /// https:// unless on this machine. The identity providers send agents and requesters
         /// back to it after they sign in; needed with an identity provider. A browser that names
@@ -206,6 +209,9 @@ enum Command {
     /// and on, and check the identity provider.
     #[command(subcommand)]
     SignIn(cli::SignInCommand),
+    /// Show whether the installation has the key that encrypts the secrets kept in the database, or replace
+    /// one that is lost.
+    InstallationKey(cli::InstallationKeyArgs),
     /// Import customers, sites, requesters and assets from CSV files: shows what it would do,
     /// and does it with --apply (--help lists the columns).
     Import(cli::ImportArgs),
@@ -279,6 +285,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Role(command) => cli::role(&db, command).await,
         Command::Addon(command) => cli::addon(&db, command).await,
         Command::SignIn(command) => cli::sign_in(&db, command, &mut std::io::stdout()).await,
+        Command::InstallationKey(args) => {
+            cli::installation_key(&db, args, &mut std::io::stdout()).await
+        }
         Command::Import(args) => cli::import(&db, args, &mut std::io::stdout()).await,
         Command::Serve {
             listen,
@@ -297,11 +306,14 @@ async fn main() -> anyhow::Result<()> {
             sign_in_links_per_domain,
             trusted_proxies,
             session_limits,
+            installation_key,
             public_url,
             identity_provider,
             portal_identity_provider,
         } => {
             let session_limits = session_limits.limits()?;
+            // One that is no key stops the core; a missing one, or another than before, does not.
+            let installation_key = installation_key::InstallationKey::read(*installation_key)?;
             // A provider configured in part stops the core; one that is down at startup does not,
             // since it is asked only when an agent signs in through it.
             let (identity_provider, identity_provider_activity) = match oidc::Config::from_settings(
@@ -358,6 +370,7 @@ async fn main() -> anyhow::Result<()> {
                 sender: sender.is_some(),
                 public_url: public_url.as_deref(),
                 trusted_proxies: !trusted_proxies.is_empty(),
+                installation_key: installation_key.is_given(),
             });
             let set = faults::Set {
                 reads_mail: imap_url.is_some(),
@@ -367,6 +380,10 @@ async fn main() -> anyhow::Result<()> {
             faults::at_startup(&db, &by_clock, &set)
                 .await
                 .context("recording the settings that are missing")?;
+            installation_key
+                .at_startup(&db, &by_clock)
+                .await
+                .context("checking the installation's key")?;
             let portal_links =
                 portal_links(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
             let mut mail = mail_status::MailStatus::default();
@@ -486,6 +503,7 @@ async fn main() -> anyhow::Result<()> {
                     sign_in_links_per_domain,
                 ),
                 session_limits,
+                installation_key,
                 trusted_proxies,
                 own_origin: http::OwnOrigin::of(public_url.as_deref()),
                 syslog_hostname: security_record::hostname(public_url.as_deref()),
@@ -523,10 +541,11 @@ struct SettingsGiven<'a> {
     sender: bool,
     public_url: Option<&'a str>,
     trusted_proxies: bool,
+    installation_key: bool,
 }
 
 /// Each of those settings by its name: given, missing or not needed.
-fn settings_needed(given: &SettingsGiven) -> [(&'static str, Setting); 5] {
+fn settings_needed(given: &SettingsGiven) -> [(&'static str, Setting); 6] {
     let public_url = given.public_url.is_some_and(|url| !url.trim().is_empty());
     // Only what stands in front of the core for certain has it need the proxy's addresses.
     let trusted_proxies = match given.trusted_proxies {
@@ -539,6 +558,10 @@ fn settings_needed(given: &SettingsGiven) -> [(&'static str, Setting); 5] {
         ("HD_MAIL_FROM", Setting::needed(given.sender)),
         ("HD_PUBLIC_URL", Setting::needed(public_url)),
         ("HD_TRUSTED_PROXIES", trusted_proxies),
+        (
+            installation_key::SETTING,
+            Setting::needed(given.installation_key),
+        ),
     ]
 }
 
@@ -662,8 +685,9 @@ mod tests {
                 sender: true,
                 public_url,
                 trusted_proxies,
+                installation_key: true,
             };
-            let [.., public_url, proxies] = super::settings_needed(&given);
+            let [.., public_url, proxies, _] = super::settings_needed(&given);
             assert_eq!(proxies.0, "HD_TRUSTED_PROXIES");
             (public_url.1, proxies.1)
         };

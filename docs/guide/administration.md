@@ -134,9 +134,12 @@ When two add-ons give the same measure of an asset, such as its memory, agents s
 ## Mail and sign-in
 
 Whether reading and sending mail work, or since when they do not, the replies that wait or were given up, and
-how agents and requesters sign in. The [activity record](#of-operation) tells of each time that one of the two
-stopped working; **The last attempt failed** is a failure that may still pass. The settings themselves are on the server. The [inbox time
-limit](inbox.md#the-time-limit) is set here too.
+how agents and requesters sign in. It also shows whether the core has the [installation's
+key](../deploy.md#the-installations-key), which the secrets it keeps are encrypted with, and when it does not,
+what to do: whoever runs the help desk does it, on the server. The [activity record](#of-operation) tells of
+each time that reading or sending mail stopped working; **The last attempt failed** is a failure that may still
+pass. The settings themselves are on the server. The [inbox time limit](inbox.md#the-time-limit) is set here
+too.
 
 ## Remote sessions
 
@@ -225,6 +228,8 @@ identity provider or as it starts. Under what happened, the entry says what it w
   local password ended**, or **Portal sessions with an e-mail link ended**, says how many, and that the
   core did it. A start that ends none leaves no entry. Switching off from the command line what is off
   already does the same, and the entry says that the command line did it.
+- **The installation's key**: [replaced with another one](../deploy.md#the-installations-key), from the
+  command line, after the one before was lost. What was encrypted with that one cannot be read any more.
 - **Figures per agent**: turned on or off.
 - **The recording of the work on tickets**: [turned on or off](#the-work-on-tickets).
 
@@ -320,8 +325,10 @@ is still there.
 | **The syslog server stopped taking entries** | Entries wait, and none is lost until its retention time ends. The server gets this one too, once it is back, if its category and severity are sent. | [When entries do not arrive](syslog.md#when-entries-do-not-arrive). |
 | **End of the syslog server's fault** | All those that waited have arrived; or the server was removed, or nothing waits for it any more. | Nothing. |
 | **Entries of the record removed** | Their [retention time](#how-long-it-is-kept) ended. It says how many of each category since the last such entry, one a day at most. | Nothing. Keep them for longer if you need to. |
-| **Setting missing** | The core started without a setting that something needs. It says which one, by the name it has on the server, once and not at every start. | If the help desk is to do that, [give it on the server](../deploy.md); otherwise nothing. `HD_IMAP_URL` is for reading mail; `HD_SMTP_URL` and `HD_MAIL_FROM` are for sending it, both of them; `HD_PUBLIC_URL` is the address in the links it sends; without `HD_TRUSTED_PROXIES`, behind a proxy, every sign-in seems to come from the proxy's address. |
+| **Setting missing** | The core started without a setting that something needs. It says which one, by the name it has on the server, once and not at every start. | If the help desk is to do that, [give it on the server](../deploy.md); otherwise nothing. `HD_IMAP_URL` is for reading mail; `HD_SMTP_URL` and `HD_MAIL_FROM` are for sending it, both of them; `HD_PUBLIC_URL` is the address in the links it sends; `HD_INSTALLATION_KEY` is the [installation's key](../deploy.md#the-installations-key); without `HD_TRUSTED_PROXIES`, behind a proxy, every sign-in seems to come from the proxy's address. |
 | **Setting given** | The core started with a setting that was missing until then. | Nothing. |
+| **The installation's key is not the one used before** | The core started with another key: it goes on, but does not read the secrets encrypted with the one used before, and encrypts none. There is one entry, not one for every start. | Whoever runs the help desk [gives it the key used before](../deploy.md#the-installations-key). |
+| **The installation's key is again the one used before** | The core started with the right key. | Nothing. |
 
 #### Why something does not work
 

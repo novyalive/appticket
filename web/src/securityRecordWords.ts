@@ -53,6 +53,7 @@ const subjects = {
   'portal_email_link.switched_on': 'settings',
   'portal_email_link.switched_off': 'settings',
   'portal_email_link.sessions_ended': 'settings',
+  'installation_key.replaced': 'settings',
   'figures_per_agent.turned_on': 'settings',
   'figures_per_agent.turned_off': 'settings',
   'ticket_work_recording.turned_on': 'record',
@@ -147,6 +148,8 @@ const subjects = {
   'security_record.entries_removed': 'operation',
   'setting.missing': 'operation',
   'setting.given': 'operation',
+  'installation_key.mismatch_began': 'operation',
+  'installation_key.mismatch_ended': 'operation',
 } as const satisfies Record<Kind, string>
 
 /** The kinds of entry to filter on, by what they are about. */

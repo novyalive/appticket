@@ -22,6 +22,10 @@ The volume `dumps` stays on `docker compose down`, and goes with `docker compose
 removes the database's volume too. It is on the same disk as the database: copy the dumps off the
 host as well.
 
+A dump does not hold the installation's key, the file `secrets/installation_key`: keep a copy of it
+apart from the dumps. Without it, what the core keeps encrypted in the database is lost
+([The installation's key](../../docs/compose.md#the-installations-key)).
+
 ## Taking one now
 
 ```sh
@@ -68,8 +72,9 @@ the core applies its migrations to an empty database; restored first, the databa
 dump's tables and migrations, and the core applies only those of a newer version. Use the version
 of the help desk that took the dump, or a newer one.
 
-In the new install's directory, with its `.env` set up for the profile `db` and the dump copied
-there:
+In the new install's directory, with its `.env` set up for the profile `db`, the dump copied
+there, and the installation's key of the old install, from its copy, in `secrets/installation_key`
+([The installation's key](../../docs/compose.md#the-installations-key)):
 
 ```sh
 chmod 700 secrets

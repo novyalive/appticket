@@ -425,8 +425,9 @@ const WITHOUT_TICKET_TEXTS: &[(&str, &[&str])] = &[
         &["mailbox_cursors", "ticket_deadlines"],
     ),
     (
-        "how the product runs: versions, counts, and words of a fixed list for what fails and why",
-        &["core_runs", "entries_removed", "faults"],
+        "how the product runs: versions, counts, and words of a fixed list for what fails and why; and a \
+         value derived from the installation's key",
+        &["core_runs", "entries_removed", "faults", "installation_key"],
     ),
 ];
 

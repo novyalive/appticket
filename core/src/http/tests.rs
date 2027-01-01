@@ -47,6 +47,7 @@ mod hardware_uuid;
 mod inbound_mail_limits;
 mod inbox_time_limit;
 mod inbox_within_access;
+mod installation_key;
 mod installation_wide;
 mod known_browser;
 mod link_by_hand;
@@ -202,7 +203,7 @@ pub const ADA: &str = "ada@brightfield.test";
 
 /// A signed-in client of the API.
 pub struct Client {
-    state: AppState,
+    pub(super) state: AppState,
     pub(super) cookie: String,
     bearer: Option<String>,
     pub agent: Uuid,
@@ -1760,6 +1761,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
         "/api/admin/addons/live-details-order",
         "/api/admin/mail",
         "/api/admin/identity-provider",
+        "/api/admin/installation-key",
         "/api/figures-per-agent/record",
     ] {
         let (status, _) = api.call("GET", uri, None).await;

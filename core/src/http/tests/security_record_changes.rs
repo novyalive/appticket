@@ -164,6 +164,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/admin/agents",
             "GET /api/admin/agents/default-customer-access",
             "GET /api/admin/identity-provider",
+            "GET /api/admin/installation-key",
             "GET /api/admin/mail",
             "GET /api/admin/permissions",
             "GET /api/admin/personal-data/retention",

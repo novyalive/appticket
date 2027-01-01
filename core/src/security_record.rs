@@ -47,6 +47,7 @@ use crate::clock::Clock;
 use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::faults::{EndedBy, FaultOf, Reason};
+use crate::installation_key;
 use crate::pages::{self, Before};
 use crate::removed_passages::WrittenOn;
 use crate::roles::Permission;
@@ -441,6 +442,19 @@ pub enum Kind {
     #[serde(rename = "setting.given")]
     #[sqlx(rename = "setting.given")]
     SettingGiven,
+    /// The installation's key (`HD_INSTALLATION_KEY`, which `after` names in `setting`) was replaced with
+    /// another one, from the command line: what was encrypted with the one before is not read any more.
+    #[serde(rename = "installation_key.replaced")]
+    #[sqlx(rename = "installation_key.replaced")]
+    InstallationKeyReplaced,
+    /// The core started with another key than the installation's, which `after` names in `setting`.
+    #[serde(rename = "installation_key.mismatch_began")]
+    #[sqlx(rename = "installation_key.mismatch_began")]
+    InstallationKeyMismatchBegan,
+    /// The core started with the installation's key again.
+    #[serde(rename = "installation_key.mismatch_ended")]
+    #[sqlx(rename = "installation_key.mismatch_ended")]
+    InstallationKeyMismatchEnded,
     /// A passage was removed from a message or a note of a ticket: `after` says of which, by its
     /// identifier, in `message_id` or `note_id` and, in `also_on_tickets`, the numbers of the other
     /// tickets that had the same passage in a copy of the text; it is not there when none had. The
@@ -911,6 +925,11 @@ pub enum What<'a> {
     /// The setting, by its name, such as `HD_IMAP_URL`; never its value.
     SettingMissing(&'a str),
     SettingGiven(&'a str),
+    InstallationKeyReplaced,
+    /// A core started with another key than the one in use, or with that one again.
+    InstallationKeyMismatch {
+        ended: bool,
+    },
     PassageRemoved {
         from: WrittenOn,
         /// The numbers of the other tickets it went from.
@@ -1327,6 +1346,9 @@ impl What<'_> {
             What::EntriesRemoved(_) => Kind::EntriesRemoved,
             What::SettingMissing(_) => Kind::SettingMissing,
             What::SettingGiven(_) => Kind::SettingGiven,
+            What::InstallationKeyReplaced => Kind::InstallationKeyReplaced,
+            What::InstallationKeyMismatch { ended: false } => Kind::InstallationKeyMismatchBegan,
+            What::InstallationKeyMismatch { ended: true } => Kind::InstallationKeyMismatchEnded,
             What::PassageRemoved { .. } => Kind::PassageRemoved,
             What::CustomerCreated(_) => Kind::CustomerCreated,
             What::CustomerEdited(_) => Kind::CustomerEdited,
@@ -1678,6 +1700,9 @@ impl What<'_> {
             What::AnonymisedByTime(done) => (None, Some(json!(done))),
             What::SettingMissing(name) | What::SettingGiven(name) => {
                 (None, Some(json!({"setting": name})))
+            }
+            What::InstallationKeyReplaced | What::InstallationKeyMismatch { .. } => {
+                (None, Some(json!({"setting": installation_key::SETTING})))
             }
             What::PassageRemoved { from, also_on } => {
                 let mut removed = match from {

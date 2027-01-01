@@ -51,6 +51,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(live_details_order, set_live_details_order))
         .routes(routes!(mail_state))
         .routes(routes!(identity_provider_state))
+        .routes(routes!(installation_key_state))
 }
 
 /// The issuer of the identity provider configured now, if any.
@@ -770,4 +771,28 @@ async fn identity_provider_state(
         local_sign_in: crate::local_sign_in::is_on(&state.db).await?,
         portal,
     }))
+}
+
+/// How the key that encrypts the secrets kept in the database is.
+#[derive(Serialize, ToSchema)]
+pub struct InstallationKeyAnswer {
+    state: crate::installation_key::State,
+}
+
+/// Whether the installation has the key that encrypts the secrets kept in the database, and whether it is the
+/// one used before. Shown with the state of the mail and of signing in; the key comes with the deployment and
+/// is in no answer.
+#[utoipa::path(get, path = "/api/admin/installation-key", tag = "admin",
+    responses((status = OK, body = InstallationKeyAnswer), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn installation_key_state(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<InstallationKeyAnswer>, ApiError> {
+    agent
+        .customer_access
+        .require_all("view the state of the mail and of signing in")?;
+    agent.grant.require(Permission::ViewMail)?;
+    let state = state.installation_key.state(&state.db).await?;
+    Ok(Json(InstallationKeyAnswer { state }))
 }

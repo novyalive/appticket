@@ -260,6 +260,7 @@ none does.
 | Sending mail stopped working | `mail_sending.fault_began` | operation | error |
 | The add-on stopped answering | `addon.fault_began` | operation | error |
 | The syslog server stopped taking entries | `syslog_server.fault_began` | operation | error |
+| The installation's key is not the one used before | `installation_key.mismatch_began` | operation | error |
 | Sign-in failed | `agent.sign_in_failed` | security | warning |
 | Role of the agent changed | `agent.role_changed` | security | warning |
 | Customer access changed | `agent.customer_access_changed` | security | warning |
@@ -273,6 +274,7 @@ none does.
 | Local sign-in switched off | `local_sign_in.switched_off` | security | warning |
 | Portal's e-mail link switched on | `portal_email_link.switched_on` | security | warning |
 | Portal's e-mail link switched off | `portal_email_link.switched_off` | security | warning |
+| Installation's key replaced | `installation_key.replaced` | security | warning |
 | Figures per agent turned on | `figures_per_agent.turned_on` | security | warning |
 | Figures per agent turned off | `figures_per_agent.turned_off` | security | warning |
 | Recording of the work on tickets turned on | `ticket_work_recording.turned_on` | security | warning |
@@ -379,7 +381,8 @@ none does.
 | End of the syslog server's fault | `syslog_server.fault_ended` | operation | informational |
 | Entries of the record removed | `security_record.entries_removed` | operation | informational |
 | Setting given | `setting.given` | operation | informational |
+| The installation's key is again the one used before | `installation_key.mismatch_ended` | operation | informational |
 
 Have the server itself tell you when an entry `syslog_server.removed` or `syslog_server.changed` arrives, or
-one whose kind ends in `.fault_began`,
+one whose kind ends in `.fault_began` or `.mismatch_began`,
 and when nothing arrives from the help desk for longer than usual.

@@ -160,6 +160,7 @@ gives the database as the separate parameters, its password in `secrets/db_passw
 | `HD_DATABASE_PASSWORD` | `HD_DATABASE_PASSWORD_FILE` | Every `hd` command that uses the database. |
 | `HD_IMAP_URL` | `HD_IMAP_URL_FILE` | `hd serve`. |
 | `HD_SMTP_URL` | `HD_SMTP_URL_FILE` | `hd serve`. |
+| `HD_INSTALLATION_KEY` | `HD_INSTALLATION_KEY_FILE` | `hd serve`, `hd installation-key`. |
 | `HD_OIDC_CLIENT_SECRET` | `HD_OIDC_CLIENT_SECRET_FILE` | `hd serve`, `hd sign-in local off`, `hd sign-in check`. |
 | `HD_PORTAL_OIDC_CLIENT_SECRET` | `HD_PORTAL_OIDC_CLIENT_SECRET_FILE` | `hd serve`, `hd sign-in email-link`. |
 | `HD_AGENT_PASSWORD` | `HD_AGENT_PASSWORD_FILE` | `hd agent add`, `hd agent set-password`. |

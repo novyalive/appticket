@@ -1,13 +1,15 @@
 // The inbox time limit, for who manages SLAs to set; and how reading and sending mail goes, what
-// waits in the outbox, how agents sign in and how requesters sign in to the portal: a card each,
-// with every state as a mark with its word. These are only shown: their settings live in the
+// waits in the outbox, how agents sign in, how requesters sign in to the portal and whether the core has the
+// installation's key: a card each, with every state as a mark with its word. These are only shown: their settings live in the
 // server's configuration and the command line, not here.
 import { useCallback, type ReactNode } from 'react'
 import {
   getIdentityProviderState,
+  getInstallationKeyState,
   getMailState,
   type Activity,
   type IdentityProviderState,
+  type InstallationKey,
   type MailState,
   type OutboxState,
   type OwnRefresh,
@@ -25,6 +27,7 @@ import { usePoll } from './usePoll'
 
 const loadMail = (ownRefresh: OwnRefresh) => getMailState(ownRefresh)
 const loadIdentityProvider = (ownRefresh: OwnRefresh) => getIdentityProviderState(ownRefresh)
+const loadInstallationKey = (ownRefresh: OwnRefresh) => getInstallationKeyState(ownRefresh)
 
 export function AdminMail({ onChanged, onSignedOut }: { onChanged: () => void; onSignedOut: () => void }) {
   const { can } = useSession()
@@ -40,19 +43,21 @@ function MailAndSignIn({ onSignedOut }: { onSignedOut: () => void }) {
   const { t } = useI18n()
   const mail = useLoad(loadMail, onSignedOut)
   const provider = useLoad(loadIdentityProvider, onSignedOut)
+  const key = useLoad(loadInstallationKey, onSignedOut)
   const { reload: reloadMail } = mail
   const { reload: reloadProvider } = provider
+  const { reload: reloadKey } = key
 
   const reload = useCallback(async (ownRefresh: OwnRefresh = false) => {
-    await Promise.all([reloadMail(ownRefresh), reloadProvider(ownRefresh)])
-  }, [reloadMail, reloadProvider])
+    await Promise.all([reloadMail(ownRefresh), reloadProvider(ownRefresh), reloadKey(ownRefresh)])
+  }, [reloadMail, reloadProvider, reloadKey])
 
   // Mail is read and sent every few seconds; the screen follows while it is open.
   usePoll(reload)
 
   const m = mail.data
   const p = provider.data
-  const loading = (!m && mail.error === null) || (!p && provider.error === null)
+  const loading = [mail, provider, key].some(({ data, error }) => !data && error === null)
   return (
     <>
       <div className="title-row">
@@ -61,6 +66,7 @@ function MailAndSignIn({ onSignedOut }: { onSignedOut: () => void }) {
       </div>
       <Problem error={mail.error} />
       <Problem error={provider.error} />
+      <Problem error={key.error} />
       {/* Always in the page, so that screen readers hear its words when they come. */}
       <p className="muted loading-line" role="status">{loading ? t('mail.loading') : ''}</p>
       <div className="mail-cards">
@@ -88,6 +94,7 @@ function MailAndSignIn({ onSignedOut }: { onSignedOut: () => void }) {
             {(m || mail.error !== null) && <PortalSignIn state={p.portal} mail={m} />}
           </>
         )}
+        {key.data && <InstallationKeyCard state={key.data.state} />}
       </div>
     </>
   )
@@ -295,6 +302,21 @@ function PortalSignIn({ state: { email_link: on, identity_provider: provider }, 
           )
           : emailLink === 'on' && <p className="hint">{t('portalSignIn.providerOff')}</p>}
       </SignInWay>
+    </Card>
+  )
+}
+
+/** Whether the core has the key that the installation uses and, when it does not, what is to be done. */
+function InstallationKeyCard({ state }: { state: InstallationKey['state'] }) {
+  const { t } = useI18n()
+  // Without a key nothing has stopped yet; without the one used before, what was encrypted is not read.
+  const shape = { working: 'on', never_given: 'warning', no_longer_given: 'failing', not_the_one_before: 'failing' } as const
+  return (
+    <Card title={t('installationKey.title')}
+      line={<WorkingStateMark state={shape[state]}>{t(`installationKey.state.${state}`)}</WorkingStateMark>}>
+      <p className="hint">
+        {state === 'working' ? t('installationKey.what.working') : t(`installationKey.what.${state}`, { setting: 'HD_INSTALLATION_KEY' })}
+      </p>
     </Card>
   )
 }

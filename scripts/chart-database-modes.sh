@@ -427,13 +427,13 @@ expect_standalone_postgresql() {
 render
 expect_standalone_database hd-postgresql password
 expect_standalone_postgresql hd-postgresql password
-expect_kind Secret 1
+expect_kind Secret 2 # the password's and the installation key's
 expect_kind CronJob 1
 finish "default values: standalone, the chart's own PostgreSQL with its dumps, and no cluster"
 
 render "${standalone[@]}"
 expect_standalone_postgresql hd-postgresql password
-expect_kind Secret 1
+expect_kind Secret 2
 expect_text standalone.yaml 'kind: Secret'
 # Kept on uninstall, beside the volume whose data directory accepts no other password.
 expect_line standalone.yaml '    helm.sh/resource-policy: keep'
@@ -448,7 +448,7 @@ render "${standalone[@]}" --set postgresql.standalone.existingSecret=hd-own-pass
   --set postgresql.standalone.secretKey=db-password
 expect_standalone_postgresql hd-own-password db-password
 expect_standalone_database hd-own-password db-password
-expect_kind Secret 0
+expect_kind Secret 1 # the installation key's
 expect_no_text standalone.yaml 'resource-policy'
 finish "standalone with existingSecret: the password from the named Secret, none generated"
 
@@ -583,7 +583,7 @@ finish "the notes of standalone: its own PostgreSQL, no TLS, what uninstalling k
 notes "${standalone[@]}" --set postgresql.standalone.existingSecret=hd-own-password \
   --set dumps.enabled=false
 expect_note 'Its password is in the Secret hd-own-password'
-expect_no_note 'generated'
+expect_no_note 'password was generated'
 expect_no_note 'Database dumps run'
 finish "the notes of standalone with existingSecret and no dumps: the named Secret, no dumps"
 
@@ -600,11 +600,11 @@ finish "the notes of cloudnativepg and external: their database, and what to set
 
 render "${cluster[@]}"
 expect_kind StatefulSet 0
-expect_kind Secret 0
+expect_kind Secret 1
 render "${url_form[@]}"
 expect_kind StatefulSet 0
-expect_kind Secret 0
-finish "cloudnativepg and external: no PostgreSQL of the chart's own, no Secret"
+expect_kind Secret 1
+finish "cloudnativepg and external: no PostgreSQL of the chart's own, and no Secret of a password"
 
 # ---------------------------------------------------------------------------------------------
 # The notes on core.signIn.trustedProxies, which is a warning and never stops an install

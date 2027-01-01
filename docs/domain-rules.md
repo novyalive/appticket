@@ -358,6 +358,24 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   identity provider configured now. Unlinking ends the sessions opened through the identity
   provider; removing the local password ends the sessions opened with it.
 
+## The installation's key
+
+- A secret that the core keeps of someone and has to read back, as a password or a token is not, is
+  encrypted with the installation's key. The key comes with the deployment and is never in the database, nor
+  in a dump of it, and no log line, answer or error holds it.
+- A secret is encrypted for whom it belongs to and for what it is: moved to somebody else, used for something
+  else or changed, it is not read.
+- The first key an installation is given is the one it uses. The database has a value derived from it, which
+  tells whether a core has the same one and from which the key cannot be found.
+- A core starts also without a key, or with one that is not the one in use. It says which of the two, and what
+  to do, in its log, in Administration and on the command line, and everything that needs no key goes on. It
+  encrypts nothing until it has the key in use, so that no installation has secrets of two keys by mistake.
+- What is not 64 hexadecimal digits is not a key, and the core does not start with it: the message says what
+  is expected, never what was given.
+- Another key takes the place of the one in use only when whoever runs the core says so, from the command line,
+  with an entry of security. What was encrypted with the one before is not read any more.
+- How the key is can be read by who may see the state of mail and sign-in, with access to all customers.
+
 ## Security record
 
 - There is one record, the activity record, and each of its entries is of one category: security,
@@ -504,7 +522,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   not counted.
 - A setting that a function of the product needs has an entry when the core first starts without it, and one
   when it is given, but none when it is only no longer needed: `HD_IMAP_URL`, `HD_SMTP_URL`, `HD_MAIL_FROM`,
-  `HD_PUBLIC_URL`, and `HD_TRUSTED_PROXIES` when the public URL is `https://`.
+  `HD_PUBLIC_URL`, `HD_INSTALLATION_KEY`, and `HD_TRUSTED_PROXIES` when the public URL is `https://`.
+- When the core first starts with an installation's key that is not the one in use there is an entry, and one
+  when it starts with the right one again. None has anything of a key.
 - No other way of changing what an agent or an add-on may do, a setting, or a customer, a requester, a site,
   an asset or a service, is there without its entry: a route of the API or a command that has none is listed
   in the tests, with why it needs none.

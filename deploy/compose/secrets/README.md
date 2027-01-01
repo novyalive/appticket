@@ -11,6 +11,7 @@ secret.
 | File | Holds | Needed |
 |---|---|---|
 | `db_password` | The password of `HD_DATABASE_USER`. | Always. |
+| `installation_key` | `HD_INSTALLATION_KEY`, the key that encrypts the secrets the core keeps in the database. | For what is kept encrypted, with `HD_SECRET_INSTALLATION_KEY` in `.env` ([below](#the-installations-key)). |
 | `imap_url` | `HD_IMAP_URL`, the mailbox the core reads. | To read messages, with `HD_SECRET_IMAP_URL` in `.env`. |
 | `smtp_url` | `HD_SMTP_URL`, the server the core sends through. | To send replies, with `HD_SECRET_SMTP_URL` in `.env`. |
 | `oidc_client_secret` | `HD_OIDC_CLIENT_SECRET`. | To sign in through OpenID Connect, with `HD_SECRET_OIDC_CLIENT_SECRET` in `.env`. |
@@ -91,6 +92,15 @@ database keeps the password it was created with, and a new file does not change 
 
 Without the profile `db`, write the password of the existing database's user to `db_password`
 ([docs/external-database.md](../../../docs/external-database.md)).
+
+## The installation's key
+
+Made once, before the first start or at any time later, with the commands of
+[The installation's key](../../../docs/compose.md#the-installations-key), and never again: what
+the core has encrypted is read with no other. The dumps of the database do not hold it, and hold
+nothing that gives it: keep a copy of the file apart from them, such as in a password manager.
+Without the key, [Deploying the help desk](../../../docs/deploy.md#the-installations-key) says what
+is lost and what to do.
 
 ## The Assistant's token and event secret
 

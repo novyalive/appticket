@@ -16,19 +16,22 @@
 #      while one with the labels of the dumps does; and the first sign-in as the guide gives it:
 #      its commands show the core's pod and the pod network that covers it, its rollout status
 #      returns, its port-forward reaches the UI, its `hd agent add` prints the first agent's
-#      password, and that agent signs in; then the restores of the guide, their manifests and
-#      commands read from it: into the database a dump was taken of, and changed after it, the
-#      restore Job of a file that is no dump and of the dump cut inside its data, and the restore
-#      from elsewhere of the cut dump on standard input, each fail and change nothing; the guide's
-#      restore of the dump, with the Job and from elsewhere, leaves nothing added after it;
+#      password, and that agent signs in; the guide's commands show that the core has the
+#      installation's key, print it, which the core's log does not hold, and make a Secret of one's
+#      own; then the restores of the guide, their manifests and commands read from it: into the
+#      database a dump was taken of, and changed after it, the restore Job of a file that is no dump
+#      and of the dump cut inside its data, and the restore from elsewhere of the cut dump on standard
+#      input, each fail and change nothing; the guide's restore of the dump, with the Job and from
+#      elsewhere, leaves nothing added after it;
 #   2. an upgrade to a later version of the chart, after the guide's dump before upgrading: the
-#      generated password is the same, the volume is the same, the new core reaches the database,
-#      and a row written before is there; the guide's way back, after a table and a migration of
-#      the later version are added, ends with the release at the earlier chart and its core
-#      running on the dump, without them; an upgrade that moves the generated password to
-#      another key is refused;
-#   3. `helm uninstall`: the database's volume and the password's Secret are still there;
-#   4. installing again under the same name: the core reaches the same data.
+#      generated password and the installation's key are the same, the volume is the same, the new
+#      core reaches the database, and a row written before is there; the guide's way back, after a
+#      table and a migration of the later version are added, ends with the release at the earlier chart
+#      and its core running on the dump, without them; an upgrade that moves the generated password to
+#      another key is refused, as is one that moves the installation's key;
+#   3. `helm uninstall`: the database's volume, the password's Secret and the Secret of the
+#      installation's key are still there;
+#   4. installing again under the same name: the core reaches the same data, with the same key.
 #
 # Usage:
 #   bash scripts/test-standalone-install.sh CORE_IMAGE
@@ -163,6 +166,19 @@ sql() {
 # A fingerprint of the generated password, never the password itself.
 password_fingerprint() {
   k get secret hd-postgresql -o jsonpath='{.data.password}' | sha256sum | cut -c1-16
+}
+
+# The same of the installation's key.
+key_fingerprint() {
+  k get secret hd-installation-key -o jsonpath='{.data.installation-key}' | sha256sum | cut -c1-16
+}
+
+# The core has the installation's key, and it is the one it used before.
+expect_key() {
+  local said
+  said=$(k exec deploy/hd-core -c core -- hd installation-key 2>&1) \
+    || fail "the core has not the installation's key: $said"
+  ok "hd installation-key in the core's pod: $said"
 }
 
 claim_uid() {
@@ -484,7 +500,26 @@ grep -qF '"email":"agent@example.com"' "$work/session.json" \
 ok "signed in through the port-forward as the first agent, an administrator, with a password of their own"
 stop_forward
 
-step "1d. Restore as the guide does: a broken dump changes nothing, a good one leaves nothing added after it"
+step "1d. The installation's key, as the guide gives it"
+key="### The installation's key"
+guide_commands "$(guide_block "$key" sh 1)" > "$work/key-state.txt" 2>&1 \
+  || fail "the core has not the installation's key: $(cat "$work/key-state.txt")"
+ok "the guide's hd installation-key says: $(cat "$work/key-state.txt")"
+guide_commands "$(guide_block "$key" sh 2)" > "$work/installation-key"
+echo >> "$work/installation-key"
+grep -Ex '[0-9a-f]{64}' "$work/installation-key" > /dev/null \
+  || fail "the guide's command prints no key of 64 hexadecimal digits"
+k logs deployment/hd-core -c core > "$work/core.log"
+if grep -F -f <(grep . "$work/installation-key") "$work/core.log" > /dev/null; then
+  fail "the core's log holds the installation's key"
+fi
+ok "the guide's command prints the key the chart generated, which is not in the core's log"
+guide_commands "$(guide_block "$key" sh 3)"
+k get secret hd-installation -o jsonpath='{.data.installation-key}' | base64 -d \
+  | grep -Ex '[0-9a-f]{64}' > /dev/null || fail "the guide's Secret of one's own holds no key"
+ok "the guide's commands make a Secret of one's own, which holds a key"
+
+step "1e. Restore as the guide does: a broken dump changes nothing, a good one leaves nothing added after it"
 # Rows enough for the dump's data to run well past its table of contents, so that the dump cut in
 # half below is cut inside its data, after pg_restore has sent part of it on.
 sql "create table restore_bulk as select g as id, md5(g::text) as note from generate_series(1, 200000) g" > /dev/null
@@ -589,6 +624,7 @@ expect_restored "the guide's restore from elsewhere of $dump"
 health
 
 password_before=$(password_fingerprint)
+key_before=$(key_fingerprint)
 claim_before=$(claim_uid)
 core_before=$(core_pod_uid)
 database_before=$(k get pod hd-postgresql-0 -o jsonpath='{.metadata.uid}')
@@ -620,6 +656,8 @@ ok "the release is at the later chart, and the database and the core are ready"
 ok "the upgrade started a new core"
 [ "$(password_fingerprint)" = "$password_before" ] || fail "the upgrade changed the generated password"
 ok "the password is the same after the upgrade (fingerprint $(password_fingerprint))"
+[ "$(key_fingerprint)" = "$key_before" ] || fail "the upgrade changed the installation's key"
+expect_key
 [ "$(claim_uid)" = "$claim_before" ] || fail "the upgrade replaced the database's volume claim"
 ok "the database's volume claim is the same"
 [ "$(k get pod hd-postgresql-0 -o jsonpath='{.metadata.uid}')" = "$database_before" ] \
@@ -669,6 +707,16 @@ ok "refused: $(grep -m 1 -oF "$refusal" "$work/refused.txt")"
 [ "$(k get secret hd-postgresql -o jsonpath='{.data.other}')" = "" ] \
   || fail "the refused upgrade added the other key to the Secret"
 ok "the Secret is unchanged after the refused upgrade"
+# The same of the installation's key: the secrets encrypted are read with no other.
+if h upgrade hd "$work/later" "${values[@]}" --set core.installationKey.secretKey=other \
+  > "$work/refused.txt" 2>&1; then
+  fail "the upgrade with another core.installationKey.secretKey went through"
+fi
+refusal='the Secret hd-installation-key holds the generated key of the installation, but not under the key "other"'
+grep -qF "$refusal" "$work/refused.txt" \
+  || fail "the upgrade was refused with another message: $(cat "$work/refused.txt")"
+[ "$(key_fingerprint)" = "$key_before" ] || fail "the refused upgrade changed the installation's key"
+ok "refused: $(grep -m 1 -oF "$refusal" "$work/refused.txt")"
 
 # ---------------------------------------------------------------------------------------------
 step "3. Uninstall the release"
@@ -689,6 +737,8 @@ k get persistentvolumeclaims
 ok "the database's volume claim data-hd-postgresql-0 is still there, bound to its volume"
 [ "$(password_fingerprint)" = "$password_before" ] || fail "the password's Secret is not there after helm uninstall"
 ok "the password's Secret is still there, with the same password"
+[ "$(key_fingerprint)" = "$key_before" ] || fail "the installation's key is not there after helm uninstall"
+ok "the Secret of the installation's key is still there, with the same key"
 
 # ---------------------------------------------------------------------------------------------
 step "4. Install again under the same name"
@@ -696,6 +746,8 @@ h install hd "$chart" "${values[@]}"
 ready
 [ "$(password_fingerprint)" = "$password_before" ] || fail "installing again changed the password"
 ok "the password is the same after installing again"
+[ "$(key_fingerprint)" = "$key_before" ] || fail "installing again changed the installation's key"
+expect_key
 [ "$(claim_uid)" = "$claim_before" ] || fail "installing again made another volume claim"
 ok "the database runs on the volume that was kept"
 health
