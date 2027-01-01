@@ -3,7 +3,7 @@
 // them.
 import { useRef, useState, type ReactNode } from 'react'
 import { addonName } from './addon'
-import { requesterCalled, textGone } from './anonymised'
+import { nameShown, requesterCalled, textGone } from './anonymised'
 import type { TicketChange, TicketDetail, TimelineEntry } from './api/client'
 import { Avatar } from './Avatar'
 import { Card } from './Card'
@@ -148,7 +148,7 @@ function Entry({ entry, requester, offer }: {
             {entry.recipients.map((r) => (
               <li key={r.requester_id}>
                 <span>{r.anonymised_at ? requesterCalled(i18n, { anonymised_at: r.anonymised_at }) : r.name ? <>{r.name} <span className="muted">&lt;{r.address}&gt;</span></> : r.address}</span>
-                <span className="muted">{r.customer_name}</span>
+                <span className="muted">{nameShown(t, r.customer_name)}</span>
                 <SendStatus sentAt={r.sent_at} gaveUp={r.gave_up} />
               </li>
             ))}
@@ -163,7 +163,7 @@ function Entry({ entry, requester, offer }: {
         <p className="conversation-kind">{t('entry.remoteSession')}</p>
         <p className="body">
           {rich('entry.remoteSessionBody', {
-            view: t(`remoteAccess.${entry.view}`), asset: entry.asset_name, addon: addonName(entry.addon, entry.addon_display_name),
+            view: t(`remoteAccess.${entry.view}`), asset: nameShown(t, entry.asset_name), addon: addonName(entry.addon, entry.addon_display_name),
             link: (inner) => <a href={assetHref(entry.asset_id)}>{inner}</a>,
           })}{' '}
           <span className="muted">{remoteSessionEnd({ t, formatTime }, entry, entry.link_ends_at)}</span>

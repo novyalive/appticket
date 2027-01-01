@@ -13,7 +13,7 @@ use super::statistics::Desk;
 use super::statistics_export::File;
 use super::statistics_sla::at_all_hours;
 use super::{ADA, addon};
-use crate::anonymising;
+use crate::anonymising::{self, customers};
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::security_record::Recording;
@@ -312,6 +312,74 @@ async fn the_figures_of_a_past_period_stay_the_same(db: PgPool) {
                 } else {
                     assert_eq!(is, was);
                 }
+            }
+        }
+    }
+
+    the_customers_figures_stay_the_same(&desk, &pages, &files).await;
+}
+
+/// The same pages and files again once Brightfield is anonymised too, the report for it included: its name is the only
+/// thing that changes, and its asset's.
+async fn the_customers_figures_stay_the_same(desk: &Desk, pages: &[String], files: &[String]) {
+    let Desk {
+        db, brightfield, ..
+    } = desk;
+    let mut before = Vec::new();
+    for page in pages {
+        before.push(desk.reads(page).await);
+    }
+    let mut files_before = Vec::new();
+    for file in files {
+        files_before.push(desk.files(file).await);
+    }
+    let offboard = format!("/api/customers/{brightfield}/offboard");
+    desk.sent("POST", &offboard, Value::Null).await;
+    let line = Recording::command_line();
+    customers::begin(db, line, *brightfield, "Brightfield", None)
+        .await
+        .unwrap();
+    customers::go_on(db, &desk.state.clock, &mut customers::UnderWay::new()).await;
+
+    // `offboarded` and `departed` say what they are now, and no figure.
+    let renamed = |answer: Value| {
+        let text = without_names(answer).to_string();
+        let text = text.replace("Anonymised customer 1", "Brightfield");
+        let text = text.replace("Anonymised asset 1", "PC-1");
+        let text = text.replace("\"offboarded\":true", "\"offboarded\":false");
+        text.replace("\"departed\":true", "\"departed\":false")
+    };
+    let mut named = 0;
+    for (page, before) in pages.iter().zip(before) {
+        let after = desk.reads(page).await;
+        for ((before, after), name) in before.into_iter().zip(after).zip(AGENTS) {
+            named += i32::from(after.to_string().contains("Anonymised customer 1"));
+            assert_eq!(renamed(after), renamed(before), "{page} as {name}");
+        }
+    }
+    assert!(named > 0);
+    for (n, (query, before)) in files.iter().zip(files_before).enumerate() {
+        let names = [
+            ["Anonymised customer 1", "Anonymised asset 1"],
+            ["Cliente anonimizzato 1", "Asset anonimizzato 1"],
+        ][n];
+        for (before, after) in before.iter().zip(desk.files(query).await) {
+            assert_eq!(after.columns(), before.columns());
+            for column in before.columns().split(';') {
+                // Bo's tickets lose their titles now.
+                if column == "title" {
+                    continue;
+                }
+                let was = before.column(column).into_iter().map(|cell| match &*cell {
+                    "Brightfield" => names[0].to_owned(),
+                    "PC-1" => names[1].to_owned(),
+                    _ => cell,
+                });
+                assert_eq!(
+                    after.column(column),
+                    was.collect::<Vec<_>>(),
+                    "{column}: {query}"
+                );
             }
         }
     }

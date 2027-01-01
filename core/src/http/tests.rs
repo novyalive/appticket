@@ -25,6 +25,7 @@ mod agreed_dates;
 mod anonymised;
 mod anonymising;
 mod anonymising_by_time;
+mod anonymising_customers;
 mod anonymising_from_the_page;
 mod anonymising_meanwhile;
 mod anonymising_whose;
@@ -1543,7 +1544,18 @@ fn sample(spec: &Value, schema: &Value) -> Value {
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
         return values[0].clone();
     }
-    for key in ["oneOf", "anyOf", "allOf"] {
+    // An object with the fields of others.
+    if let Some(parts) = schema.get("allOf").and_then(Value::as_array) {
+        let mut whole = serde_json::Map::new();
+        for part in parts {
+            match sample(spec, part) {
+                Value::Object(fields) => whole.extend(fields),
+                other => return other,
+            }
+        }
+        return Value::Object(whole);
+    }
+    for key in ["oneOf", "anyOf"] {
         if let Some(first) = schema.get(key).and_then(|list| list.get(0)) {
             return sample(spec, first);
         }

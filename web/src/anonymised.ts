@@ -1,6 +1,8 @@
-// What stands for a ticket or a requester that is anonymised (docs/domain-rules.md, "Anonymising"): that
-// it is and since which day, in the place of a title, of a name or of a text that is gone. The core's own
-// words in those places, in English, are for who reads the API without `anonymised_at`.
+// What stands for what is anonymised (docs/domain-rules.md, "Anonymising"): for a ticket or a requester, that
+// it is and since which day, in the place of a title, of a name or of a text that is gone; for a customer, a
+// site or an asset, a name with a number. The core's own words in those places, in English, are for who reads
+// the API.
+import type { Key } from './i18n/catalog'
 import type { I18n } from './i18n/translate'
 import { requesterLabel } from './people'
 
@@ -28,3 +30,18 @@ export const avatarName = ({ t }: Pick<I18n, 't'>, requester: Anonymised, name: 
 /** A text written on a ticket, in the place of the one that is gone; null while it is there. */
 export const textGone = ({ t, formatDate }: Words, entry: Anonymised) =>
   (entry.anonymised_at ? t('anonymised.text', { date: formatDate(entry.anonymised_at) }) : null)
+
+const numbered = {
+  customer: 'anonymised.customer',
+  site: 'anonymised.site',
+  asset: 'anonymised.asset',
+} as const satisfies Record<string, Key>
+
+/**
+ * What a customer, a site or an asset is called: `name`, which once it is anonymised is the core's own words with
+ * the number that tells it from the others. The core gives that name to no other.
+ */
+export const nameShown = (t: I18n['t'], name: string) => {
+  const [, what, number] = /^Anonymised (customer|site|asset) (\d+)$/.exec(name) ?? []
+  return what ? t(numbered[what as keyof typeof numbered], { number }) : name
+}

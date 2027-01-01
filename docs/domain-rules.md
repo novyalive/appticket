@@ -178,7 +178,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
   system that no customer has yet, registering a customer's mail domain, sending an announcement from a parent
   ticket, resolving its children, removing a passage from a message or a note, which goes from its copies
-  on other tickets too, and anonymising a requester, who may have written on any customer's tickets.
+  on other tickets too, and anonymising a requester, who may have written on any customer's tickets, or a
+  customer with all of its own.
 - A limited agent gives a requester of their customers, new or already there, an address nobody has
   only at a mail domain registered on that customer (a subdomain is another domain); any other needs
   an agent with access to all customers. So on every way an agent registers an address: on the
@@ -390,7 +391,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   display name, which the add-on gives itself: the entry says that the add-on did it.
 - Every change to customers, requesters, sites, assets and services has one too, whoever makes it. Of
   customers: added, edited (the choice of the SLA and the thresholds of their own included), a mail domain
-  or an external reference added or removed, offboarded, brought back. Of requesters: added, edited, an
+  or an external reference added or removed, offboarded, brought back. Anonymising one is of security. Of requesters: added, edited, an
   address added or removed, made a key requester or no longer one, another merged into them, moved to
   another customer, departed, brought back. Of sites: added, edited, retired. Of assets: added, edited,
   retired, linked into another, an add-on linked by an accepted link proposal, a link proposal discarded. Of
@@ -944,9 +945,47 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   an answer to a message that is gone answers nothing.
 - The activity record has one entry for each requester somebody anonymised (see "Security record"): when, by
   whom and the requester's identifier, and neither who they were nor how many tickets they had. Those anonymised
-  by themselves are told together (see below).
+  by themselves are told together (see below), and those who go with a customer have no entry of their own.
 - What has left stays as it was: an e-mail already sent, what an add-on already received, the mailbox the help
   desk reads, a backup. After a backup is restored, anonymising is done again.
+
+### A customer
+
+- An agent who manages personal data and has access to all customers anonymises a customer from its page, and
+  whoever runs the help desk from the command line (`hd customer anonymise`), as a requester: both show first what
+  it concerns and want its name typed, and an agent confirms what they saw.
+- It is for an offboarded customer with every ticket of its own closed, and never for the help desk's own
+  organization. It is refused too while an add-on lists an external reference of the customer nested in a name of
+  an active one: without the reference, the add-on would import for the active customer what is in there. The
+  reason is told, and nothing changes.
+- All its requesters and all its tickets are anonymised, as said above, whether or not their retention time has
+  passed. Requesters who have not departed are marked as departed.
+- The customer loses its name, details, notes, mail domains and external references. Its sites lose their name and
+  address, and its assets their name, serial number, hardware UUID, source, the add-ons they are linked to and the
+  link proposals. The customer's names go from the add-ons' latest name lists, and a conflict that has one of its
+  names, or one of an asset of its own, goes too: an add-on reports it again if it is still there. What counts in
+  the statistics stays: its SLA, the services it uses, the kind and the site of each asset, and when each site and
+  asset was retired.
+- A message on no ticket from one of its mail domains is the customer's, unless its sender is or was a requester of
+  another customer: it is emptied, and leaves the inbox discarded.
+- It is called "Anonymised customer" with a number of its own, and so are its sites and assets, numbered within
+  it: everyone reads that in their language, also in the files of the statistics, in the record of remote
+  sessions, which does not change otherwise, and in older entries of the activity record. Nobody gives a customer
+  such a name by hand.
+- It takes several steps, since a customer can have many tickets. When it is confirmed, all at once, its
+  requesters depart, its mail domains, external references and names in the lists go, and from then on nothing stops
+  it: nothing is added to the customer or changed, by agents, requesters, add-ons, imports or e-mails, it does not
+  come back, and no e-mail on its tickets leaves, but for an announcement. Then its tickets go, and its requesters,
+  in the batches of what is anonymised by itself (see below), and what a batch leaves aside is tried again as
+  there. Last, all at once, the customer, its sites and its assets lose what they are called.
+- Only then it counts as anonymised. Until then its page says that it is under way, with the name it still has. The
+  core looks about every ten seconds for customers under way, and goes on from where it was, also after a restart.
+- Nobody can tell afterwards which customer it was, and nothing recognises it: a later e-mail from one of its
+  domains is from an unknown domain, an import that names it again makes a new customer, and a name that an
+  add-on's system still has is listed as covered by no external reference, as one never seen. Whoever does not want
+  it back there removes it from that system.
+- The activity record has two entries of security, with the customer's identifier only: one when it begins, with who
+  asked for it, and one by the core when nothing is left.
 
 ### By itself
 
@@ -1594,6 +1633,9 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
 - Customers are offboarded, never deleted. Every message from an offboarded customer's requesters
   or domains, replies included, waits in the inbox, and its sites and requesters do not change. An
   offboarded customer can come back, with its history, requesters and assets.
+- An offboarded customer whose tickets are all closed can be anonymised, with its requesters, tickets, sites and
+  assets. It cannot be undone: from when it begins nothing of the customer changes, and it never comes back (see
+  "Anonymising").
 - A customer has a name, and optionally a legal name, a tax identifier with its country, an
   address, a phone number, a website and internal notes.
 - A customer has any number of external references, each made of a system and a name in it; a

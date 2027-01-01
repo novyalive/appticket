@@ -547,6 +547,16 @@ pub enum Kind {
     #[serde(rename = "requester.anonymised")]
     #[sqlx(rename = "requester.anonymised")]
     RequesterAnonymised,
+    /// Anonymising an offboarded customer began, with its requesters and its tickets, which cannot be undone: the
+    /// entry has its identifier only, and says who asked for it.
+    #[serde(rename = "customer.anonymising_began")]
+    #[sqlx(rename = "customer.anonymising_began")]
+    CustomerAnonymisingBegan,
+    /// Nothing is left of a customer being anonymised but what the statistics count: by the core, whoever asked
+    /// for it.
+    #[serde(rename = "customer.anonymised")]
+    #[sqlx(rename = "customer.anonymised")]
+    CustomerAnonymised,
     /// Whether closed tickets and departed requesters are anonymised by themselves was changed, or their
     /// retention time: `before` and `after` have `on`, `retention_months` or both, whichever changed. When it was on
     /// by default and waited to be confirmed, they have `confirmed` too.
@@ -970,6 +980,8 @@ pub enum What<'a> {
     RequesterDeparted,
     RequesterBroughtBack,
     RequesterAnonymised,
+    CustomerAnonymisingBegan,
+    CustomerAnonymised,
     PersonalDataRetentionChanged {
         before: PersonalDataRetention,
         after: PersonalDataRetention,
@@ -1369,6 +1381,8 @@ impl What<'_> {
             What::RequesterDeparted => Kind::RequesterDeparted,
             What::RequesterBroughtBack => Kind::RequesterBroughtBack,
             What::RequesterAnonymised => Kind::RequesterAnonymised,
+            What::CustomerAnonymisingBegan => Kind::CustomerAnonymisingBegan,
+            What::CustomerAnonymised => Kind::CustomerAnonymised,
             What::PersonalDataRetentionChanged { .. } => Kind::PersonalDataRetentionChanged,
             What::AnonymisedByTime(_) => Kind::AnonymisedByTime,
             What::SiteCreated { .. } => Kind::SiteCreated,
@@ -1485,6 +1499,8 @@ impl What<'_> {
             | What::RequesterDeparted
             | What::RequesterBroughtBack
             | What::RequesterAnonymised
+            | What::CustomerAnonymisingBegan
+            | What::CustomerAnonymised
             | What::SiteRetired
             | What::AssetRetired
             | What::ServiceCreated

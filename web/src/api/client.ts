@@ -13,6 +13,8 @@ export type AgentEntry = Schemas['AgentEntry']
 export type Announcement = Schemas['Announcement']
 export type AnonymisingConcerns = Schemas['AnonymisingConcerns']
 export type AnonymisingPreview = Schemas['AnonymisingPreview']
+export type CustomerAnonymisingConcerns = Schemas['CustomerAnonymisingConcerns']
+export type CustomerAnonymisingPreview = Schemas['CustomerAnonymisingPreview']
 export type Asset = Schemas['Asset']
 export type AssetFields = Schemas['AssetFields']
 export type AssetKind = Schemas['AssetKind']
@@ -971,6 +973,20 @@ export function previewAnonymisingRequester(id: string): Promise<AnonymisingPrev
 export async function anonymiseRequester(id: string, name: string, concerns: AnonymisingConcerns): Promise<void> {
   const request: Schemas['ConfirmedAnonymising'] = { name, concerns }
   await call('POST', `${requesterPath(id)}/anonymise`, request)
+}
+
+/** What anonymising the customer would do now, and what it is refused for. */
+export function previewAnonymisingCustomer(id: string): Promise<CustomerAnonymisingPreview> {
+  return json('GET', `${customerPath(id)}/anonymising-preview`)
+}
+
+/**
+ * Begins to anonymise the customer, with its requesters and its tickets, for good; the core goes on by itself. `name`
+ * is its own, as typed, and `concerns` what the agent saw, or else it is refused.
+ */
+export async function anonymiseCustomer(id: string, name: string, concerns: CustomerAnonymisingConcerns): Promise<void> {
+  const request: Schemas['ConfirmedCustomerAnonymising'] = { name, concerns }
+  await call('POST', `${customerPath(id)}/anonymise`, request)
 }
 
 /** No new tickets from then on; the customer's history stays. Refused for the help desk. */

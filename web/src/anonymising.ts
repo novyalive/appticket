@@ -1,13 +1,25 @@
 // What the panel that anonymises someone (AnonymisePanel.tsx) and the page after it need to know of what it
 // concerns (docs/domain-rules.md, "Anonymising").
-import { Refused, type AnonymisingConcerns, type AnonymisingPreview } from './api/client'
+import { Refused, type AnonymisingConcerns, type AnonymisingPreview, type CustomerAnonymisingPreview } from './api/client'
+
+/** What anonymising a requester or a customer concerns, as the core gives it. */
+export type Preview = AnonymisingPreview | CustomerAnonymisingPreview
+
+/** Since when it is anonymised or, for a customer, since it began, after which nothing stops it; null before. */
+export const doneSince = (preview: Preview) =>
+  ('anonymising_since' in preview ? preview.anonymising_since : preview.anonymised_at)
 
 /** Whether `typed` is the name shown to be typed: as the core takes it, but for spaces at the ends or doubled. */
 export const isTheName = (typed: string, name: string) => typed.trim().split(/\s+/).join(' ') === name
 
-/** Whether nothing is missing for it to be done, and it is not done already. */
+/** Whether nothing is missing for a requester to be anonymised, and they are not already. */
 export const canBeAnonymised = ({ departed_at, anonymised_at, not_closed }: AnonymisingPreview) =>
   departed_at !== null && anonymised_at === null && not_closed.length === 0
+
+/** Whether nothing is missing for a customer to be anonymised, and it has not begun already. */
+export const customerCanBeAnonymised = (
+  { is_help_desk, offboarded_at, anonymising_since, not_closed, nested_in_others }: CustomerAnonymisingPreview,
+) => !is_help_desk && offboarded_at !== null && anonymising_since === null && not_closed.length === 0 && nested_in_others.length === 0
 
 /**
  * Whether a confirmation that ended with `error` is sure to have left them as they were. After any other failure,
@@ -21,7 +33,7 @@ export const surelyNotDone = (error: unknown) =>
  * start again from what is to be read (`again`), and the failure to tell them. When what they read is no longer
  * so, that is what they are told, unless the core gave its own reason.
  */
-export function afterFailure(error: unknown, shown: AnonymisingPreview, now: AnonymisingPreview): { again: boolean; error: unknown } {
+export function afterFailure(error: unknown, shown: Preview, now: Preview): { again: boolean; error: unknown } {
   const changed = JSON.stringify(shown) !== JSON.stringify(now)
   const reason = error instanceof Refused && error.status < 500
   return {

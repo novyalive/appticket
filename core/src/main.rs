@@ -273,7 +273,10 @@ async fn main() -> anyhow::Result<()> {
 
     match command {
         Command::Migrate | Command::Openapi => Ok(()),
-        Command::Customer(command) => cli::customer(&db, command).await,
+        Command::Customer(command) => {
+            let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
+            cli::customer(&db, command, input, out).await
+        }
         Command::Requester(command) => {
             let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
             cli::requester(&db, command, input, out).await
@@ -466,6 +469,11 @@ async fn main() -> anyhow::Result<()> {
                 db.clone(),
                 clock::Clock::system(),
                 Duration::from_secs(60),
+            ));
+            tokio::spawn(anonymising::customers::go_on_every(
+                db.clone(),
+                clock::Clock::system(),
+                Duration::from_secs(10),
             ));
             let stop = tokio_util::sync::CancellationToken::new();
             let forwarder = security_record::forwarding::Forwarder::new(

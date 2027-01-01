@@ -83,6 +83,13 @@
 //! Whoever changes that row is taken first, and nothing after it but the entry; whoever tells of how many were
 //! anonymised takes it with nothing else but the entry.
 //!
+//! A customer whose anonymising begins is taken after the messages of the inbox from its mail domains, and then its
+//! external references and domains, its requesters, those of its assets that have a holder and the agent who asks
+//! for it, before the add-ons' lists of names and of conflicts that have a name of it. What is left is anonymised
+//! in turn with those past their retention time: its tickets and requesters as above, with that turn waited for and
+//! without the row of the time, and last the customer alone, with its sites and assets. Whatever adds something to a
+//! customer holds it at least `FOR KEY SHARE` while it looks whether it is being anonymised.
+//!
 //! A ticket being opened takes no lock on the SLAs, and nor does one that moves to another customer or
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket
 //! (`tickets::insert_opened`), and refers to a version, which nothing locks more than that.
@@ -181,7 +188,8 @@ pub const ADDON_EVENTS_REMOVAL: i32 = 15;
 /// way is recorded in part.
 pub const TICKET_WORK_RECORDING: i32 = 16;
 /// Anonymising the closed tickets and the departed requesters whose retention time has passed: as for the
-/// security record, a core that finds another at it leaves it to that one ([`try_the_turn`]).
+/// security record, a core that finds another at it leaves it to that one ([`try_the_turn`]). Each step that
+/// anonymises a customer under way waits for it.
 pub const ANONYMISING_BY_TIME: i32 = 17;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`

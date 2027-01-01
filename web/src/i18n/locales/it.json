@@ -12,7 +12,7 @@
   "error.unencryptedNotAcknowledged": "Senza cifratura le voci si possono leggere lungo il percorso: conferma di saperlo.",
   "error.passageRemoved": "Da questo ticket è stato rimosso un passaggio dopo che hai iniziato a scrivere. Controlla che il tuo testo non lo contenga prima di inviarlo.",
   "error.passageChanged": "Nel frattempo il testo o la conversazione sono cambiati, perciò non è stato rimosso nulla. Chiudi questo pannello e seleziona di nuovo il passaggio.",
-  "error.alreadyAnonymised": "Il richiedente è già anonimizzato: non è stato modificato nulla.",
+  "error.alreadyAnonymised": "Non è stato modificato nulla: l'anonimizzazione era già stata fatta, o è già iniziata.",
   "error.anonymisingChanged": "Non è stato anonimizzato nulla: nel frattempo i dati interessati sono cambiati. Rileggili e conferma di nuovo.",
   "error.ticketNotWaiting": "Il ticket non è più in attesa: il motivo dell'attesa non è stato cambiato.",
   "error.solutionMissing": "Un ticket si risolve con la sua soluzione: scrivila in una risposta al richiedente o, se non c'è nessuno a cui rispondere o se l'help desk non invia posta, in una nota interna.",
@@ -265,6 +265,9 @@
   "marker.departedFrom": "Uscito da {customer}",
   "anonymised.ticket": "Ticket anonimizzato il {date}",
   "anonymised.requester": "Richiedente anonimizzato il {date}",
+  "anonymised.customer": "Cliente anonimizzato {number}",
+  "anonymised.site": "Sede anonimizzata {number}",
+  "anonymised.asset": "Asset anonimizzato {number}",
   "anonymised.someone": "Anonimizzato",
   "anonymised.address": "un indirizzo anonimizzato",
   "anonymised.text": "Testo anonimizzato il {date}.",
@@ -317,7 +320,7 @@
   "permission.agents.view_figures": "Vedere le statistiche degli altri operatori",
   "permissionHint.agents.view_figures": "Vedere le statistiche che riguardano singolarmente gli altri operatori, per i clienti del proprio accesso ai clienti. Finché le statistiche per operatore sono disattivate non le vede nessuno, qualunque sia il suo ruolo.",
   "permission.security_record.view": "Leggere il registro delle attività",
-  "permissionHint.security_record.view": "Leggere ed esportare il registro di chi è entrato nell'help desk o ci ha provato, di chi ha modificato operatori, ruoli, accesso ai clienti, add-on, come si accede, se ci sono le statistiche per operatore, per quanto si conserva il registro stesso o dove viene inviato, di chi ha esportato dati, rimosso un passaggio da un messaggio o da una nota o anonimizzato un richiedente, di chi ha modificato le altre impostazioni, come SLA, argomenti e tipi di asset, e, finché viene registrato, di che cosa fa ogni operatore sui ticket. Richiede l'accesso a tutti i clienti.",
+  "permissionHint.security_record.view": "Leggere ed esportare il registro di chi è entrato nell'help desk o ci ha provato, di chi ha modificato operatori, ruoli, accesso ai clienti, add-on, come si accede, se ci sono le statistiche per operatore, per quanto si conserva il registro stesso o dove viene inviato, di chi ha esportato dati, rimosso un passaggio da un messaggio o da una nota o anonimizzato un richiedente o un cliente, di chi ha modificato le altre impostazioni, come SLA, argomenti e tipi di asset, e, finché viene registrato, di che cosa fa ogni operatore sui ticket. Richiede l'accesso a tutti i clienti.",
   "permission.personal_data.manage": "Gestire i dati personali",
   "permissionHint.personal_data.manage": "Rimuovere definitivamente un passaggio dai messaggi e dalle note di qualunque ticket, anche chiuso, con tutte le copie che l'help desk conserva. Anonimizzare un richiedente uscito, con tutti i suoi ticket chiusi, e scegliere quando i ticket chiusi e i richiedenti usciti vengono anonimizzati automaticamente. Richiede l'accesso a tutti i clienti.",
   "customer.helpDesk": "{name} (help desk)",
@@ -662,6 +665,91 @@
   "anonymising.checkTitle": "Da controllare ora",
   "anonymising.toCheck": "Questo resta, e può rivelare chi era. Puoi rimuovere un passaggio da un messaggio o da una nota; un titolo non si può cambiare.",
   "anonymising.keptHere": "Questo elenco resta sulla pagina del richiedente finché non chiudi questa scheda del browser. Dopo nessuno può più averlo, perché nulla dice più dove ha scritto.",
+  "anonymising.customerHint": "Quando di un ex cliente non serve più nulla: come si chiama, chi sono i suoi richiedenti e tutti i testi dei suoi ticket vengono rimossi definitivamente, e le statistiche restano come sono.",
+  "anonymising.customerActive": "È attivo: prima va dismesso.",
+  "anonymising.customerNotClosed": {
+    "one": "{count} suo ticket non è chiuso, e deve esserlo:",
+    "many": "{count} suoi ticket non sono chiusi, e devono esserlo:",
+    "other": "{count} suoi ticket non sono chiusi, e devono esserlo:"
+  },
+  "anonymising.customerNested": {
+    "one": "Un add-on elenca il suo riferimento esterno {names} dentro un nome di un cliente attivo, per il quale importerebbe quanto contiene. Prima toglilo da lì nel sistema dell'add-on, e attendi che l'add-on abbia inviato di nuovo i suoi nomi.",
+    "many": "Un add-on elenca i suoi riferimenti esterni {names} dentro un nome di un cliente attivo, per il quale importerebbe quanto contengono. Prima toglili da lì nel sistema dell'add-on, e attendi che l'add-on abbia inviato di nuovo i suoi nomi.",
+    "other": "Un add-on elenca i suoi riferimenti esterni {names} dentro un nome di un cliente attivo, per il quale importerebbe quanto contengono. Prima toglili da lì nel sistema dell'add-on, e attendi che l'add-on abbia inviato di nuovo i suoi nomi."
+  },
+  "anonymising.customerWho": "Il suo nome, i dettagli e le note",
+  "anonymising.customerDomains": {
+    "one": "{count} dominio di posta: i messaggi che ne arrivano saranno di un dominio sconosciuto",
+    "many": "{count} domini di posta: i messaggi che ne arrivano saranno di un dominio sconosciuto",
+    "other": "{count} domini di posta: i messaggi che ne arrivano saranno di un dominio sconosciuto"
+  },
+  "anonymising.customerReferences": {
+    "one": "{count} riferimento esterno, che nessun add-on e nessuna importazione trova più",
+    "many": "{count} riferimenti esterni, che nessun add-on e nessuna importazione trova più",
+    "other": "{count} riferimenti esterni, che nessun add-on e nessuna importazione trova più"
+  },
+  "anonymising.customerRequesters": {
+    "one": "Chi è {count} richiedente: nome, indirizzi e dettagli, e come accede al portale",
+    "many": "Chi sono {count} richiedenti: nomi, indirizzi e dettagli, e come accedono al portale",
+    "other": "Chi sono {count} richiedenti: nomi, indirizzi e dettagli, e come accedono al portale"
+  },
+  "anonymising.customerNotDeparted": {
+    "one": "{count} di quei richiedenti non è uscito, e viene segnato come uscito",
+    "many": "{count} di quei richiedenti non sono usciti, e vengono segnati come usciti",
+    "other": "{count} di quei richiedenti non sono usciti, e vengono segnati come usciti"
+  },
+  "anonymising.customerSites": {
+    "one": "Il nome e l'indirizzo di {count} sede",
+    "many": "I nomi e gli indirizzi di {count} sedi",
+    "other": "I nomi e gli indirizzi di {count} sedi"
+  },
+  "anonymising.customerAssets": {
+    "one": "Il nome, il numero di serie e gli identificativi di {count} asset, e gli add-on da cui proviene",
+    "many": "I nomi, i numeri di serie e gli identificativi di {count} asset, e gli add-on da cui provengono",
+    "other": "I nomi, i numeri di serie e gli identificativi di {count} asset, e gli add-on da cui provengono"
+  },
+  "anonymising.customerTickets": {
+    "one": "Il titolo e tutti i testi di {count} suo ticket",
+    "many": "I titoli e tutti i testi di {count} suoi ticket",
+    "other": "I titoli e tutti i testi di {count} suoi ticket"
+  },
+  "anonymising.customerMessages": {
+    "one": "{count} messaggio, sui suoi ticket, scritto altrove dai suoi richiedenti o arrivato dai suoi domini e su nessun ticket",
+    "many": "{count} messaggi: quelli sui suoi ticket, chiunque li abbia scritti, quelli che i suoi richiedenti hanno scritto altrove e quelli arrivati dai suoi domini e su nessun ticket",
+    "other": "{count} messaggi: quelli sui suoi ticket, chiunque li abbia scritti, quelli che i suoi richiedenti hanno scritto altrove e quelli arrivati dai suoi domini e su nessun ticket"
+  },
+  "anonymising.customerNotes": {
+    "one": "{count} nota interna sui suoi ticket",
+    "many": "{count} note interne sui suoi ticket",
+    "other": "{count} note interne sui suoi ticket"
+  },
+  "anonymising.customerStays": "Che cosa resta, e può rivelare chi sono i suoi richiedenti",
+  "anonymising.customerOnOthers": {
+    "one": "I suoi richiedenti hanno scritto su {count} ticket di altri. Quanto vi hanno scritto altre persone resta. Aprilo e controlla:",
+    "many": "I suoi richiedenti hanno scritto su {count} ticket di altri. Quanto vi hanno scritto altre persone resta. Apri ciascuno e controlla:",
+    "other": "I suoi richiedenti hanno scritto su {count} ticket di altri. Quanto vi hanno scritto altre persone resta. Apri ciascuno e controlla:"
+  },
+  "anonymising.customerTitles": {
+    "one": "Il titolo di {count} ticket di altri, aperto da un indirizzo dei suoi richiedenti o che segue un suo ticket:",
+    "many": "I titoli di {count} ticket di altri, aperti da un indirizzo dei suoi richiedenti o che seguono un suo ticket:",
+    "other": "I titoli di {count} ticket di altri, aperti da un indirizzo dei suoi richiedenti o che seguono un suo ticket:"
+  },
+  "anonymising.customerUnclear": {
+    "one": "Messaggi da o verso un indirizzo che i suoi richiedenti hanno avuto, che possono essere di qualcun altro, su {count} ticket di altri:",
+    "many": "Messaggi da o verso un indirizzo che i suoi richiedenti hanno avuto, che possono essere di qualcun altro, su {count} ticket di altri:",
+    "other": "Messaggi da o verso un indirizzo che i suoi richiedenti hanno avuto, che possono essere di qualcun altro, su {count} ticket di altri:"
+  },
+  "anonymising.customerUnclearElsewhere": {
+    "one": "{count} messaggio da o verso un indirizzo che i suoi richiedenti hanno avuto, che può essere di qualcun altro, non è su alcun ticket: attende nella posta in arrivo o ne è stato scartato",
+    "many": "{count} messaggi da o verso un indirizzo che i suoi richiedenti hanno avuto, che possono essere di qualcun altro, non sono su alcun ticket: attendono nella posta in arrivo o ne sono stati scartati",
+    "other": "{count} messaggi da o verso un indirizzo che i suoi richiedenti hanno avuto, che possono essere di qualcun altro, non sono su alcun ticket: attendono nella posta in arrivo o ne sono stati scartati"
+  },
+  "anonymising.customerNobody": "Nessuno potrà più sapere quale cliente era, né chi erano i suoi richiedenti, nemmeno tu.",
+  "anonymising.customerType": "Per continuare, scrivi il suo nome: <name>{shown}</name>",
+  "anonymising.customerBegun": "Anonimizzazione iniziata",
+  "anonymising.customerGoesOn": "Da ora al cliente non si può più aggiungere nulla, e nulla ferma l'anonimizzazione. Con molti ticket ci vuole un po': la pagina del cliente dice quando è finita.",
+  "anonymising.customerToCheck": "Questo resta, e può rivelare chi erano i suoi richiedenti. Puoi rimuovere un passaggio da un messaggio o da una nota; un titolo non si può cambiare.",
+  "anonymising.customerKeptHere": "Questo elenco resta sulla pagina del cliente finché non chiudi questa scheda del browser. Dopo nessuno può più averlo, perché nulla dice più dove hanno scritto.",
   "removedPassage.mark": "[rimosso]",
   "removedPassage.what": "Qui è stato rimosso un passaggio",
   "removedPassage.offer": "Rimuovi un passaggio",
@@ -1077,6 +1165,8 @@
   "customer.notesHint": "Solo gli operatori vedono le note; non vengono mai inviate al cliente.",
   "customer.edit": "Modifica i dettagli",
   "customer.offboardedNotice": "Dismesso il {date}. Lo storico resta, ma non riceve nuovi ticket: ogni messaggio dei suoi richiedenti e domini attende nella posta in arrivo.",
+  "customer.anonymisingNotice": "In corso di anonimizzazione dal {date}: continua da sola, anche dopo un riavvio. Al cliente non si può aggiungere o cambiare nulla, e non si può riattivare.",
+  "customer.anonymisedNotice": "Questo cliente è stato anonimizzato il {date}: come si chiamava e chi erano i suoi richiedenti non si può più sapere, e non si può riattivare. I suoi ticket restano, senza i testi, e contano nelle statistiche come prima.",
   "customer.activeTicketCount": {
     "one": "{count} ticket non chiuso",
     "many": "{count} di ticket non chiusi",
@@ -2159,7 +2249,7 @@
   "remoteSessions.endedAtLinkEnd": "Terminata {time}, alla scadenza del suo link",
   "remoteSessions.limit": "Sono elencate solo le {count} più recenti: restringi i filtri per vedere le precedenti.",
   "securityRecord.title": "Registro delle attività",
-  "securityRecord.hint": "Che cosa è successo nell'help desk, dal più recente. Di sicurezza: chi è entrato e chi ci ha provato, chi ha modificato operatori, ruoli, accesso ai clienti, add-on, come si accede, se ci sono le statistiche per operatore, se il lavoro sui ticket viene registrato qui, per quanto si conserva questo registro o dove viene inviato, chi ha esportato il registro o le statistiche, chi ha rimosso un passaggio da un messaggio o da una nota, chi ha anonimizzato un richiedente e che cosa viene anonimizzato automaticamente. Di configurazione: chi ha modificato le altre impostazioni, come SLA, argomenti e tipi di asset, e clienti, richiedenti, sedi, asset e servizi, con i nomi dei campi e mai quello che contengono. Sui ticket, solo finché la loro registrazione è attiva: chi ha fatto che cosa su quale ticket. Di funzionamento: quando il core si è avviato e fermato, e che cosa ha smesso di funzionare e per quanto. Nessuno modifica una voce, e ognuna viene rimossa solo quando è passato il suo tempo di conservazione. I nomi sono quelli di allora; clienti, richiedenti, sedi, asset e servizi sono mostrati con il nome attuale.",
+  "securityRecord.hint": "Che cosa è successo nell'help desk, dal più recente. Di sicurezza: chi è entrato e chi ci ha provato, chi ha modificato operatori, ruoli, accesso ai clienti, add-on, come si accede, se ci sono le statistiche per operatore, se il lavoro sui ticket viene registrato qui, per quanto si conserva questo registro o dove viene inviato, chi ha esportato il registro o le statistiche, chi ha rimosso un passaggio da un messaggio o da una nota, chi ha anonimizzato un richiedente o un cliente e che cosa viene anonimizzato automaticamente. Di configurazione: chi ha modificato le altre impostazioni, come SLA, argomenti e tipi di asset, e clienti, richiedenti, sedi, asset e servizi, con i nomi dei campi e mai quello che contengono. Sui ticket, solo finché la loro registrazione è attiva: chi ha fatto che cosa su quale ticket. Di funzionamento: quando il core si è avviato e fermato, e che cosa ha smesso di funzionare e per quanto. Nessuno modifica una voce, e ognuna viene rimossa solo quando è passato il suo tempo di conservazione. I nomi sono quelli di allora; clienti, richiedenti, sedi, asset e servizi sono mostrati con il nome attuale.",
   "securityRecord.loading": "Caricamento del registro delle attività…",
   "securityRecord.empty": "Ancora niente nel registro: la prima voce sarà il prossimo accesso di un operatore, la prossima modifica a operatori, ruoli, add-on, alle altre impostazioni o ai clienti, o la prossima esportazione.",
   "securityRecord.noMatch": "Nessuna voce corrisponde ai filtri. Cambiali, o premi {reset}.",
@@ -2264,6 +2354,8 @@
   "securityRecord.kind.customer.reference_removed": "Riferimento esterno rimosso dal cliente",
   "securityRecord.kind.customer.offboarded": "Cliente dismesso",
   "securityRecord.kind.customer.brought_back": "Cliente riattivato",
+  "securityRecord.kind.customer.anonymising_began": "Cliente: anonimizzazione iniziata",
+  "securityRecord.kind.customer.anonymised": "Cliente anonimizzato",
   "securityRecord.kind.requester.created": "Richiedente aggiunto",
   "securityRecord.kind.requester.edited": "Richiedente modificato",
   "securityRecord.kind.requester.address_added": "Indirizzo e-mail aggiunto al richiedente",

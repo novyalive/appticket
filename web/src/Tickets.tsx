@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ticketTitle } from './anonymised'
+import { nameShown, ticketTitle } from './anonymised'
 import type { TicketState, TicketSummary } from './api/client'
 import { CustomerOptions, TopicOptions } from './FilterOptions'
 import { useI18n } from './i18n/context'
@@ -49,8 +49,8 @@ export function TicketTable({ tickets }: { tickets: TicketSummary[] }) {
             <td className="number">{ticket.number}</td>
             <td className="title"><a href={ticketHref(ticket.number)}>{ticketTitle(i18n, ticket)}</a></td>
             <td>{ticket.topic ? <TopicPath topic={ticket.topic} /> : '—'}</td>
-            <td>{ticket.customer_name}</td>
-            <td>{ticket.sites.length > 0 ? ticket.sites.map((s) => s.name).join(', ') : '—'}</td>
+            <td>{nameShown(t, ticket.customer_name)}</td>
+            <td>{ticket.sites.length > 0 ? ticket.sites.map((s) => nameShown(t, s.name)).join(', ') : '—'}</td>
             <td>{ticket.assignee_name ?? '—'}</td>
             <td><TicketStateMark state={ticket.state} /></td>
             <td><PriorityTag priority={ticket.priority} done={ticket.state === 'resolved' || ticket.state === 'closed'} /></td>
@@ -183,10 +183,10 @@ export function TicketFilterBar({ filters, choices, onChange, onReset }: {
           {t('filters.site')}
           <select value={filters.site} onChange={(e) => setFilters({ site: e.target.value })}>
             <option value="">{t('filters.allSites')}</option>
-            {activeSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {activeSites.map((s) => <option key={s.id} value={s.id}>{nameShown(t, s.name)}</option>)}
             {retiredSites.length > 0 && (
               <optgroup label={t('filters.retiredSites')}>
-                {retiredSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {retiredSites.map((s) => <option key={s.id} value={s.id}>{nameShown(t, s.name)}</option>)}
               </optgroup>
             )}
             {!knownSite && <option value={filters.site}>{valueOf('site')}</option>}

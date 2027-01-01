@@ -1045,11 +1045,16 @@ async fn recognise(
 /// Refuses an offboarded customer: its sites, requesters and assets do not change, and an import
 /// does not bring it back.
 async fn not_offboarded(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<()> {
-    let (name, offboarded): (String, bool) =
-        sqlx::query_as("SELECT name, offboarded_at IS NOT NULL FROM customers WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await?;
+    let (name, offboarded, anonymising): (String, bool, bool) = sqlx::query_as(
+        "SELECT name, offboarded_at IS NOT NULL, anonymising_since IS NOT NULL
+         FROM customers WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if anonymising {
+        return crate::anonymising::customers::nothing_changes();
+    }
     if offboarded {
         return rule(format!(
             "the customer {name} is offboarded: bring it back first, an import does not"

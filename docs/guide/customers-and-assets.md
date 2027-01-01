@@ -24,6 +24,10 @@ Customers are added by hand with **Add a customer** or, many at once, with **Imp
 - **Offboard customer**, for one the help desk no longer serves: its history stays, it gets no new
   tickets, and its messages wait in the inbox. **Bring the customer back** undoes it.
 
+An offboarded customer can be [anonymised](personal-data.md#anonymising-a-customer) for good, by who manages personal
+data, once its tickets are closed: with its requesters, its sites and its assets. Everywhere it is then called
+**Anonymised customer** with a number, and nothing of it can change.
+
 ## Sites
 
 A site is a place where the customer works. Requesters and assets can each be at one, and a ticket is

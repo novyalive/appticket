@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use crate::anonymising::Concerns;
 use crate::anonymising::retention::AnonymisingNotConfirmed;
 use crate::passwords::PasswordRefused;
 use crate::security_record::retention::RetentionNotConfirmed;
@@ -48,9 +47,9 @@ pub enum Error {
     PassageRemoved,
     /// A passage that the text does not have there any more: a rule as `Rule`, with a code in the API.
     PassageChanged,
-    /// Anonymising someone concerns something else than what was confirmed, as it is now: a rule as `Rule`,
-    /// with a code in the API.
-    AnonymisingChanged(Concerns),
+    /// Anonymising someone, or a customer, concerns something else than what was confirmed: what it is now, in
+    /// short. A rule as `Rule`, with a code in the API.
+    AnonymisingChanged(String),
     /// The session the agent asked from has ended since: they are no longer signed in.
     SessionEnded,
     Internal(anyhow::Error),

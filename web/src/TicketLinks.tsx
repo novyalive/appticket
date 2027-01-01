@@ -5,7 +5,7 @@
 // show (AssetsOnTicket.tsx).
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { ticketTitle } from './anonymised'
+import { nameShown, ticketTitle } from './anonymised'
 import {
   announce,
   clearParent,
@@ -250,7 +250,7 @@ function RelatedTicket({ ticket, children }: { ticket: NonNullable<TicketDetail[
     <div className="related-ticket">
       <a href={ticketHref(ticket.number)}>{called}</a>
       <TicketStateMark state={ticket.state} />
-      <span className="muted">{ticket.customer_name}</span>
+      <span className="muted">{ticket.customer_name && nameShown(t, ticket.customer_name)}</span>
       {children}
     </div>
   )

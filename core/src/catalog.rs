@@ -754,6 +754,16 @@ pub async fn retire_asset(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Re
         }
         Some(_) => {}
     }
+    let anonymised: bool = sqlx::query_scalar(
+        "SELECT c.anonymised_at IS NOT NULL FROM assets a JOIN customers c ON c.id = a.customer_id
+         WHERE a.id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if anonymised {
+        return crate::anonymising::customers::nothing_changes();
+    }
     sqlx::query("UPDATE assets SET retired_at = now(), holder_id = NULL WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -993,11 +1003,12 @@ pub async fn use_service(
         Some(true) => return rule("the service is retired"),
         Some(false) => {}
     }
-    let offboarded: Option<bool> =
-        sqlx::query_scalar("SELECT offboarded_at IS NOT NULL FROM customers WHERE id = $1")
-            .bind(customer)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let offboarded: Option<bool> = sqlx::query_scalar(
+        "SELECT offboarded_at IS NOT NULL FROM customers WHERE id = $1 FOR SHARE",
+    )
+    .bind(customer)
+    .fetch_optional(&mut *tx)
+    .await?;
     match offboarded {
         None => return Err(Error::NotFound("customer")),
         Some(true) => return rule("the customer is offboarded"),

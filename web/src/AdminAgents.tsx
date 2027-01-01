@@ -1,6 +1,7 @@
 // The help desk's agents: their role, their customer access, how they sign in and whether they still
 // work there, and the customer access new agents get.
 import { Fragment, useId, useRef, useState, type FormEvent } from 'react'
+import { nameShown } from './anonymised'
 import {
   addAgent,
   deactivateAgent,
@@ -463,7 +464,7 @@ function CustomerAccessSummary({ access }: { access: CustomerAccessView }) {
   const { t } = useI18n()
   if (access.kind === 'all') return <>{t('agents.allCustomers')}</>
   if (access.customers.length === 0) return <span className="muted">{t('agents.noCustomers')}</span>
-  return <>{access.customers.map((c) => c.name).join(', ')}</>
+  return <>{access.customers.map((c) => nameShown(t, c.name)).join(', ')}</>
 }
 
 /** The choice between all customers and a list of customers, for one agent. */
@@ -515,7 +516,7 @@ function CustomerAccessEditor({ agent: a, action, onCancel, onSaved, onSignedOut
                     <input type="checkbox" checked={chosen.includes(c.id)}
                       onChange={(e) => setChosen(e.target.checked ? [...chosen, c.id] : chosen.filter((x) => x !== c.id))} />
                     <span>
-                      {c.name}
+                      {nameShown(t, c.name)}
                       {c.is_help_desk && <> <Tag>{t('marker.helpDesk')}</Tag></>}
                       {c.offboarded_at && <> <Tag tone="ended">{t('marker.offboarded')}</Tag></>}
                     </span>

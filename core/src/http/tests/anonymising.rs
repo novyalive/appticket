@@ -175,11 +175,11 @@ impl Desk {
 }
 
 /// Columns by table.
-type Columns = [(&'static str, &'static [&'static str])];
+pub(super) type Columns = [(&'static str, &'static [&'static str])];
 
 /// The columns that can tell who a requester was, or what was written on their tickets. Each is filled by
 /// [`nothing_is_left_of_a_requester`], which fails for one it leaves without.
-const TELLS: &Columns = &[
+pub(super) const TELLS: &Columns = &[
     ("announcement_recipients", &["name", "address"]),
     ("drafts", &["body"]),
     ("events", &["data"]),
@@ -217,9 +217,40 @@ const TELLS: &Columns = &[
     ("tickets", &["title"]),
 ];
 
+/// The columns that can tell which customer one was, or its sites and assets, and nothing of a requester who departed.
+/// Each is filled, with those of [`TELLS`], by `anonymising_customers::nothing_is_left_of_a_customer`.
+pub(super) const TELLS_OF_A_CUSTOMER: &Columns = &[
+    (
+        "asset_link_proposals",
+        &["reference", "name", "serial_number"],
+    ),
+    ("asset_linked_addons", &["reference"]),
+    ("assets", &["name", "source_ref", "serial_number"]),
+    ("customer_domains", &["domain"]),
+    (
+        "customers",
+        &[
+            "name",
+            "legal_name",
+            "tax_id",
+            "address",
+            "phone",
+            "website",
+            "notes",
+        ],
+    ),
+    ("external_references", &["name"]),
+    // The address of a key requester, who departs first when it is they who are anonymised.
+    ("key_requesters", &["contact_address"]),
+    ("listed_names", &["name"]),
+    ("portal_links_by_domain", &["domain"]),
+    ("reported_conflicts", &["sentence"]),
+    ("sites", &["name", "address"]),
+];
+
 /// The other columns that can hold a text, with why they tell nothing of a requester or of what was written on
-/// their tickets. A column that is in neither list fails [`every_column_is_known`]: whoever adds one says here,
-/// or in [`TELLS`], what it holds.
+/// their tickets, nor of a customer. A column that is in none of the lists fails [`every_column_is_known`]: whoever
+/// adds one says here, or in [`TELLS`] or [`TELLS_OF_A_CUSTOMER`], what it holds.
 const TELLS_NOTHING: &[(&str, &Columns)] = &[
     (
         "words of a fixed list, which the product writes",
@@ -313,34 +344,12 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
         ],
     ),
     (
-        "customers, their sites and their assets",
+        "of a customer and its assets, which add-on and which country: what a customer loses too, as its own test sees",
         &[
-            (
-                "asset_link_proposals",
-                &["addon", "reference", "name", "serial_number"],
-            ),
-            ("asset_linked_addons", &["addon", "reference"]),
-            (
-                "assets",
-                &["name", "source_addon", "source_ref", "serial_number"],
-            ),
-            ("customer_domains", &["domain"]),
-            (
-                "customers",
-                &[
-                    "name",
-                    "legal_name",
-                    "tax_id",
-                    "tax_country",
-                    "address",
-                    "phone",
-                    "website",
-                    "notes",
-                ],
-            ),
-            ("external_references", &["system", "name"]),
-            ("portal_links_by_domain", &["domain"]),
-            ("sites", &["name", "address"]),
+            ("asset_link_proposals", &["addon"]),
+            ("asset_linked_addons", &["addon"]),
+            ("assets", &["source_addon"]),
+            ("customers", &["tax_country"]),
         ],
     ),
     (
@@ -360,17 +369,13 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
             ),
             ("conflict_lists", &["addon"]),
             ("event_deliveries", &["last_error"]),
-            ("listed_names", &["addon", "name"]),
+            ("external_references", &["system"]),
+            ("listed_names", &["addon"]),
             ("name_lists", &["addon", "system"]),
             ("remote_sessions", &["addon", "addon_session_id"]),
-            ("reported_conflicts", &["addon", "sentence"]),
+            ("reported_conflicts", &["addon"]),
             ("tickets", &["addon_reference"]),
         ],
-    ),
-    (
-        "the address of a key requester, who departed first and is none any more: the database keeps it among \
-         those of `requester_addresses`",
-        &[("key_requesters", &["contact_address"])],
     ),
     (
         "the issuer, which is the identity provider's",
@@ -406,7 +411,9 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
 ];
 
 /// The columns of `lists`, each after its table.
-fn listed<'a>(lists: impl Iterator<Item = &'a (&'a str, &'a [&'a str])>) -> Vec<(String, String)> {
+pub(super) fn listed<'a>(
+    lists: impl Iterator<Item = &'a (&'a str, &'a [&'a str])>,
+) -> Vec<(String, String)> {
     lists
         .flat_map(|(table, columns)| {
             columns
@@ -433,16 +440,16 @@ async fn every_column_is_known(db: PgPool) {
     .fetch_all(&db)
     .await
     .unwrap();
-    let mut known = listed(TELLS.iter());
+    let mut known = listed(TELLS.iter().chain(TELLS_OF_A_CUSTOMER));
     known.extend(listed(TELLS_NOTHING.iter().flat_map(|(_, tables)| *tables)));
     known.sort();
     let once: BTreeSet<&(String, String)> = known.iter().collect();
-    assert_eq!(known.len(), once.len(), "a column is in both lists");
+    assert_eq!(known.len(), once.len(), "a column is in two lists");
     assert_eq!(
         there, known,
-        "a column that can hold a text is missing from TELLS and TELLS_NOTHING, or is no more: when it can \
-         tell of a requester, or have a text of a ticket, `anonymising::anonymise` empties it too and the test \
-         below fills it"
+        "a column that can hold a text is missing from TELLS, TELLS_OF_A_CUSTOMER and TELLS_NOTHING, or is no more: \
+         when it can tell of a requester, have a text of a ticket or tell of a customer, `anonymising` empties it \
+         too, and the test that nothing is left of a requester, or of a customer, fills it"
     );
 }
 

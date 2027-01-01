@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
+import { nameShown } from './anonymised'
 import {
   createService,
   getService,
@@ -273,12 +274,12 @@ function UsedBy({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
         <ul className="items">
           {s.used_by.map((c) => (
             <li key={c.id}>
-              <a href={customerHref(c.id, 'services')}>{c.name}</a>
+              <a href={customerHref(c.id, 'services')}>{nameShown(t, c.name)}</a>
               {c.is_help_desk && <> <Tag>{t('marker.helpDesk')}</Tag></>}
               {/* The help desk's own organization uses every service, always. */}
               {!readOnly && !c.is_help_desk && (
                 <button type="button" className="link danger" disabled={action.busy}
-                  aria-label={t('service.removeCustomer', { name: c.name })} onClick={() => remove(c.id)}>
+                  aria-label={t('service.removeCustomer', { name: nameShown(t, c.name) })} onClick={() => remove(c.id)}>
                   {t('action.remove')}
                 </button>
               )}
@@ -358,16 +359,16 @@ function RunsOn({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
               <tr key={a.id} className={a.retired_at ? 'retired' : ''}>
                 <td>{a.kind}</td>
                 <td>
-                  {a.name}
+                  {nameShown(t, a.name)}
                   {a.retired_at && (
                     <> <Tag tone="ended">{t('assets.retired', { date: formatTime(a.retired_at) })}</Tag></>
                   )}
                 </td>
-                <td><a href={customerHref(a.customer_id)}>{a.customer_name}</a></td>
+                <td><a href={customerHref(a.customer_id)}>{nameShown(t, a.customer_name)}</a></td>
                 <td className="row-actions">
                   {!readOnly && (
                     <button type="button" className="link danger" disabled={action.busy}
-                      aria-label={t('links.unlinkNamed', { name: a.name })} onClick={() => unlink(a.id)}>
+                      aria-label={t('links.unlinkNamed', { name: nameShown(t, a.name) })} onClick={() => unlink(a.id)}>
                       {t('action.unlink')}
                     </button>
                   )}

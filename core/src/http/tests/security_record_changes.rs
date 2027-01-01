@@ -209,6 +209,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/requesters",
             "GET /api/requesters/{id}",
             "GET /api/requesters/{id}/anonymising-preview",
+            "GET /api/customers/{id}/anonymising-preview",
             "GET /api/requesters/{id}/move-preview",
             "GET /api/services",
             "GET /api/services/{id}",

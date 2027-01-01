@@ -1,5 +1,5 @@
 import { useCallback, useId, useState, type FormEvent } from 'react'
-import { requesterCalled } from './anonymised'
+import { nameShown, requesterCalled } from './anonymised'
 import {
   addRequesterAddress,
   bringBackRequester,
@@ -78,7 +78,7 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
   const readOnly = r.customer.offboarded || Boolean(r.anonymised_at) || !can('customers.manage')
   return (
     <div className="page requester-page">
-      <PageHead back={{ href: customerHref(r.customer.id, 'sites-and-requesters'), label: t('requester.back', { customer: r.customer.name }) }}
+      <PageHead back={{ href: customerHref(r.customer.id, 'sites-and-requesters'), label: t('requester.back', { customer: nameShown(t, r.customer.name) }) }}
         title={requesterCalled(i18n, r, r.addresses[0])} line={(r.departed_at || r.customer.offboarded) ? <>
           {r.departed_at && <Tag tone="ended">{t('requester.departedOn', { date: formatTime(r.departed_at) })}</Tag>}
           {r.customer.offboarded && <Tag tone="ended">{t('marker.offboarded')}</Tag>}

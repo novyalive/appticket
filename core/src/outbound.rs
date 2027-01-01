@@ -401,7 +401,11 @@ impl Queue {
                        WHERE direction = 'outbound' AND sent_at IS NULL AND sent_with IS NULL
                          AND "#,
                     nothing_anonymised!("messages"),
+                    // Nor those of a customer being anonymised, whose ticket has not had its turn yet.
                     r#"
+                         AND NOT EXISTS (SELECT 1 FROM tickets t JOIN customers c ON c.id = t.customer_id
+                                         WHERE t.id = messages.ticket_id AND c.anonymising_since IS NOT NULL
+                                           AND messages.announcement_id IS NULL)
                          AND send_attempts < $1
                          AND (next_attempt_at IS NULL OR next_attempt_at <= now())
                        ORDER BY created_at

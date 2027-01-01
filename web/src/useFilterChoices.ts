@@ -1,6 +1,7 @@
 // What the queue's filters are picked among, and the words for those in force: read once for the
 // filter bar (Tickets.tsx) and the pills above the queue's groups (Bench.tsx).
 import { useCallback } from 'react'
+import { nameShown } from './anonymised'
 import {
   getAsset,
   getCustomer,
@@ -88,12 +89,12 @@ export function useFilterChoices(filters: TicketFilters, onSignedOut: () => void
         // Only the active agents are listed: another's id may be of one deactivated since.
         return nameOf(agents, filters.assignee, (a) => a.name, filters.assignee)
       case 'customer':
-        return nameOf(customers, filters.customer, (c) => c.name, notFound)
+        return nameOf(customers, filters.customer, (c) => nameShown(t, c.name), notFound)
       case 'site':
         // Without its customer, as an address can ask for it, nothing says which site it is.
-        return filters.customer ? nameOf(sites, filters.site, (s) => s.name, notFound) : filters.site
+        return filters.customer ? nameOf(sites, filters.site, (s) => nameShown(t, s.name), notFound) : filters.site
       case 'asset':
-        return nameOf(assets, filters.asset, (a) => a.name, notFound)
+        return nameOf(assets, filters.asset, (a) => nameShown(t, a.name), notFound)
       case 'topic':
         return nameOf(topics, filters.topic, (x) => inLocale(x.path, locale), notFound)
       case 'q':

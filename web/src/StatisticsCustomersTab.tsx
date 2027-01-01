@@ -2,7 +2,7 @@
 // tickets, its usual time to the solution and its share of deadlines met, in a row that filters the page
 // on it; the tickets opened by topic; and the requesters and the assets with the most tickets.
 import { useId, type ReactNode } from 'react'
-import { requesterCalled } from './anonymised'
+import { nameShown, requesterCalled } from './anonymised'
 import type { StatisticsCustomers, StatisticsPartOfOpenedFigure, StatisticsQuery } from './api/client'
 import { BarCard } from './BarCard'
 import { Card } from './Card'
@@ -123,7 +123,7 @@ function Customers({ answer, filtered, filteredOn }: {
               // The name is the link; the rest of the row is a larger target for the mouse.
               <tr key={id} onClick={() => go(href(id))}>
                 <th scope="row">
-                  <PageLink href={href(id)} aria-current={id === filtered || undefined} aria-describedby={choice}>{name}</PageLink>
+                  <PageLink href={href(id)} aria-current={id === filtered || undefined} aria-describedby={choice}>{nameShown(t, name)}</PageLink>
                   {offboarded && <> <Tag tone="ended">{t('marker.offboarded')}</Tag></>}
                 </th>
                 <CountCell count={opened} most={most} />
@@ -185,7 +185,7 @@ function Requesters({ answer: { of, requesters } }: { answer: StatisticsCustomer
       none={t('statistics.customers.noRequester')} headings={[t('statistics.customers.requester'), t('filters.customer')]}
       most={requesters[0]?.tickets ?? 0} listed={requesters.length} of={of} more={more}
       rows={shown.map(({ id, name, address, anonymised_at, departed, customer_name: customer, tickets }) => ({
-        id, tickets, href: requesterHref(id), cells: [customer],
+        id, tickets, href: requesterHref(id), cells: [nameShown(t, customer)],
         name: <><PageLink href={requesterHref(id)}>{requesterCalled(i18n, { name, anonymised_at }, address)}</PageLink>{departed && <DepartedMarker />}</>,
       }))} />
   )
@@ -201,8 +201,8 @@ function Assets({ answer: { of, assets } }: { answer: StatisticsCustomers['asset
       headings={[t('statistics.customers.asset'), t('statistics.customers.kind'), ...(forCustomer ? [] : [t('filters.customer')])]}
       most={assets[0]?.tickets ?? 0} listed={assets.length} of={of} more={more}
       rows={shown.map(({ id, name, kind, retired, customer_name: customer, tickets }) => ({
-        id, tickets, href: assetHref(id), cells: forCustomer ? [kind] : [kind, customer],
-        name: <><PageLink href={assetHref(id)}>{name}</PageLink>{retired && <> <Tag tone="ended">{t('marker.retired')}</Tag></>}</>,
+        id, tickets, href: assetHref(id), cells: forCustomer ? [kind] : [kind, nameShown(t, customer)],
+        name: <><PageLink href={assetHref(id)}>{nameShown(t, name)}</PageLink>{retired && <> <Tag tone="ended">{t('marker.retired')}</Tag></>}</>,
       }))} />
   )
 }

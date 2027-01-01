@@ -217,7 +217,8 @@ topic, customer, assignee, links and changes, and every text goes: where the tit
 anonymised on** and the day, and the same for each message and note. You still see that there were messages and
 when, and which agent wrote each reply and note.
 
-The same happens by itself to a closed ticket once its [retention
+The same happens to every ticket of a former customer that is [anonymised](personal-data.md#anonymising-a-customer),
+and by itself to a closed ticket once its [retention
 time](personal-data.md#anonymising-by-itself) has passed, if the help desk has it on. A resolved ticket keeps its texts until somebody closes it.
 
 - Nothing can be added to an anonymised ticket: it has no box to write in.

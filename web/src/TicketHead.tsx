@@ -2,6 +2,7 @@
 // deadline, and the compact controls that change it (.turn-band, .ticket-deadline and
 // .ticket-controls in index.css).
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { nameShown } from './anonymised'
 import {
   getSlaSettings,
   setPriority,
@@ -40,12 +41,13 @@ const waitingReasons: WaitingReason[] = ['customer', 'third_party', 'agreed_inte
  * link opens the customer's page where its sites are.
  */
 export function TicketAbout({ ticket }: { ticket: TicketDetail }) {
+  const { t } = useI18n()
   return (
     <>
       <a href={ticketHref(ticket.number)}>#{ticket.number}</a>
-      {', '}<a href={customerHref(ticket.customer.id)}>{ticket.customer.name}</a>
+      {', '}<a href={customerHref(ticket.customer.id)}>{nameShown(t, ticket.customer.name)}</a>
       {ticket.sites.map((site) => (
-        <span key={site.id}>{', '}<a href={customerHref(ticket.customer.id, 'sites-and-requesters')}>{site.name}</a></span>
+        <span key={site.id}>{', '}<a href={customerHref(ticket.customer.id, 'sites-and-requesters')}>{nameShown(t, site.name)}</a></span>
       ))}
     </>
   )

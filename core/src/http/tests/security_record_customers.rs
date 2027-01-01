@@ -52,6 +52,11 @@ pub(super) async fn walked(api: &Client) -> Vec<Change<'static>> {
     let leaving = testing::customer(db, "Quenby Wharf").await;
     let back = testing::customer(db, "Quenby Quay").await;
     crate::customers::offboard(db, cli(), back).await.unwrap();
+    let gone = testing::customer(db, "Quenby Tower").await;
+    crate::customers::offboard(db, cli(), gone).await.unwrap();
+    let seen = api
+        .get(&format!("/api/customers/{gone}/anonymising-preview"))
+        .await;
     crate::customers::add_domain(db, cli(), mill, "old.quenby.test", all)
         .await
         .unwrap();
@@ -183,6 +188,12 @@ pub(super) async fn walked(api: &Client) -> Vec<Change<'static>> {
             customer(back, "/bring-back"),
             None,
             &["customer.brought_back"],
+        )),
+        once(change(
+            "POST /api/customers/{id}/anonymise",
+            customer(gone, "/anonymise"),
+            Some(json!({"name": seen["name"], "concerns": seen["concerns"]})),
+            &["customer.anonymising_began"],
         )),
         once(change(
             "POST /api/customers/{id}/requesters",

@@ -2,6 +2,7 @@
 // an asset whose kind moves with its holder is at its holder's site while it has a holder; any
 // other asset is at its own site.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type Ref } from 'react'
+import { nameShown } from './anonymised'
 import {
   acceptAssetLinkProposal,
   createAsset,
@@ -49,7 +50,7 @@ export function WhereItIs({ asset: a }: { asset: Asset }) {
   const { t } = useI18n()
   return (
     <>
-      {a.at_site?.name ?? none}
+      {a.at_site ? nameShown(t, a.at_site.name) : none}
       {a.moves_with_holder && a.holder && <span className="muted"> · {t('assets.withHolder')}</span>}
     </>
   )
@@ -103,7 +104,7 @@ export function HeldAssets({ assets, settable }: {
         {assets.map((a) => (
           <tr key={a.id}>
             <td>{a.kind}</td>
-            <td><a href={assetHref(a.id)}>{a.name}</a><AssetSource asset={a} /></td>
+            <td><a href={assetHref(a.id)}>{nameShown(t, a.name)}</a><AssetSource asset={a} /></td>
             <td>{a.serial_number ?? none}{hardwareUuid(a)}</td>
             <td><WhereItIs asset={a} /></td>
           </tr>

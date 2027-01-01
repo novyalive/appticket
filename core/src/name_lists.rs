@@ -2,7 +2,7 @@
 //! monitoring tool's host groups, with their nesting. Rules are in docs/domain-rules.md
 //! ("Add-ons").
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -250,33 +250,9 @@ pub async fn replace(db: &PgPool, addon: &str, system: &str, names: &[SystemName
         }
         Err(e) => return Err(e.into()),
     }
-    sqlx::query("DELETE FROM listed_names WHERE addon = $1")
-        .bind(addon)
-        .execute(&mut *tx)
-        .await?;
-    let ids: Vec<Uuid> = checked.iter().map(|c| c.id).collect();
     let names: Vec<&str> = checked.iter().map(|c| c.name.as_str()).collect();
-    let parents: Vec<Option<Uuid>> = checked
-        .iter()
-        .map(|c| c.parent.map(|p| checked[p].id))
-        .collect();
-    let depths: Vec<i32> = checked.iter().map(|c| c.depth.unwrap_or(0)).collect();
-    let inserted = sqlx::query(
-        "INSERT INTO listed_names (id, addon, name, parent_id, depth, parent_depth)
-         SELECT id, $1, name, parent_id, depth,
-                CASE WHEN parent_id IS NULL THEN NULL ELSE depth - 1 END
-         FROM unnest($2::uuid[], $3::text[], $4::uuid[], $5::int[])
-              AS n (id, name, parent_id, depth)",
-    )
-    .bind(addon)
-    .bind(&ids)
-    .bind(&names)
-    .bind(&parents)
-    .bind(&depths)
-    .execute(&mut *tx)
-    .await;
-    match inserted {
-        Ok(_) => {}
+    match write(&mut tx, addon, &checked).await {
+        Ok(()) => {}
         Err(sqlx::Error::Database(e)) => {
             let constraint = e.constraint().map(str::to_owned);
             drop(tx);
@@ -290,6 +266,40 @@ pub async fn replace(db: &PgPool, addon: &str, system: &str, names: &[SystemName
         Err(e) => return Err(e.into()),
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Puts `checked` in the place of the names of the list of `addon`, which the caller holds.
+async fn write(
+    tx: &mut Transaction<'_, Postgres>,
+    addon: &str,
+    checked: &[Checked],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM listed_names WHERE addon = $1")
+        .bind(addon)
+        .execute(&mut **tx)
+        .await?;
+    let ids: Vec<Uuid> = checked.iter().map(|c| c.id).collect();
+    let names: Vec<&str> = checked.iter().map(|c| c.name.as_str()).collect();
+    let parents: Vec<Option<Uuid>> = checked
+        .iter()
+        .map(|c| c.parent.map(|p| checked[p].id))
+        .collect();
+    let depths: Vec<i32> = checked.iter().map(|c| c.depth.unwrap_or(0)).collect();
+    sqlx::query(
+        "INSERT INTO listed_names (id, addon, name, parent_id, depth, parent_depth)
+         SELECT id, $1, name, parent_id, depth,
+                CASE WHEN parent_id IS NULL THEN NULL ELSE depth - 1 END
+         FROM unnest($2::uuid[], $3::text[], $4::uuid[], $5::int[])
+              AS n (id, name, parent_id, depth)",
+    )
+    .bind(addon)
+    .bind(&ids)
+    .bind(&names)
+    .bind(&parents)
+    .bind(&depths)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -514,6 +524,127 @@ pub(crate) fn covered_by(names: &[ListedName]) -> Vec<Option<&CustomerRef>> {
         }
     }
     covering.into_iter().map(Option::flatten).collect()
+}
+
+/// A name of a list with the name it is nested in and, when a customer has it as an external reference, that
+/// customer, and whether it is active.
+#[derive(sqlx::FromRow)]
+struct Nested {
+    addon: String,
+    id: Uuid,
+    name: String,
+    parent_id: Option<Uuid>,
+    customer_id: Option<Uuid>,
+    active: bool,
+}
+
+/// The lists that have a name of `customer`, whole.
+async fn with_names_of(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+) -> Result<HashMap<String, Vec<Nested>>> {
+    let rows: Vec<Nested> = sqlx::query_as(
+        "SELECT n.addon, n.id, n.name, n.parent_id, c.id AS customer_id,
+                coalesce(c.offboarded_at IS NULL, false) AS active
+         FROM listed_names n
+         JOIN name_lists l ON l.addon = n.addon
+         LEFT JOIN external_references r
+                ON lower(r.system) = lower(l.system) AND lower(r.name) = lower(n.name)
+         LEFT JOIN customers c ON c.id = r.customer_id
+         WHERE EXISTS (SELECT 1 FROM external_references own
+                       WHERE own.customer_id = $1 AND lower(own.system) = lower(l.system))
+         ORDER BY n.depth, n.name",
+    )
+    .bind(customer)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut lists: HashMap<String, Vec<Nested>> = HashMap::new();
+    for row in rows {
+        lists.entry(row.addon.clone()).or_default().push(row);
+    }
+    Ok(lists)
+}
+
+/// The names of `names`, in the order of their depth, that go with `customer`: those it has, and those nested in them
+/// that no other customer has.
+fn that_go_with(names: &[Nested], customer: Uuid) -> HashSet<Uuid> {
+    let mut go = HashSet::new();
+    for name in names {
+        let goes = match name.customer_id {
+            Some(other) => other == customer,
+            None => name.parent_id.is_some_and(|parent| go.contains(&parent)),
+        };
+        if goes {
+            go.insert(name.id);
+        }
+    }
+    go
+}
+
+/// The names of `customer` that an add-on lists nested in one of an active customer, in order: without `customer` they
+/// would be of that one, for which the add-on would import what it has of them.
+pub(crate) async fn nested_in_an_active_customers(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+) -> Result<Vec<String>> {
+    let mut nested = Vec::new();
+    for names in with_names_of(tx, customer).await?.into_values() {
+        // By the customer that would cover each: the one that has it or, going up, the first other than `customer`.
+        let mut by_an_active: HashMap<Uuid, bool> = HashMap::with_capacity(names.len());
+        for name in &names {
+            let above = name
+                .parent_id
+                .and_then(|parent| by_an_active.get(&parent).copied());
+            let covered = match name.customer_id {
+                Some(other) if other != customer => name.active,
+                _ => above.unwrap_or(false),
+            };
+            if name.customer_id == Some(customer) && covered {
+                nested.push(name.name.clone());
+            }
+            by_an_active.insert(name.id, covered);
+        }
+    }
+    nested.sort_by_cached_key(|name| by_name(name));
+    Ok(nested)
+}
+
+/// Takes the names that go with `customer`, which still has its external references, out of the lists kept of them. A
+/// name nested in one of these that another customer has goes to the top.
+pub(crate) async fn forget_those_of(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+) -> Result<()> {
+    // As who sends a list does: it waits, and its list then takes the place of this one.
+    sqlx::query(
+        "SELECT 1 FROM name_lists l
+         WHERE EXISTS (SELECT 1 FROM external_references r
+                       WHERE r.customer_id = $1 AND lower(r.system) = lower(l.system))
+         ORDER BY addon FOR UPDATE",
+    )
+    .bind(customer)
+    .execute(&mut **tx)
+    .await?;
+    for (addon, names) in with_names_of(tx, customer).await? {
+        let go = that_go_with(&names, customer);
+        if go.is_empty() {
+            continue;
+        }
+        let by_id: HashMap<Uuid, &str> = names.iter().map(|n| (n.id, n.name.as_str())).collect();
+        let stay: Vec<SystemName> = names
+            .iter()
+            .filter(|name| !go.contains(&name.id))
+            .map(|name| SystemName {
+                name: name.name.clone(),
+                parent: name
+                    .parent_id
+                    .filter(|parent| !go.contains(parent))
+                    .and_then(|parent| by_id.get(&parent).map(|name| (*name).to_owned())),
+            })
+            .collect();
+        write(tx, &addon, &check(&stay)?).await?;
+    }
+    Ok(())
 }
 
 /// What names are put in order by: without accents and ignoring case, so that `Élan` comes

@@ -8,7 +8,7 @@ How to work with the help desk, one page per task:
 | [Tickets](tickets.md) | The bench, replies and notes, waiting, resolving and closing, one failure that affects several customers |
 | [Customers and assets](customers-and-assets.md) | Customers, sites, requesters, assets with their live details, remote access, services |
 | [SLAs](slas.md) | Making SLAs, giving them to customers, how a ticket's deadlines are counted |
-| [Personal data](personal-data.md) | What to do when a person asks for their data to be removed, anonymising a requester, when tickets and requesters are anonymised by themselves, what it does not reach |
+| [Personal data](personal-data.md) | What to do when a person asks for their data to be removed, anonymising a requester or a customer, when tickets and requesters are anonymised by themselves, what it does not reach |
 | [Statistics](statistics.md) | Reading the figures, CSV and PDF, the report for a customer |
 | [Administration](administration.md) | Agents, roles, customer access, figures per agent, topics, asset kinds, add-ons, mail, the activity record |
 | [Sending the activity record to a syslog server](syslog.md) | Trying the server and setting it up, choosing what it gets, what to do when entries do not arrive, what the server needs, what each message says and how severe each entry is |
