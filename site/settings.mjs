@@ -47,6 +47,7 @@ export const groups = [
       { file: 'deploy/compose/secrets/README.md', slug: 'compose/secrets' },
       { file: 'deploy/compose/dumps.md', slug: 'compose/dumps' },
       { file: 'docs/external-database.md', slug: 'external-database' },
+      { file: 'docs/verifying.md', slug: 'verifying' },
       { file: 'docs/importing.md', slug: 'importing' },
       { file: 'docs/upgrading.md', slug: 'upgrading' },
     ],

@@ -12,6 +12,7 @@ For whoever installs and runs it:
   steps, mail, sessions, the portal, identity providers and the add-ons.
 - [Installing on Kubernetes](kubernetes.md) or [with Compose](compose.md), and
   [on a PostgreSQL database of your own](external-database.md).
+- [Verifying a release](verifying.md): that what you install is this project's, and what is in it.
 - [Importing customers, sites, requesters and assets](importing.md) from CSV files.
 - [Upgrading](upgrading.md): what changes with each version, also for scripts that use the API.
 

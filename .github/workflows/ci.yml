@@ -589,6 +589,29 @@ jobs:
         run: docker run -d -p 127.0.0.1:25468:5000 docker.io/library/registry:3.0.0
       - run: bash scripts/test-publish-images.sh 127.0.0.1:25468 "$RUNNER_TEMP/images"
 
+  # What the check on the bills of materials refuses, on those that the job `images` made.
+  bills-of-materials:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bills-of-materials
+          path: ${{ runner.temp }}/bills-of-materials
+      - run: bash scripts/test-bills-of-materials.sh 0.0.0-ci "$RUNNER_TEMP/bills-of-materials"
+
+  # What stands between a release and its announcement: the jobs of release.yml and what they may do,
+  # and the commands of docs/verifying.md, on what another project has signed. Nothing is signed here:
+  # that needs the identity of a release.
+  verify-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: bash scripts/test-verify-release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # What stops a release for a known vulnerability, on images made for the test, and the updates of
   # the system's packages in the images, from a mirror made for the test.
   scan:
