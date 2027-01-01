@@ -293,4 +293,5 @@ somebody asks, and go through the list each time you anonymise somebody.
     agreements on personal data.
   - With a model on your own servers, see what that server writes in its logs, and give them an end.
   - If neither is good enough, leave the Assistant off: the rest of the help desk works without it.
-- **Files that somebody exported**, such as the statistics, and **the originals** kept before an upgrade.
+- **Files that somebody exported**, such as the statistics or a [copy of a person's
+  data](#when-a-person-asks-for-a-copy-of-their-data), and **the originals** kept before an upgrade.

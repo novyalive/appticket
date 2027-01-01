@@ -995,7 +995,7 @@ pub enum What<'a> {
     },
     RequesterDeparted,
     RequesterBroughtBack,
-    /// `repeated` when it was done before the restored backup was made ([`crate::anonymising::repeated`]).
+    /// `repeated` when it is done again, as a restored backup brought them back ([`crate::anonymising::repeated`]).
     RequesterAnonymised {
         repeated: bool,
     },
