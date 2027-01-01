@@ -21,6 +21,8 @@ refused() {
   local status=0
   rm -rf "$WORKFLOWS"
   cp -r "$root/.github/workflows" "$WORKFLOWS"
+  # A workflow that is not there yet is made of the one for CI.
+  [ -f "$WORKFLOWS/$2" ] || cp "$WORKFLOWS/ci.yml" "$WORKFLOWS/$2"
   sed -i -E "$3" "$WORKFLOWS/$2"
   if cmp -s "$WORKFLOWS/$2" "$root/.github/workflows/$2"; then problem "the edit changes nothing"; fi
   output=$(bash "$root/scripts/release-jobs.sh" 2>&1) || status=$?
@@ -54,5 +56,25 @@ refused "the caches unless it is asked" images.yml '/^      cache:$/,/default:/ 
   "reads the caches unless"
 refused "a release that asks for the caches" release.yml 's#^      registry: ghcr.io/novyalive#&\n      cache: true#' "release.yml reads a cache"
 refused "an action with a cache of its own" images.yml '/cache-image:/d' "does not say, for docker/setup-qemu-action, cache-image"
+for action in ./.github/actions/other someone/other@0000000000000000000000000000000000000000; do
+  refused "a job that signs and uses $action" release.yml \
+    "/^  sign-chart:/,/^  sign-files:/ s#^    steps:#    steps:\n      - uses: $action#" "sign-chart, which may sign, uses ${action%@*}"
+done
+refused "a script between braces in a job that signs" release.yml \
+  '/^  sign-chart:/,/^  sign-files:/ s/^    steps:/    steps:\n      - { run: make }/' "sign-chart, which may sign, runs"
+for trigger in "workflow_dispatch:" "pull_request_target:" "schedule: [{ cron: '0 0 * * *' }]"; do
+  refused "a release started by $trigger" release.yml "s/^on:/on:\n  $trigger/" "release.yml is not started by a version tag alone"
+done
+refused "a release started by any tag" release.yml 's/tags: \["v\*"\]/tags: ["*"]/' "release.yml is not started by a version tag alone"
+refused "a release started by a branch too" release.yml 's/^    tags: .*/&\n    branches: [main]/' \
+  "release.yml is not started by a version tag alone"
+refused "another workflow that signs, named .yaml" other.yaml 's/^  contents: read/  contents: read\n  id-token: write/' \
+  "other.yaml may sign"
+refused "a cache in a registry, in the short form" images.yml \
+  '0,/cache-from: \|/ s##cache-from: ghcr.io/novyalive/hd-cache:main#' "images.yml reads a cache in a release"
+refused "a cache in a registry, beside the others" images.yml \
+  '0,/cache-from: \|/ s##&\n            registry.example.com/hd:build#' "images.yml reads a cache in a release"
+refused "a cache given to a command" images.yml \
+  's/^    steps:/    steps:\n      - run: docker buildx build --cache-from registry.example.com\/hd ./' "images.yml reads a cache in a release"
 
 summary

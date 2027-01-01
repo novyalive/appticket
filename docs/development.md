@@ -809,6 +809,8 @@ from a little before. `gh run rerun <run> --failed` goes on from the job that fa
 - what is signed twice has two signatures, and one that says the right thing is enough;
 - the files of the GitHub release are uploaded again over those of the same name.
 
+Do not run the release of an older version again once a newer one is out: it moves `latest` back to the older.
+
 When the verification itself says that something is not as it should be (not a network error), and says it
 again, do not announce the version: find out why, and release another one. *Re-run all jobs* does not help
 once the images are in the registry: it builds others, which are refused.
