@@ -901,8 +901,9 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   and with no more than their own tickets for a key requester too. A parent ticket is never there.
 - Whose a message is goes by who had its address when it was written, as in anonymising, where the portal goes by who
   has it now: what they wrote, and the replies sent to them, stay theirs once the address was removed or passed to
-  somebody else, and nothing of whoever had it before or after them is there. Where nobody knows who had it then, there
-  is what the portal shows.
+  somebody else, and nothing that somebody of another customer wrote while the address was theirs is there. What a
+  colleague wrote on this requester's own tickets is there as the portal shows it. Where nobody knows who had an address
+  then, there is what the portal shows.
 - It has the other messages known to be theirs, by the rule that anonymising follows, such as on the tickets of others
   or in the inbox: with the ticket's number, and neither its title nor the messages of others there. Their own are as
   they wrote them, and can quote somebody else's: whoever exports them reads them first. One that may be somebody
@@ -916,7 +917,7 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   of a customer being anonymised is not either: part of it is gone already. The refusal says why.
 - Two lists in the code, in a test, say what is in the file and what is not, with why: one of the columns whose text can
   tell who a requester is or what was written on their tickets, those that anonymising empties; the other of the columns
-  that refer to a requester. The build fails when a column of either kind is in neither. Not in the file are agents'
+  that refer to a requester, by a foreign key or by the name `requester_id`. The build fails when a column of either kind is in neither. Not in the file are agents'
   drafts and add-ons' proposals, the second copies of a message, what signs them in, the identifiers of e-mails, the
   original of an e-mail, where a reply was sent, and the assets they hold, which are their customer's.
 - It takes its turn with the other exports and is held to their limits (see "Statistics"); the command line makes larger

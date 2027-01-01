@@ -189,7 +189,7 @@ const WALKED: &[Change] = &[
         ],
     )),
     once(change(
-        "requester export REQUESTER --output --language",
+        "requester export REQUESTER --output --language --max-megabytes",
         &["ada@oakmont.test", "--output", "-"],
         &[("requester.exported", "requester")],
     )),

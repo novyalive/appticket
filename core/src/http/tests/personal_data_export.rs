@@ -751,10 +751,19 @@ async fn an_export_is_within_the_limits_of_the_others(db: PgPool) {
         .unwrap();
     let (status, answer) = desk.marco.call("GET", &path(desk.ada), None).await;
     let why = "The file would be larger than 32 MB, the most the help desk makes here: whoever runs the help \
-               desk can make one of up to 64 MB with the command hd requester export.";
+               desk can make a larger one with the command hd requester export.";
     assert_eq!((status, answer), (CONFLICT, json!({"error": why})));
     assert_eq!(desk.exports_recorded().await.len(), 1);
-    // With the command, which has room for it.
+    // With the command, which has room for it unless told otherwise.
+    let args = ["--output", "-", "--max-megabytes", "32"];
+    let (refused, file) = desk.exports_by_command(&args).await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "the file would be larger than 32 MB, the most this command makes: where there is memory for more, say \
+         how much with --max-megabytes"
+    );
+    assert!(file.is_empty());
+    assert_eq!(desk.exports_recorded().await.len(), 1);
     let (done, file) = desk.exports_by_command(&["--output", "-"]).await;
     done.unwrap();
     assert!(file.len() > 32 * 1024 * 1024);
@@ -969,7 +978,11 @@ fn what_the_command_cannot_do_is_said() {
     assert!(cli::refuse_a_file_on_a_terminal(&to_output, false).is_ok());
     let to_file = parsed(&["--output", "ada.zip"]).unwrap();
     assert!(cli::refuse_a_file_on_a_terminal(&to_file, true).is_ok());
-    for wrong in [&["--output", "-", "--language", "fr"][..], &[]] {
+    for wrong in [
+        &["--output", "-", "--language", "fr"][..],
+        &["--output", "-", "--max-megabytes", "0"],
+        &[],
+    ] {
         assert!(parsed(wrong).is_err(), "{wrong:?}");
     }
 }
@@ -1132,9 +1145,10 @@ async fn an_address_that_was_removed_keeps_what_was_theirs(db: PgPool) {
     copy.page_says_what_the_data_says();
 }
 
-/// Each column that refers to a requester, with where what it says is in the file, or why it is not there. One
+/// Each column that refers to a requester, by a foreign key or by the name `requester_id`, with where what it says is in the file, or why it is not there. One
 /// more is said here before it passes.
 const REFERS: &[(&str, &str)] = &[
+    ("announcement_recipients.requester_id", "/announcements"),
     (
         "assets.holder_id",
         "not in the file: the asset is their customer's, and their page lists those they hold, as the guide says",
@@ -1167,7 +1181,10 @@ const REFERS: &[(&str, &str)] = &[
 #[sqlx::test]
 async fn every_column_that_refers_to_a_requester_is_in_the_file_or_said_not_to_be(db: PgPool) {
     let refer: Vec<String> = sqlx::query_scalar(
-        "SELECT refers.conrelid::regclass || '.' || one.attname
+        "SELECT table_name || '.' || column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND column_name = 'requester_id'
+         UNION
+         SELECT refers.conrelid::regclass || '.' || one.attname
          FROM pg_constraint refers
          JOIN pg_attribute one ON one.attrelid = refers.conrelid AND one.attnum = refers.conkey[1]
          WHERE refers.contype = 'f' AND refers.confrelid = 'requesters'::regclass AND refers.conparentid = 0
