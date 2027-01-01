@@ -22,6 +22,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/images.sh
+source scripts/images.sh
 port=${PORT:-25467}
 base=hd-test-system-base:test
 built=hd-test-system:test
@@ -133,6 +135,8 @@ echo "ok 4 - no program has more rights than in the base image"
 
 stop_mirror
 if build third; then fail "the build goes on without its mirror"; fi
+grep -qF "Failed to fetch http://127.0.0.1:$port/" "$work/build.log" \
+  || { cat "$work/build.log" >&2; fail "the build does not fail for its mirror"; }
 echo "ok 5 - without its mirror the build fails"
 
 value="HD_SYSTEM_UPDATE=\${{ github.run_id }}-\${{ github.run_attempt }}"
@@ -144,8 +148,11 @@ for workflow in .github/workflows/*.yml; do
     fail "$workflow builds deploy/Dockerfile $builds times and gives $value $own times"
   fi
 done
-others=$(grep -E '^FROM [^ ]+ AS (core|assistant|zabbix|meshcentral)$' deploy/Dockerfile | grep -vc '^FROM system ' || true)
-same "the images that do not start from the stage system" "$others" 0
+for image in "${images[@]}"; do
+  grep -qx "FROM system AS ${image#hd-}" deploy/Dockerfile || fail "$image does not start from the stage system"
+done
+same "how many stages start from it" "$(grep -c '^FROM system ' deploy/Dockerfile)" "${#images[@]}"
+same "how many stages start from Debian" "$(grep -c '^FROM .*/debian:' deploy/Dockerfile)" 1
 echo "ok 6 - each build of the workflows asks for the updates, for the four images"
 
 echo "all cases passed"

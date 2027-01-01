@@ -14,7 +14,8 @@
 #   (driver-opts) to a digest, the Helm of azure/setup-helm (version) to a version;
 # - an image that a script in scripts/ runs on what is published, as the scanner of
 #   scripts/scan-images.sh, which the script names in a variable of its own, <name>_image=, to a
-#   digest.
+#   digest; so is the one of a default, ${NAME:-image}. One that whoever runs the script has to give,
+#   ${1:?...}, is theirs.
 #
 # It reads the workflows in .github/workflows, every action.yml and every file named as a Dockerfile
 # or Containerfile, as git lists them. A stage of the same Dockerfile and an action of this
@@ -280,14 +281,17 @@ for file in "${files[@]}"; do
   finish "$file"
 done
 
-# A value that starts with a $ comes from elsewhere: whoever runs the script gives it.
 for file in "${files[@]}"; do
   [[ "$file" =~ ^scripts/[^/]+\.sh$ && "$file" != scripts/test-* && -f "$file" ]] || continue
-  grep -qE '^ *[a-z_]+_image=["'\'']?[A-Za-z0-9]' "$file" || continue
+  grep -qE '^ *((readonly|local|export) +)?[a-z_]+_image=' "$file" || continue
   output=$(awk "$image_check"'
     { sub(/\r$/, "") }
-    /^ *[a-z_]+_image=["\047]?[A-Za-z0-9]/ {
+    /^ *((readonly|local|export) +)?[a-z_]+_image=/ {
       sub(/^[^=]*=["\047]?/, "")
+      # Whoever runs the script gives it.
+      if ($0 ~ /^\$\{[A-Za-z0-9_]+:?\?/) next
+      # The image that is taken when none is given.
+      if (match($0, /^\$\{[A-Za-z0-9_]+:?[-=]/)) { $0 = substr($0, RLENGTH + 1); sub(/\}.*$/, "") }
       sub(/["\047 \t;].*$/, "")
       found(FNR, image_problem($0))
     }

@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Tests what stops a release for known vulnerabilities: the rules (scripts/scan-verdict.sh) on
 # reports written here, with invented vulnerabilities, and then the scan itself
-# (scripts/scan-images.sh) on images made here, from nothing and never run. They hold the
-# package.json of minimist 0.0.8, whose vulnerability GHSA-xvch-5gv4-984h, critical and fixed in
-# 0.2.4, has been known since 2022: only the scanner's database comes from outside.
+# (scripts/scan-images.sh) on images made for it (scripts/vulnerable-image.sh): only the scanner's
+# database comes from outside.
 #
 # Usage:
-#   bash scripts/test-scan-images.sh [--rules]
+#   bash scripts/test-scan-images.sh
 #
-# --rules tests the rules only. Needs jq and, for the scan, docker with a builder that writes the OCI
-# format for two platforms (docker/setup-buildx-action), skopeo and the network.
+# Needs what the two scripts need, and docker with a builder that writes the OCI format for two
+# platforms (docker/setup-buildx-action).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -87,11 +86,27 @@ ends 1 "a fix without its version is a fix"
 
 report hd-core.amd64 "$(finding CVE-2000-0004 liba High not-fixed)" \
   "$(finding CVE-2000-0005 libb Critical wont-fix)" "$(finding CVE-2000-0006 libc High unknown)" \
-  "$(finding CVE-2000-0007 libd Medium fixed 1.1)" "$(finding CVE-2000-0008 libe Unknown fixed 1.1)"
+  "$(finding CVE-2000-0007 libd Medium fixed 1.1)" "$(finding CVE-2000-0008 libe Unknown not-fixed)"
 run "$work/hd-core.amd64.json"
 says "liba 1.0, no fix" "libb 1.0, no fix" "libc 1.0, no fix" "libd 1.0, fixed in 1.1" \
-  "libe 1.0, fixed in 1.1" "Nothing in the images stops a release"
+  "libe 1.0, no fix" "Nothing in the images stops a release"
 ends 0 "those without a fix or below high are listed and stop nothing"
+
+report hd-core.amd64 "$(finding CVE-2000-0008 libe Unknown fixed 1.1)"
+export GITHUB_ACTIONS=true
+run "$work/hd-core.amd64.json"
+unset GITHUB_ACTIONS
+says $'without a severity yet: look at them, they stop nothing:\n  unknown ' "libe 1.0, fixed in 1.1" \
+  "::warning title=A fix without a severity yet, to look at::unknown" "Nothing in the images stops a release"
+if [[ "$output" == *"Listed only"* ]]; then problem "it is among those without a fix or below high"; fi
+ends 0 "one with a fix and no severity yet stops nothing and is shown apart"
+
+for severity in HIGH Important ""; do
+  report hd-core.amd64 "$(finding CVE-2000-0009 libf "$severity" fixed 1.1)"
+  run --show "$work/hd-core.amd64.json"
+  says "a severity that is not one of the scanner's: \"$severity\""
+  ends 1 "a severity that is not one of the scanner's is refused, '$severity'"
+done
 
 # The exceptions.
 report hd-core.amd64 "$fixed"
@@ -184,6 +199,16 @@ empty~nothing in it
 .descriptor.db.status.valid = false~a database that is not valid
 CASES
 
+report hd-core "$fixed"
+run "$work/hd-core.json"
+says "is not named <image>.<architecture>.json"
+ends 1 "refused: a report whose name does not say the platform"
+
+report hd-core.amd64
+run --show "$work/hd-core.amd64.json" "$work/hd-core.arm64.json.missing/hd-core.arm64.json"
+says "hd-core.arm64.json is not the report of an image"
+ends 1 "refused: the report of one platform is missing"
+
 run --show
 ends 2 "no report is a mistake in the arguments"
 
@@ -192,36 +217,100 @@ report hd-core.amd64
 EXCEPTIONS="$root/deploy/scan-exceptions.json" run --show "$work/hd-core.amd64.json"
 ends 0 "deploy/scan-exceptions.json can be read"
 
-if [ "${1:-}" = --rules ]; then summary; exit 0; fi
-
 # The scan, on images made for it.
-mkdir -p "$work/image/usr/lib/node_modules/minimist"
-printf 'ID=debian\nVERSION_ID="13"\nNAME="Debian GNU/Linux"\n' > "$work/image/os-release"
-printf '{"name": "minimist", "version": "0.0.8"}\n' > "$work/image/usr/lib/node_modules/minimist/package.json"
-printf 'FROM scratch\nCOPY os-release /etc/os-release\nCOPY usr /usr\n' > "$work/image/Dockerfile"
-# image NAME PLATFORMS: the image as an archive, $work/NAME.tar, as the release builds its own.
-image() {
-  docker buildx build --quiet --platform "$2" --output "type=oci,dest=$work/$1.tar" "$work/image" > /dev/null
-}
-image vulnerable linux/amd64,linux/arm64
-script=scan-images.sh
+bash "$root/scripts/vulnerable-image.sh" "$work/vulnerable.tar"
+bash "$root/scripts/vulnerable-image.sh" "$work/one-platform.tar" linux/amd64
+NO_PACKAGES=1 bash "$root/scripts/vulnerable-image.sh" "$work/unread.tar"
 
-run "$work/vulnerable.tar"
+# start CASE ARGUMENT...: runs the scan beside the others.
+start() {
+  local name=$1
+  shift
+  {
+    status=0
+    bash "$root/scripts/scan-images.sh" "$@" > "$work/$name.output" 2>&1 || status=$?
+    echo "$status" > "$work/$name.status"
+  } &
+}
+# of CASE: its status and output.
+of() {
+  status=$(cat "$work/$1.status")
+  output=$(cat "$work/$1.output")
+}
+start stopped "$work/vulnerable.tar"
+start one-platform --show "$work/one-platform.tar"
+start unread --show "$work/unread.tar"
+GRYPE_DB_UPDATE_URL=http://127.0.0.1:9 start no-database --show "$work/vulnerable.tar"
+EXCEPTIONS="$work/excepted.json"
+exception GHSA-xvch-5gv4-984h minimist 2000-12-31
+start excepted "$work/vulnerable.tar"
+wait
+
+script=scan-images.sh
+run "$work/vulnerable.tar" "$work/elsewhere/vulnerable.tar"
+says "vulnerable is given twice"
+ends 1 "two images of one name are refused before anything starts"
+
+# The scan with a container engine played here, which says what it is asked in $work/engine.
+cat > "$work/engine.sh" <<'ENGINE'
+#!/usr/bin/env bash
+echo "$1 $2" >> "$PLAYED/engine"
+case "$1" in
+  ps) [ ! -e "$PLAYED/running" ] || echo container ;;
+  rm) touch "$PLAYED/removed" ;;
+  run) ;;
+  *) exit 0 ;;
+esac
+for option in "$@"; do
+  case "$option" in *:/out) out=${option%:/out} ;; esac
+done
+[ "$1" = run ] && [ -n "${out:-}" ] || exit 0
+echo '{"components": [{"purl": "pkg:deb/debian/hd-test-package@1"}]}' > "$out/contents.json"
+if [ -n "${INTERRUPTED:-}" ]; then
+  echo "a scan runs" >> "$PLAYED/engine"
+  touch "$PLAYED/running"
+  for _ in $(seq 100); do [ -e "$PLAYED/removed" ] && break; sleep 0.1; done
+  echo "a scan has ended" >> "$PLAYED/engine"
+  exit 1
+fi
+[[ "$out" == *.arm64.out ]] || cp "$PLAYED/hd-core.amd64.json" "$out/report.json"
+ENGINE
+chmod +x "$work/engine.sh"
+export PLAYED="$work" CONTAINER_ENGINE="$work/engine.sh"
+run --show "$work/vulnerable.tar"
+says "there is no report of $work/vulnerable.tar for linux/arm64" "not every image has been scanned"
+ends 1 "a platform whose report is missing fails"
+
+rm -f "$work/engine"
+INTERRUPTED=1 bash "$root/scripts/scan-images.sh" "$work/vulnerable.tar" > /dev/null 2>&1 &
+scanning=$!
+for _ in $(seq 300); do
+  [ "$(grep -c '^a scan runs' "$work/engine" 2> /dev/null || true)" != 2 ] || break
+  sleep 0.1
+done
+kill "$scanning"
+wait "$scanning" || true
+[ "$(tail -n 1 "$work/engine")" = "volume rm" ] || problem "the last is not the volume's removal"
+[ "$(grep -c '^a scan has ended' "$work/engine")" = 2 ] || problem "the volume goes while a scan runs"
+output=$(cat "$work/engine")
+status=0
+ends 0 "interrupted, it ends its scans and then removes the volume"
+unset CONTAINER_ENGINE
+
+of stopped
 says "critical " "GHSA-xvch-5gv4-984h" "minimist 0.0.8, fixed in" "in vulnerable (amd64, arm64)" \
   "These stop the release"
 ends 1 "an image with a known vulnerability, for both platforms, stops the release"
-
-exception GHSA-xvch-5gv4-984h minimist 2000-12-31
-run "$work/vulnerable.tar"
+of excepted
 says "until 2000-12-31: the product does not use it" "Nothing in the images stops a release"
 ends 0 "with an exception it goes on"
-
-image one-platform linux/amd64
-run --show "$work/one-platform.tar"
-says "arm64"
+of unread
+says "no package of the system was found in" "not every image has been scanned"
+ends 1 "an image in which no package of the system is found fails"
+of one-platform
+says "for linux/arm64" "not every image can be read: nothing has been scanned"
 ends 1 "an image without one of the platforms fails"
-
-GRYPE_DB_UPDATE_URL=http://127.0.0.1:9 run --show "$work/vulnerable.tar"
+of no-database
 says "the database of known vulnerabilities cannot be read: nothing has been scanned"
 ends 1 "without its database the scan fails, also in a pull request"
 
