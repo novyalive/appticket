@@ -329,6 +329,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: core
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           # Into the runner's Docker, for the kind cluster below.
           load: true
@@ -340,6 +341,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: assistant
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           cache-from: type=gha,scope=hd
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -347,6 +349,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: zabbix
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           cache-from: type=gha,scope=hd
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -354,6 +357,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: meshcentral
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           cache-from: type=gha,scope=hd
       # postgresql.mode=standalone in a kind cluster (the runner's own kind), as the guide installs
@@ -410,6 +414,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: core
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           platforms: linux/arm64
           push: false
           load: true
@@ -421,6 +426,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: assistant
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           platforms: linux/arm64
           push: false
           load: true
@@ -431,6 +437,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: zabbix
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           platforms: linux/arm64
           push: false
           load: true
@@ -441,6 +448,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: meshcentral
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           platforms: linux/arm64
           push: false
           load: true
@@ -484,6 +492,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: core
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           # Into the runner's Docker, where Compose finds it and pulls nothing.
           load: true
@@ -494,6 +503,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: assistant
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           load: true
           tags: ghcr.io/novyalive/hd-assistant:${{ env.TEST_VERSION }}
@@ -503,6 +513,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: zabbix
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           load: true
           tags: ghcr.io/novyalive/hd-zabbix:${{ env.TEST_VERSION }}
@@ -512,6 +523,7 @@ jobs:
           context: .
           file: deploy/Dockerfile
           target: meshcentral
+          build-args: HD_SYSTEM_UPDATE=${{ github.run_id }}-${{ github.run_attempt }}
           push: false
           load: true
           tags: ghcr.io/novyalive/hd-meshcentral:${{ env.TEST_VERSION }}
@@ -544,3 +556,42 @@ jobs:
       - name: Start a throwaway registry
         run: docker run -d -p 127.0.0.1:25466:5000 docker.io/library/registry:3.0.0
       - run: bash scripts/test-publish-chart.sh 127.0.0.1:25466
+
+  # The four images for both platforms, built and scanned as a release does, by the same workflow
+  # (images.yml). What would stop a release is shown, as a warning of the run, and stops nothing
+  # here; a scan that cannot read its database fails.
+  images:
+    uses: ./.github/workflows/images.yml
+    with:
+      tag: v0.0.0-ci
+      show-only: true
+
+  # Publishing the images, without a release: the script that a release runs (release.yml) copies the
+  # images that the job above built and scanned to a throwaway registry, and the weekly scan
+  # (advisories.yml) finds them there as the latest release's.
+  publish-images:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: ${{ runner.temp }}/images
+      - name: Start a throwaway registry
+        run: docker run -d -p 127.0.0.1:25468:5000 docker.io/library/registry:3.0.0
+      - run: bash scripts/test-publish-images.sh 127.0.0.1:25468 "$RUNNER_TEMP/images"
+
+  # What stops a release for a known vulnerability, on images made for the test, and the updates of
+  # the system's packages in the images, from a mirror made for the test.
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - name: The scan of the images, tested
+        run: bash scripts/test-scan-images.sh
+      - name: The updates of the system's packages, tested
+        run: bash scripts/test-system-packages.sh

@@ -5,7 +5,9 @@
 #   podman build -f deploy/Dockerfile --target zabbix      -t hd-zabbix .
 #   podman build -f deploy/Dockerfile --target meshcentral -t hd-meshcentral .
 #
-# They share one Rust build stage, so the image built after the first reuses its work.
+# They share one Rust build stage, so the image built after the first reuses its work. To build
+# again later on the same machine, add --build-arg HD_SYSTEM_UPDATE="$(date +%s)": the system's
+# packages are then updated although the builder has them in its cache.
 #
 # Each image is built for amd64 or arm64 (--platform linux/amd64 or linux/arm64; without it, the
 # builder's own). The UI and the binaries are built on the builder's own platform, the binaries
@@ -70,17 +72,34 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp "target/$TRIPLE/release/hd" "target/$TRIPLE/release/hd-assistant" \
       "target/$TRIPLE/release/hd-zabbix" "target/$TRIPLE/release/hd-meshcentral" /out/
 
+# What the four images start from: Debian with its packages updated, and the user they run as.
+#
+# The base image is fixed to a digest, so its packages are as old as it is. They are updated at
+# every build, also when the builder has this step in its cache, as long as HD_SYSTEM_UPDATE has
+# another value each time: the workflows give it their run's, and a build by hand the time
+# (scripts/test-system-packages.sh tries it, and that each workflow gives it). A mirror that does
+# not answer fails the build, which would otherwise go on with the packages of the base image.
+FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS system
+RUN groupadd --system --gid 10001 hd \
+ && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
+      --shell /usr/sbin/nologin hd
+ARG HD_SYSTEM_UPDATE=
+RUN set -eu \
+ && echo "the system's packages, for the build ${HD_SYSTEM_UPDATE:-without HD_SYSTEM_UPDATE}" \
+ && export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update -o APT::Update::Error-Mode=any \
+ && apt-get upgrade -y --with-new-pkgs --no-install-recommends \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log
+
 # The core: the API, the UI, mail reading and sending. `hd serve` by default; any other `hd`
 # command runs the same way (`hd customer add …`, `hd addon add …`).
-FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS core
+FROM system AS core
 LABEL org.opencontainers.image.title="hd-core" \
       org.opencontainers.image.description="Help desk core: API, agents' UI, mail" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/novyalive/appticket"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN groupadd --system --gid 10001 hd \
- && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
-      --shell /usr/sbin/nologin hd
 COPY --from=build /out/hd /usr/local/bin/hd
 COPY --from=web /src/web/dist /usr/share/hd/web
 ENV HD_LISTEN=0.0.0.0:8080 \
@@ -91,15 +110,12 @@ ENTRYPOINT ["hd"]
 CMD ["serve"]
 
 # The Assistant add-on.
-FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS assistant
+FROM system AS assistant
 LABEL org.opencontainers.image.title="hd-assistant" \
       org.opencontainers.image.description="Help desk Assistant add-on: proposals from a language model" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/novyalive/appticket"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN groupadd --system --gid 10001 hd \
- && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
-      --shell /usr/sbin/nologin hd
 COPY --from=build /out/hd-assistant /usr/local/bin/hd-assistant
 ENV HD_ASSISTANT_LISTEN=0.0.0.0:8090
 USER 10001:10001
@@ -108,15 +124,12 @@ ENTRYPOINT ["hd-assistant"]
 
 # The Zabbix add-on. Its configuration file is named by HD_ZABBIX_CONFIG, which the chart and the
 # Compose install mount; addon.listen there is 0.0.0.0:8091 in a container.
-FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS zabbix
+FROM system AS zabbix
 LABEL org.opencontainers.image.title="hd-zabbix" \
       org.opencontainers.image.description="Help desk Zabbix add-on: hosts as assets, tickets from alerts by rules" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/novyalive/appticket"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN groupadd --system --gid 10001 hd \
- && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
-      --shell /usr/sbin/nologin hd
 COPY --from=build /out/hd-zabbix /usr/local/bin/hd-zabbix
 ENV HD_ZABBIX_CONFIG=/etc/hd/zabbix.toml
 USER 10001:10001
@@ -125,15 +138,12 @@ ENTRYPOINT ["hd-zabbix"]
 
 # The MeshCentral add-on. Its configuration file is named by HD_MESHCENTRAL_CONFIG, which the chart
 # and the Compose install mount; addon.listen there is 0.0.0.0:8092 in a container.
-FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS meshcentral
+FROM system AS meshcentral
 LABEL org.opencontainers.image.title="hd-meshcentral" \
       org.opencontainers.image.description="Help desk MeshCentral add-on: devices as assets, links to reach them remotely" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/novyalive/appticket"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN groupadd --system --gid 10001 hd \
- && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
-      --shell /usr/sbin/nologin hd
 COPY --from=build /out/hd-meshcentral /usr/local/bin/hd-meshcentral
 ENV HD_MESHCENTRAL_CONFIG=/etc/hd/meshcentral.toml
 USER 10001:10001

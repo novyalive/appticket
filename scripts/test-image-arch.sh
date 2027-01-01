@@ -9,7 +9,9 @@
 #      for arm64 could otherwise hold an amd64 binary, which an amd64 machine would run anyway);
 #   3. the binary runs in it (emulated, on a machine of another architecture): the core prints
 #      its API specification, the Zabbix and MeshCentral add-ons their version, and the
-#      Assistant, which reads its settings first, the error that names one it lacks.
+#      Assistant, which reads its settings first, the error that names one it lacks;
+#   4. it does so as the user 10001, which the image names, with its files read-only, no capability
+#      and no way to gain rights, as the chart and the Compose install run it.
 #
 # Usage:
 #   bash scripts/test-image-arch.sh ARCH
@@ -57,11 +59,15 @@ check() {
   [[ "$kind" == "ELF 64-bit"*", $elf,"* ]] || fail "$image's $binary is not for $arch: $kind"
   echo "ok: $image's $binary is an ELF executable for $arch"
 
+  [ "$(docker image inspect --format '{{.Config.User}}' "$image")" = 10001:10001 ] \
+    || fail "$image does not run as the user 10001"
+
   # The Assistant exits with an error, which is what it is expected to print.
-  output="$(docker run --rm --platform "linux/$arch" "$image" "${args[@]}" 2>&1)" || true
+  output="$(docker run --rm --platform "linux/$arch" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges "$image" "${args[@]}" 2>&1)" || true
   grep -qF -- "$expected" <<< "$output" \
     || fail "$image's $binary did not run: ${output:0:400}"
-  echo "ok: $image's $binary runs"
+  echo "ok: $image's $binary runs, as the user 10001 and read-only"
 }
 
 check "hd-core:$arch" hd openapi '"openapi"'
