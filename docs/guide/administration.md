@@ -192,8 +192,9 @@ Each entry says when it happened, who did it, what it concerns and the address i
   line](../deploy.md#anonymising-a-requester). The entry has the requester's identifier and never who they
   were. Older entries about them name them as anonymised too.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
-  the help desk began to refuse them. The attempts refused after the first are not listed, until the
-  refusals end.
+  the help desk began to refuse them. The entry also says whether they came from a [known
+  browser](README.md#when-a-password-is-wrong) of that agent: if not, the agent still signs in where they
+  always do. The attempts refused after the first are not listed, until the refusals end.
 
 Changes are there whoever makes them: an agent, the command line, or the core, at a sign-in through the
 identity provider or as it starts. Under what happened, the entry says what it was before and after:

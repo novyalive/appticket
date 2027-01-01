@@ -805,11 +805,12 @@ async fn after_the_upgrade_the_entries_there_are_of_security_and_as_they_were(db
     ] {
         sqlx::query(statement).execute(&db).await.unwrap();
     }
-    // Where each row is in the table's file, which writing it again would change, and all it holds.
+    // Where each row is in the table's file, which writing it again would change, and all it holds but for
+    // the columns that came since.
     let rows = async || -> Vec<(String, Value)> {
         sqlx::query_as(
             "SELECT pg_relation_filenode('security_record') || ' ' || ctid::text,
-                    to_jsonb(e) - 'category' FROM security_record e ORDER BY at",
+                    to_jsonb(e) - 'category' - 'known_browser' FROM security_record e ORDER BY at",
         )
         .fetch_all(&db)
         .await

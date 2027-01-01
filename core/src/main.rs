@@ -48,6 +48,7 @@ mod imap;
 mod import;
 mod inbox_time_limit;
 mod key_requesters;
+mod known_browsers;
 mod linked_addons;
 mod live_details;
 mod local_sign_in;

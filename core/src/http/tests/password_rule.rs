@@ -375,19 +375,22 @@ async fn an_attempt_left_while_it_waits_is_not_checked_and_stays_counted(db: PgP
 async fn an_attempt_left_once_it_has_its_turn_goes_on_to_its_end(db: PgPool) {
     let api = Client::new(&db).await;
     add_ada(&db).await;
-    // The check reads the account first, which this keeps from it.
+    // Counted, it waits for its turn; the check then reads the account first, which the lock keeps from it.
+    let busy = api.state.passwords.keep_busy().await;
+    let state = api.state.clone();
+    let attempt = tokio::spawn(async move {
+        sign_in_from(&state, "198.51.100.4", &[], ADA, "guess").await;
+    });
+    api.state.passwords.waiting_are(1).await;
     let mut holder = db.begin().await.unwrap();
     sqlx::query("LOCK TABLE agents IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *holder)
         .await
         .unwrap();
-    tokio::select! {
-        biased;
-        _ = sign_in_from(&api.state, "198.51.100.4", &[], ADA, "guess") => {
-            panic!("it was checked without its account")
-        }
-        waits = testing::some_statement_waits_for_a_lock(&db) => assert!(waits),
-    }
+    drop(busy);
+    assert!(testing::some_statement_waits_for_a_lock(&db).await);
+    attempt.abort();
+    assert!(attempt.await.unwrap_err().is_cancelled());
     holder.commit().await.unwrap();
     api.state.after_answer.close();
     let ended = tokio::time::timeout(Duration::from_secs(60), api.state.after_answer.wait());

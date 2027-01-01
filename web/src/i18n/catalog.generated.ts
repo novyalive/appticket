@@ -2008,6 +2008,8 @@ export interface Messages {
   "securityRecord.refusedFor.account": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.address": { plural: false; placeholders: never; tags: never }
   "securityRecord.refusedFor.both": { plural: false; placeholders: never; tags: never }
+  "securityRecord.knownBrowser.yes": { plural: false; placeholders: never; tags: never }
+  "securityRecord.knownBrowser.no": { plural: false; placeholders: never; tags: never }
   "securityRecord.value.changed": { plural: false; placeholders: "after" | "before" | "what"; tags: never }
   "securityRecord.value.whole": { plural: false; placeholders: "value" | "what"; tags: never }
   "securityRecord.value.added": { plural: false; placeholders: "values"; tags: never }

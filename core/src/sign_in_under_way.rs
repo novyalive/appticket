@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::agents;
 use crate::auth::{self, token_hash};
 use crate::error::{Error, Result};
+use crate::known_browsers::{self, Marks};
 use crate::passwords::{Owner, Turn};
 use crate::security_record::{self, Recording, SignInMethod, Written};
 
@@ -37,27 +38,31 @@ pub enum SignInStep {
 /// Where a sign-in has got to after its password or a step.
 #[derive(Debug)]
 pub enum SignIn {
-    /// Nothing is left: the session is open, and this is its token.
-    Completed(String),
+    /// Nothing is left: the session that `token` opens is open, and the browser is a known one of the agent,
+    /// with `marks` from now on.
+    Completed { token: String, marks: Marks },
     /// `step` is next, for whoever has the `token` of the sign-in under way.
     UnderWay { token: String, step: SignInStep },
 }
 
 /// Goes on with the sign-in of `agent`, whom `tx` holds and whose password was right at `began_at`: opens
-/// the session, with its entry in the security record, or else a sign-in under way for the step that is
-/// next. The one place that opens a session after a password. Returns the entry too, to log once `tx` is
-/// committed.
+/// the session, with its entry in the security record, and makes the browser, which has `marks`, a known one,
+/// or else opens a sign-in under way for the step that is next. The one place that opens a session after a
+/// password. Returns the entry too, to log once `tx` is committed.
 pub async fn go_on(
     tx: &mut PgConnection,
     recording: Recording<'_>,
     agent: Uuid,
+    marks: &Marks,
     began_at: OffsetDateTime,
     now: OffsetDateTime,
 ) -> anyhow::Result<(SignIn, Option<Written>)> {
     let Some(step) = next_step(&mut *tx, agent).await? else {
         let method = SignInMethod::Password;
-        let (token, entry) = auth::open_session(tx, recording, agent, method, None, now).await?;
-        return Ok((SignIn::Completed(token), Some(entry)));
+        let (token, entry) =
+            auth::open_session(&mut *tx, recording, agent, method, None, now).await?;
+        let marks = known_browsers::mark(tx, agent, marks, now).await?;
+        return Ok((SignIn::Completed { token, marks }, Some(entry)));
     };
     let token = crate::secret::random();
     sqlx::query(
@@ -152,6 +157,7 @@ pub async fn choose_password(
     turn: Turn,
     recording: Recording<'_>,
     token: &str,
+    marks: &Marks,
     new: &str,
     now: OffsetDateTime,
 ) -> Result<Chosen> {
@@ -214,7 +220,7 @@ pub async fn choose_password(
         let recording = Recording { by, ..recording };
         agents::keep_chosen_password(&mut tx, recording, agent, &hash, None).await?
     };
-    let (sign_in, signed_in) = go_on(&mut tx, recording, agent, began_at, now).await?;
+    let (sign_in, signed_in) = go_on(&mut tx, recording, agent, marks, began_at, now).await?;
     tx.commit().await?;
     security_record::log(std::iter::once(changed).chain(signed_in));
     Ok(Chosen {

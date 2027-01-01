@@ -22,7 +22,7 @@ afterAll(() => {
 const entry = (kind: SecurityRecordEntry['kind'], before: object | null, after: object | null): SecurityRecordEntry => ({
   id: 'e', category: 'operation', severity: 'error', kind, at: '2026-01-05T09:00:00Z', by_whom: 'core', by_agent_id: null,
   by_name: null, address: null, concerns: 'core', concerns_id: null, concerns_name: null, sign_in_method: null,
-  refused_for: null, before: before as SecurityRecordEntry['before'], after: after as SecurityRecordEntry['after'], customers: [], mentioned: [],
+  refused_for: null, known_browser: null, before: before as SecurityRecordEntry['before'], after: after as SecurityRecordEntry['after'], customers: [], mentioned: [],
 })
 const since = '2026-01-05T08:00:00Z'
 

@@ -856,6 +856,7 @@ async fn changes_to_an_agent_say_what_they_were_before_and_after(db: PgPool) {
             "concerns_name": "Bo",
             "sign_in_method": null,
             "refused_for": null,
+            "known_browser": null,
             "before": null,
             "after": {
                 "email": "bo@northgate.test",

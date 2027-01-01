@@ -25,7 +25,8 @@ const EXPORT: &str = "/api/admin/security-record/export";
 const PDF: &str = "/api/statistics/export/pdf";
 const MARCH: &str = "from=2026-03-01&to=2026-03-31";
 const COLUMNS: &str = "at;category;severity;kind;by_whom;by_name;by_agent_id;address;concerns;\
-                       concerns_name;concerns_id;sign_in_method;refused_for;before;after;id";
+                       concerns_name;concerns_id;sign_in_method;refused_for;known_browser;before;\
+                       after;id";
 
 async fn exported(agent: &Client, query: &str) -> File {
     File::at(agent, &format!("{EXPORT}?{query}")).await
@@ -67,27 +68,27 @@ async fn each_entry_has_a_row_under_the_words_of_the_api(db: PgPool) {
         rows[1..],
         [
             format!(
-                "2026-03-06T10:00:00+01:00;security;notice;role.created;command_line;;;;role;Reception;{reception};;;;\
+                "2026-03-06T10:00:00+01:00;security;notice;role.created;command_line;;;;role;Reception;{reception};;;;;\
                  permissions: ;{}",
                 ids[0]
             ),
             format!(
-                "2026-03-05T10:00:00+01:00;security;notice;agent.deactivated;agent;Ada;{ada};192.0.2.1;agent;Bo;{bo};;;\
+                "2026-03-05T10:00:00+01:00;security;notice;agent.deactivated;agent;Ada;{ada};192.0.2.1;agent;Bo;{bo};;;;\
                  deactivated: false;deactivated: true;{}",
                 ids[1]
             ),
             format!(
                 "2026-03-04T10:00:00+01:00;security;warning;agent.sign_in_failed;nobody;;;{OFFICE};unknown_account;;;\
-                 password;;;;{unknown}"
+                 password;;;;;{unknown}"
             ),
             format!(
                 "2026-03-03T10:00:00+01:00;security;warning;agent.sign_in_failed;nobody;;;{OFFICE};agent;Bo;{bo};\
-                 password;;;;{}",
+                 password;;;;;{}",
                 ids[3]
             ),
             format!(
                 "2026-03-02T10:00:00+01:00;security;informational;agent.signed_in;agent;Ada;{ada};192.0.2.1;agent;Ada;{ada};\
-                 password;;;;{}",
+                 password;;;;;{}",
                 ids[4]
             ),
             String::new(),
@@ -320,7 +321,8 @@ async fn an_export_of_the_record_is_in_the_record(db: PgPool) {
                 "category": "security", "severity": "notice",
                 "by_whom": "agent", "by_agent_id": marco, "by_name": "marco", "address": "192.0.2.1",
                 "concerns": "security_record", "concerns_id": null, "concerns_name": null,
-                "sign_in_method": null, "refused_for": null, "before": null, "after": after,
+                "sign_in_method": null, "refused_for": null,
+                "known_browser": null, "before": null, "after": after,
                 "customers": [],
                 "mentioned": [],
             }),

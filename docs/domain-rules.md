@@ -304,15 +304,33 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   counted. A password that could not be checked is no failure, but an attempt whose client goes away
   while it waits is not checked and stays counted. Signing in clears the account's failures, not the
   address's, once it is completed: the right password with steps left is no failure, and clears none.
+  The failures it clears are those of its own count, when the account has several.
   The account is what was typed in, trimmed and in lower case, whether
   or not an agent has it; a password for the directory counts also for the person it finds, by their
   stable identifier, so that their username and their e-mail share one count. An IPv6 address counts
   by its /64 network.
+- A completed sign-in with a local password makes the browser a **known browser** of that agent, until 90
+  days have passed since their last one there. An account's failed sign-ins have a count for each known
+  browser of its agent and one for all other browsers, each with the limit above: so mistakes made elsewhere
+  with an agent's e-mail do not hold them back where they always work, and a known browser past its limit
+  holds back no other. The limit per address is one, whatever the browsers.
+- What makes a browser known is a random mark in a cookie, of which the core keeps the hash; scripts of the
+  page do not read it, and it goes only to what signs in and out and changes one's own password. The mark is
+  no credential: the password and every other step are asked as anywhere. It is another one after each
+  sign-in, and none is given by a sign-in with steps left or one through the identity provider. It ends when
+  the agent's password changes or is removed, whoever does it, unless the agent changes it in that same
+  browser, and when the agent is deactivated.
+- Agents who share a browser have a mark each there, the ten who signed in last; an agent has the fifty
+  known browsers where they signed in last. A browser without a mark, or with one of another agent, one that
+  has ended or one made up, counts with those never used. An attempt that fails, or that is refused, is
+  answered the same way, and as quickly, whichever it was and whether or not the account exists.
+- A password for the directory has one count per person for all browsers, known or not, so that the
+  directory's own lockout is not reached.
 - An agent who changes their own password gives the current one, under the same limits and the same
   count as signing in with it: a wrong one is a failed sign-in of the agent's account, failed
   sign-ins hold back the change too, and past the limit the change is refused, also with the right
   one, for as long as a sign-in is. The right one changes the password, clears the account's
-  failures and ends the agent's other sessions. A change refused for another reason (no local
+  failures of that count and ends the agent's other sessions. A change refused for another reason (no local
   password, a new password the product does not accept, a session that has ended meanwhile) is no
   failure.
 - A password set for an agent from now on, by themselves, by another agent or from the command line, has 12
@@ -419,8 +437,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   address are under way; and a return from the identity provider that does not say who signed in,
   which anyone can make up.
 - When the limits on failed sign-ins begin to refuse attempts for an account, an address or both, the
-  first attempt refused has an entry, which says for which; the next ones have none until the refusals
-  end and others begin.
+  first attempt refused has an entry, which says for which, and whether the browser was a known one of the
+  account's agent; the next ones have none until the refusals end and others begin. Each count of an account
+  has refusals of its own.
 - Every change to agents, roles and customer access has an entry, whoever makes it and also from the
   command line. For agents: added, name or e-mail address edited, another role, customer access,
   password changed by themselves, reset by someone else or removed, identity linked or unlinked,

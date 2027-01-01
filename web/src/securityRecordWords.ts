@@ -188,19 +188,22 @@ interface Values {
 }
 
 type Detailed = Pick<SecurityRecordEntry,
-  'category' | 'kind' | 'by_whom' | 'refused_for' | 'sign_in_method' | 'before' | 'after' | 'customers'>
+  'category' | 'kind' | 'by_whom' | 'refused_for' | 'known_browser' | 'sign_in_method' | 'before' | 'after' | 'customers'>
 
 /**
- * What stands under it, a line each: for which limits attempts began to be refused, or how the
- * sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
+ * What stands under it, a line each: for which limits attempts began to be refused and whether the browser
+ * was a known one, which the entries from before do not say, or how the sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
  * says whole, for an export, which {@link exportWords} tells of, and for the other categories, which
  * `settingWords`, `ticketWorkWords` and `operationWords` do.
  */
 export function detailWords(t: T, entry: Detailed): string[] {
-  const { refused_for, sign_in_method } = entry
+  const { refused_for, known_browser, sign_in_method } = entry
   if (refused_for?.length) {
     const limit = refused_for.length > 1 ? 'both' : refused_for[0]
-    return [t(`securityRecord.refusedFor.${limit}`)]
+    const lines = [t(`securityRecord.refusedFor.${limit}`)]
+    if (known_browser === true) lines.push(t('securityRecord.knownBrowser.yes'))
+    if (known_browser === false) lines.push(t('securityRecord.knownBrowser.no'))
+    return lines
   }
   if (sign_in_method) return [t(`securityRecord.method.${sign_in_method}`)]
   if (entry.kind === 'security_record.retention_changed') {

@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
+use crate::known_browsers::{self, Marks};
 use crate::passwords::Turn;
 use crate::roles::Grant;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
@@ -426,12 +427,13 @@ pub async fn forget_ended_sessions(db: &PgPool, limits: &SessionLimits) {
     }
 }
 
-/// Deletes the sessions, the sign-ins under way and the portal's sign-in links that have ended, again and
-/// again, `every` so often.
+/// Deletes the sessions, the sign-ins under way, the known browsers and the portal's sign-in links that have
+/// ended, again and again, `every` so often.
 pub async fn forget_ended_every(db: PgPool, limits: SessionLimits, every: std::time::Duration) {
     loop {
         forget_ended_sessions(&db, &limits).await;
         sign_in_under_way::forget_ended(&db, limits.now()).await;
+        known_browsers::forget_ended(&db, limits.now()).await;
         crate::portal::forget_ended_links(&db, limits.now()).await;
         tokio::time::sleep(every).await;
     }
@@ -442,15 +444,16 @@ pub(crate) fn token_hash(token: &str) -> Vec<u8> {
 }
 
 /// Checks the credentials and opens a session at `now`, with its entry in the security record, or a sign-in
-/// under way when steps are left. An agent without a local password is answered as a wrong password is, and
-/// so is one whose password was changed, or who was deactivated, while it was being checked; whoever
-/// limits the attempts records those that fail.
+/// under way when steps are left, in the browser that has `marks`. An agent without a local password is
+/// answered as a wrong password is, and so is one whose password was changed, or who was deactivated, while it
+/// was being checked; whoever limits the attempts records those that fail.
 pub async fn sign_in(
     db: &PgPool,
     turn: Turn,
     recording: Recording<'_>,
     email: &str,
     password: &str,
+    marks: &Marks,
     now: OffsetDateTime,
 ) -> anyhow::Result<Option<SignIn>> {
     let agent: Option<(Uuid, Option<String>)> = sqlx::query_as(
@@ -482,7 +485,8 @@ pub async fn sign_in(
     if still_theirs.is_none() {
         return Ok(None);
     }
-    let (sign_in, entry) = sign_in_under_way::go_on(&mut tx, recording, agent_id, now, now).await?;
+    let (sign_in, entry) =
+        sign_in_under_way::go_on(&mut tx, recording, agent_id, marks, now, now).await?;
     tx.commit().await?;
     security_record::log(entry);
     Ok(Some(sign_in))
@@ -655,11 +659,12 @@ pub(crate) mod tests {
             recording,
             email,
             password,
+            &Marks::default(),
             now,
         )
         .await?;
         Ok(signed_in.map(|sign_in| match sign_in {
-            SignIn::Completed(token) => token,
+            SignIn::Completed { token, .. } => token,
             SignIn::UnderWay { step, .. } => panic!("{step:?} is left"),
         }))
     }

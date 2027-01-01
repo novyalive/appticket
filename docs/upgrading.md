@@ -86,6 +86,11 @@ the one before may not run on the database they leave: going back then means res
   anything else ([the guide](guide/README.md#your-first-sign-in)). It holds for the passwords set from now on:
   those there already count as chosen by their agents, and the upgrade asks nobody for a new one. Agents who
   sign in through the identity provider are asked for nothing.
+- **A browser an agent signs in with has its own count of failed sign-ins,** for 90 days from the last sign-in
+  there with a password: wrong passwords typed elsewhere with their e-mail address no longer hold them back in
+  it ([the guide](guide/README.md#when-a-password-is-wrong)). It begins with the first sign-in after the
+  upgrade. The browser keeps one more cookie for it, `hd_known_browser`, which holds only random values. The
+  limits stay as they are set, and so does the one per address.
 - The core works out few passwords at a time, up to four and at most half of the processors, each in about
   20 MiB of memory. When many agents sign in at the same moment, the sign-ins over that wait a little and
   hold back no other request.
@@ -237,6 +242,10 @@ the one before may not run on the database they leave: going back then means res
   20 tries in 10 minutes. From then on it signs in with the new one, which answers 204 as before. To leave a
   script as it is, sign in once by hand with the password it was given and give it the one you choose.
   Scripts whose agent had its password before the upgrade go on working.
+- Signing in with a password also sets the cookie `hd_known_browser`. A script may send it back at the next
+  sign-in, and then its own wrong passwords are counted apart from those of others, or leave it out and sign in
+  as before. An entry of the activity record gives `known_browser`, `true` or `false` when attempts at signing
+  in began to be refused, and null for all others.
 - **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
   (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
   the URL, switches add-ons on and off and sets their order for live details as before. In Administration

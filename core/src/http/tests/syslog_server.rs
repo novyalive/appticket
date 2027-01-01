@@ -1312,6 +1312,7 @@ async fn setting_up_changing_and_removing_the_server_are_recorded(db: PgPool) {
                 "concerns_name": null,
                 "sign_in_method": null,
                 "refused_for": null,
+                "known_browser": null,
                 "before": before,
                 "after": after,
                 "customers": [],

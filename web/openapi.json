@@ -8366,7 +8366,7 @@
           "session"
         ],
         "summary": "Signs an agent in and sets the session cookie. With something left to do before, such as choosing a\npassword in place of one given by someone else, the agent is not signed in yet: the answer is 200 with\nthe step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens\nnothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of\nthe two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose\nsession it had.",
-        "description": "Repeated failures for the e-mail or from the same address are slowed, then refused for a\nwhile (`Retry-After` says how long) without the password being checked. While local sign-in is\noff every attempt is refused before anything is checked, the same way for every account.",
+        "description": "Repeated failures for the e-mail or from the same address are slowed, then refused for a\nwhile (`Retry-After` says how long) without the password being checked. Signing in also sets the cookie\n`hd_known_browser`, for 90 days: sent back with the next attempts, it has those for the agent's e-mail\ncounted apart from the ones of browsers they never signed in with. While local sign-in is\noff every attempt is refused before anything is checked, the same way for every account.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {
@@ -8572,7 +8572,7 @@
           "session"
         ],
         "summary": "Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent\nwithout a local password, and for a new password that is too short, too long or easily guessed, or\nthat contains the agent's name, their e-mail or the help desk's name, or is the one they were given by\nsomeone else: `code` says which.",
-        "description": "A wrong current password (403) counts as a failed sign-in of the agent's account and from the\naddress, and failed sign-ins count here: past the limits the change is slowed, then refused for\na while (`Retry-After` says how long) without the password being checked.",
+        "description": "A wrong current password (403) counts as a failed sign-in of the agent's account and from the\naddress, in the count of the browser when `hd_known_browser` says it is a known one, and failed\nsign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`\nsays how long) without the password being checked.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -19860,6 +19860,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/Kind"
+          },
+          "known_browser": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the attempt came from a browser known to the account's agent, whose failures are counted apart;\nnull but for `agent.sign_in_refused`, and for those from before the record said it."
           },
           "mentioned": {
             "type": "array",
