@@ -286,10 +286,11 @@ monitoring workers may apply to turning them on. The guide says what the
 [what to weigh first](guide/administration.md#figures-per-agent).
 
 A third one, `Privacy and security`, holds the permissions to manage personal data
-(`personal_data.manage`), which allows removing passages from messages and notes and
-[anonymising requesters](guide/personal-data.md), and to read the activity record (`security_record.view`).
-Besides it only the Administrator has the first. What removing a passage does not reach, backups among it, is
-in [the guide](guide/tickets.md#removing-a-passage).
+(`personal_data.manage`), which allows removing passages from messages and notes,
+[anonymising requesters](guide/personal-data.md) and choosing when closed tickets and departed requesters are
+[anonymised by themselves](guide/personal-data.md#anonymising-by-itself), and to read the activity record
+(`security_record.view`). Besides it only the Administrator has the first. What removing a passage does not
+reach, backups among it, is in [the guide](guide/tickets.md#removing-a-passage).
 
 Controlling assets remotely (`assets.remote_control`) opens the desktop, terminal or files of an
 asset, beside its live details, through an add-on that offers remote access
@@ -894,6 +895,23 @@ This cannot be undone. To go on, type their name:
 - **The mailbox the help desk reads, the backups, the mail already sent and what an add-on already received are
   not changed.** Remove the person's e-mails from the mailbox yourself. Keep the identifiers of those you
   anonymise for as long as you keep your backups: a restored one brings them back, and you anonymise them again.
+
+Closed tickets and departed requesters can also be anonymised by themselves, once a retention time has passed.
+Whoever manages personal data chooses it in Administration ([the
+guide](guide/personal-data.md#anonymising-by-itself)): it is on from the start in a new installation, with 12
+months, and off in one that was upgraded. This says how it is set:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd personal-data retention
+```
+
+After a backup is restored the core goes on by the switch and the time that the backup has, and anonymises again
+by itself what is past its time. When only the data of another help desk is loaded into a new installation, which
+has the switch on by default, nothing is anonymised until whoever manages personal data confirms it in
+Administration: the command and the log say that it waits.
+
+A ticket or a requester that the database refuses to anonymise is left aside for a day, with a line in the log that
+has its number or identifier and the code of PostgreSQL's error. The others go on.
 
 ## The Assistant
 

@@ -21,8 +21,9 @@ kinds, creating and changing services, creating and offboarding customers, mappi
 add-on's system that no customer has yet, registering a customer's mail domain, giving a requester
 an address nobody has outside the customer's mail domains, and what a parent ticket does to every
 child at once (announcements, resolving the children), removing a passage, which goes from its
-copies on other tickets too, and anonymising a requester, who may have written on any customer's
-tickets. This keeps an agent from widening their own access, or anyone else's, without a rule of its
+copies on other tickets too, anonymising a requester, who may have written on any customer's tickets,
+and whether and when tickets and requesters are anonymised by themselves, which is of every customer's.
+This keeps an agent from widening their own access, or anyone else's, without a rule of its
 own. A mail domain and an address are in the list because they say whose the messages of senders
 nobody knew are from then on: those senders are for agents with access to all customers, so deciding
 to whom they belong is too. The Administrator always has access to all customers.

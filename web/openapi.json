@@ -2239,6 +2239,159 @@
         }
       }
     },
+    "/api/admin/personal-data/retention": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whether closed tickets and departed requesters are anonymised by themselves, and after how long. Needs the\npermission to manage personal data (`personal_data.manage`) and access to all customers.",
+        "operationId": "kept",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalDataKept"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Changes whether closed tickets and departed requesters are anonymised by themselves, or after how long, or both:\nwhat is left out stays as it is. Records it with the values before and after. Turning it on, also to confirm it\nwhile `waits_to_be_confirmed`, and a shorter time are refused, with the code `anonymising_not_confirmed`, how it\nis set and the numbers of that moment, unless `confirmed` has those very ones; the core anonymises them soon\nafter, and it cannot be undone. A `confirmed` with another `on` or other `months` than those set is refused\nwhatever is asked. As it is already changes nothing, and is not recorded. Needs what reading the retention time\ndoes.",
+        "operationId": "change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePersonalDataRetention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/personal-data/retention/{months}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "How many closed tickets and departed requesters a retention time concerns, in the whole help desk, were it\nset now and anonymising turned on: what to confirm it with. Nothing changes. Needs what reading the\nretention time does.",
+        "operationId": "concerned",
+        "parameters": [
+          {
+            "name": "months",
+            "in": "path",
+            "description": "The retention time, from 1 to 120 months",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalDataConcerned"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/remote-sessions": {
       "get": {
         "tags": [
@@ -2769,6 +2922,8 @@
                 "requester.departed",
                 "requester.brought_back",
                 "requester.anonymised",
+                "personal_data.retention_changed",
+                "personal_data.anonymised",
                 "site.created",
                 "site.edited",
                 "site.retired",
@@ -3082,6 +3237,8 @@
                 "requester.departed",
                 "requester.brought_back",
                 "requester.anonymised",
+                "personal_data.retention_changed",
+                "personal_data.anonymised",
                 "site.created",
                 "site.edited",
                 "site.retired",
@@ -10846,6 +11003,15 @@
             }
           },
           {
+            "name": "resolved_past_retention",
+            "in": "query",
+            "description": "`true` for only the resolved tickets that were never closed and are older than the retention time of\nclosed tickets, since they were resolved: they keep their texts until somebody closes them.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "order",
             "in": "query",
             "description": "`updated`, the last changed first, which is the order when none is asked for; or `bench`,\nwhose turn it is: open tickets by the longest wait, then waiting ones by the longest wait,\nthen resolved ones by the latest, then closed ones by the latest, each by `turn_since`. The\nwaiting ones whose agreed date has passed come before the other waiting ones, the earliest\ndate first.",
@@ -14750,6 +14916,38 @@
           "operation"
         ]
       },
+      "ChangePersonalDataRetention": {
+        "type": "object",
+        "description": "What of it is to change, and what whoever asks knows that it concerns.",
+        "properties": {
+          "confirmed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonalDataConfirmed",
+                "description": "To turn it on, also when it is on and waits to be confirmed, or for a shorter time than now: how whoever asks\nknows that it is set, and what they know that the change concerns. Not needed to turn it off nor for a longer\ntime."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The retention time, in calendar months, from 1 to 120. Without it, the one there is."
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether closed tickets and departed requesters are anonymised by themselves from now on. Without it, as\nthey are."
+          }
+        }
+      },
       "ChangeSecurityRecordRetention": {
         "type": "object",
         "required": [
@@ -14891,6 +15089,7 @@
           "site",
           "asset",
           "service",
+          "personal_data",
           "import"
         ]
       },
@@ -16804,6 +17003,8 @@
           "requester.departed",
           "requester.brought_back",
           "requester.anonymised",
+          "personal_data.retention_changed",
+          "personal_data.anonymised",
           "site.created",
           "site.edited",
           "site.retired",
@@ -18179,6 +18380,99 @@
           "personal_data.manage"
         ]
       },
+      "PersonalDataConcerned": {
+        "type": "object",
+        "description": "How many tickets and requesters a retention time concerns at once.",
+        "required": [
+          "tickets",
+          "requesters"
+        ],
+        "properties": {
+          "requesters": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The requesters who departed that long ago, with no ticket that keeps its texts and no message waiting in\nthe inbox."
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The closed tickets whose retention time would have passed, and which still have their texts."
+          }
+        }
+      },
+      "PersonalDataConfirmed": {
+        "type": "object",
+        "description": "What whoever confirms a change was shown: when it is not so any more, nothing changes.",
+        "required": [
+          "on",
+          "months",
+          "tickets",
+          "requesters"
+        ],
+        "properties": {
+          "months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The retention time in months there was, before the change, as the same says."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether it was on, before the change, as `GET /api/admin/personal-data/retention` says."
+          },
+          "requesters": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The departed requesters, as the same says."
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The closed tickets that the change concerns at once, as `GET /api/admin/personal-data/retention/{months}`\nsays of the time there is to be."
+          }
+        }
+      },
+      "PersonalDataKept": {
+        "type": "object",
+        "description": "How long personal data is kept.",
+        "required": [
+          "retention",
+          "resolved_past_retention"
+        ],
+        "properties": {
+          "resolved_past_retention": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many resolved tickets were never closed and are older than the retention time, since they were\nresolved. They keep their texts until somebody closes them. Those that `GET /api/tickets` lists with\n`resolved_past_retention`."
+          },
+          "retention": {
+            "$ref": "#/components/schemas/PersonalDataRetention"
+          }
+        }
+      },
+      "PersonalDataRetention": {
+        "type": "object",
+        "description": "Whether tickets and requesters are anonymised by themselves, and after how long.",
+        "required": [
+          "on",
+          "months",
+          "waits_to_be_confirmed"
+        ],
+        "properties": {
+          "months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The retention time in calendar months, from 1 to 120, 12 unless it was changed: of a ticket since it was\nclosed, and of a requester since they departed. It passes on the same day and hour, by UTC, so many\nmonths later, or on the last day of a month that has no such day."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether they are: from the start in a new installation, and not until somebody turns it on in one that\nwas upgraded."
+          },
+          "waits_to_be_confirmed": {
+            "type": "boolean",
+            "description": "Whether nothing is anonymised all the same until somebody confirms it, by turning it on: it is on only\nbecause a new installation starts so, and there are tickets or requesters older than that, put there from\nelsewhere, as from a backup. A shorter time, whose numbers are confirmed too, ends it as well, and turning it\noff does."
+          }
+        }
+      },
       "Place": {
         "type": "string",
         "enum": [
@@ -18693,6 +18987,7 @@
           "password_easily_guessed",
           "password_same_as_given",
           "retention_not_confirmed",
+          "anonymising_not_confirmed",
           "unencrypted_not_acknowledged",
           "passage_removed",
           "passage_changed",

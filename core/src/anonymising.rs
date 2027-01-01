@@ -14,8 +14,10 @@ use crate::roles::Permission;
 use crate::security_record::{self, Concerned, Recording, What};
 use crate::triage::attributed_customer;
 
+pub mod retention;
+
 /// What an anonymised requester is called, for whoever reads no `anonymised_at`. The database refuses any
-/// other, as it does for the texts of [`anonymise`] (migration 0108).
+/// other, as it does for the texts of [`empty`] (migration 0108).
 pub const REQUESTER: &str = "Anonymised requester";
 /// What stands for an address that is gone.
 pub const ADDRESS: &str = "(anonymised)";
@@ -497,22 +499,9 @@ macro_rules! customer_of_the_address {
     };
 }
 
-/// Anonymises `requesters`, each with all their tickets, and `tickets`, in the caller's transaction: all of it
-/// or nothing. What is anonymised already stays as it is; whether anything was not. Refused when a requester has
-/// not departed, or when a ticket is not closed.
-///
-/// A ticket loses its title, its notes and its messages, whoever wrote them, with the agents' drafts and what
-/// add-ons proposed there; its requester stays, when they are not anonymised too. Of a requester everything
-/// goes: what they wrote on the tickets of others too, where nothing else does. Their messages that wait in the
-/// inbox leave it, discarded, and no e-mail goes out to them any more. The identifiers of the messages go
-/// from those that answer them, and so do the events that say they were received, when add-ons have not had
-/// them yet.
-///
-/// Every message is read a few times to find these, however many are anonymised together.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for what the core anonymises by itself")
-)]
+/// Anonymises `requesters`, each with all their tickets, and `tickets`, in the caller's transaction, as the core does:
+/// whether anything was not anonymised already.
+#[cfg(test)]
 pub(crate) async fn anonymise(
     tx: &mut Transaction<'_, Postgres>,
     at: OffsetDateTime,
@@ -526,7 +515,7 @@ pub(crate) async fn anonymise(
     Ok(true)
 }
 
-/// What [`anonymise`] empties, held so that nothing of it changes meanwhile.
+/// What [`empty`] empties, held so that nothing of it changes meanwhile.
 struct Held {
     theirs: Theirs,
     /// Their tickets, and those anonymised alone.
@@ -538,6 +527,7 @@ struct Held {
 /// Holds what is to be emptied of `requesters` and `tickets`, and takes their sign-ins from the requesters, which
 /// come before their tickets in the order of locks. None when all of it is anonymised already. Refused when a
 /// requester has not departed or a ticket is not closed, and when `by` is an agent who by now may no longer do it.
+/// Whoever anonymises on a condition of their own, as [`retention`] does, looks at it again once this is held.
 async fn hold_and_end_sign_ins(
     tx: &mut Transaction<'_, Postgres>,
     by: &Actor,
@@ -566,6 +556,16 @@ async fn hold_and_end_sign_ins(
     }))
 }
 
+/// Anonymises what is `held`, in the transaction that holds it: all of it or nothing.
+///
+/// A ticket loses its title, its notes and its messages, whoever wrote them, with the agents' drafts and what
+/// add-ons proposed there; its requester stays, when they are not anonymised too. Of a requester everything
+/// goes: what they wrote on the tickets of others too, where nothing else does. Their messages that wait in the
+/// inbox leave it, discarded, and no e-mail goes out to them any more. The identifiers of the messages go
+/// from those that answer them, and so do the events that say they were received, when add-ons have not had
+/// them yet.
+///
+/// Every message is read a few times to find these, however many are anonymised together.
 async fn empty(tx: &mut Transaction<'_, Postgres>, at: OffsetDateTime, held: Held) -> Result<()> {
     let Held {
         theirs,
@@ -889,17 +889,24 @@ async fn empty_messages(
     .bind(own)
     .execute(&mut **tx)
     .await?;
+    if messages.is_empty() && identifiers.is_empty() {
+        return Ok(messages);
+    }
+    // It reads every message. With many identifiers the time goes in comparing them: `= ANY` looks them up in a
+    // hash table, which `&&` does not, as long as the plan is made for them and not kept.
     sqlx::query(
         "UPDATE messages SET
              in_reply_to = CASE WHEN in_reply_to <> ALL($1) THEN in_reply_to END,
              \"references\" = ARRAY(SELECT id FROM unnest(\"references\") WITH ORDINALITY AS kept (id, place)
                                    WHERE id <> ALL($1) ORDER BY place),
              raw = NULL
-         WHERE in_reply_to = ANY($1) OR \"references\" && $1
+         WHERE in_reply_to = ANY($1)
+               OR EXISTS (SELECT 1 FROM unnest(\"references\") AS named (id) WHERE named.id = ANY($1))
                OR (raw IS NOT NULL AND ticket_id IN (SELECT ticket_id FROM messages WHERE id = ANY($2)))",
     )
     .bind(identifiers)
     .bind(&messages)
+    .persistent(false)
     .execute(&mut **tx)
     .await?;
     Ok(messages)

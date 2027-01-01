@@ -26,10 +26,10 @@ use crate::security_record::retention::remove_past;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What};
 
 const RETENTION: &str = "/api/admin/security-record/retention";
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(super) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A clock that says `at` until the test moves it.
-fn clock_at(at: &str) -> Clock {
+pub(super) fn clock_at(at: &str) -> Clock {
     let clock = Clock::test();
     clock.set_back((clock.now() - instant(&json!(at))).unsigned_abs());
     clock

@@ -190,6 +190,9 @@ enum Command {
     /// Anonymise requesters who left their customer.
     #[command(subcommand)]
     Requester(cli::RequesterCommand),
+    /// What is kept of people, and for how long.
+    #[command(subcommand)]
+    PersonalData(cli::PersonalDataCommand),
     /// Manage agents.
     #[command(subcommand)]
     Agent(cli::AgentCommand),
@@ -268,6 +271,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Requester(command) => {
             let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
             cli::requester(&db, command, input, out).await
+        }
+        Command::PersonalData(command) => {
+            cli::personal_data(&db, command, &mut std::io::stdout()).await
         }
         Command::Agent(command) => cli::agent(&db, command).await,
         Command::Role(command) => cli::role(&db, command).await,
@@ -435,6 +441,11 @@ async fn main() -> anyhow::Result<()> {
                 Duration::from_secs(60),
             ));
             tokio::spawn(security_record::retention::remove_past_every(
+                db.clone(),
+                clock::Clock::system(),
+                Duration::from_secs(60),
+            ));
+            tokio::spawn(anonymising::retention::anonymise_past_every(
                 db.clone(),
                 clock::Clock::system(),
                 Duration::from_secs(60),

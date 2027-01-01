@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::acting_agent::ActingAgent;
 use super::directory::AgentEntry;
 use super::{ApiError, AppState, Problem, optional_id};
+use crate::anonymising::retention::{self, resolved_past_retention};
 use crate::asset_states;
 use crate::auth::SignedIn;
 use crate::catalog;
@@ -163,6 +164,10 @@ pub struct TicketFilter {
     // A string parsed by the handler, so that a bad value is refused with a Problem body.
     #[param(value_type = Option<bool>)]
     at_risk: Option<String>,
+    /// `true` for only the resolved tickets that were never closed and are older than the retention time of
+    /// closed tickets, since they were resolved: they keep their texts until somebody closes them.
+    #[param(value_type = Option<bool>)]
+    resolved_past_retention: Option<String>,
     /// `updated`, the last changed first, which is the order when none is asked for; or `bench`,
     /// whose turn it is: open tickets by the longest wait, then waiting ones by the longest wait,
     /// then resolved ones by the latest, then closed ones by the latest, each by `turn_since`. The
@@ -204,14 +209,14 @@ pub const NEXT_CURSOR_HEADER: &str = "hd-next-cursor";
 /// The most tickets a page of the list holds, and how many it holds when no size is asked for.
 const PAGE_LIMIT: u16 = 200;
 
-/// Whether the `at_risk` parameter asks for the tickets at risk alone.
-fn only_at_risk(filter: Option<&str>) -> Result<bool, ApiError> {
+/// Whether the parameter `name` asks for some tickets alone.
+fn only(filter: Option<&str>, name: &str) -> Result<bool, ApiError> {
     match filter.map(str::trim) {
         None | Some("" | "false") => Ok(false),
         Some("true") => Ok(true),
-        Some(_) => Err(ApiError::BadRequest(
-            "the filter at_risk must be true or false".into(),
-        )),
+        Some(_) => Err(ApiError::BadRequest(format!(
+            "the filter {name} must be true or false"
+        ))),
     }
 }
 
@@ -567,7 +572,7 @@ macro_rules! bench_place {
     };
 }
 
-/// The query of the ticket list: `$1` to `$12` are the filters and the customer access, `$13` the
+/// The query of the ticket list: `$1` to `$14` are the filters and the customer access, `$15` the
 /// most rows to read; `$after`, empty for the first page, is ` AND ` what holds for the tickets
 /// after the place a later page starts at, in the order `$order`. The first page and the later
 /// ones are queries of their own, so that the database starts a later page at its place in the
@@ -605,17 +610,20 @@ macro_rules! list_query {
                     OR EXISTS (SELECT 1 FROM ticket_assets ta WHERE ta.ticket_id = t.id AND ta.asset_id = $10))
                AND ",
             topics::topic_or_under!("t.topic_id", "$11"),
-            " AND ($12::uuid[] IS NULL OR t.id = ANY($12))",
+            " AND ($12::uuid[] IS NULL OR t.id = ANY($12))
+              AND ($13::int IS NULL OR ",
+            resolved_past_retention!("$13", "$14"),
+            ")",
             $after,
             " ORDER BY ",
             $order,
-            " LIMIT $13"
+            " LIMIT $15"
         )
     };
 }
 
 /// The list's own order, the last changed first, and what comes after the place of a ticket last
-/// changed at `$14`, with the number `$15`.
+/// changed at `$16`, with the number `$17`.
 macro_rules! updated_order {
     () => {
         "t.updated_at DESC, t.number DESC"
@@ -623,7 +631,7 @@ macro_rules! updated_order {
 }
 const UPDATED_FIRST_PAGE: &str = list_query!("", updated_order!());
 const UPDATED_NEXT_PAGE: &str = list_query!(
-    " AND (t.updated_at, t.number) < ($14::timestamptz, $15::bigint)",
+    " AND (t.updated_at, t.number) < ($16::timestamptz, $17::bigint)",
     updated_order!()
 );
 
@@ -634,16 +642,16 @@ macro_rules! bench_order {
     };
 }
 
-/// What comes, in that order, after the place of a ticket of the group `$16` whose turn it is since
-/// `$14`, with the number `$15`.
+/// What comes, in that order, after the place of a ticket of the group `$18` whose turn it is since
+/// `$16`, with the number `$17`.
 macro_rules! after_bench_place {
     () => {
         concat!(
             " AND (",
             bench_order!(),
             ") > (",
-            bench_place!("$16::text", "$14::timestamptz"),
-            ", $15::bigint)"
+            bench_place!("$18::text", "$16::timestamptz"),
+            ", $17::bigint)"
         )
     };
 }
@@ -661,22 +669,22 @@ const BENCH_OPEN: &str = list_query!(
     bench_order!()
 );
 
-/// What comes after a place among the tickets whose agreed date has not passed on `$17`, or that
+/// What comes after a place among the tickets whose agreed date has not passed on `$19`, or that
 /// have none.
 const BENCH_NOT_PASSED: &str = list_query!(
     concat!(
         after_bench_place!(),
-        " AND (t.agreed_date < $17::date) IS NOT TRUE"
+        " AND (t.agreed_date < $19::date) IS NOT TRUE"
     ),
     bench_order!()
 );
 
-/// The tickets whose agreed date has passed on `$17`, after the one of the date `$16`, whose turn it
-/// is since `$14`, with the number `$15`. The index `tickets_waiting_for_a_date` (migration 0086)
+/// The tickets whose agreed date has passed on `$19`, after the one of the date `$18`, whose turn it
+/// is since `$16`, with the number `$17`. The index `tickets_waiting_for_a_date` (migration 0086)
 /// finds them.
 const BENCH_PASSED: &str = list_query!(
-    " AND t.agreed_date < $17::date
-      AND (t.agreed_date, t.turn_since, t.number) > ($16::date, $14::timestamptz, $15::bigint)",
+    " AND t.agreed_date < $19::date
+      AND (t.agreed_date, t.turn_since, t.number) > ($18::date, $16::timestamptz, $17::bigint)",
     "t.agreed_date, t.turn_since, t.number"
 );
 
@@ -756,7 +764,7 @@ async fn list_tickets(
     let limit = page_limit(filter.limit.as_deref())?;
     let after = Place::asked(filter.cursor.as_deref(), order)?;
     let now = state.clock.now();
-    let at_risk: Option<Vec<Uuid>> = if !only_at_risk(filter.at_risk.as_deref())? {
+    let at_risk: Option<Vec<Uuid>> = if !only(filter.at_risk.as_deref(), "at_risk")? {
         None
     } else if states.as_ref().is_some_and(|states| {
         !(states.contains(&TicketState::Open) || states.contains(&TicketState::Waiting))
@@ -768,6 +776,13 @@ async fn list_tickets(
         // they are found first and the pages are read among them.
         let at_risk = ticket_deadlines::at_risk_within(&state.db, &agent.customer_access, now);
         Some(at_risk.await?.into_keys().collect())
+    };
+
+    let past_retention = filter.resolved_past_retention.as_deref();
+    let past_retention: Option<i32> = if only(past_retention, "resolved_past_retention")? {
+        Some(retention::months(&state.db).await?)
+    } else {
+        None
     };
 
     let today = slas::today_if_known(&state.db, now).await?;
@@ -805,6 +820,8 @@ async fn list_tickets(
                 .bind(asset)
                 .bind(topic)
                 .bind(at_risk.as_deref())
+                .bind(past_retention)
+                .bind(now)
                 .bind(i64::try_from(left).unwrap_or(i64::MAX))
         };
         let after = |query, turn: Turn| filtered(query).bind(turn.since).bind(turn.number);

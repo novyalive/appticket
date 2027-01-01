@@ -5,6 +5,7 @@ import { AdminAddons } from './AdminAddons'
 import { AdminAgents } from './AdminAgents'
 import { AdminKinds } from './AdminKinds'
 import { AdminMail } from './AdminMail'
+import { AdminPersonalData } from './AdminPersonalData'
 import { AdminRemoteSessions } from './AdminRemoteSessions'
 import { AdminRoles } from './AdminRoles'
 import { AdminSecurityRecord } from './AdminSecurityRecord'
@@ -40,6 +41,7 @@ export const adminTabs = [
   { id: 'mail', label: 'admin.mail', permission: ['mail.view', 'slas.manage'], Screen: AdminMail },
   { id: 'remote-sessions', label: 'admin.remoteSessions', permission: null, Screen: AdminRemoteSessions },
   { id: 'security-record', label: 'admin.securityRecord', permission: 'security_record.view', Screen: AdminSecurityRecord },
+  { id: 'personal-data', label: 'admin.personalData', permission: 'personal_data.manage', Screen: AdminPersonalData },
   // Read by all of them; its screen lets who manages SLAs change it.
   { id: 'sla', label: 'admin.sla', permission: null, Screen: AdminSla, Item: SlaEditor },
 ] as const satisfies readonly Entry[]

@@ -75,7 +75,7 @@ impl fmt::Display for EntriesKept {
 const BATCH: i64 = 500;
 
 /// How long after an entry told of the entries removed another one may: some may go at every round.
-const TOLD_EVERY: time::Duration = time::Duration::hours(24);
+pub(crate) const TOLD_EVERY: time::Duration = time::Duration::hours(24);
 
 /// How long the entries of the activity record are kept.
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
@@ -113,6 +113,17 @@ pub struct RetentionNotConfirmed {
     removes: i64,
 }
 
+/// `months` in words.
+pub(crate) fn in_months(months: i32) -> String {
+    format!("{months} {}", if months == 1 { "month" } else { "months" })
+}
+
+/// Whether what the core did by itself is told now, the last time having been `told_at`: at most once every
+/// [`TOLD_EVERY`], and at once when the clock was put back since.
+pub(crate) fn is_told_again(told_at: Option<OffsetDateTime>, now: OffsetDateTime) -> bool {
+    told_at.is_none_or(|told_at| !(now - TOLD_EVERY..=now).contains(&told_at))
+}
+
 impl fmt::Display for RetentionNotConfirmed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let RetentionNotConfirmed {
@@ -120,10 +131,10 @@ impl fmt::Display for RetentionNotConfirmed {
             months,
             removes,
         } = self;
-        let unit = if *months == 1 { "month" } else { "months" };
+        let months = in_months(*months);
         write!(
             f,
-            "nothing was changed: keeping {of} for {months} {unit}, less than now, \
+            "nothing was changed: keeping {of} for {months}, less than now, \
              removes the entries that are older ({removes} at this moment), which cannot be undone; \
              to confirm it, send that number as removes"
         )
@@ -163,7 +174,7 @@ pub async fn removal(
     check(of, months)?;
     let removes = sqlx::query_scalar(
         "SELECT count(*) FROM security_record
-         WHERE security_record_retention_passed(at, $1, least($2, now())) AND category = ANY($3)",
+         WHERE retention_passed(at, $1, least($2, now())) AND category = ANY($3)",
     )
     .bind(months)
     .bind(now)
@@ -305,8 +316,7 @@ async fn tell_of_the_removed(db: &PgPool, clock: &Clock) -> sqlx::Result<()> {
         .filter(|(_, entries, _)| *entries > 0)
         .map(|(category, entries, _)| (category, entries))
         .collect();
-    let a_while_ago = told_at.is_none_or(|told_at| !(now - TOLD_EVERY..=now).contains(&told_at));
-    if of_each.is_empty() || !a_while_ago {
+    if of_each.is_empty() || !is_told_again(told_at, now) {
         return Ok(());
     }
     sqlx::query("UPDATE entries_removed SET entries = 0, told_at = $1")
@@ -347,7 +357,7 @@ async fn remove_batch(db: &PgPool, category: Category, now: OffsetDateTime) -> s
         "WITH removed AS (
              DELETE FROM security_record WHERE id = ANY(ARRAY(
                  SELECT id FROM security_record
-                 WHERE security_record_retention_passed(at, $1, least($2, now())) AND category = $4
+                 WHERE retention_passed(at, $1, least($2, now())) AND category = $4
                  ORDER BY at LIMIT $3))
              RETURNING kind)
          SELECT count(*), count(*) FILTER (WHERE kind <> $5) FROM removed",

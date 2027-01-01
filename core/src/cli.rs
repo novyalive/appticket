@@ -121,6 +121,47 @@ pub enum RequesterCommand {
     },
 }
 
+#[derive(Subcommand)]
+pub enum PersonalDataCommand {
+    /// Show whether closed tickets and departed requesters are anonymised by themselves, and after how
+    /// long. Who manages personal data changes it in Administration.
+    Retention,
+}
+
+/// `hd personal-data`.
+pub async fn personal_data(
+    db: &PgPool,
+    command: PersonalDataCommand,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    use crate::anonymising::retention::current;
+    use crate::security_record::retention::in_months;
+    let PersonalDataCommand::Retention = command;
+    let kept = current(db).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let months = in_months(kept.months);
+    if kept.waits_to_be_confirmed {
+        writeln!(
+            out,
+            "anonymising by itself waits to be confirmed in Administration: it is on since this installation was \
+             made, and there are older tickets or requesters; nothing is anonymised until then, and after it a \
+             ticket {months} after it was closed, and a requester {months} after they departed"
+        )?;
+    } else if kept.on {
+        writeln!(
+            out,
+            "anonymising by itself is on: a ticket {months} after it was closed, and a requester {months} \
+             after they departed, once no ticket of theirs has texts left"
+        )?;
+    } else {
+        writeln!(
+            out,
+            "anonymising by itself is off: closed tickets and departed requesters keep their data; the \
+             retention time that is set, {months}, counts once it is turned on in Administration"
+        )?;
+    }
+    Ok(())
+}
+
 /// `hd requester`, which reads the name that confirms it from `input`.
 pub async fn requester(
     db: &PgPool,

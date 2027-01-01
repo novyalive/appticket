@@ -41,8 +41,9 @@ const STARTING_TOPICS: [(&str, &str, &[Named]); 6] = [
 ];
 
 /// Applies the migrations the database does not have yet. A database that had none, a new help
-/// desk's, then gets the asset kinds and the topics a help desk starts with; one that was already
-/// there keeps its lists as they are, even empty. Gives the last migration that the database had before:
+/// desk's, then gets the asset kinds and the topics a help desk starts with, and anonymises by itself what is
+/// past its retention time; one that was already there keeps its lists as they are, even empty, and anonymises
+/// nothing until it is told to. Gives the last migration that the database had before:
 /// none for a new one.
 pub async fn apply(db: &PgPool) -> anyhow::Result<Option<i64>> {
     let before = last_applied(db).await?;
@@ -53,6 +54,9 @@ pub async fn apply(db: &PgPool) -> anyhow::Result<Option<i64>> {
     if before.is_none() {
         add_starting_asset_kinds(db).await?;
         add_starting_topics(db).await?;
+        crate::anonymising::retention::on_from_the_start(db, &crate::clock::Clock::system())
+            .await
+            .context("turning on the anonymising a new help desk starts with")?;
     }
     Ok(before)
 }

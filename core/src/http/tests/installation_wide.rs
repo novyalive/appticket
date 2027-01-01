@@ -1,11 +1,12 @@
 //! What belongs to the whole installation needs access to all customers, whatever the role allows
 //! (ADR 0012): add-ons and their conflicts, the state of the mail and of signing in, the record of
-//! remote sessions, the security record and its retention time, imports, asset kinds, topics, SLAs,
-//! the settings that go with them and the inbox time limit, turning figures per agent on and off
-//! and the record of it, creating, changing and retiring services, creating, offboarding and
-//! bringing back customers, registering their mail domains, sending announcements from a parent
-//! ticket and resolving its children, and removing passages from messages and notes. Managing agents
-//! and roles, which need it too, are walked in `customer_access`.
+//! remote sessions, the security record and its retention time, whether and when tickets and
+//! requesters are anonymised by themselves, imports, asset kinds, topics, SLAs, the settings that go
+//! with them and the inbox time limit, turning figures per agent on and off and the record of it,
+//! creating, changing and retiring services, creating, offboarding and bringing back customers,
+//! registering their mail domains, sending announcements from a parent ticket and resolving its
+//! children, and removing passages from messages and notes. Managing agents and roles, which need it
+//! too, are walked in `customer_access`.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -31,6 +32,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         }
         ("PUT", "/api/admin/security-record/retention") => {
             Some("change how long the activity record is kept")
+        }
+        ("GET" | "PUT", path) if path.starts_with("/api/admin/personal-data/retention") => {
+            Some("change whether and when tickets and requesters are anonymised by themselves")
         }
         ("PUT" | "DELETE", "/api/admin/security-record/syslog-server")
         | ("POST", "/api/admin/security-record/syslog-server/try") => {
@@ -77,7 +81,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 12] {
+async fn installation(admin: &Client) -> [Value; 13] {
     [
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
@@ -87,6 +91,7 @@ async fn installation(admin: &Client) -> [Value; 12] {
         admin.get("/api/inbox-time-limit").await,
         admin.get("/api/figures-per-agent/record").await,
         admin.get("/api/ticket-work-recording").await,
+        admin.get("/api/admin/personal-data/retention").await,
         admin.get("/api/admin/security-record/retention").await,
         admin.get("/api/admin/security-record/syslog-server").await,
         admin.get("/api/services").await,
@@ -243,6 +248,8 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/addons/live-details-order",
             "GET /api/admin/identity-provider",
             "GET /api/admin/mail",
+            "GET /api/admin/personal-data/retention",
+            "GET /api/admin/personal-data/retention/{months}",
             "GET /api/admin/remote-sessions",
             "GET /api/admin/security-record",
             "GET /api/admin/security-record/choices",
@@ -275,6 +282,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/admin/addons/live-details-order",
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
+            "PUT /api/admin/personal-data/retention",
             "PUT /api/admin/security-record/retention",
             "PUT /api/admin/security-record/syslog-server",
             "PUT /api/asset-kinds/{id}",

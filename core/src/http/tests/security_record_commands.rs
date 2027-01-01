@@ -29,6 +29,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "agent list",
             "customer list",
             "openapi",
+            "personal-data retention",
             "role list",
             "role permissions",
             "sign-in check --oidc-issuer --oidc-client-id --oidc-client-secret \
@@ -97,6 +98,7 @@ pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
         Command::Requester(command) => {
             cli::requester(db, command, &mut std::io::empty(), &mut Vec::new()).await
         }
+        Command::PersonalData(command) => cli::personal_data(db, command, &mut Vec::new()).await,
         Command::Agent(command) => cli::agent(db, command).await,
         Command::Role(command) => cli::role(db, command).await,
         Command::Addon(command) => cli::addon(db, command).await,

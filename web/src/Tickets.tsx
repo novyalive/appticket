@@ -150,6 +150,13 @@ export function TicketFilterBar({ filters, choices, onChange, onReset }: {
           <Pill pressed>{valueOf('atRisk')}</Pill>
         </Pills>
       )}
+      {/* Asked for by Administration, or by an address. */}
+      {filters.pastRetention && (
+        <Pills label={t('filters.retention')}>
+          <Pill pressed={false} onPress={() => setFilters({ pastRetention: false })}>{t('filters.retention.any')}</Pill>
+          <Pill pressed>{valueOf('pastRetention')}</Pill>
+        </Pills>
+      )}
       {!isOnSwitch(filters.assignee) && (
         <Pills label={t('filters.assignee')}>
           <Pill pressed={false} onPress={() => setFilters({ assignee: '' })}>{t('filters.anyone')}</Pill>

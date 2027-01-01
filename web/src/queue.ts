@@ -231,13 +231,13 @@ export interface FilterInForce {
 
 /**
  * The filter bar's filters that narrow the queue, in the bar's order: the states, when they are not
- * those of the list as it opens, the tickets at risk alone, another agent's tickets, the asset, the
+ * those of the list as it opens, the tickets at risk alone, those resolved and never closed, another agent's tickets, the asset, the
  * customer, its site, the topic and the words searched. Removing a customer removes its site too,
  * which is picked among the customer's.
  */
 export function filtersInForce(filters: TicketFilters): FilterInForce[] {
   const none = withoutBarFilters(filters)
-  const names = (['atRisk', 'assignee', 'asset', 'customer', 'site', 'topic', 'q'] as const)
+  const names = (['atRisk', 'pastRetention', 'assignee', 'asset', 'customer', 'site', 'topic', 'q'] as const)
     .filter((name) => filters[name] !== none[name])
   const states = ticketsHref({ ...none, states: filters.states }) !== ticketsHref(none)
   return [
@@ -278,7 +278,7 @@ export function emptyWords(filters: TicketFilters, t: I18n['t']): string {
       unassigned: () => t('bench.empty.unassignedFiltered', { everyones }),
       everyones: () => t('bench.empty.filtered'),
     }[whose]()
-    return filters.states.includes('closed') || filters.atRisk ? words : `${words} ${t('bench.empty.closedToo', past)}`
+    return filters.states.includes('closed') || filters.atRisk || filters.pastRetention ? words : `${words} ${t('bench.empty.closedToo', past)}`
   }
   if (inForce.length === 0) {
     return {

@@ -12,18 +12,22 @@ const agent = (permissions: Permission[], allCustomers = true) => ({
 
 const everything: Permission[] = [
   'agents.manage', 'roles.manage', 'catalog.manage', 'topics.manage', 'addons.manage', 'mail.view',
-  'security_record.view',
+  'security_record.view', 'personal_data.manage',
 ]
 const ids = (session: ReturnType<typeof agent>) => allowedAdminTabs(session).map((tab) => tab.id)
 
 describe('the tabs an agent sees', () => {
   it('all of them, in order, with every permission', () => {
     expect(ids(agent(everything))).toEqual(
-      ['agents', 'roles', 'kinds', 'topics', 'addons', 'mail', 'remote-sessions', 'security-record', 'sla'])
+      ['agents', 'roles', 'kinds', 'topics', 'addons', 'mail', 'remote-sessions', 'security-record', 'personal-data', 'sla'])
   })
 
   it('the activity record with its own permission, beside those that need none', () => {
     expect(ids(agent(['security_record.view']))).toEqual(['remote-sessions', 'security-record', 'sla'])
+  })
+
+  it('the retention time of personal data with its own permission, beside those that need none', () => {
+    expect(ids(agent(['personal_data.manage']))).toEqual(['remote-sessions', 'personal-data', 'sla'])
   })
 
   it.each([
