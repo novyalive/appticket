@@ -95,6 +95,8 @@ fn run_hd(mut command: Command) -> String {
 
 const AGENT: &str = "ada.admin@example.com";
 const PASSWORD: &str = "zabbix-test-password";
+/// The one the agent chooses in its place at the first sign-in.
+const CHOSEN_PASSWORD: &str = "a green ladder over the river";
 /// The add-on's name on the core.
 pub const ADDON: &str = "zabbix";
 
@@ -212,24 +214,36 @@ impl Core {
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        let signed_in = core
+        // The password was given by the command line: the first sign-in asks for another.
+        let under_way = core
             .http
             .post(format!("{}/api/session", core.url))
             .json(&json!({"email": AGENT, "password": PASSWORD}))
             .send()
             .await
             .unwrap();
-        assert!(signed_in.status().is_success(), "signing in");
-        // The session cookie is Secure: the tests send it back themselves over plain HTTP.
-        core.cookie = signed_in
-            .headers()
-            .get_all(reqwest::header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .find(|v| v.starts_with("hd_session="))
-            .and_then(|v| v.split(';').next())
-            .expect("a session cookie")
-            .to_owned();
+        // The cookies are Secure: the tests send them back themselves over plain HTTP.
+        let cookie = |answer: &reqwest::Response, name: &str| {
+            answer
+                .headers()
+                .get_all(reqwest::header::SET_COOKIE)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .find(|v| v.starts_with(name))
+                .and_then(|v| v.split(';').next())
+                .unwrap_or_else(|| panic!("no cookie {name} in {answer:?}"))
+                .to_owned()
+        };
+        let signed_in = core
+            .http
+            .put(format!("{}/api/session/under-way/password", core.url))
+            .header(reqwest::header::COOKIE, cookie(&under_way, "hd_sign_in="))
+            .json(&json!({"new_password": CHOSEN_PASSWORD}))
+            .send()
+            .await
+            .unwrap();
+        assert!(signed_in.status().is_success(), "choosing a password");
+        core.cookie = cookie(&signed_in, "hd_session=");
         core
     }
 

@@ -2587,7 +2587,10 @@ export interface paths {
         get: operations["current_session"];
         put?: never;
         /**
-         * Signs an agent in and sets the session cookie.
+         * Signs an agent in and sets the session cookie. With something left to do before, such as choosing a
+         *     password in place of one given by someone else, the agent is not signed in yet: the answer is 200 with
+         *     the step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens
+         *     nothing but the steps and lasts 10 minutes. The last step sets the session cookie.
          * @description Repeated failures for the e-mail or from the same address are slowed, then refused for a
          *     while (`Retry-After` says how long) without the password being checked. While local sign-in is
          *     off every attempt is refused before anything is checked, the same way for every account.
@@ -2595,7 +2598,7 @@ export interface paths {
         post: operations["sign_in"];
         /**
          * Signs the agent out of the help desk, and says where the browser goes to sign out of the
-         *     identity provider too.
+         *     identity provider too. Ends a sign-in under way as well, for who leaves it before its last step.
          */
         delete: operations["sign_out"];
         options?: never;
@@ -2674,7 +2677,8 @@ export interface paths {
         /**
          * Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
          *     without a local password, and for a new password that is too short, too long or easily guessed, or
-         *     that contains the agent's name, their e-mail or the help desk's name: `code` says which.
+         *     that contains the agent's name, their e-mail or the help desk's name, or is the one they were given by
+         *     someone else: `code` says which.
          * @description A wrong current password (403) counts as a failed sign-in of the agent's account and from the
          *     address, and failed sign-ins count here: past the limits the change is slowed, then refused for
          *     a while (`Retry-After` says how long) without the password being checked.
@@ -2721,6 +2725,31 @@ export interface paths {
          */
         get: operations["time_left"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/under-way/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Chooses the agent's own password in place of the one given by someone else, the step of a sign-in under
+         *     way that `choose_password` names, and signs them in when nothing is left. Refused (409) for a password
+         *     that is too short, too long or easily guessed, that contains the agent's name, their e-mail or the help
+         *     desk's name, or that is the one given: `code` says which, and the sign-in goes on.
+         * @description Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used,
+         *     after 20 tries, and when the password changes, the agent is deactivated or local sign-in is switched
+         *     off. The agent then signs in again.
+         */
+        put: operations["choose_password"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4647,6 +4676,9 @@ export interface components {
             id: string;
             name: string;
         };
+        ChosenPassword: {
+            new_password: string;
+        };
         /** @description The SLA an agent chooses for a customer. */
         ChosenSla: {
             /** @enum {string} */
@@ -6056,7 +6088,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -6695,6 +6727,16 @@ export interface components {
         SignInRequest: {
             email: string;
             password: string;
+        };
+        /**
+         * @description What is left to do before the agent is signed in.
+         * @enum {string}
+         */
+        SignInStep: "choose_password";
+        /** @description A sign-in whose password was right and that has steps left: the agent is not signed in yet. */
+        SignInUnderWay: {
+            /** @description What to do next: `choose_password` with `PUT /api/session/under-way/password`. */
+            next_step: components["schemas"]["SignInStep"];
         };
         /** @description What is left to do once the help desk's session has ended. */
         SignedOut: {
@@ -14821,6 +14863,16 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The password is right, and a step is left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInUnderWay"];
+                };
+            };
+            /** @description Signed in */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -15076,6 +15128,53 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    choose_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChosenPassword"];
+            };
+        };
+        responses: {
+            /** @description The password is changed, and a step is left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInUnderWay"];
+                };
+            };
+            /** @description Signed in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

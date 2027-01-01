@@ -27,6 +27,7 @@ export interface Messages {
   "error.passwordHasEmail": { plural: false; placeholders: never; tags: never }
   "error.passwordHasHelpDeskName": { plural: false; placeholders: never; tags: never }
   "error.passwordEasilyGuessed": { plural: false; placeholders: never; tags: never }
+  "error.passwordSameAsGiven": { plural: false; placeholders: never; tags: never }
   "error.slaNameMissing": { plural: false; placeholders: never; tags: never }
   "error.slaNameTooLong": { plural: false; placeholders: never; tags: never }
   "error.slaNameNotOnOneLine": { plural: false; placeholders: never; tags: never }
@@ -72,6 +73,13 @@ export interface Messages {
   "signIn.refused.failed": { plural: false; placeholders: never; tags: never }
   "signIn.ended.inactivity": { plural: false; placeholders: never; tags: never }
   "signIn.ended.maximum": { plural: false; placeholders: never; tags: never }
+  "signIn.startsAgain.left": { plural: false; placeholders: never; tags: never }
+  "signIn.startsAgain.ended": { plural: false; placeholders: never; tags: never }
+  "signIn.choose.title": { plural: false; placeholders: never; tags: never }
+  "signIn.choose.why": { plural: false; placeholders: never; tags: never }
+  "signIn.choose.hint": { plural: true; placeholders: "count"; tags: never }
+  "signIn.choose.submit": { plural: false; placeholders: never; tags: never }
+  "signIn.choose.back": { plural: false; placeholders: never; tags: never }
   "desk.sections": { plural: false; placeholders: never; tags: never }
   "desk.tickets": { plural: false; placeholders: never; tags: never }
   "desk.inbox": { plural: false; placeholders: never; tags: never }

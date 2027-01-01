@@ -1,10 +1,12 @@
 // The signed-in agent's own account: who they are, their role, changing their password if they have
 // a local one, whether their work on tickets is recorded, and the switch of the single-key shortcuts.
-import { useId, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { changeOwnPassword, notFromOwnPages, Refused } from './api/client'
 import { Avatar } from './Avatar'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
+import { invalidPassword, minPasswordLength, type InvalidPassword } from './newPassword'
+import { InvalidPasswordProblem, NewPasswordFields } from './NewPasswordFields'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { useSession } from './session'
@@ -12,9 +14,6 @@ import { SingleKeysSwitch } from './SingleKeysSwitch'
 import { OwnTicketWork } from './TicketWorkRecording'
 import { useToast } from './toastContext'
 import { useAction } from './useAction'
-
-/** The shortest password the core accepts; the rest of the rule is the core's to judge. */
-const minPasswordLength = 12
 
 export function Account({ toShortcuts, onSignedOut }: {
   /** Whether the address leads to the switch of the single-key shortcuts. */
@@ -46,9 +45,6 @@ export function Account({ toShortcuts, onSignedOut }: {
   )
 }
 
-/** What is wrong with the new password before asking the core; null when nothing is. */
-type Invalid = 'short' | 'mismatch' | null
-
 function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
   const { t } = useI18n()
   const action = useAction(onSignedOut)
@@ -56,14 +52,13 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [repeat, setRepeat] = useState('')
-  const [invalid, setInvalid] = useState<Invalid>(null)
+  const [invalid, setInvalid] = useState<InvalidPassword>(null)
   const [done, setDone] = useState(false)
-  const id = useId()
 
   function submit(event: FormEvent) {
     event.preventDefault()
     setDone(false)
-    const problem: Invalid = next.length < minPasswordLength ? 'short' : next !== repeat ? 'mismatch' : null
+    const problem = invalidPassword(next, repeat)
     setInvalid(problem)
     if (problem) {
       action.clear()
@@ -87,21 +82,9 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
           <input type="password" autoComplete="current-password" required value={current}
             onChange={(e) => setCurrent(e.target.value)} />
         </label>
-        <label>
-          {t('account.newPassword')}
-          <input type="password" autoComplete="new-password" required value={next}
-            aria-describedby={`${id}-hint`} onChange={(e) => setNext(e.target.value)} />
-        </label>
-        <p className="hint" id={`${id}-hint`}>{t('account.passwordHint', { count: minPasswordLength })}</p>
-        <label>
-          {t('account.repeatPassword')}
-          <input type="password" autoComplete="new-password" required value={repeat}
-            onChange={(e) => setRepeat(e.target.value)} />
-        </label>
-        {invalid === 'short' && (
-          <p className="error" role="alert">{t('account.tooShort', { count: minPasswordLength })}</p>
-        )}
-        {invalid === 'mismatch' && <p className="error" role="alert">{t('account.mismatch')}</p>}
+        <NewPasswordFields next={next} repeat={repeat} onNext={setNext} onRepeat={setRepeat}
+          hint={t('account.passwordHint', { count: minPasswordLength })} />
+        <InvalidPasswordProblem invalid={invalid} />
         <NotChanged error={action.error} />
         {/* The toast says it, and goes; the line stays, and is not said twice to screen readers. */}
         {done && <p className="done">{t('account.changed')}</p>}

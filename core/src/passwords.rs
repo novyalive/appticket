@@ -51,6 +51,8 @@ pub enum PasswordRefused {
     HasHelpDeskName,
     /// A common one or close to it, or made of what is tried first.
     EasilyGuessed,
+    /// The one given to the agent, whom it is theirs to replace.
+    SameAsGiven,
 }
 
 impl fmt::Display for PasswordRefused {
@@ -77,6 +79,9 @@ impl fmt::Display for PasswordRefused {
                  words, repetitions, sequences or dates. Choose another, such as a phrase of four or \
                  more words that do not usually go together",
             ),
+            PasswordRefused::SameAsGiven => {
+                f.write_str("this is the password you were given: choose one of your own")
+            }
         }
     }
 }

@@ -47,6 +47,20 @@ hours after you signed in: one hour and ten hours, unless whoever runs the help 
 otherwise. The UI warns you before, and lets you stay signed in when it is for inactivity. What you
 were writing on a ticket is kept as your draft.
 
+## Your first sign-in
+
+A password that someone else gave you, when they added you, reset yours or set it from the command line,
+serves to sign in once. The help desk then asks you to **Choose your own password**, which follows
+[the rule below](#your-password) and is not the one you were given, and signs you in. From then on you
+sign in with yours.
+
+You have 10 minutes from the password to the new one, and 20 tries. After that, or if you reload the page
+meanwhile, you start again from your e-mail and the password you were given. If your password is reset
+again in the meantime, sign in with the latest.
+
+If you sign in through the identity provider, nothing of this is asked of you, even when you have a local
+password too: only signing in with that one, when someone else has set it, asks for another.
+
 ## Your password
 
 If you sign in with a password of the help desk's, you change it in **Your account**, giving the

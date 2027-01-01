@@ -8,7 +8,8 @@ managed from the [command line](../deploy.md#agents-and-roles).
 
 Whoever manages agents adds them, changes their role, resets their password, deactivates and
 reactivates them. The first password, and one that is reset, is generated and shown once, to pass on; the
-agent then chooses their own by [the rule for passwords](README.md#your-password). You act only on agents whose role
+agent then has to choose their own [at the first sign-in with it](README.md#your-first-sign-in), by
+[the rule for passwords](README.md#your-password). You act only on agents whose role
 allows nothing beyond your own, and only an Administrator acts on Administrators. You do not reset
 your own password: you change it in **Your account**, giving the current one.
 
@@ -164,7 +165,8 @@ syslog server gets it, and has a **severity**, by what happened alone:
 
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
-- **Signed in**, with a local password or through the identity provider, and **Signed out**. A session
+- **Signed in**, with a local password or through the identity provider, and **Signed out**. An agent who
+  has to choose a password first has signed in once they have: until then there is no entry. A session
   that ends on its own, after a time without activity or at its maximum, has no entry.
 - **Sign-in failed**: the password was wrong, the agent has no local password or is deactivated, or the
   identity provider said who it was and the help desk did not let them in. A wrong current password, when
@@ -192,7 +194,8 @@ identity provider or as it starts. Under what happened, the entry says what it w
 - **Agents**: added, also at their first sign-in through the identity provider; edited, which is their
   name or e-mail address, also when they come from the identity provider; given another role;
   deactivated and reactivated.
-- **How agents sign in**: password changed by the agent, reset by someone else, or removed; identity
+- **How agents sign in**: password changed by the agent, also at their first sign-in, reset by
+  someone else, or removed; identity
   linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password.
 - **Roles**: added; renamed; given other permissions, with those added and removed; made the default for
   new agents; removed.

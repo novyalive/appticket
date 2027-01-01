@@ -25,7 +25,8 @@ First steps, with the `hd` command inside the core's pod (docs/deploy.md has the
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "hd.coreName" . }} -- hd customer add "<help desk>" --help-desk --domain <domain>
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "hd.coreName" . }} -- hd agent add <agent e-mail> --name "<name>"
 
-The first agent gets the Administrator role and can add the others under Administration.
+The first agent gets the Administrator role and can add the others under Administration. The password
+printed is replaced at the first sign-in, which asks for one of their own.
 {{- $databaseSource := include "hd.databaseSource" . }}
 {{- if eq $databaseSource "cloudnativepg" }}
 

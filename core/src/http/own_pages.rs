@@ -80,9 +80,9 @@ fn only<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a HeaderValue
     values.next().filter(|_| values.next().is_none())
 }
 
-/// Refuses a request that comes with an agent's or a requester's session, changes something and
-/// was started by another site, before anything of it is read. The session need not be live: that
-/// takes the database to know.
+/// Refuses a request that comes with an agent's or a requester's session, or with a sign-in under way,
+/// changes something and was started by another site, before anything of it is read. The session need not
+/// be live: that takes the database to know.
 pub(super) async fn required(
     State(own_origin): State<OwnOrigin>,
     request: Request,
@@ -109,7 +109,11 @@ pub(super) async fn required(
 
 fn has_session(headers: &HeaderMap) -> bool {
     let jar = CookieJar::from_headers(headers);
-    [crate::auth::SESSION_COOKIE, crate::portal::SESSION_COOKIE]
-        .iter()
-        .any(|name| jar.get(name).is_some())
+    [
+        crate::auth::SESSION_COOKIE,
+        crate::sign_in_under_way::COOKIE,
+        crate::portal::SESSION_COOKIE,
+    ]
+    .iter()
+    .any(|name| jar.get(name).is_some())
 }

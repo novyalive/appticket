@@ -246,20 +246,32 @@ export async function currentAgent(ownRefresh: OwnRefresh = false): Promise<Agen
 }
 
 /**
- * Whether the agent is signed in; `wrong` when the e-mail or the password is wrong,
+ * Whether the agent is signed in, or the step that is left to do first, which leaves them not signed in
+ * yet; `wrong` when the e-mail or the password is wrong,
  * `tooManyFailures` when too many sign-ins failed and attempts are refused for a while,
  * `localSignInOff` when local sign-in has been switched off.
  */
-export async function signIn(email: string, password: string): Promise<'signedIn' | 'wrong' | 'tooManyFailures' | 'localSignInOff'> {
+export async function signIn(email: string, password: string): Promise<'signedIn' | Schemas['SignInStep'] | 'wrong' | 'tooManyFailures' | 'localSignInOff'> {
   try {
-    await call('POST', '/api/session', { email, password })
-    return 'signedIn'
+    const response = await call('POST', '/api/session', { email, password })
+    if (response.status !== 200) return 'signedIn'
+    const underWay = (await response.json()) as Schemas['SignInUnderWay']
+    return underWay.next_step
   } catch (error) {
     if (error instanceof Unauthorized) return 'wrong'
     if (error instanceof Refused && error.status === 429) return 'tooManyFailures'
     if (error instanceof Refused && error.code === 'local_sign_in_off') return 'localSignInOff'
     throw error
   }
+}
+
+/**
+ * Chooses the agent's own password in place of the one given by someone else, the step `choose_password`
+ * of a sign-in under way, and signs them in. Refused (409) when the new one does not follow the rule or is
+ * the one given, with a code that says why; `Unauthorized` when the sign-in is no longer under way.
+ */
+export async function choosePassword(newPassword: string): Promise<void> {
+  await call('PUT', '/api/session/under-way/password', { new_password: newPassword })
 }
 
 /** How agents can sign in: asked before anyone is signed in. */
@@ -274,7 +286,7 @@ export function signInOptions(): Promise<Schemas['SignInOptions']> {
 export const identityProviderSignIn = '/api/session/identity-provider'
 
 /**
- * Ends the agent's session. For one opened through an identity provider that offers it, returns
+ * Ends the agent's session, or a sign-in under way. For one opened through an identity provider that offers it, returns
  * where to send the browser so that the provider ends its session too and sends it back to the
  * sign-in page; null when only the help desk's session ended.
  */

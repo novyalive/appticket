@@ -22,6 +22,7 @@ import { AssetList } from './AssetList'
 import { AssetPage } from './AssetPage'
 import { Bar } from './Bar'
 import { Bench } from './Bench'
+import { ChoosePassword } from './ChoosePassword'
 import { CustomerPage, Customers } from './Customers'
 import type { FindOpen } from './Find'
 import type { Action } from './findRules'
@@ -48,6 +49,7 @@ import { ServicePage, Services } from './Services'
 import { SessionContext, type Session } from './session'
 import { useSessionEnd, type Deadlines, type EndReason } from './sessionEnd'
 import { SessionWarnings } from './SessionWarnings'
+import { noteStep, stepWasLeft } from './signInUnderWay'
 import { Statistics } from './Statistics'
 import { chooseTheme, otherTheme } from './theme'
 import { ThemeSwitcher } from './ThemeSwitcher'
@@ -71,7 +73,10 @@ function App() {
 
   useEffect(() => {
     currentAgent().then((signedIn) => {
-      if (signedIn) returnToWhereSignInStarted()
+      if (signedIn) {
+        returnToWhereSignInStarted()
+        noteStep(false)
+      }
       setAgent(signedIn)
     }, () => setUnreachable(true))
   }, [])
@@ -172,12 +177,23 @@ const endedMessages = {
   maximum: 'signIn.ended.maximum',
 } as const
 
+/** Why a sign-in that had a step left starts again. */
+const startsAgainMessages = {
+  left: 'signIn.startsAgain.left',
+  ended: 'signIn.startsAgain.ended',
+} as const
+
 function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (agent: Agent) => void }) {
   const { t } = useI18n()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [failed, setFailed] = useState<'wrong' | 'tooManyFailures' | 'localSignInOff' | 'notFromOwnPages' | 'unreachable' | null>(null)
   const [busy, setBusy] = useState(false)
+  // Whether the password was right and another is to be chosen first.
+  const [choosing, setChoosing] = useState(false)
+  // Why a sign-in with a step left starts again: the page was left, or the core ended it.
+  const [startsAgain, setStartsAgain] = useState<'left' | 'ended' | null>(() => stepWasLeft() ? 'left' : null)
+  const passwordField = useRef<HTMLInputElement>(null)
   // Read while the address still has it: React may call this twice, which reads the same.
   const [providerError] = useState(providerErrorInAddress)
   // undefined: still asking the core; null: no answer, and the page offers the password only.
@@ -191,19 +207,45 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
 
   useEffect(() => {
     dropProviderErrorFromAddress()
+    noteStep(false)
     void askOptions()
   }, [askOptions])
+
+  async function enter() {
+    const agent = await currentAgent()
+    noteStep(false)
+    if (agent) onSignedIn(agent)
+  }
+
+  /** Goes back from a step to the e-mail, which stays, and the password, where the keyboard goes. */
+  function startAgain(why: 'ended' | null) {
+    noteStep(false)
+    setStartsAgain(why)
+    setChoosing(false)
+    if (why) void askOptions()
+  }
+
+  // Back from a step: the page is new, and the keyboard with it.
+  const wasChoosing = useRef(false)
+  useEffect(() => {
+    if (wasChoosing.current && !choosing) passwordField.current?.focus()
+    wasChoosing.current = choosing
+  }, [choosing])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const from = document.activeElement
     setBusy(true)
     setFailed(null)
+    setStartsAgain(null)
     try {
       const outcome = await signIn(email, password)
       if (outcome === 'signedIn') {
-        const agent = await currentAgent()
-        if (agent) onSignedIn(agent)
+        await enter()
+      } else if (outcome === 'choose_password') {
+        setPassword('')
+        noteStep(true)
+        setChoosing(true)
       } else {
         setFailed(outcome)
         // Switched off since the page asked: it now offers what is left, and the keyboard, which was
@@ -217,12 +259,26 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
     }
   }
 
+  if (choosing) {
+    return (
+      <main className="center">
+        <ChoosePassword email={email} onDone={enter} onEnded={() => startAgain('ended')}
+          onBack={() => {
+            // What is left of it ends on its own where the core cannot be reached.
+            void signOut().catch(() => undefined)
+            startAgain(null)
+          }} />
+      </main>
+    )
+  }
+
   return (
     <main className="center">
       <form className="sign-in" onSubmit={submit}>
         <h1>{t('app.title')}</h1>
-        {ended && !providerError && <p className="notice" role="status">{t(endedMessages[ended])}</p>}
+        {ended && !providerError && !startsAgain && <p className="notice" role="status">{t(endedMessages[ended])}</p>}
         {providerError && <p className="error" role="alert">{t(providerErrors[providerError])}</p>}
+        {startsAgain && !providerError && <p className="notice" role="alert">{t(startsAgainMessages[startsAgain])}</p>}
         {provider !== null && (
           <>
             <a id={`${id}-provider`} className={localSignIn ? 'button provider' : 'button provider only'}
@@ -244,7 +300,7 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
             </label>
             <label>
               {t('signIn.password')}
-              <input type="password" autoComplete="current-password" required value={password}
+              <input ref={passwordField} type="password" autoComplete="current-password" required value={password}
                 onChange={(e) => setPassword(e.target.value)} />
             </label>
           </>

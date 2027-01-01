@@ -457,13 +457,22 @@ agent_password=$(sed -n 's/^password: //p' "$work/agent.txt")
 [ -n "$agent_password" ] || fail "hd agent add printed no password: $(cat "$work/agent.txt")"
 ok "hd agent add, as the guide gives it, printed the first agent's password"
 
-# The session cookie is Secure, which curl does not send back over http: it is read from the
-# headers and sent as one, as a browser does to localhost.
+# The cookies are Secure, which curl does not send back over http: they are read from the headers
+# and sent as one, as a browser does to localhost. The password was given, so the sign-in goes on with
+# a password of the agent's own, as the guide says.
 status=$(curl -sS -o "$work/answer.txt" -D "$work/headers.txt" -w '%{http_code}' \
   -H 'Content-Type: application/json' \
   --data "{\"email\":\"agent@example.com\",\"password\":\"$agent_password\"}" \
   "http://127.0.0.1:$port/api/session")
-[ "$status" = 204 ] || fail "the sign-in was answered $status: $(cat "$work/answer.txt")"
+[ "$status" = 200 ] && grep -qF '"next_step":"choose_password"' "$work/answer.txt" \
+  || fail "the first sign-in was answered $status: $(cat "$work/answer.txt")"
+under_way=$(tr -d '\r' < "$work/headers.txt" | sed -n 's/^[Ss]et-[Cc]ookie: hd_sign_in=\([^;]*\).*/\1/p')
+[ -n "$under_way" ] || fail "the sign-in under way has no cookie: $(cat "$work/headers.txt")"
+status=$(curl -sS -o "$work/answer.txt" -D "$work/headers.txt" -w '%{http_code}' -X PUT \
+  -H "Cookie: hd_sign_in=$under_way" -H 'Content-Type: application/json' \
+  --data '{"new_password":"four blue lanterns on the pier"}' \
+  "http://127.0.0.1:$port/api/session/under-way/password")
+[ "$status" = 204 ] || fail "choosing a password was answered $status: $(cat "$work/answer.txt")"
 token=$(tr -d '\r' < "$work/headers.txt" | sed -n 's/^[Ss]et-[Cc]ookie: hd_session=\([^;]*\).*/\1/p')
 [ -n "$token" ] || fail "the sign-in set no session cookie: $(cat "$work/headers.txt")"
 status=$(curl -sS -o "$work/session.json" -w '%{http_code}' -H "Cookie: hd_session=$token" \
@@ -472,7 +481,7 @@ status=$(curl -sS -o "$work/session.json" -w '%{http_code}' -H "Cookie: hd_sessi
 grep -qF '"email":"agent@example.com"' "$work/session.json" \
   && grep -qF '"administrator":true' "$work/session.json" \
   || fail "the session is not the first agent's, an administrator: $(cat "$work/session.json")"
-ok "signed in through the port-forward as the first agent, an administrator"
+ok "signed in through the port-forward as the first agent, an administrator, with a password of their own"
 stop_forward
 
 step "1d. Restore as the guide does: a broken dump changes nothing, a good one leaves nothing added after it"

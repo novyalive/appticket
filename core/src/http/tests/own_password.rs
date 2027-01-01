@@ -38,9 +38,9 @@ pub(super) async fn another_session(api: &Client, email: &str, password: &str) -
     Client::with_cookie(api.state.clone(), set_cookie.split(';').next().unwrap())
 }
 
-/// Ada, another agent with a local password.
+/// Ada, another agent with a local password, which she has chosen.
 pub(super) async fn add_ada(db: &PgPool) -> Uuid {
-    crate::agents::add(
+    let ada = crate::agents::add(
         db,
         crate::passwords::turn_for_tests().await,
         crate::security_record::Recording::command_line(),
@@ -50,8 +50,9 @@ pub(super) async fn add_ada(db: &PgPool) -> Uuid {
         Some(ADAS_PASSWORD),
     )
     .await
-    .unwrap()
-    .id
+    .unwrap();
+    crate::agents::count_passwords_as_chosen(db).await;
+    ada.id
 }
 
 async fn signed_in(client: &Client) -> bool {
@@ -268,7 +269,7 @@ async fn an_agent_does_not_reset_their_own_password(db: PgPool) {
     .unwrap();
     assert!(!signed_in(&api).await);
     let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], MARCO, NEW).await;
-    assert_eq!(sign_in.status, StatusCode::NO_CONTENT);
+    assert_eq!(sign_in.status, StatusCode::OK, "right, and to be replaced");
 }
 
 /// A change under way when another agent resets the password is refused as from a session that has
@@ -288,7 +289,7 @@ async fn a_change_under_way_does_not_undo_a_reset_password(db: PgPool) {
     }
     let given = reset.1["password"].as_str().unwrap();
     let sign_in = sign_in_from(&api.state, "198.51.100.4", &[], ADA, given).await;
-    assert_eq!(sign_in.status, StatusCode::NO_CONTENT);
+    assert_eq!(sign_in.status, StatusCode::OK, "right, and to be replaced");
 }
 
 /// So is one under way when the agent is deactivated: reactivated, they have the password they

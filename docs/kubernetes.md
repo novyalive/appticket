@@ -349,10 +349,11 @@ only checks that the port answers.
    kubectl -n helpdesk exec deploy/hd-core -- hd agent add agent@example.com --name "Ada Agent"
    ```
 
-4. Sign in with that address and password.
+4. Sign in with that address and password. The page then asks for a password of the agent's own, in
+   place of the one printed ([Your first sign-in](guide/README.md#your-first-sign-in)), and signs them in.
 
-The agent changes the password on their account page, which their name at the top of the UI
-opens; `hd agent set-password` sets another from the command line
+From then on the agent changes the password on their account page, which their name at the top of the
+UI opens; `hd agent set-password` sets another from the command line, to be replaced in the same way
 ([Agents and roles](deploy.md#agents-and-roles)). [First steps](deploy.md#first-steps) goes on
 from there without its `hd agent add`, since the first agent is the one added here: the help
 desk's own organization and its mail domain, the other agents and their roles, signing in through

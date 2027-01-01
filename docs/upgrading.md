@@ -81,6 +81,11 @@ the one before may not run on the database they leave: going back then means res
   than 128 characters ([the rule](guide/README.md#your-password)). Those there already go on working,
   and the generated ones are always taken. The help desk's name is that of its own organization and
   `HD_MAIL_FROM_NAME`.
+- **A password set by someone else is replaced at the first sign-in with it.** Whoever signs in with a password
+  given by another agent, or set with `hd agent add` or `hd agent set-password`, chooses their own before
+  anything else ([the guide](guide/README.md#your-first-sign-in)). It holds for the passwords set from now on:
+  those there already count as chosen by their agents, and the upgrade asks nobody for a new one. Agents who
+  sign in through the identity provider are asked for nothing.
 - The core works out few passwords at a time, up to four and at most half of the processors, each in about
   20 MiB of memory. When many agents sign in at the same moment, the sign-ins over that wait a little and
   hold back no other request.
@@ -200,7 +205,16 @@ the one before may not run on the database they leave: going back then means res
   `PUT /api/session/password` answers 409 with a `code`, one of `password_too_short`, `password_too_long`,
   `password_has_name`, `password_has_email`, `password_has_help_desk_name` and `password_easily_guessed`;
   `hd agent add` and `hd agent set-password` fail and say why, and nothing changes. The requests that
-  carry a password, those to `/api/session` and `/api/session/password`, are at most 4 KiB.
+  carry a password, those to `/api/session`, `/api/session/password` and
+  `/api/session/under-way/password`, are at most 4 KiB.
+- **A script that signs in with a password it was given has to replace it first.** `POST /api/session` then
+  answers 200 with `{"next_step": "choose_password"}` and the cookie `hd_sign_in`, not 204 and the cookie of
+  the session. The script sends that cookie with `PUT /api/session/under-way/password` and
+  `{"new_password": "…"}` within 10 minutes: 204 comes with the session's cookie, 409 with a `code` when
+  the password is refused, which is also `password_same_as_given` for the one it was given. From then on it
+  signs in with the new one, which answers 204 as before. To leave a script as it is, sign in once by hand with the password it
+  was given and give it the one you choose. Scripts whose agent had its password before the upgrade go on
+  working.
 - **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
   (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
   the URL, switches add-ons on and off and sets their order for live details as before. In Administration

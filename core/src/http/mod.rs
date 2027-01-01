@@ -29,7 +29,8 @@ use crate::pages::Before;
 use crate::passwords::{PasswordRefused, Passwords, Turn};
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
-use crate::sign_in_limits::{Attempt, CountedAttempt, SignInLimits};
+use crate::sign_in_limits::{Attempt, Checked, CountedAttempt, SignInLimits};
+use crate::sign_in_under_way::{self, SignIn, SignInStep};
 use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::spreadsheet::Language;
@@ -81,10 +82,12 @@ pub use own_pages::OwnOrigin;
             cookie `hd_session`. A request that also carries the header `hd-refresh`, with any \
             value, is one the UI makes on its own, such as a periodic refresh: it needs a live \
             session, on every route, but is no activity of the agent's and does not keep the \
-            session open (ADR 0013).\n\nA requester's requests to the portal's API, under \
+            session open (ADR 0013).\n\nA sign-in whose password was right and that has steps left \
+            carries the cookie `hd_sign_in` instead, which opens only the routes under \
+            `/api/session/under-way`.\n\nA requester's requests to the portal's API, under \
             `/api/portal`, carry the session cookie `hd_portal_session` instead, which the \
             browser sends there only; each cookie opens its own API and not the other. The \
-            header `hd-refresh` means the same there.\n\nA request with either cookie that changes \
+            header `hd-refresh` means the same there.\n\nA request with any of these cookies that changes \
             something (any method but GET, HEAD and OPTIONS) is taken only from the \
             installation's own pages, on every route: one that the browser says another site \
             started, in `Sec-Fetch-Site` or, without it, in `Origin`, is refused (403) with the \
@@ -595,6 +598,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             OpenApiRouter::new()
                 .routes(routes!(current_session, sign_in, sign_out))
                 .routes(routes!(change_password))
+                .routes(routes!(choose_password))
                 .layer(DefaultBodyLimit::max(PASSWORD_BODY_LIMIT)),
         )
         .routes(routes!(time_left))
@@ -775,6 +779,7 @@ impl IntoResponse for ApiError {
                     PasswordRefused::HasEmail => ProblemCode::PasswordHasEmail,
                     PasswordRefused::HasHelpDeskName => ProblemCode::PasswordHasHelpDeskName,
                     PasswordRefused::EasilyGuessed => ProblemCode::PasswordEasilyGuessed,
+                    PasswordRefused::SameAsGiven => ProblemCode::PasswordSameAsGiven,
                 });
                 (StatusCode::CONFLICT, why.to_string())
             }
@@ -1120,6 +1125,8 @@ pub enum ProblemCode {
     /// A password that is a common one or close to it, or made of few words, repetitions, sequences or
     /// dates.
     PasswordEasilyGuessed,
+    /// A password that an agent was given by someone else, chosen in its own place.
+    PasswordSameAsGiven,
     /// A shorter retention time of the activity record sent without the number of entries it removes,
     /// or with a smaller one.
     RetentionNotConfirmed,
@@ -1324,7 +1331,8 @@ struct PasswordChange {
 
 /// Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent
 /// without a local password, and for a new password that is too short, too long or easily guessed, or
-/// that contains the agent's name, their e-mail or the help desk's name: `code` says which.
+/// that contains the agent's name, their e-mail or the help desk's name, or is the one they were given by
+/// someone else: `code` says which.
 ///
 /// A wrong current password (403) counts as a failed sign-in of the agent's account and from the
 /// address, and failed sign-ins count here: past the limits the change is slowed, then refused for
@@ -1358,6 +1366,7 @@ async fn change_password(
                 &change.new_password,
             )
             .await
+            .map(|changed| changed.map_or(Checked::Wrong, Checked::Completed))
             // Not `into_anyhow`, which keeps a refusal's text only: which refusal it is decides the
             // answer below.
             .map_err(anyhow::Error::msg)
@@ -1397,13 +1406,51 @@ async fn switch_single_key_shortcuts(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Signs an agent in and sets the session cookie.
+/// A sign-in whose password was right and that has steps left: the agent is not signed in yet.
+#[derive(Serialize, ToSchema)]
+struct SignInUnderWay {
+    /// What to do next: `choose_password` with `PUT /api/session/under-way/password`.
+    next_step: SignInStep,
+}
+
+/// The answer to the password or the step that got a sign-in as far as `sign_in`: the session's cookie
+/// when nothing is left, or else that of the sign-in under way, with the step that is next. Each takes the
+/// other's place.
+fn signed_in_or_next_step(jar: CookieJar, sign_in: SignIn) -> Response {
+    match sign_in {
+        SignIn::Completed(token) => {
+            let jar = without_sign_in_under_way(jar);
+            let cookie = session_cookie(SESSION_COOKIE, "/", token);
+            (jar.add(cookie), StatusCode::NO_CONTENT).into_response()
+        }
+        SignIn::UnderWay { token, step } => {
+            let cookie = session_cookie(sign_in_under_way::COOKIE, UNDER_WAY_PATH, token);
+            let next = SignInUnderWay { next_step: step };
+            (jar.add(cookie), Json(next)).into_response()
+        }
+    }
+}
+
+/// Where the cookie of a sign-in under way goes: to what signs in and out, and nowhere else.
+const UNDER_WAY_PATH: &str = "/api/session";
+
+/// `jar` that makes the browser forget the sign-in under way it came with, if it did.
+fn without_sign_in_under_way(jar: CookieJar) -> CookieJar {
+    jar.remove(Cookie::build(sign_in_under_way::COOKIE).path(UNDER_WAY_PATH))
+}
+
+/// Signs an agent in and sets the session cookie. With something left to do before, such as choosing a
+/// password in place of one given by someone else, the agent is not signed in yet: the answer is 200 with
+/// the step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens
+/// nothing but the steps and lasts 10 minutes. The last step sets the session cookie.
 ///
 /// Repeated failures for the e-mail or from the same address are slowed, then refused for a
 /// while (`Retry-After` says how long) without the password being checked. While local sign-in is
 /// off every attempt is refused before anything is checked, the same way for every account.
 #[utoipa::path(post, path = "/api/session", tag = "session", request_body = SignInRequest,
-    responses((status = NO_CONTENT), (status = UNAUTHORIZED, body = Problem),
+    responses((status = NO_CONTENT, description = "Signed in"),
+        (status = OK, body = SignInUnderWay, description = "The password is right, and a step is left"),
+        (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, body = Problem, description = "Local sign-in is off: `code` is \
             `local_sign_in_off`, the same for every account"),
         (status = TOO_MANY_REQUESTS, body = Problem,
@@ -1413,7 +1460,7 @@ async fn sign_in(
     ClientAddress(address): ClientAddress,
     jar: CookieJar,
     Json(request): Json<SignInRequest>,
-) -> Result<(CookieJar, StatusCode), ApiError> {
+) -> Result<Response, ApiError> {
     // Before the limits: nothing is guessed, so nothing is counted.
     if !crate::local_sign_in::is_on(&state.db).await? {
         return Err(ApiError::LocalSignInOff);
@@ -1425,22 +1472,84 @@ async fn sign_in(
     let signed_in = state.to_its_end(async move {
         let recording = core.recording(&actor);
         let SignInRequest { email, password } = &request;
-        let check = auth::sign_in(&core.db, turn, recording, email, password, now);
+        let check = async {
+            let signed_in = auth::sign_in(&core.db, turn, recording, email, password, now).await?;
+            Ok(match signed_in {
+                None => Checked::Wrong,
+                Some(sign_in @ SignIn::Completed(_)) => Checked::Completed(sign_in),
+                Some(sign_in @ SignIn::UnderWay { .. }) => Checked::StepsLeft(sign_in),
+            })
+        };
         core.sign_in_limits
             .conclude(&core.db, recording, attempt, check)
             .await
     });
-    let token = match signed_in.await? {
-        Ok(Some(token)) => token,
-        Ok(None) => return Err(ApiError::Unauthorized),
+    match signed_in.await? {
+        Ok(Some(sign_in)) => Ok(signed_in_or_next_step(jar, sign_in)),
+        Ok(None) => Err(ApiError::Unauthorized),
         // Switched off while the password was being checked.
-        Err(error) if error.is::<crate::local_sign_in::Off>() => {
-            return Err(ApiError::LocalSignInOff);
+        Err(error) if error.is::<crate::local_sign_in::Off>() => Err(ApiError::LocalSignInOff),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+struct ChosenPassword {
+    new_password: String,
+}
+
+/// Chooses the agent's own password in place of the one given by someone else, the step of a sign-in under
+/// way that `choose_password` names, and signs them in when nothing is left. Refused (409) for a password
+/// that is too short, too long or easily guessed, that contains the agent's name, their e-mail or the help
+/// desk's name, or that is the one given: `code` says which, and the sign-in goes on.
+///
+/// Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used,
+/// after 20 tries, and when the password changes, the agent is deactivated or local sign-in is switched
+/// off. The agent then signs in again.
+#[utoipa::path(put, path = "/api/session/under-way/password", tag = "session",
+    request_body = ChosenPassword,
+    responses((status = NO_CONTENT, description = "Signed in"),
+        (status = OK, body = SignInUnderWay, description = "The password is changed, and a step is left"),
+        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn choose_password(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    jar: CookieJar,
+    Json(ChosenPassword { new_password }): Json<ChosenPassword>,
+) -> Result<Response, ApiError> {
+    let token = jar
+        .get(sign_in_under_way::COOKIE)
+        .map(|cookie| cookie.value().to_owned())
+        .ok_or(ApiError::Unauthorized)?;
+    // Before the turn, which only a sign-in under way is given.
+    if !sign_in_under_way::count_try(&state.db, &token, state.session_limits.now()).await? {
+        return Err(ApiError::Unauthorized);
+    }
+    let turn = state.passwords.turn().await?;
+    let core = state.clone();
+    let chosen = state.to_its_end(async move {
+        let actor = Actor::nobody(address);
+        let chosen = sign_in_under_way::choose_password(
+            &core.db,
+            turn,
+            core.recording(&actor),
+            &token,
+            &new_password,
+            core.session_limits.now(),
+        )
+        .await?;
+        if let SignIn::Completed(_) = chosen.sign_in
+            && let Err(error) = core
+                .sign_in_limits
+                .clear_failures(&core.db, &chosen.account)
+                .await
+        {
+            // The agent is signed in and their password changed, which an error would not tell them.
+            tracing::warn!(%error, "clearing the failed sign-ins of an account");
         }
-        Err(error) => return Err(error.into()),
-    };
-    let cookie = session_cookie(SESSION_COOKIE, "/", token);
-    Ok((jar.add(cookie), StatusCode::NO_CONTENT))
+        Ok::<_, ApiError>(chosen.sign_in)
+    });
+    Ok(signed_in_or_next_step(jar, chosen.await??))
 }
 
 /// The cookie `name` that carries a session's token to the API under `path`. It has no expiry, so
@@ -1465,7 +1574,7 @@ struct SignedOut {
 }
 
 /// Signs the agent out of the help desk, and says where the browser goes to sign out of the
-/// identity provider too.
+/// identity provider too. Ends a sign-in under way as well, for who leaves it before its last step.
 #[utoipa::path(delete, path = "/api/session", tag = "session",
     responses((status = OK, body = SignedOut)))]
 async fn sign_out(
@@ -1473,6 +1582,9 @@ async fn sign_out(
     ClientAddress(address): ClientAddress,
     jar: CookieJar,
 ) -> Result<(CookieJar, Json<SignedOut>), ApiError> {
+    if let Some(cookie) = jar.get(sign_in_under_way::COOKIE) {
+        sign_in_under_way::leave(&state.db, cookie.value()).await?;
+    }
     let mut identity_provider_sign_out = None;
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
         let (core, token) = (state.clone(), cookie.value().to_owned());
@@ -1488,7 +1600,7 @@ async fn sign_out(
         }
     }
     Ok((
-        jar.remove(Cookie::build(SESSION_COOKIE).path("/")),
+        without_sign_in_under_way(jar).remove(Cookie::build(SESSION_COOKIE).path("/")),
         Json(SignedOut {
             identity_provider_sign_out,
         }),

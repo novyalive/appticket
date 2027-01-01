@@ -1294,6 +1294,36 @@ sign_in() {
   tr -d '\r' < "$work/headers.txt" | sed -n 's/^[Ss]et-[Cc]ookie: hd_session=\([^;]*\).*/\1/p'
 }
 
+# The first sign-in of EMAIL at BASE (the address of the help desk), with the password agent_password that
+# was given to them and the curl arguments that follow: the core opens no session but asks for a password of
+# their own, which is chosen, opens it, and is agent_password from then on.
+replace_given_password() {
+  local base=$1 email=$2 chosen status under_way
+  shift 2
+  chosen=$(password)
+  status=$("$@" -o "$work/answer.json" -D "$work/headers.txt" -w '%{http_code}' \
+    -H 'Content-Type: application/json' \
+    --data "{\"email\":\"$email\",\"password\":\"$agent_password\"}" \
+    "$base/api/session") || fail "the first sign-in of $email did not reach the core"
+  [ "$status" = 200 ] && grep -qF '"next_step":"choose_password"' "$work/answer.json" \
+    || fail "the first sign-in of $email answered $status: $(cat "$work/answer.json")"
+  # Secure too, as the session's: read from the headers.
+  under_way=$(tr -d '\r' < "$work/headers.txt" \
+    | sed -n 's/^[Ss]et-[Cc]ookie: hd_sign_in=\([^;]*\).*/\1/p')
+  [ -n "$under_way" ] || fail "the sign-in under way has no cookie: $(cat "$work/headers.txt")"
+  ! grep -qiE '^set-cookie: hd_session=' "$work/headers.txt" \
+    || fail "the password given to $email opened a session: $(cat "$work/headers.txt")"
+  status=$("$@" -o "$work/answer.json" -D "$work/headers.txt" -w '%{http_code}' -X PUT \
+    -H "Cookie: hd_sign_in=$under_way" -H 'Content-Type: application/json' \
+    --data "{\"new_password\":\"$chosen\"}" \
+    "$base/api/session/under-way/password") || fail "the new password of $email did not reach the core"
+  [ "$status" = 204 ] || fail "choosing a password answered $status: $(cat "$work/answer.json")"
+  grep -qiE '^set-cookie: hd_session=' "$work/headers.txt" \
+    || fail "the password chosen opened no session: $(cat "$work/headers.txt")"
+  agent_password=$chosen
+  ok "the first sign-in of $email asked for a password of their own, and opened the session with it"
+}
+
 # Calls the core's API with METHOD on PATH, with the JSON BODY when given, signed in with the
 # token TOKEN; the answer is in $work/answer.json. Expects the status EXPECTED.
 api() {
@@ -1363,6 +1393,7 @@ ok "with HD_DUMPS_TIME=$dump_time, the schedule's next dump is at $dump_time UTC
 hd_compose exec -T core hd agent add ada.agent@example.com --name "Ada Agent" > "$work/agent.txt"
 agent_password=$(sed -n 's/^password: //p' "$work/agent.txt" | tr -d '\r')
 [ -n "$agent_password" ] || fail "hd agent add printed no password: $(cat "$work/agent.txt")"
+replace_given_password "http://127.0.0.1:$port" ada.agent@example.com curl -sS
 session=$(sign_in ada.agent@example.com "$agent_password")
 [ -n "$session" ] || fail "signing in set no session cookie: $(cat "$work/headers.txt")"
 api "$session" POST /api/customers/all 201 \
@@ -1816,6 +1847,7 @@ for _ in $(seq 30); do
 done
 [ "$status" = 200 ] || fail "/api/health through nginx answered '$status': $(cat "$work/curl.txt")"
 ok "/api/health answers over HTTPS through nginx, with the example's configuration for $host"
+replace_given_password "$base" "$agent_email" "${through_nginx[@]}"
 sign_in_through "$base" "${through_nginx[@]}"
 
 # A failed sign-in through nginx, as ACCOUNT, with an address the client makes up, which only a
@@ -1934,6 +1966,7 @@ status=$(curl -sS -o "$work/answer.txt" -w '%{http_code} %{redirect_url}' \
 ok "plain HTTP to Caddy is sent to https://helpdesk.test/"
 add_agent
 through_caddy=(https helpdesk.test "$caddy_https_port" "$work/caddy-root.crt")
+replace_given_password "$base" "$agent_email" "${through_caddy[@]}"
 sign_in_through "$base" "${through_caddy[@]}"
 fail_sign_in through-caddy@example.com "$base" "${through_caddy[@]}" \
   -H 'X-Forwarded-For: 203.0.113.7'
@@ -2328,6 +2361,7 @@ ok "the trial's commands started the core with db and greenmail, and added $agen
 
 # The first sign-in, at the guide's address on the test's port: over plain HTTP to localhost, the
 # Secure cookie is kept and sent back by a client that keeps cookies, as curl's jar does.
+replace_given_password "http://localhost:$port" "$agent_email" curl -sS
 sign_in_through "http://localhost:$port" curl -sS
 
 # The message of the guide, sent to the test mail server's port on the test's port, reaches the

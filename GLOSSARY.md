@@ -85,6 +85,12 @@ they sign in, such as the organization's sign-in service or its directory; it ne
 they may do.
 _Avoid_: SSO, IdP, directory, authentication server
 
+**Sign-in under way**:
+A sign-in of an agent whose password was right and who has something left to do before their session
+opens, such as choosing a password of their own in place of one given by someone else; it serves only
+for that.
+_Avoid_: Partial session, pending login, half sign-in
+
 **Deactivated**:
 Said of an agent who no longer works at the help desk; their history stays, but they cannot sign in
 and no ticket can be assigned to them.

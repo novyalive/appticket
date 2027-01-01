@@ -17,10 +17,11 @@
 //!    [`ADDON_NAMES`], then the add-ons and their undelivered events; an add-on's list of names or of
 //!    conflicts, taken with nothing else.
 //! 2. The settings of the installation (`installation_settings`): whoever changes them, and a core that
-//!    starts, takes after them only the sessions and portal links that end then, so that a session being
-//!    opened reads them when it is written, after whose it is. The retention time of the security
-//!    record is changed as a session is opened: the agent who changes it is taken first, and nothing
-//!    after the settings.
+//!    starts, takes after them only the sessions, sign-ins under way and portal links that end then, so
+//!    that a session being opened reads them when it is written, after whose it is, and a sign-in under way
+//!    being used before it is taken, after whose it is too. The retention time of the security record is
+//!    changed as a session is opened: the agent who changes it is taken first, and nothing after the
+//!    settings.
 //! 3. The message of the inbox an agent sorts.
 //! 4. Customers, the one the message is attributed to included: one, or several after
 //!    [`SEVERAL_CUSTOMERS`], by id, or in its files' order for an import, which takes that turn before
@@ -35,8 +36,8 @@
 //!    it here, before any ticket.
 //! 7. The Administrator role, for a change that takes an agent and roles, or several roles
 //!    (`roles::lock_administrator_role`); then agents, by id, after [`FIRST_SIGN_INS`] when one signs in through
-//!    an identity provider for the first time; then their roles, sessions and identities. An agent
-//!    whom a change records, as the author of what they write or in the ticket's history, is taken
+//!    an identity provider for the first time; then their roles, sessions, sign-ins under way and
+//!    identities. An agent whom a change records, as the author of what they write or in the ticket's history, is taken
 //!    here too (`agents::lock_signed_in`), and so are the assignees a change takes off tickets, whom
 //!    the history names. One given to a ticket while its move waited for it is taken after the ticket,
 //!    but not waited for: the move is refused instead (`tickets::hold_assignees`).
