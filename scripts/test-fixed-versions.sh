@@ -294,16 +294,22 @@ mv "$work/kept.yml" "$workflow"
 
 # The images that a script runs on what is published.
 mkdir -p "$REPO/scripts"
+# shellcheck disable=SC2016 # the script's own text
 for image in docker.example.com/scanner:1.2 docker.example.com/scanner:latest \
-  "docker.example.com/scanner@$digest" "\"docker.example.com/scanner:1.2\" # a comment"; do
+  "docker.example.com/scanner@$digest" '${SCANNER:-docker.example.com/scanner:latest}' \
+  '"${SCANNER-docker.example.com/scanner:1.2}"' "\"docker.example.com/scanner:1.2\" # a comment"; do
   good
   printf 'set -e\nscanner_image=%s\n' "$image" > "$REPO/scripts/scan.sh"
   refused "a script's image, $image" "scripts/scan.sh:2: " "sha256"
 done
 good
+# shellcheck disable=SC2016 # the script's own text
+echo 'scanner_image=$SCANNER' > "$REPO/scripts/scan.sh"
+refused "a script's image through a variable" "scripts/scan.sh:1: " "through a variable"
 cat > "$REPO/scripts/scan.sh" <<SCRIPT
 scanner_image=docker.example.com/scanner:1.2@$digest
 core_image=\${1:?usage}
+other_image="\${OTHER:-docker.example.com/scanner:1.2@$digest}"
 SCRIPT
 taken "a script's image fixed to its digest, and one that whoever runs it gives"
 rm -r "$REPO/scripts"

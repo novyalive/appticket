@@ -432,7 +432,11 @@ The four images are scanned for known vulnerabilities, for amd64 and for arm64, 
 [Grype](https://oss.anchore.com/docs/guides/vulnerability/) (`scripts/scan-images.sh`). One of high or
 critical severity that has a fix stops a release. One without a fix, or of a lower severity, is listed
 and stops nothing. The severity is the one that the scanner gives: for a package of the system,
-Debian's when it has one.
+Debian's when it has one. One that has a fix and no severity yet is shown apart and stops nothing: look at
+it and decide.
+
+The scan does not see the libraries compiled into the programs and into the UI. `cargo audit` and
+`npm audit` check those, from the lock files: see [Advisories](#advisories).
 
 | When | What is scanned | What happens |
 |---|---|---|
@@ -441,8 +445,8 @@ Debian's when it has one.
 | Every Monday and by hand (`gh workflow run advisories.yml`) | the images of the latest release, as published | the workflow *Advisories* fails, with the list |
 
 Each of them fails, too, when it has not looked: the scanner's database cannot be downloaded or is more
-than five days old, or an image cannot be read or lacks a platform. When it was the network, run it
-again (`gh run rerun <run> --failed`).
+than five days old, an image cannot be read or lacks a platform, or no package of the system is found in
+it. When it was the network, run it again (`gh run rerun <run> --failed`).
 
 The images start from a base image fixed to a digest, and `deploy/Dockerfile` updates its packages at
 every build, also when the builder has the rest in its cache: the workflows give `HD_SYSTEM_UPDATE`
@@ -464,10 +468,16 @@ fixes it and the images it is in.
    Debian has now. For a release that stopped, `gh run rerun <run> --failed` is enough: nothing was
    published. If it is still there, the mirror does not have the fix yet: wait for it, or write an
    exception.
-2. **A library of the product:** update it ([Advisories](#advisories)) in a pull request. A tag is never
-   moved, so the release goes out with the next version number.
-3. **An exception past its end, or that nothing needs any more:** look at it again, and remove it or
+2. **An exception past its end, or that nothing needs any more:** look at it again, and remove it or
    write why it stays and until when.
+
+What changes a file of the repository, an exception included, does not reach a release that stopped: its
+run reads the files as they are at the tag, which never moves. Merge the change, set the next version
+number and release that.
+
+A release that stopped while it was publishing goes on with `gh run rerun <run> --failed` too, within
+seven days, with the images it had scanned. *Re-run all jobs* builds other images, which are refused once
+the version is in the registry: what is published under a version does not change.
 
 When it is the weekly scan that fails, the fix reaches whoever installs the product only with a new
 version: release one, whose build takes the newer packages.
@@ -543,10 +553,11 @@ and [publishing it](https://docs.github.com/en/code-security/how-tos/report-and-
 
 ## Updates
 
-Every action the workflows use is fixed to a commit, with its version beside it, and every base image
-of `deploy/Dockerfile` to a digest, with its tag. So are the tools that build and publish the images
-and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. And so is the scanner of the
-images, to the digest of its own. `scripts/fixed-versions.sh`, which CI runs, fails on one that is not, and its header says what it leaves out.
+Every action the workflows use is fixed to a commit, with its version beside it, and every base
+image of `deploy/Dockerfile` to a digest, with its tag. So are the tools that build and publish the
+images and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. And so is the
+scanner of the images, to the digest of its own. `scripts/fixed-versions.sh`, which CI runs, fails
+on one that is not, and its header says what it leaves out.
 
 GitHub's Dependabot proposes the updates, as `.github/dependabot.yml` asks: on Mondays, in one pull
 request for each kind (crates, npm packages of the UI, npm packages of the documentation site, actions

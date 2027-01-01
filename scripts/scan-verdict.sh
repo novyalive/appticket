@@ -4,6 +4,8 @@
 #
 # - a vulnerability of high or critical severity that has a fix stops it;
 # - one without a fix, or of a lower severity, is listed and does not;
+# - one with a fix and no severity yet ("Unknown") does not either, and is shown apart, for a person to
+#   look at;
 # - an exception lets one go on until its end, that day included. An exception past its end, or that
 #   no vulnerability that would stop the release needs any more, stops it too, so that the file says
 #   what is true.
@@ -19,7 +21,8 @@
 #
 # REPORT is a report of Grype in JSON, in a file named <image>.<architecture>.json. --show says the
 # same and stops nothing, for a pull request; an exceptions file that is not written as it should or
-# a report that does not say what was scanned fails with it too.
+# a report that does not say what was scanned, or with a severity that is not one of the scanner's, fails
+# with it too.
 #
 # Environment: EXCEPTIONS (deploy/scan-exceptions.json) and TODAY (the day in UTC, 2000-01-31), for
 # the tests. Needs jq. On GitHub it adds an annotation, which a pull request shows. It exits with 1
@@ -65,10 +68,18 @@ mistakes=$(jq -rs '
 [ -z "$mistakes" ] || refuse "$exceptions: $mistakes"
 
 for report in "$@"; do
+  # The verdict takes the image and the platform from there.
+  [[ "${report##*/}" =~ ^.+\.(amd64|arm64)\.json$ ]] \
+    || refuse "$report is not named <image>.<architecture>.json"
   # An image in which the scanner finds no system it knows would have no vulnerability either.
   jq -es 'length == 1 and (.[0] | (.matches | type) == "array" and .descriptor.db.status.valid == true
     and ((.distro.name // "") != ""))' "$report" > /dev/null \
     || refuse "$report is not the report of an image whose system the scanner knows"
+  # A word that is not known here could be a high severity written in another way.
+  unknown=$(jq -r '[.matches[].vulnerability.severity
+    | select(IN("Critical", "High", "Medium", "Low", "Negligible", "Unknown") | not) | tojson]
+    | unique | join(", ")' "$report")
+  [ -z "$unknown" ] || refuse "$report has a severity that is not one of the scanner's: $unknown"
 done
 
 # shellcheck disable=SC2016 # jq's own variables
@@ -76,7 +87,7 @@ verdict=$(jq -n --slurpfile exceptions "$exceptions" --arg today "$today" '
   # Names and versions come from the images: they stay on their line.
   def clean: tostring | gsub("[[:cntrl:]]"; " ");
   def pad($width): . + (" " * ($width - length));
-  def rank: {Critical: 0, High: 1, Medium: 2, Low: 3, Negligible: 4}[.] // 5;
+  def rank: {Critical: 0, High: 1, Medium: 2, Low: 3, Negligible: 4, Unknown: 5}[.];
   def where: group_by(.image)
     | map("\(.[0].image) (\(map(.architecture) | unique | join(", ")))") | join(", ");
   def line: "\(.severity | ascii_downcase | pad(10)) \(.id | pad(20)) \(.package) \(.version), "
@@ -89,7 +100,7 @@ verdict=$(jq -n --slurpfile exceptions "$exceptions" --arg today "$today" '
       | .matches[]
       | $scanned + {
           id: (.vulnerability.id | clean),
-          severity: (.vulnerability.severity // "Unknown" | clean),
+          severity: .vulnerability.severity,
           package: (.artifact.name | clean),
           version: (.artifact.version | clean),
           fix: (if .vulnerability.fix.state == "fixed"
@@ -106,7 +117,8 @@ verdict=$(jq -n --slurpfile exceptions "$exceptions" --arg today "$today" '
           | select(.vulnerability == $finding.id and .package == $finding.package)), null))
   | . as $findings
   | {
-      listed: map(select(.stops | not) | line),
+      listed: map(select((.stops or (.fix != null and .severity == "Unknown")) | not) | line),
+      unrated: map(select(.fix != null and .severity == "Unknown") | line),
       excepted: map(select(.stops and .exception and .exception.until >= $today)
         | "\(line), until \(.exception.until): \(.exception.reason | clean)"),
       stopping: map(select(.stops and (.exception == null or .exception.until < $today)) | line),
@@ -130,24 +142,29 @@ section() {
 
 section listed "Listed only, without a fix or below high"
 section excepted "Excepted in $exceptions"
+section unrated "With a fix and without a severity yet: look at them, they stop nothing"
 section stopping "High or critical with a fix: update these packages"
 section stale "Exceptions to remove or to look at again"
 
-count=$(jq '.stopping + .stale | length' <<< "$verdict")
-if [ "$count" -eq 0 ]; then
+# annotate LEVEL KEYS TITLE: what the verdict has under KEYS, as an annotation of the run on GitHub.
+annotate() {
+  [ -n "${GITHUB_ACTIONS:-}" ] || return 0
+  # It is one line, in which %0A is a new one.
+  echo "::$1 title=$3::$(jq -r "$2"' | map(gsub("%"; "%25")) | join("%0A")' <<< "$verdict")"
+}
+
+if jq -e '.unrated != []' <<< "$verdict" > /dev/null; then
+  annotate warning .unrated "A fix without a severity yet, to look at"
+fi
+if jq -e '.stopping + .stale == []' <<< "$verdict" > /dev/null; then
   echo "Nothing in the images stops a release."
   exit 0
 fi
-if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  level=error
-  if [ -n "$show" ]; then level=warning; fi
-  # An annotation is one line, in which %0A is a new one.
-  echo "::$level title=The images would stop a release::$(jq -r \
-    '.stopping + .stale | map(gsub("%"; "%25")) | join("%0A")' <<< "$verdict")"
-fi
 if [ -n "$show" ]; then
+  annotate warning '.stopping + .stale' "The images would stop a release"
   echo "These would stop a release; they do not stop this work."
   exit 0
 fi
+annotate error '.stopping + .stale' "The images stop the release"
 echo "These stop the release: docs/development.md (Vulnerabilities in the images) says what to do." >&2
 exit 1

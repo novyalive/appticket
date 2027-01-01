@@ -12,7 +12,9 @@
 # DIRECTORY has <image>.tar for each image, in the OCI format; REGISTRY is where they go, such as
 # ghcr.io/novyalive, which gives ghcr.io/novyalive/hd-core:VERSION. Log in first, with docker or
 # skopeo. --plain-http is for a test registry over HTTP. Nothing is published when an archive is
-# missing, cannot be read or lacks a platform. Needs skopeo, which GitHub's runners have, and jq.
+# missing, cannot be read or lacks a platform, nor when the registry has VERSION already with another
+# image: a version that someone may have installed does not change. The same images go through again, so
+# a run that stopped halfway can go on. Needs skopeo, which GitHub's runners have, and jq.
 set -euo pipefail
 
 plain_http=()
@@ -58,6 +60,20 @@ for image in "${images[@]}"; do
       || refuse "$archive lacks $platform: nothing is published"
   done
   digests[$image]=$(digest_of "oci-archive:$archive")
+done
+
+# The registry is asked before anything is published, and an answer that is not understood refuses too.
+for image in "${images[@]}"; do
+  target=$registry/$image:$version
+  if answer=$(skopeo inspect --raw "${plain_http[@]/#/--}" "docker://$target" 2>&1 > /dev/null); then
+    published=$(digest_of "docker://$target" "${plain_http[@]/#/--}")
+    [ "$published" = "${digests[$image]}" ] \
+      || refuse "$target is there already and is another image, sha256:$published: nothing is published." \
+        "To finish a release that stopped, run again only what failed (gh run rerun <run> --failed);" \
+        "for other images, release a new version"
+  elif [[ "$answer" != *"manifest unknown"* && "$answer" != *"name unknown"* ]]; then
+    refuse "the registry does not say whether it has $target: nothing is published. $answer"
+  fi
 done
 
 # The version of every image first: `latest` moves once all of them are there.
