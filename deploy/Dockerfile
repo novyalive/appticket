@@ -25,7 +25,7 @@
 
 # The agents' UI, built into /src/web/dist, and the list of the npm packages in it, into
 # /src/web/dist-packages (web/scripts/bundled-packages.ts). It is the same for every platform.
-FROM --platform=$BUILDPLATFORM docker.io/library/node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS web
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -34,7 +34,7 @@ COPY web/ ./
 ARG HD_DOCS_URL=
 RUN HD_DOCS_URL="$HD_DOCS_URL" npm run build
 
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS rust
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS rust
 
 # cargo-auditable, which writes into each binary the list of the crates compiled into it. It is the
 # same for every platform, and only builds: no image has it. Its source is fixed to a checksum, with
@@ -98,7 +98,7 @@ RUN --mount=type=cache,id=hd-crates-$TARGETARCH,target=/usr/local/cargo/registry
 # another value each time: the workflows give it their run's, and a build by hand the time
 # (scripts/test-system-packages.sh tries it, and that each workflow gives it). A mirror that does
 # not answer fails the build, which would otherwise go on with the packages of the base image.
-FROM docker.io/library/debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS system
+FROM docker.io/library/debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS system
 RUN groupadd --system --gid 10001 hd \
  && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
       --shell /usr/sbin/nologin hd
