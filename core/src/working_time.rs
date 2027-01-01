@@ -153,6 +153,11 @@ impl TimeZone {
         jiff::tz::TimeZone::tzif(its_name, data).ok().map(TimeZone)
     }
 
+    /// The name it was given by, as [`TimeZone::named`] takes it.
+    pub fn name(&self) -> &str {
+        self.0.iana_name().unwrap_or_default()
+    }
+
     /// The day of the calendar it is at `instant` by the zone's clock.
     pub fn day_at(&self, instant: OffsetDateTime) -> Result<Date, NoAnswer> {
         let there = i64::try_from(self.offset_at(instant.unix_timestamp_nanos())? / SECOND)

@@ -23,7 +23,8 @@ whether the internal notes go too, are questions for your own data protection ad
    wrote for each other may say something of somebody else. Take the file out of the ZIP file unless you have decided to
    send it: the other two are whole without it, and do not mention it.
 5. **Read the page too** before it goes. It has the messages of their tickets as they see them in the portal,
-   those of colleagues in copy included, and what people write can name others.
+   those of colleagues in copy included, and what people write can name others. Look above all at **What you wrote
+   elsewhere**: an answer on the ticket of a colleague often quotes what the colleague wrote.
 6. **Look outside the help desk**, as said below.
 7. **Send it in a way that only they can read**, and delete your copy.
 
@@ -32,7 +33,7 @@ The ZIP file has:
 | File | What is in it |
 |---|---|
 | `personal-data.html` | A page to read, in the language they chose in the portal, or else in yours. It opens without a network connection. |
-| `personal-data.json` | The same, for a program to read. |
+| `personal-data.json` | The same, for a program to read, with the identifiers the help desk gives to people and messages. |
 | `check-before-sending_internal-notes.html` | The internal notes about them and on their tickets, to be checked. It is there only when there are any. |
 
 The page and the JSON file have:
@@ -43,9 +44,12 @@ The page and the JSON file have:
 - their tickets, with the conversation as the portal shows it. A [removed
   passage](tickets.md#removing-a-passage) reads as removed, and an [anonymised ticket](tickets.md#anonymised-tickets)
   as anonymised;
-- what they wrote elsewhere, such as on the ticket of a colleague or in a message waiting in the inbox, without what
-  others wrote there;
+- what they wrote elsewhere, such as on the ticket of a colleague or in a message waiting in the inbox: their own
+  messages as they wrote them, with what they quoted, and not the messages of others there;
 - the announcements sent to them.
+
+What they wrote, and the replies sent to them, are there also when the address was removed since, or passed to somebody
+else, who gets nothing of it in a file of their own.
 
 What is not in it:
 
@@ -57,7 +61,8 @@ What is not in it:
 - What is theirs for a key requester but of their colleagues: the tickets of others that the portal shows them.
 - Replies written but not sent yet, agents' drafts, and what add-ons proposed to agents.
 - The assets they hold, which their page lists, and what others wrote of them on other tickets.
-- Messages from an address they had, of a time when it is not known whose it was: they may be somebody else's. For
+- Messages from an address they had, and replies to it, of a time when it is not known whose it was, such as between
+  the day they departed and the day the address passed to somebody else: they may be somebody else's. For
   someone who departed, [**See what it concerns**](#anonymising-a-requester) names the tickets they are on, and
   changes nothing by itself.
 

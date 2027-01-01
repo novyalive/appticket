@@ -12,7 +12,7 @@ use super::categories::{Category, SyslogSeverity};
 use super::filters::{About, By, Filters, choices, entry_is_filtered, filtering};
 use super::{ByWhom, Concerns, Exported, Kind, SecurityRecordEntry};
 use crate::error::Result;
-use crate::long_reads::{limit_each_query, next_row, one_moment};
+use crate::long_reads::{SHORTER, limit_each_query, next_row, one_moment, or_took_too_long};
 use crate::slas::{self, written_day};
 use crate::spreadsheet::{self, CsvFile, Language, Saved, as_text};
 use crate::working_time::TimeZone;
@@ -84,7 +84,7 @@ pub async fn file(
         " ORDER BY at DESC, id DESC"
     ));
     let mut entries = filtering!(query, bound).fetch(&mut *tx);
-    while let Some(entry) = next_row(&mut entries).await? {
+    while let Some(entry) = or_took_too_long(next_row(&mut entries).await, SHORTER)? {
         csv.write(&words.cells(entry)?, "filter the entries")?;
     }
     drop(entries);
@@ -98,7 +98,7 @@ pub async fn file(
     };
     let file = Saved {
         name: format!("security-record{period}.csv"),
-        content: csv.content()?,
+        content: vec![csv.content()?],
     };
     Ok((file, Exported::Record(covered)))
 }

@@ -82,6 +82,15 @@ impl Language {
     }
 }
 
+impl From<crate::portal::Language> for Language {
+    fn from(language: crate::portal::Language) -> Language {
+        match language {
+            crate::portal::Language::En => Language::En,
+            crate::portal::Language::It => Language::It,
+        }
+    }
+}
+
 /// An instant as a cell has it: by the clock of `zone`, with what that is ahead of UTC by, to the second.
 pub fn instant(zone: &TimeZone, at: OffsetDateTime) -> Result<String> {
     Ok(zone.local(at)?.replace_nanosecond(0)?.format(&Rfc3339)?)
@@ -91,7 +100,8 @@ pub fn instant(zone: &TimeZone, at: OffsetDateTime) -> Result<String> {
 pub struct Saved {
     /// Of letters, digits and `-_.` alone.
     pub name: String,
-    pub content: Vec<u8>,
+    /// In parts, one after the other, so that none is copied to put them together.
+    pub content: Vec<Vec<u8>>,
 }
 
 /// A CSV file as it is written for agents to save: separated by semicolons, its columns named in the

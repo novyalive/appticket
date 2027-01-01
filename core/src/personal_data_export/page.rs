@@ -52,6 +52,11 @@ impl Page {
         }
     }
 
+    /// The clock it is written by.
+    pub fn zone_name(&self) -> &str {
+        self.zone.name()
+    }
+
     pub fn language(&self) -> Language {
         self.language
     }
@@ -106,11 +111,13 @@ impl Page {
         self.html.push_str("</article>\n");
     }
 
-    /// What somebody wrote, under `by`, which says who and when. Each of `marks` is where the text has a removed
+    /// What somebody wrote, under the lines `by`, which say who and when. Each of `marks` is where the text has a removed
     /// passage, as [`crate::removed_passages::show`] leaves them.
-    pub fn written(&mut self, by: &str, body: &str, marks: &[i32]) {
+    pub fn written(&mut self, by: &[String], body: &str, marks: &[i32]) {
         self.html.push_str("<div class=\"message\">\n");
-        self.line("p", " class=\"by\"", by);
+        for line in by {
+            self.line("p", " class=\"by\"", line);
+        }
         self.text(body, marks);
         self.html.push_str("</div>\n");
     }
@@ -152,7 +159,13 @@ impl Page {
         Ok(self.day(self.zone.local(at)?.date()))
     }
 
-    pub fn day(&self, day: time::Date) -> String {
+    /// A day with its name, before which Italian needs no article: `Thursday 14 January 2027`.
+    pub fn day_of_the_week(&self, day: time::Date) -> String {
+        let name = self.words.weekdays[usize::from(day.weekday().number_days_from_monday())];
+        format!("{name} {}", self.day(day))
+    }
+
+    fn day(&self, day: time::Date) -> String {
         let month =
             self.words.months[usize::from(u8::from(day.month()) - u8::from(Month::January))];
         format!("{} {month} {}", day.day(), day.year())
@@ -190,7 +203,7 @@ mod tests {
     fn written(language: Language, body: &str, marks: &[i32]) -> String {
         let mut page = page(language);
         let from = page.html.len();
-        page.written("Ada", body, marks);
+        page.written(&["Ada".to_owned()], body, marks);
         page.html.split_off(from)
     }
 

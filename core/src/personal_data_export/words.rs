@@ -32,7 +32,8 @@ pub struct Words {
     pub ticket_anonymised: &'static str,
     pub gone: &'static str,
     pub state: &'static str,
-    pub agreed: &'static str,
+    /// As the UI says it, which the test below holds it to.
+    pub agreed_for: &'static str,
     pub topic: &'static str,
     pub opened: &'static str,
     pub changed: &'static str,
@@ -42,6 +43,7 @@ pub struct Words {
     pub automatic: &'static str,
     pub anonymised: &'static str,
     pub text_gone: &'static str,
+    pub sent_from: &'static str,
     pub elsewhere: &'static str,
     pub elsewhere_why: &'static str,
     pub on_ticket: &'static str,
@@ -54,6 +56,8 @@ pub struct Words {
     pub notes_about: &'static str,
     pub notes_on: &'static str,
     pub months: [&'static str; 12],
+    /// From Monday.
+    pub weekdays: [&'static str; 7],
     states: [&'static str; 4],
     waiting: [&'static str; 3],
 }
@@ -120,7 +124,7 @@ const ENGLISH: Words = Words {
     ticket_anonymised: "Ticket #{}",
     gone: "This ticket was anonymised on {}: what was written on it is gone for good.",
     state: "State",
-    agreed: "{}: {}",
+    agreed_for: "Intervention agreed for {}",
     topic: "Topic",
     opened: "Opened",
     changed: "Last change",
@@ -130,11 +134,12 @@ const ENGLISH: Words = Words {
     automatic: "{}, sent automatically",
     anonymised: "Somebody anonymised on {}",
     text_gone: "This text was anonymised on {}: it is gone for good.",
+    sent_from: "From {}. Subject: {}",
     elsewhere: "What you wrote elsewhere",
-    elsewhere_why: "Your messages that are not on a ticket of yours. Who the other tickets are of, and what others wrote on \
-                    them, is not here.",
-    on_ticket: "On ticket #{}, {}",
-    on_no_ticket: "On no ticket, {}",
+    elsewhere_why: "Your messages that are not on a ticket of yours, as you wrote them, with what you quoted of others. \
+                    The other messages of those tickets, and whose they are, are not here.",
+    on_ticket: "On ticket #{}",
+    on_no_ticket: "On no ticket",
     announcements: "Announcements you received",
     announced: "Sent on {} to {}",
     not_sent: "Written on {} to {}, and not sent",
@@ -157,6 +162,15 @@ const ENGLISH: Words = Words {
         "October",
         "November",
         "December",
+    ],
+    weekdays: [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
     ],
     states: ["Open", "Waiting", "Resolved", "Closed"],
     waiting: [
@@ -192,7 +206,7 @@ const ITALIAN: Words = Words {
     ticket_anonymised: "Ticket #{}",
     gone: "Questo ticket è stato anonimizzato il {}: quanto vi era scritto non c'è più, in modo definitivo.",
     state: "Stato",
-    agreed: "{}: {}",
+    agreed_for: "Intervento concordato per {}",
     topic: "Argomento",
     opened: "Aperto il",
     changed: "Ultima modifica",
@@ -202,11 +216,12 @@ const ITALIAN: Words = Words {
     automatic: "{}, inviato automaticamente",
     anonymised: "Una persona anonimizzata il {}",
     text_gone: "Questo testo è stato anonimizzato il {}: non c'è più, in modo definitivo.",
+    sent_from: "Da {}. Oggetto: {}",
     elsewhere: "Che cosa hai scritto altrove",
-    elsewhere_why: "I tuoi messaggi che non sono su un tuo ticket. Di chi sono gli altri ticket, e che cosa vi hanno scritto \
-                    altri, qui non c'è.",
-    on_ticket: "Sul ticket #{}, {}",
-    on_no_ticket: "Su nessun ticket, {}",
+    elsewhere_why: "I tuoi messaggi che non sono su un tuo ticket, come li hai scritti, con ciò che hai citato di altri. \
+                    Gli altri messaggi di quei ticket, e di chi sono, qui non ci sono.",
+    on_ticket: "Sul ticket #{}",
+    on_no_ticket: "Su nessun ticket",
     announcements: "Annunci che hai ricevuto",
     announced: "Inviato il {} a {}",
     not_sent: "Scritto il {} a {}, e non inviato",
@@ -230,6 +245,15 @@ const ITALIAN: Words = Words {
         "novembre",
         "dicembre",
     ],
+    weekdays: [
+        "lunedì",
+        "martedì",
+        "mercoledì",
+        "giovedì",
+        "venerdì",
+        "sabato",
+        "domenica",
+    ],
     states: ["Aperto", "In attesa", "Risolto", "Chiuso"],
     waiting: [
         "In attesa di una risposta da parte tua",
@@ -237,3 +261,51 @@ const ITALIAN: Words = Words {
         "Intervento concordato per una data",
     ],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ticket's state, and what it waits for, is called as the portal calls it.
+    #[test]
+    fn a_ticket_reads_as_in_the_portal() {
+        let ui = |language: Language| match language {
+            Language::En => include_str!("../../../web/src/i18n/locales/en.json"),
+            Language::It => include_str!("../../../web/src/i18n/locales/it.json"),
+        };
+        for language in Language::ALL {
+            let ui: serde_json::Value = serde_json::from_str(ui(language)).unwrap();
+            let words = Words::of(language);
+            for (key, said) in [
+                ("state.open", words.state_of(TicketState::Open, None)),
+                ("state.waiting", words.state_of(TicketState::Waiting, None)),
+                (
+                    "state.resolved",
+                    words.state_of(TicketState::Resolved, None),
+                ),
+                ("state.closed", words.state_of(TicketState::Closed, None)),
+                (
+                    "portal.waiting.customer",
+                    words.state_of(TicketState::Waiting, Some(WaitingReason::Customer)),
+                ),
+                (
+                    "waitingReason.third_party",
+                    words.state_of(TicketState::Waiting, Some(WaitingReason::ThirdParty)),
+                ),
+                (
+                    "waitingReason.agreed_intervention",
+                    words.state_of(
+                        TicketState::Waiting,
+                        Some(WaitingReason::AgreedIntervention),
+                    ),
+                ),
+                (
+                    "waiting.agreedFor",
+                    words.agreed_for.replace("{}", "{date}"),
+                ),
+            ] {
+                assert_eq!(ui[key], said, "{key}");
+            }
+        }
+    }
+}

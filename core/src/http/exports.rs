@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use super::{ApiError, AppState};
 use crate::actor::Actor;
 use crate::error::Result;
-use crate::long_reads::took_too_long;
+use crate::long_reads::{SHORTER, took_too_long};
 use crate::security_record::{self, Exported, What};
 use crate::spreadsheet::Saved;
 
@@ -106,20 +106,22 @@ pub(super) async fn export(
         record(&core, &by, &covered).await?;
         Ok(file)
     };
-    hand_out(state, turn, "text/csv; charset=utf-8", recorded).await
+    hand_out(state, turn, "text/csv; charset=utf-8", SHORTER, recorded).await
 }
 
 /// Answers with the file of the type `content_type` that `recorded` ends with, which has its entry in the activity
-/// record by then, as [`export`] says.
+/// record by then, as [`export`] says; refused with `what_to_do` about it when it takes too long.
 pub(super) async fn hand_out(
     state: AppState,
     turn: Turn,
     content_type: &'static str,
+    what_to_do: &'static str,
     recorded: impl Future<Output = Result<Saved>> + Send + 'static,
 ) -> std::result::Result<Download, ApiError> {
-    let made = state.to_its_end(async move { (turn.make(recorded).await, turn) });
+    let made = state.to_its_end(async move { (turn.make(recorded, what_to_do).await, turn) });
     let (file, turn) = made.await?;
     let file = file?;
+    let length: usize = file.content.iter().map(Vec::len).sum();
     Ok((
         [
             (header::CONTENT_TYPE, content_type.to_owned()),
@@ -128,7 +130,7 @@ pub(super) async fn hand_out(
                 format!("attachment; filename=\"{}\"", file.name),
             ),
             (header::CACHE_CONTROL, "no-store".to_owned()),
-            (header::CONTENT_LENGTH, file.content.len().to_string()),
+            (header::CONTENT_LENGTH, length.to_string()),
         ],
         turn.hand_over(file.content),
     ))
@@ -147,23 +149,28 @@ impl Turn {
         self.limits.made * 9 / 10
     }
 
-    /// The file that `making` ends with, unless it takes too long, whatever it waits for.
-    pub(super) async fn make<T>(&self, making: impl Future<Output = Result<T>>) -> Result<T> {
+    /// The file that `making` ends with, unless it takes too long, whatever it waits for: it is then refused with
+    /// `what_to_do` about it.
+    pub(super) async fn make<T>(
+        &self,
+        making: impl Future<Output = Result<T>>,
+        what_to_do: &str,
+    ) -> Result<T> {
         match timeout(self.limits.made, making).await {
             Ok(made) => made,
-            Err(_) => took_too_long(),
+            Err(_) => took_too_long(what_to_do),
         }
     }
 
-    /// The body that hands `file` over. The turn ends with the last of it, when the reader goes away, or
+    /// The body that hands the parts of `file` over. The turn ends with the last of it, when the reader goes away, or
     /// when they take too long: the body then ends in an error, never as if it were whole.
-    pub(super) fn hand_over(self, file: Vec<u8>) -> Body {
+    pub(super) fn hand_over(self, file: Vec<Vec<u8>>) -> Body {
         let (pieces, taken) = mpsc::channel(1);
-        let left = file.len();
+        let left = file.iter().map(Vec::len).sum::<usize>();
         tokio::spawn(async move {
             let limits = self.limits;
             let all = async {
-                for piece in file.chunks(PIECE) {
+                for piece in file.iter().flat_map(|part| part.chunks(PIECE)) {
                     // A copy, so that a piece nobody takes keeps no more than itself.
                     let sent = pieces.send(Bytes::copy_from_slice(piece));
                     if !matches!(timeout(limits.stalled, sent).await, Ok(Ok(()))) {
@@ -206,7 +213,9 @@ mod tests {
             whole: Duration::from_secs(600),
         });
         let turn = exports.turn().await.ok().unwrap();
-        let made = turn.make(std::future::pending::<Result<()>>()).await;
+        let made = turn
+            .make(std::future::pending::<Result<()>>(), SHORTER)
+            .await;
         let why = made.unwrap_err().to_string();
         assert!(why.starts_with("the file took longer to make"), "{why}");
         drop(turn);

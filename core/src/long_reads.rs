@@ -37,36 +37,36 @@ pub async fn limit_each_query(
     Ok(())
 }
 
-/// The next of the `rows` of a file; none after the last. The file is refused when the database gives the
-/// query up.
+/// What to do about a file that took too long, when it has a period and filters.
+pub const SHORTER: &str = "try again, with a shorter period or a filter";
+
+/// The next of the `rows`; none after the last.
 pub async fn next_row<T>(
     rows: &mut (impl Stream<Item = sqlx::Result<T>> + Unpin),
 ) -> Result<Option<T>> {
-    let row = match rows.try_next().await {
-        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(GIVEN_UP) => {
-            return took_too_long();
-        }
-        row => row?,
-    };
+    let row = rows.try_next().await?;
     // Rows that are there already do not make the task wait: it lets others run every so many.
     consume_budget().await;
     Ok(row)
 }
 
-/// `read`, refused as [`next_row`] refuses when it ended as the database gave a query up: for what reads in many
-/// queries, each held to [`limit_each_query`].
-pub fn or_took_too_long<T>(read: Result<T>) -> Result<T> {
+/// `read`, the reading of a file, or of a part of it, refused when it ended as the database gave a query up
+/// ([`limit_each_query`]), with `what_to_do` about it.
+pub fn or_took_too_long<T>(read: Result<T>, what_to_do: &str) -> Result<T> {
     let given_up = matches!(&read, Err(Error::Internal(why)) if matches!(
         why.downcast_ref(),
         Some(sqlx::Error::Database(e)) if e.code().as_deref() == Some(GIVEN_UP)
     ));
-    if given_up { took_too_long() } else { read }
+    if given_up {
+        took_too_long(what_to_do)
+    } else {
+        read
+    }
 }
 
-/// The refusal of a file that is given up as it takes too long.
-pub fn took_too_long<T>() -> Result<T> {
-    rule(
-        "the file took longer to make than the help desk waits for one: try again, with a shorter \
-         period or a filter",
-    )
+/// The refusal of a file that is given up as it takes too long, with `what_to_do` about it.
+pub fn took_too_long<T>(what_to_do: &str) -> Result<T> {
+    rule(format!(
+        "the file took longer to make than the help desk waits for one: {what_to_do}"
+    ))
 }

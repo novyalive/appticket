@@ -14,9 +14,11 @@ export function ExportRequester({ requester, onSignedOut }: { requester: Request
     download(file.name, file.content)
   })
   return (
-    <Card title={t('requesterExport.card')}
-      actions={<WaitingButton className="link" busy={busy} onClick={exportFile}>{t('requesterExport.export')}</WaitingButton>}>
-      <p className="hint">{t('requesterExport.hint')}</p>
+    <Card title={t('requesterExport.card')}>
+      <div className="danger-row">
+        <p className="hint">{t('requesterExport.hint')}</p>
+        <WaitingButton busy={busy} onClick={exportFile}>{t('requesterExport.export')}</WaitingButton>
+      </div>
       <p className="visually-hidden" role="status">{busy ? t('requesterExport.exporting') : ''}</p>
       {error !== null && <p className="error" role="alert">{t('requesterExport.failed', { reason: errorText(error) })}</p>}
     </Card>

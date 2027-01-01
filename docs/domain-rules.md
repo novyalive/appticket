@@ -899,18 +899,26 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   theirs, whether they are a key requester, and how and when they signed in to the portal.
 - It has their tickets, all of them, with what the portal shows them of each, by the portal's own rules (see "Portal"),
   and with no more than their own tickets for a key requester too. A parent ticket is never there.
+- Whose a message is goes by who had its address when it was written, as in anonymising, where the portal goes by who
+  has it now: what they wrote, and the replies sent to them, stay theirs once the address was removed or passed to
+  somebody else, and nothing of whoever had it before or after them is there. Where nobody knows who had it then, there
+  is what the portal shows.
 - It has the other messages known to be theirs, by the rule that anonymising follows, such as on the tickets of others
-  or in the inbox: with the ticket's number, and nothing of what others wrote there, nor its title. One that may be
-  somebody else's is not there.
-- It has the announcements they were a recipient of, with the address each was sent to.
+  or in the inbox: with the ticket's number, and neither its title nor the messages of others there. Their own are as
+  they wrote them, and can quote somebody else's: whoever exports them reads them first. One that may be somebody
+  else's is not there.
+- It has the announcements they were a recipient of, with the address each was sent to, those of whoever was merged into
+  them too.
 - The internal notes about them and on their tickets, parents included, are in a file apart, whose name and first lines
   say to check it before it is sent. The others do not mention it. Without notes there is no such file.
 - A removed passage reads as removed and an anonymised ticket as anonymised, with since when.
 - A requester who departed is exported, and one who is anonymised is not, as nothing that says who they were is kept. One
   of a customer being anonymised is not either: part of it is gone already. The refusal says why.
-- What is kept about a requester and is not in the file is listed in the code with why, and the build fails when
-  something new is in neither: agents' drafts and add-ons' proposals, the second copies of a message, what signs them in,
-  the identifiers of e-mails, the original of an e-mail, and where a reply was sent.
+- Two lists in the code, in a test, say what is in the file and what is not, with why: one of the columns whose text can
+  tell who a requester is or what was written on their tickets, those that anonymising empties; the other of the columns
+  that refer to a requester. The build fails when a column of either kind is in neither. Not in the file are agents'
+  drafts and add-ons' proposals, the second copies of a message, what signs them in, the identifiers of e-mails, the
+  original of an e-mail, where a reply was sent, and the assets they hold, which are their customer's.
 - It takes its turn with the other exports and is held to their limits (see "Statistics"); the command line makes larger
   ones. A file that would be larger, or takes too long, is refused and never cut.
 
