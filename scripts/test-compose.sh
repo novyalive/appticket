@@ -765,6 +765,13 @@ expect_addon_running() {
   local name=$1 image_version=$2
   case $name in
     assistant)
+      # It asks the core who it is at its start, and again only with an event. Compose starts it
+      # once the core has started, not once the core answers, which takes longer after an upgrade:
+      # one that asked too early is started again, as the core answers by now.
+      expect_log assistant "the Assistant is waiting for events"
+      if hd_compose logs --no-color assistant | grep -F "the core does not answer yet" > /dev/null; then
+        hd_compose restart assistant
+      fi
       expect_log assistant "connected to the core"
       ;;
     zabbix)
