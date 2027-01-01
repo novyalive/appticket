@@ -28,8 +28,8 @@ the one before may not run on the database they leave: going back then means res
   many are undelivered.
 
 - **Give the installation a key.** The core now has an [installation's
-  key](deploy.md#the-installations-key), which the secrets that it has to read back will be encrypted with. Who
-  has something to do:
+  key](deploy.md#the-installations-key), which the secrets of agents' authenticator apps will be encrypted
+  with. Who has something to do:
   - **With the chart, through a tool that renders it without reading the cluster,** such as Argo CD: before the
     upgrade, create the Secret with the key and name it in `core.installationKey.existingSecret`
     ([the commands](kubernetes.md#the-installations-key)). Otherwise every sync gives the core another key.

@@ -425,10 +425,7 @@ pub struct InstallationKeyArgs {
 pub enum InstallationKeyChange {
     /// Use the key given now in place of the one used before, which is lost: what was encrypted with that one
     /// is not read any more.
-    Replace {
-        #[command(flatten)]
-        key: secret::InstallationKey,
-    },
+    Replace,
 }
 
 /// `hd installation-key`.
@@ -437,8 +434,8 @@ pub async fn installation_key(
     args: InstallationKeyArgs,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    if let Some(InstallationKeyChange::Replace { key }) = args.change {
-        let key = InstallationKey::read(key)?;
+    let key = InstallationKey::read(args.key)?;
+    if let Some(InstallationKeyChange::Replace) = args.change {
         let replaced = key.replace(db, Recording::command_line()).await;
         let said = if replaced.map_err(|e| anyhow::anyhow!("{e}"))? {
             "the key given is the installation's from now on: what was encrypted with the one before is not \
@@ -449,7 +446,6 @@ pub async fn installation_key(
         writeln!(out, "{said}")?;
         return Ok(());
     }
-    let key = InstallationKey::read(args.key)?;
     if let Some(trouble) = key.state(db).await?.trouble() {
         anyhow::bail!(trouble);
     }

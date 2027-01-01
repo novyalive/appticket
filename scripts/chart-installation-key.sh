@@ -28,14 +28,17 @@ generated() {
 
 render
 expect_lines installation-key.yaml Secret hd-installation-key '    helm.sh/resource-policy: keep'
+expect_lines installation-key.yaml Secret hd-installation-key 'immutable: true'
 expect_lines core.yaml Deployment hd-core '            - name: HD_INSTALLATION_KEY
               valueFrom:
                 secretKeyRef:
                   name: hd-installation-key
-                  key: installation-key'
+                  key: installation-key
+                  # Without it the core starts, and says that the key is missing.
+                  optional: true'
 first=$(generated)
 [[ $first =~ ^[0-9a-f]{64}$ ]] || problem "the generated key is not 64 hexadecimal digits"
-finish "by default: a generated key of 64 hexadecimal digits, which helm uninstall keeps, for the core"
+finish "by default: a generated key of 64 hexadecimal digits, which helm uninstall keeps and nothing changes, for a core that starts without it too"
 
 render
 [ "$(generated)" != "$first" ] || problem "two renders generated the same key"
@@ -53,7 +56,9 @@ expect_lines core.yaml Deployment hd-core '            - name: HD_INSTALLATION_K
               valueFrom:
                 secretKeyRef:
                   name: hd-own-key
-                  key: key'
+                  key: key
+                  # Without it the core starts, and says that the key is missing.
+                  optional: true'
 finish "with existingSecret: the key from the named Secret, none generated"
 
 notes

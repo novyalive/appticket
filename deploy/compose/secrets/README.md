@@ -11,7 +11,7 @@ secret.
 | File | Holds | Needed |
 |---|---|---|
 | `db_password` | The password of `HD_DATABASE_USER`. | Always. |
-| `installation_key` | `HD_INSTALLATION_KEY`, the key that encrypts the secrets the core keeps in the database. | For what is kept encrypted, with `HD_SECRET_INSTALLATION_KEY` in `.env` ([below](#the-installations-key)). |
+| `installation_key` | `HD_INSTALLATION_KEY`, the key that encrypts the secrets of agents' apps. | For agents' apps, with `HD_SECRET_INSTALLATION_KEY` in `.env` ([below](#the-installations-key)). |
 | `imap_url` | `HD_IMAP_URL`, the mailbox the core reads. | To read messages, with `HD_SECRET_IMAP_URL` in `.env`. |
 | `smtp_url` | `HD_SMTP_URL`, the server the core sends through. | To send replies, with `HD_SECRET_SMTP_URL` in `.env`. |
 | `oidc_client_secret` | `HD_OIDC_CLIENT_SECRET`. | To sign in through OpenID Connect, with `HD_SECRET_OIDC_CLIENT_SECRET` in `.env`. |

@@ -23,7 +23,7 @@ removes the database's volume too. It is on the same disk as the database: copy 
 host as well.
 
 A dump does not hold the installation's key, the file `secrets/installation_key`: keep a copy of it
-apart from the dumps. Without it, what the core keeps encrypted in the database is lost
+apart from the dumps. Without it, the secrets of agents' apps are lost
 ([The installation's key](../../docs/compose.md#the-installations-key)).
 
 ## Taking one now
@@ -103,7 +103,9 @@ Without the profile `db`, the restore goes into the existing database that `.env
 as the dumps reach it (above), and that database is to be empty. `pg_restore --clean --if-exists`
 replaces what the dump holds and leaves the rest: restored into the database a newer version ran
 on, it would leave the tables and types of that version's migrations beside the dump's, which
-the next upgrade would trip on. A database the DBA has just created is empty; one the help desk
+the next upgrade would trip on. The install needs the installation's key that was in use when the
+dump was taken, in `secrets/installation_key`
+([The installation's key](../../docs/compose.md#the-installations-key)). A database the DBA has just created is empty; one the help desk
 has run on is to be dropped and created again first, with the install stopped, since the core's
 and the dumps' connections keep it from being dropped:
 

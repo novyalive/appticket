@@ -101,6 +101,7 @@ And, each only for what uses it:
   [What the DBA creates](external-database.md#what-the-dba-creates) says: PostgreSQL 16 or later,
   dedicated to the help desk and owned by the core's user. Without one, the install runs
   PostgreSQL itself.
+- For [the installation's key](#the-installations-key), `openssl`, which makes it.
 - For the Assistant, a model service: an endpoint that the Assistant's container reaches, such as
   Ollama ([A model on the host](#a-model-on-the-host)), or a hosted provider and its API key
   ([Providers](../addons/assistant/README.md#providers)).
@@ -255,13 +256,13 @@ own; its network and volumes are then named after that name where these pages sa
 
 ### The installation's key
 
-The key encrypts the secrets that the core keeps in the database
+The key encrypts the secrets of agents' apps
 ([The installation's key](deploy.md#the-installations-key)). Close `secrets/` to the other users of the
 host and make it once, before the first start, or later on an install that has none:
 
 ```sh
 chmod 700 secrets
-[ -e secrets/installation_key ] || openssl rand -hex 32 > secrets/installation_key
+[ -s secrets/installation_key ] || openssl rand -hex 32 > secrets/installation_key
 chmod 644 secrets/installation_key
 ```
 
@@ -814,11 +815,10 @@ comes along: it is all in the database. In this order:
 
    A Compose install without the [installation's key](#the-installations-key) leaves
    `core.installationKey` out, and the chart makes one. `secrets/db_password` is the password of the
-   Compose install's database. The chart generates
-   that of its own PostgreSQL, and CloudNativePG that of its cluster; with `external`, the
-   password of the database the chart is given goes in the database password Secret of
-   [Secrets to create](kubernetes.md#secrets-to-create), which is that file when the Compose
-   install already ran on that database. The other settings of `.env` become these values
+   Compose install's database. The chart generates that of its own PostgreSQL, and CloudNativePG that
+   of its cluster; with `external`, the password of the database the chart is given goes in the
+   database password Secret of [Secrets to create](kubernetes.md#secrets-to-create), which is that
+   file when the Compose install already ran on that database. The other settings of `.env` become these values
    ([`values.yaml`](../deploy/chart/values.yaml) documents each):
 
    | `.env` | `my-values.yaml` |

@@ -105,7 +105,7 @@ for the core to serve itself, as the container image does; in development Vite s
 ([`deploy.md`](deploy.md#showing-the-help-desk-inside-another-site)). The pages carry their content
 security policy only when the core serves them: check a change to what they load with `npm run build`
 and `HD_WEB_DIR`, not with Vite's development server.
-`HD_INSTALLATION_KEY` (none by default) is the key that encrypts the secrets kept in the database, 64
+`HD_INSTALLATION_KEY` (none by default) is the key that encrypts the secrets of agents' apps, 64
 hexadecimal digits ([`deploy.md`](deploy.md#the-installations-key)).
 `HD_SIGN_IN_FAILURES` (default 5), `HD_SIGN_IN_WINDOW_SECONDS` (default 900),
 `HD_SIGN_IN_LINKS_PER_DOMAIN` (default 30) and `HD_TRUSTED_PROXIES` (none by default) set the

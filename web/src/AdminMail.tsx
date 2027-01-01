@@ -1,7 +1,7 @@
 // The inbox time limit, for who manages SLAs to set; and how reading and sending mail goes, what
-// waits in the outbox, how agents sign in, how requesters sign in to the portal and whether the core has the
-// installation's key: a card each, with every state as a mark with its word. These are only shown: their settings live in the
-// server's configuration and the command line, not here.
+// waits in the outbox, how agents sign in, how requesters sign in to the portal and whether the core has
+// the installation's key: a card each, with every state as a mark with its word. These are only shown:
+// their settings live in the server's configuration and the command line, not here.
 import { useCallback, type ReactNode } from 'react'
 import {
   getIdentityProviderState,
@@ -9,7 +9,7 @@ import {
   getMailState,
   type Activity,
   type IdentityProviderState,
-  type InstallationKey,
+  type InstallationKeyAnswer,
   type MailState,
   type OutboxState,
   type OwnRefresh,
@@ -307,7 +307,7 @@ function PortalSignIn({ state: { email_link: on, identity_provider: provider }, 
 }
 
 /** Whether the core has the key that the installation uses and, when it does not, what is to be done. */
-function InstallationKeyCard({ state }: { state: InstallationKey['state'] }) {
+function InstallationKeyCard({ state }: { state: InstallationKeyAnswer['state'] }) {
   const { t } = useI18n()
   // Without a key nothing has stopped yet; without the one used before, what was encrypted is not read.
   const shape = { working: 'on', never_given: 'warning', no_longer_given: 'failing', not_the_one_before: 'failing' } as const
@@ -315,7 +315,12 @@ function InstallationKeyCard({ state }: { state: InstallationKey['state'] }) {
     <Card title={t('installationKey.title')}
       line={<WorkingStateMark state={shape[state]}>{t(`installationKey.state.${state}`)}</WorkingStateMark>}>
       <p className="hint">
-        {state === 'working' ? t('installationKey.what.working') : t(`installationKey.what.${state}`, { setting: 'HD_INSTALLATION_KEY' })}
+        {state === 'working'
+          ? t('installationKey.what.working')
+          : state === 'not_the_one_before'
+            ? t('installationKey.what.not_the_one_before',
+              { setting: 'HD_INSTALLATION_KEY', command: 'hd installation-key replace' })
+            : t(`installationKey.what.${state}`, { setting: 'HD_INSTALLATION_KEY' })}
       </p>
     </Card>
   )

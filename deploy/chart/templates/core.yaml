@@ -91,6 +91,8 @@ spec:
                 secretKeyRef:
                   name: {{ $installationKey.secret }}
                   key: {{ $installationKey.key }}
+                  # Without it the core starts, and says that the key is missing.
+                  optional: true
             {{- if $core.mail.imap.existingSecret }}
             - name: HD_IMAP_URL
               valueFrom:

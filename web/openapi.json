@@ -2174,7 +2174,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Whether the installation has the key that encrypts the secrets kept in the database, and whether it is the\none used before. Shown with the state of the mail and of signing in; the key comes with the deployment and\nis in no answer.",
+        "summary": "Whether the installation has the key that encrypts the secrets of agents' apps, and whether it is the\none used before. Shown with the state of the mail and of signing in; the key comes with the deployment and\nis in no answer.",
         "operationId": "installation_key_state",
         "responses": {
           "200": {
@@ -16912,7 +16912,7 @@
       },
       "InstallationKeyAnswer": {
         "type": "object",
-        "description": "How the key that encrypts the secrets kept in the database is.",
+        "description": "How the key that encrypts the secrets of agents' apps is.",
         "required": [
           "state"
         ],

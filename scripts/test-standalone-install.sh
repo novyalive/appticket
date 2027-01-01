@@ -31,7 +31,10 @@
 #      another key is refused, as is one that moves the installation's key;
 #   3. `helm uninstall`: the database's volume, the password's Secret and the Secret of the
 #      installation's key are still there;
-#   4. installing again under the same name: the core reaches the same data, with the same key.
+#   4. installing again under the same name: the core reaches the same data, with the same key;
+#   5. the cluster refuses another key in the generated Secret, as a tool that renders the chart without
+#      reading the cluster would give it; without that Secret the core starts and says that the key is
+#      missing; and the guide's commands give the core another key in the place of the one that is lost.
 #
 # Usage:
 #   bash scripts/test-standalone-install.sh CORE_IMAGE
@@ -753,5 +756,42 @@ ok "the database runs on the volume that was kept"
 health
 expect_row
 
+# ---------------------------------------------------------------------------------------------
+step "5. The generated Secret of the installation's key does not change, and a key that is lost is replaced"
+helm template hd "$chart" "${values[@]}" --show-only templates/installation-key.yaml > "$work/another-key.yaml"
+if k apply -f "$work/another-key.yaml" > "$work/refused.txt" 2>&1; then
+  fail "the cluster took another key in the generated Secret"
+fi
+grep -F 'field is immutable' "$work/refused.txt" > /dev/null \
+  || fail "the cluster refused another key with another message: $(cat "$work/refused.txt")"
+[ "$(key_fingerprint)" = "$key_before" ] || fail "the refused key is in the generated Secret"
+ok "another key in the generated Secret is refused, and the one in use is still there"
+
+guide_commands "$(guide_block "$key" sh 4)"
+k scale deploy/hd-core --replicas=0
+k wait --for=delete pod -l app.kubernetes.io/component=core --timeout=120s
+k scale deploy/hd-core --replicas=1
+ready
+health
+k exec deploy/hd-core -c core -- hd installation-key > "$work/key-state.txt" 2>&1 \
+  && fail "hd installation-key passed without the Secret: $(cat "$work/key-state.txt")"
+grep -F "the installation's key is missing" "$work/key-state.txt" > /dev/null \
+  || fail "hd installation-key does not say that the key is missing: $(cat "$work/key-state.txt")"
+k logs deployment/hd-core -c core > "$work/core.log"
+grep -F "the installation's key is missing" "$work/core.log" > /dev/null \
+  || fail "the core's log does not say that the key is missing"
+ok "without the Secret the core starts, and it and its log say that the key is missing"
+
+h upgrade hd "$chart" "${values[@]}"
+[ "$(key_fingerprint)" != "$key_before" ] || fail "the upgrade after the Secret was deleted made the same key"
+guide_commands "$(guide_block "$key" sh 5)" > "$work/replaced.txt" 2>&1 \
+  || fail "the guide's commands did not replace the key: $(cat "$work/replaced.txt")"
+grep -F "the key given is the installation's from now on" "$work/replaced.txt" > /dev/null \
+  || fail "the guide's commands replaced no key: $(cat "$work/replaced.txt")"
+expect_key
+health
+expect_row
+ok "the key the chart generated anew has taken the place of the one that was lost"
+
 echo
-echo "The standalone install passed: install, restores, upgrade, the way back, uninstall and install again."
+echo "The standalone install passed: install, restores, upgrade, the way back, uninstall, install again and another key."

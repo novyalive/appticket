@@ -203,7 +203,7 @@ pub const ADA: &str = "ada@brightfield.test";
 
 /// A signed-in client of the API.
 pub struct Client {
-    pub(super) state: AppState,
+    state: AppState,
     pub(super) cookie: String,
     bearer: Option<String>,
     pub agent: Uuid,

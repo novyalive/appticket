@@ -18,14 +18,16 @@ pub fn random() -> String {
 
 /// Declares the arguments of a secret: `--<long>` / `<ENV>` with its value hidden, and
 /// `--<long>-file` / `<ENV>_FILE`. The value is reached only through `read`, so that giving both
-/// is refused wherever the secret is used.
+/// is refused wherever the secret is used. With `hides_path` no error has the file's path, in whose place
+/// somebody may have put the secret itself.
 macro_rules! secret {
     ($name:ident {
         long: $long:literal,
         env: $env:literal,
         value_name: $value_name:literal,
         help: $help:literal $(,
-        global: $global:literal)? $(,)?
+        global: $global:literal)? $(,
+        hides_path: $hides_path:literal)? $(,)?
     }) => {
         #[derive(clap::Args, Clone, Default)]
         pub struct $name {
@@ -52,7 +54,7 @@ macro_rules! secret {
         impl $name {
             /// The secret, from its variable or its file.
             pub fn read(self) -> anyhow::Result<Option<String>> {
-                read($env, self.value, self.file.as_deref())
+                read($env, self.value, self.file.as_deref(), false $(|| $hides_path)?)
             }
 
             /// The secret given as a value, as tests set it.
@@ -138,9 +140,11 @@ secret!(InstallationKey {
     long: "installation-key",
     env: "HD_INSTALLATION_KEY",
     value_name: "KEY",
-    help: "The key that encrypts the secrets kept in the database: 64 hexadecimal digits, as `openssl rand \
-     -hex 32` makes them; prefer the variable or its file to the option, which other users of the machine \
+    help: "The key that encrypts the secrets of agents' apps: 64 hexadecimal digits, as `openssl rand -hex 32` \
+     makes them; prefer the variable or its file to the option, which other users of the machine \
      can see. Keep a copy apart from the database's dumps, which do not hold it",
+    global: true,
+    hides_path: true,
 });
 secret!(PortalOidcClientSecret {
     long: "portal-oidc-client-secret",
@@ -151,11 +155,13 @@ secret!(PortalOidcClientSecret {
 
 /// The secret `variable` gives, either as its `value` or read from its `_FILE` variant's `file`.
 /// Either is trimmed of surrounding whitespace. A blank value counts as not given, as an unset
-/// variable does; a blank file, a missing one or giving both is an error naming the variables.
+/// variable does; a blank file, a missing one or giving both is an error naming the variables
+/// and, unless `hides_path`, the file.
 pub fn read(
     variable: &str,
     value: Option<String>,
     file: Option<&Path>,
+    hides_path: bool,
 ) -> anyhow::Result<Option<String>> {
     let value = value
         .map(|value| value.trim().to_owned())
@@ -164,11 +170,16 @@ pub fn read(
         (Some(_), Some(_)) => anyhow::bail!("set {variable} or {variable}_FILE, not both"),
         (Some(value), None) => Ok(Some(value)),
         (None, Some(file)) => {
-            let content = std::fs::read_to_string(file)
-                .with_context(|| format!("reading {variable}_FILE {}", file.display()))?;
+            let named = if hides_path {
+                format!("the file that {variable}_FILE names")
+            } else {
+                format!("{variable}_FILE {}", file.display())
+            };
+            let content =
+                std::fs::read_to_string(file).with_context(|| format!("reading {named}"))?;
             let secret = content.trim();
             if secret.is_empty() {
-                anyhow::bail!("{variable}_FILE {} is empty", file.display());
+                anyhow::bail!("{named} is empty");
             }
             Ok(Some(secret.to_owned()))
         }
@@ -199,24 +210,24 @@ mod tests {
         std::fs::write(&file, "imaps://helpdesk:p%40ss@mail.example.com/INBOX\n").unwrap();
 
         assert_eq!(
-            read("HD_IMAP_URL", Some("given".to_owned()), None).unwrap(),
+            read("HD_IMAP_URL", Some("given".to_owned()), None, false).unwrap(),
             Some("given".to_owned())
         );
         assert_eq!(
-            read("HD_IMAP_URL", None, Some(&file)).unwrap(),
+            read("HD_IMAP_URL", None, Some(&file), false).unwrap(),
             Some("imaps://helpdesk:p%40ss@mail.example.com/INBOX".to_owned())
         );
-        assert_eq!(read("HD_IMAP_URL", None, None).unwrap(), None);
+        assert_eq!(read("HD_IMAP_URL", None, None, false).unwrap(), None);
         assert_eq!(
-            read("HD_IMAP_URL", Some(String::new()), None).unwrap(),
+            read("HD_IMAP_URL", Some(String::new()), None, false).unwrap(),
             None
         );
         assert_eq!(
-            read("HD_IMAP_URL", Some(" \n".to_owned()), None).unwrap(),
+            read("HD_IMAP_URL", Some(" \n".to_owned()), None, false).unwrap(),
             None
         );
         assert_eq!(
-            read("HD_IMAP_URL", Some(" given\n".to_owned()), None).unwrap(),
+            read("HD_IMAP_URL", Some(" given\n".to_owned()), None, false).unwrap(),
             Some("given".to_owned())
         );
         std::fs::remove_dir_all(dir).unwrap();
@@ -228,7 +239,7 @@ mod tests {
         let file = dir.join("smtp-url");
         std::fs::write(&file, "smtps://helpdesk:secret@mail.example.com").unwrap();
 
-        let error = read("HD_SMTP_URL", Some("given".to_owned()), Some(&file))
+        let error = read("HD_SMTP_URL", Some("given".to_owned()), Some(&file), false)
             .unwrap_err()
             .to_string();
         assert!(
@@ -248,7 +259,7 @@ mod tests {
         for file in [&missing, &empty] {
             let error = format!(
                 "{:#}",
-                read("HD_DATABASE_URL", None, Some(file)).unwrap_err()
+                read("HD_DATABASE_URL", None, Some(file), false).unwrap_err()
             );
             assert!(
                 error.contains("HD_DATABASE_URL_FILE")

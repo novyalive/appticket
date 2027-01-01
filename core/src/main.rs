@@ -209,7 +209,7 @@ enum Command {
     /// and on, and check the identity provider.
     #[command(subcommand)]
     SignIn(cli::SignInCommand),
-    /// Show whether the installation has the key that encrypts the secrets kept in the database, or replace
+    /// Show whether the installation has the key that encrypts the secrets of agents' apps, or replace
     /// one that is lost.
     InstallationKey(cli::InstallationKeyArgs),
     /// Import customers, sites, requesters and assets from CSV files: shows what it would do,
@@ -1006,6 +1006,24 @@ mod tests {
     #[test]
     fn the_command_line_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    /// The key to put in the place of the one in use is the one given, before `replace` or after it.
+    #[test]
+    fn the_installation_key_is_taken_on_both_sides_of_replace() {
+        let digits = "0f1e2d3c4b5a69788796a5b4c3d2e1f0".repeat(2);
+        let given = ["--installation-key", &digits];
+        for command in [
+            [&["hd", "installation-key"][..], &given, &["replace"]].concat(),
+            [&["hd", "installation-key", "replace"][..], &given].concat(),
+        ] {
+            let Command::InstallationKey(args) = Cli::try_parse_from(command).unwrap().command
+            else {
+                unreachable!("not `hd installation-key`");
+            };
+            assert!(args.change.is_some());
+            assert_eq!(args.key.read().unwrap().as_ref(), Some(&digits));
+        }
     }
 
     /// `hd serve` with `value` as the largest message read whole: what it is taken for, or how

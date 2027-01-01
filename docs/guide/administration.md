@@ -135,8 +135,8 @@ When two add-ons give the same measure of an asset, such as its memory, agents s
 
 Whether reading and sending mail work, or since when they do not, the replies that wait or were given up, and
 how agents and requesters sign in. It also shows whether the core has the [installation's
-key](../deploy.md#the-installations-key), which the secrets it keeps are encrypted with, and when it does not,
-what to do: whoever runs the help desk does it, on the server. The [activity record](#of-operation) tells of
+key](../deploy.md#the-installations-key), which the secrets of agents' apps are encrypted with, and when it does
+not, what to do: whoever runs the help desk does it, on the server. The [activity record](#of-operation) tells of
 each time that reading or sending mail stopped working; **The last attempt failed** is a failure that may still
 pass. The settings themselves are on the server. The [inbox time limit](inbox.md#the-time-limit) is set here
 too.
