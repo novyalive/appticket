@@ -10,15 +10,19 @@ permissions:
 
 jobs:
   # The tests run on the oldest PostgreSQL the help desk supports and on the newest (ADR 0009);
-  # the checks that do not depend on the database run on the newest only.
+  # the checks that do not depend on the database run on the newest only. On each PostgreSQL the
+  # tests are in two parts that run at the same time, since one after the other they are most of
+  # the time a run of CI takes.
   core:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         postgres: ["16", "18"]
+        part: ["1", "2"]
         include:
           - postgres: "18"
+            part: "1"
             checks: true
     services:
       db:
@@ -64,10 +68,10 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
-      # A cache per leg, so that the leg without clippy does not save the one the other restores.
+      # Two caches, so that a leg without clippy does not save the one that the leg with it restores.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: postgres-${{ matrix.postgres }}
+          key: ${{ matrix.checks && 'checks' || 'tests' }}
       - if: matrix.checks
         run: cargo fmt --check
       - if: matrix.checks
@@ -86,9 +90,23 @@ jobs:
       # Zabbix and MeshCentral add-ons' tests run in the jobs zabbix and meshcentral, beside the
       # Zabbix and the MeshCentral they need.
       # One of them dumps and restores its database with the tools of the server's own container.
-      - run: cargo test --locked --workspace --exclude hd-zabbix --exclude hd-meshcentral -- --include-ignored
+      # Part 1 runs the tests with one of these in their name and part 2 all the others: one list
+      # for both, so that no test is left out of the two. They take about as long as each other;
+      # when one grows much longer, move a letter.
+      - name: Tests, part ${{ matrix.part }} of 2
         env:
+          PART: ${{ matrix.part }}
+          PART_1: http::tests::o http::tests::r http::tests::s http::tests::t
           HD_TEST_POSTGRES_EXEC: docker exec -i ${{ job.services.db.id }}
+        run: |
+          read -ra names <<< "$PART_1"
+          if [ "$PART" = 1 ]; then
+            chosen=("${names[@]}")
+          else
+            chosen=()
+            for name in "${names[@]}"; do chosen+=(--skip "$name"); done
+          fi
+          cargo test --locked --workspace --exclude hd-zabbix --exclude hd-meshcentral -- --include-ignored "${chosen[@]}"
       # Keycloak's log, with its sign-in events, to tell what it did when a test of signing in
       # through it failed.
       - name: Keycloak's log

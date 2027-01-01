@@ -349,7 +349,8 @@ them, and those of serial numbers and hardware UUIDs link their account to the s
 they leave as it is. CI runs them in the job `meshcentral`.
 
 The help desk supports PostgreSQL 16 and later: CI runs the core's tests on 16 and on 18, the
-version of `compose.yaml`. To run them on 16 locally, start a server of that version on a port of
+version of `compose.yaml`, on each in two jobs that share them out: `core (16, 1)` and
+`core (16, 2)`, `core (18, 1)` and `core (18, 2)`. To run them on 16 locally, start a server of that version on a port of
 its own and point `DATABASE_URL` at it:
 
 ```sh
