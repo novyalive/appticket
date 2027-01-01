@@ -76,16 +76,24 @@ RIGHTS
   || problem "images.yml may do more than read: $(jobs "$work/images.yml" | awk '$2 == "may"')"
 finish "each job of a release has the rights it needs, and no other"
 
-# What signs runs actions alone: no script, and nothing of the repository's. The version is read from the tag.
+# It starts with a version tag and with nothing else, which would sign what is not a release.
+[ "$(awk '/^[^ ]/ { mine = /^["\047]?on["\047]?:/ } mine && NF' "$work/release.yml")" \
+  = $'on:\n  push:\n    tags: ["v*"]' ] || problem "release.yml is not started by a version tag alone"
+# What signs runs these actions alone: no script, and nothing of the repository's. The version is read
+# from the tag.
+may_use=" actions/download-artifact docker/login-action actions/attest "
 for job in sign-images sign-chart sign-files; do
   text=$(awk -v job="  $job:" '/^  [^ ]/ { mine = $0 == job } mine' "$work/release.yml")
-  ran=$(grep -E '^ *(- )?run:' <<< "$text" | sed 's/^ *//' || true)
+  ran=$(grep -E "(^|[ {,\"'])run[\"']?:" <<< "$text" | sed 's/^ *//' || true)
   # shellcheck disable=SC2016 # the workflow's own text
   [ -z "$ran" ] || [ "$ran" = 'run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"' ] \
     || problem "$job, which may sign, runs: $ran"
-  [[ "$text" != *actions/checkout@* ]] || problem "$job, which may sign, takes the repository"
+  while IFS= read -r action; do
+    [ -z "$action" ] || [[ "$may_use" == *" $action "* ]] || problem "$job, which may sign, uses $action"
+  done <<< "$(sed -nE "s/^.*uses[\"']?: *[\"']?([^ @\"'}]*).*$/\1/p" <<< "$text")"
 done
-for file in "$workflows"/*.yml; do
+for file in "$workflows"/*.yml "$workflows"/*.yaml; do
+  [ -f "$file" ] || continue
   case "${file##*/}" in
     release.yml) ;;
     # GitHub's pages are published with an identity of their own.
@@ -94,7 +102,7 @@ for file in "$workflows"/*.yml; do
       || problem "${file##*/} may sign" ;;
   esac
 done
-finish "what signs runs nothing of the repository's, and no other workflow signs"
+finish "only a version tag starts a release, what signs runs nothing of the repository's, and no other workflow signs"
 
 # waits JOB FOR: whether JOB needs FOR, by way of others too.
 waits() {
@@ -145,10 +153,18 @@ finish "every image is signed, and what is verified and announced is what was pu
   || problem "release.yml reads a cache"
 [ "$(grep -A4 '^      cache:$' "$work/images.yml" | grep 'default:')" = "        default: false" ] \
   || problem "images.yml reads the caches unless it is asked not to"
-! grep -nE 'actions/cache|cache-to:|type=(registry|local|s3|azblob)' "$work/images.yml" || problem "images.yml has another cache"
-# shellcheck disable=SC2016 # the workflow's own text
-! grep -n 'type=gha' "$work/images.yml" | grep -vE '\$\{\{ inputs\.cache && .type=gha,scope=[a-z0-9-]+. \|\| .. \}\}$' \
-  || problem "images.yml reads a cache in a release"
+# Every line that names a cache, and every one that cache-from is given, is one of these.
+other=$(awk '
+  {
+    match($0, /^ */)
+    given = given && RLENGTH > indent
+    known = $0 ~ /^ +\$\{\{ inputs\.cache && \047type=gha,scope=[a-z0-9-]+\047 \|\| \047\047 \}\}$/
+    if (given ? !known : tolower($0) ~ /cache|type=gha/ &&
+      $0 !~ /^      cache:$/ && $0 !~ /^          cache-(image|binary): \$\{\{ inputs\.cache \}\}$/ &&
+      $0 !~ /^          cache-from: \|$/) print
+    if ($0 ~ /^ +cache-from: \|$/) { given = 1; indent = RLENGTH }
+  }' "$work/images.yml")
+[ -z "$other" ] || problem "images.yml reads a cache in a release: $other"
 # The actions that have a cache of their own, used unless they are told not to.
 # shellcheck disable=SC2016 # the workflow's own text
 for action in docker/setup-qemu-action=cache-image docker/setup-buildx-action=cache-binary; do
