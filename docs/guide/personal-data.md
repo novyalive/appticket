@@ -98,17 +98,17 @@ Whoever runs the help desk can do the same [from the command line](../deploy.md#
 ## Anonymising by itself
 
 Closed tickets and departed requesters can be anonymised by themselves, once a **retention time** has passed, in the
-same way and for good. You choose whether, and after how long, under **Personal data** in Administration. While it is
-on:
+same way and for good, and so can [discarded messages](#discarded-messages). You choose whether, and after how long,
+under **Personal data** in Administration. While it is on:
 
 - A closed ticket loses its title, its messages and its notes once the time has passed since it was closed.
 - A requester loses their name, their addresses and their details once the same time has passed since they
   departed, and no ticket of theirs has texts left. One who comes back before then keeps them, and so does one
   with a message in the inbox, until it is sorted.
 
-It is done within minutes of when the time passes. In a new help desk it is on from the start, with 12 months. In
-one that was upgraded it is off until somebody turns it on here. While it is off, the other pages of Administration
-say so to who can change it.
+It is done within minutes of when the time passes. In a new help desk it is on from the start, with 12 months. One
+that was upgraded asks first, in [the guided step](#after-an-upgrade). While it is off, the other pages of
+Administration say so to who can change it.
 
 **Waiting to be confirmed** means that it is on only because a new help desk starts so, and that there are tickets
 or requesters older than that, as when they were loaded from another. Nothing is anonymised until you press
@@ -148,11 +148,46 @@ Only a closed ticket is anonymised. The page says how many were resolved longer 
 never closed, and **See them in the ticket list** opens them, to close those that are done with. Every agent can
 open that list, and sees the tickets of their own customers.
 
+### Discarded messages
+
+A message [discarded from the inbox](inbox.md) belongs to no ticket, and has a switch and a time of its own, in the
+card **Discarded messages**. While it is on, the message loses its sender, its subject and its text 30 days after it
+was discarded, or after the days you write there, from 1 to 365. What the statistics count of it stays. The e-mail is
+still in the mailbox the help desk reads, until somebody deletes it there.
+
+It works as for tickets: **Anonymise discarded messages automatically…** and a shorter time say first how many
+messages they concern at once, **Stop anonymising discarded messages automatically** ends it, and a new help desk has
+it on from the start.
+
+### After an upgrade
+
+A help desk that was upgraded removes nothing by itself until somebody has chosen. Until then **Personal data** in
+Administration has only this step, and the other pages of Administration lead to it. Take your time: nothing goes by
+itself meanwhile, and a step you leave halfway changes nothing and begins again. A requester or a customer that you
+anonymise by hand does not wait for it, and the originals of their e-mails go with them: keep those first if you want
+them.
+
+1. Have whoever runs the help desk take a [backup](../deploy.md) once the new version runs. If you want the
+   attachments of old e-mails, or messages that could not be read, have them [keep the
+   originals](../upgrading.md#after-choose-what-happens-to-older-personal-data) first.
+2. In **Personal data**, for **Closed tickets and departed requesters** and for **Discarded messages**, read how
+   many are past the time already. Change the time if you need, and choose whether to have it done automatically or to
+   leave it off. [What to check before you turn it on](#before-you-turn-it-on) holds here too.
+3. Read how many **Stored originals of e-mails** there are and how much room they take. Before the upgrade the help
+   desk stored each e-mail as it came, and these hold the only copy in the help desk of the attachments, and of
+   the whole content of messages that could not be read: the page says how many there are. They are removed when you
+   confirm, also if you leave both switches off.
+4. Press **Check and confirm…**, read what goes at once, and press **Confirm**. If something has changed meanwhile
+   nothing happens, and you read the numbers of now first. **It cannot be undone.**
+
+With many originals it takes a while: the page says how many are left, and then when the last was removed. You can
+change both switches and times at any moment afterwards.
+
 ### What the activity record says of it
 
-Every change of the switch or of the time has an entry, with who made it and the value before and after. What
-was anonymised has one entry a day at most, and one of its own after such a change, with how many tickets and
-requesters, and never which.
+Every change of a switch or of a time has an entry, with who made it and the value before and after, and so has the
+guided step. What was anonymised has one entry a day at most, and one of its own after such a change, with how many
+tickets, requesters and discarded messages, and never which.
 
 ## What it does not reach
 

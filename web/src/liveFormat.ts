@@ -56,6 +56,9 @@ export interface MeasureReading {
   share: string | null
 }
 
+/** Sizes in base 1024, with the names the documents give them. */
+export const binaryNames = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+
 /**
  * Sizes in base 1024 with the names monitoring tools give them (a 4 TB disk of 4000787030016 bytes
  * reads 3.64 TB, as in Zabbix), and speeds in base 1000.

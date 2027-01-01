@@ -22,7 +22,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::actor::Actor;
-use crate::anonymising::retention::AnonymisingNotConfirmed;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
@@ -692,7 +691,9 @@ pub enum ApiError {
     /// A shorter retention time of the activity record that does not say how many entries it removes,
     /// or says fewer.
     RetentionNotConfirmed(RetentionNotConfirmed),
-    AnonymisingNotConfirmed(AnonymisingNotConfirmed),
+    AnonymisingNotConfirmed(String),
+    /// A change of anonymising by itself, or the guided step after an upgrade, when it is not its turn.
+    UpgradeStep(crate::error::Error, ProblemCode),
     /// A syslog server without encryption that does not say that whoever asks knows what that means.
     UnencryptedNotAcknowledged,
     /// A text begun before a passage was removed from the ticket.
@@ -810,6 +811,10 @@ impl IntoResponse for ApiError {
             }
             ApiError::AnonymisingNotConfirmed(why) => {
                 code = Some(ProblemCode::AnonymisingNotConfirmed);
+                (StatusCode::CONFLICT, why)
+            }
+            ApiError::UpgradeStep(why, its_code) => {
+                code = Some(its_code);
                 (StatusCode::CONFLICT, why.to_string())
             }
             ApiError::UnencryptedNotAcknowledged => {
@@ -1174,8 +1179,13 @@ pub enum ProblemCode {
     /// or with a smaller one.
     RetentionNotConfirmed,
     /// Anonymising tickets and requesters by itself turned on, or a shorter retention time of theirs, sent
-    /// without how many it concerns, or with other numbers than those of that moment.
+    /// without how many it concerns, or with other numbers than those of that moment; the same for anonymising
+    /// discarded messages, and for the guided step after an upgrade.
     AnonymisingNotConfirmed,
+    /// Whether and when something is anonymised by itself, changed before the guided step after an upgrade is done.
+    UpgradeStepDue,
+    /// The guided step after an upgrade confirmed when it is not to be done, as when somebody else has just done it.
+    UpgradeStepDone,
     /// A syslog server without encryption sent without `unencrypted_acknowledged`.
     UnencryptedNotAcknowledged,
     /// A reply, a note, a draft or another text for a ticket, begun before a passage was removed from what
@@ -1764,6 +1774,12 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
             crate::error::Error::AnonymisingNotConfirmed(why) => {
                 ApiError::AnonymisingNotConfirmed(why)
+            }
+            why @ crate::error::Error::UpgradeStepDue => {
+                ApiError::UpgradeStep(why, ProblemCode::UpgradeStepDue)
+            }
+            why @ crate::error::Error::UpgradeStepDone => {
+                ApiError::UpgradeStep(why, ProblemCode::UpgradeStepDone)
             }
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::PassageRemoved => ApiError::PassageRemoved,

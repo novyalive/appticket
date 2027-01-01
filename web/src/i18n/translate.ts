@@ -78,6 +78,8 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   // Entries come to their end, or another Administrator changes the time, between the question and the answer.
   retention_not_confirmed: 'error.retentionNotConfirmed',
   anonymising_not_confirmed: 'error.anonymisingNotConfirmed',
+  upgrade_step_due: 'error.upgradeStepDue',
+  upgrade_step_done: 'error.upgradeStepDone',
   // The form asks for the acknowledgement before it sends anything.
   unencrypted_not_acknowledged: 'error.unencryptedNotAcknowledged',
   // A text begun before a passage was removed: the composer reads the draft again by itself.

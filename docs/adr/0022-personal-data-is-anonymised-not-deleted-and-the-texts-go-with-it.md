@@ -16,7 +16,8 @@ It happens to one requester, to one customer with all its requesters and tickets
 each ticket whose retention time has passed since it was closed. The help desk chooses the
 retention time and can switch the automatic part off. It starts on in a new installation; in one
 that is upgraded nothing is removed until someone answerable has seen how much it concerns and
-chosen.
+chosen. A discarded message, which nobody reads any more, goes in the same way after a shorter time of its own,
+with a switch of its own, as a help desk may want the one and not the other.
 
 This is the one exception to the rules that keep a closed ticket and an announcement as they are.
 The ticket's history holds no text of a person, and stays unchanged.
@@ -29,12 +30,14 @@ the message's text, or when only the original has it, where somebody would read 
 same words, as they may be about something else, its original stays with them.
 
 What the product does not use is not kept: the original of an e-mail, with its attachments, is only in the
-mailbox, and no longer stored. As anonymised messages have no identifier, what the core has read of a mailbox
+mailbox, and no longer stored. Those stored until an upgrade may be the only copy of an attachment, or of a message
+that could not be read, that somebody still looks for, so they go when whoever chooses the times confirms it,
+having read that, and not before. As anonymised messages have no identifier, what the core has read of a mailbox
 is known, once the mail server numbers it anew, by when the latest message read arrived: one instant, and
 nothing of who wrote. A message not read yet with an old date, as one moved there meanwhile, is skipped with
 those read before: it is only in the mailbox, and the log says that some were skipped.
 
-As it cannot be undone, a message on the ticket of somebody else is emptied only when it is known to be the
+As it cannot be undone, a message on the ticket of somebody else is anonymised only when it is known to be the
 person's. So the database keeps who had each address and when, also after it is removed from a requester: that is
 one more thing kept of them, which goes when they are anonymised. What may be somebody else's stays, and whoever
 anonymises is told where.

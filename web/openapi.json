@@ -2277,12 +2277,129 @@
         }
       }
     },
+    "/api/admin/personal-data/discarded-messages": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Changes whether discarded messages are anonymised by themselves, or after how long, or both, by the rules of\n`PUT /api/admin/personal-data/retention`, with the same codes.",
+        "operationId": "change_discarded",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeDiscardedMessagesRetention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/personal-data/discarded-messages/{days}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "How many discarded messages a retention time concerns, in the whole help desk, were it set now and turned on: what\nto confirm it with. Nothing changes. Needs what reading the retention time does.",
+        "operationId": "discarded_concerned",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The retention time, from 1 to 365 days",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscardedMessagesConcerned"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/personal-data/retention": {
       "get": {
         "tags": [
           "admin"
         ],
-        "summary": "Whether closed tickets and departed requesters are anonymised by themselves, and after how long. Needs the\npermission to manage personal data (`personal_data.manage`) and access to all customers.",
+        "summary": "Whether closed tickets, departed requesters and discarded messages are anonymised by themselves, and after how\nlong, and what an upgrade left to choose or to remove. Needs the permission to manage personal data\n(`personal_data.manage`) and access to all customers.",
         "operationId": "kept",
         "responses": {
           "200": {
@@ -2318,7 +2435,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Changes whether closed tickets and departed requesters are anonymised by themselves, or after how long, or both:\nwhat is left out stays as it is. Records it with the values before and after. Turning it on, also to confirm it\nwhile `waits_to_be_confirmed`, and a shorter time are refused, with the code `anonymising_not_confirmed`, how it\nis set and the numbers of that moment, unless `confirmed` has those very ones; the core anonymises them soon\nafter, and it cannot be undone. A `confirmed` with another `on` or other `months` than those set is refused\nwhatever is asked. As it is already changes nothing, and is not recorded. Needs what reading the retention time\ndoes.",
+        "summary": "Changes whether closed tickets and departed requesters are anonymised by themselves, or after how long, or both:\nwhat is left out stays as it is. Records it with the values before and after. Turning it on, also to confirm it\nwhile `waits_to_be_confirmed`, and a shorter time are refused, with the code `anonymising_not_confirmed`, how it\nis set and the numbers of that moment, unless `confirmed` has those very ones; the core anonymises them soon\nafter, and it cannot be undone. A `confirmed` with another `on` or other `months` than those set is refused\nwhatever is asked. As it is already changes nothing, and is not recorded. Until the guided step after an upgrade\nis done it is refused, with the code `upgrade_step_due`. Needs what reading the retention time does.",
         "operationId": "change",
         "requestBody": {
           "content": {
@@ -2400,6 +2517,91 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/personal-data/upgrade-step": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whether the guided step after an upgrade is to be done, how many originals of e-mails are still stored and how much\nroom they take. Nothing changes. Needs what reading the retention time does.",
+        "operationId": "step",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeStep"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Does the guided step after an upgrade: both switches are as chosen from then on, and the originals of e-mails still\nstored are removed soon after, whatever was chosen, which cannot be undone. Records it. Refused, with the code\n`anonymising_not_confirmed` and the numbers of that moment, unless `confirmed` has those very ones, and with\n`upgrade_step_done` when it is not to be done. Needs what reading the retention time does.",
+        "operationId": "confirm_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmUpgradeStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -2966,6 +3168,7 @@
                 "customer.anonymising_began",
                 "customer.anonymised",
                 "personal_data.retention_changed",
+                "personal_data.upgrade_step_confirmed",
                 "personal_data.anonymised",
                 "site.created",
                 "site.edited",
@@ -3286,6 +3489,7 @@
                 "customer.anonymising_began",
                 "customer.anonymised",
                 "personal_data.retention_changed",
+                "personal_data.upgrade_step_confirmed",
                 "personal_data.anonymised",
                 "site.created",
                 "site.edited",
@@ -15095,6 +15299,38 @@
           "operation"
         ]
       },
+      "ChangeDiscardedMessagesRetention": {
+        "type": "object",
+        "description": "What of anonymising discarded messages is to change, as [`ChangePersonalDataRetention`] says it of tickets and\nrequesters.",
+        "properties": {
+          "confirmed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiscardedMessagesConfirmed",
+                "description": "To turn it on, also when it is on and waits to be confirmed, or for a shorter time than now: how whoever asks\nknows that it is set, and how many they know that the change concerns. Not needed to turn it off nor for a\nlonger time."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The retention time, in days, from 1 to 365. Without it, the one there is."
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether discarded messages are anonymised by themselves from now on. Without it, as they are."
+          }
+        }
+      },
       "ChangePersonalDataRetention": {
         "type": "object",
         "description": "What of it is to change, and what whoever asks knows that it concerns.",
@@ -15271,6 +15507,34 @@
           "personal_data",
           "import"
         ]
+      },
+      "ConfirmUpgradeStep": {
+        "type": "object",
+        "description": "What somebody chooses in the guided step, and the numbers they were shown.",
+        "required": [
+          "confirmed"
+        ],
+        "properties": {
+          "confirmed": {
+            "$ref": "#/components/schemas/UpgradeStepConfirmed"
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The retention time of discarded messages, from 1 to 365 days, to have them anonymised by themselves. Without it\nthey are not."
+          },
+          "months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The retention time of closed tickets and departed requesters, from 1 to 120 months, to have them anonymised by\nthemselves. Without it they are not."
+          }
+        }
       },
       "ConfirmedAnonymising": {
         "type": "object",
@@ -16423,6 +16687,69 @@
           "outbound"
         ]
       },
+      "DiscardedMessagesConcerned": {
+        "type": "object",
+        "description": "How many discarded messages a retention time concerns at once.",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those whose retention time would have passed, and which still have their texts."
+          }
+        }
+      },
+      "DiscardedMessagesConfirmed": {
+        "type": "object",
+        "description": "What whoever confirms a change of it was shown: when it is not so any more, nothing changes.",
+        "required": [
+          "on",
+          "days",
+          "messages"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The retention time in days there was, before the change, as the same says."
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The discarded messages that the change concerns at once, as\n`GET /api/admin/personal-data/discarded-messages/{days}` says of the time there is to be."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether it was on, before the change, as `GET /api/admin/personal-data/retention` says."
+          }
+        }
+      },
+      "DiscardedMessagesRetention": {
+        "type": "object",
+        "description": "Whether discarded messages are anonymised by themselves, and after how long.",
+        "required": [
+          "on",
+          "days",
+          "waits_to_be_confirmed"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The retention time in days of 24 hours since a message was discarded, from 1 to 365, 30 unless it was changed."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether they are, as `on` of tickets and requesters says."
+          },
+          "waits_to_be_confirmed": {
+            "type": "boolean",
+            "description": "Whether none is all the same until somebody confirms it, as `waits_to_be_confirmed` of tickets and\nrequesters says: there are messages that were discarded before the installation was made."
+          }
+        }
+      },
       "DisplayName": {
         "type": "object",
         "description": "The name of the add-on's system as agents read it.",
@@ -17383,6 +17710,7 @@
           "customer.anonymising_began",
           "customer.anonymised",
           "personal_data.retention_changed",
+          "personal_data.upgrade_step_confirmed",
           "personal_data.anonymised",
           "site.created",
           "site.edited",
@@ -18815,9 +19143,28 @@
         "description": "How long personal data is kept.",
         "required": [
           "retention",
-          "resolved_past_retention"
+          "resolved_past_retention",
+          "discarded_messages",
+          "upgrade_step_due",
+          "originals_left"
         ],
         "properties": {
+          "discarded_messages": {
+            "$ref": "#/components/schemas/DiscardedMessagesRetention"
+          },
+          "originals_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many originals of e-mails are still to be removed, once that is confirmed: 0 before, and when it is done."
+          },
+          "originals_removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last of them was removed: null before, and when there were none."
+          },
           "resolved_past_retention": {
             "type": "integer",
             "format": "int64",
@@ -18825,6 +19172,10 @@
           },
           "retention": {
             "$ref": "#/components/schemas/PersonalDataRetention"
+          },
+          "upgrade_step_due": {
+            "type": "boolean",
+            "description": "Whether nothing is removed by itself, however it is set, until the guided step after an upgrade is\nconfirmed: `GET /api/admin/personal-data/upgrade-step`."
           }
         }
       },
@@ -19367,6 +19718,8 @@
           "password_same_as_given",
           "retention_not_confirmed",
           "anonymising_not_confirmed",
+          "upgrade_step_due",
+          "upgrade_step_done",
           "unencrypted_not_acknowledged",
           "passage_removed",
           "passage_changed",
@@ -24879,6 +25232,69 @@
               "null"
             ],
             "description": "The name it is nested in; none at the top."
+          }
+        }
+      },
+      "UpgradeStep": {
+        "type": "object",
+        "description": "Whether the guided step is to be done, and what it says of the originals.",
+        "required": [
+          "due",
+          "originals",
+          "originals_bytes",
+          "originals_unreadable"
+        ],
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "description": "Whether nothing is removed by itself until it is confirmed: after an upgrade, and once e-mails with their\noriginals are loaded from an older installation."
+          },
+          "originals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many e-mails have their original still stored."
+          },
+          "originals_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "About how much room these take in the database, in bytes."
+          },
+          "originals_unreadable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them are of a message that could not be read, whose whole content is only there."
+          }
+        }
+      },
+      "UpgradeStepConfirmed": {
+        "type": "object",
+        "description": "What whoever confirms the guided step was shown: when something else would go by now, nothing changes.",
+        "required": [
+          "tickets",
+          "requesters",
+          "messages",
+          "originals"
+        ],
+        "properties": {
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The discarded messages, as `GET /api/admin/personal-data/discarded-messages/{days}` says."
+          },
+          "originals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The originals still stored, as `GET /api/admin/personal-data/upgrade-step` says."
+          },
+          "requesters": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The departed requesters, as the same says."
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The closed tickets concerned at once, as `GET /api/admin/personal-data/retention/{months}` says. Of a switch\nleft off the numbers are not looked at."
           }
         }
       },

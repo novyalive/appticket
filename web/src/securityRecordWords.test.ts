@@ -84,6 +84,28 @@ describe('an entry of the activity record', () => {
     expect(detailWords(tIt, run)).toEqual(['1 ticket chiuso', '2 richiedenti usciti'])
   })
 
+  it('says the same of discarded messages and of the originals of e-mails', () => {
+    const change = { before: { discarded_on: false, discarded_retention_days: 30 }, after: { discarded_on: true, discarded_retention_days: 1 } }
+    expect(detailWords(t, entry('personal_data.retention_changed', change))).toEqual([
+      'Discarded messages anonymised by themselves: from Off to On', 'Retention time of discarded messages: from 30 days to 1 day',
+    ])
+    const confirmed = { before: { discarded_confirmed: false }, after: { discarded_confirmed: true } }
+    expect(detailWords(t, entry('personal_data.retention_changed', confirmed)))
+      .toEqual(['Discarded messages anonymised by themselves: from Waiting to be confirmed to Confirmed'])
+    const run = entry('personal_data.anonymised', { after: { tickets: 0, requesters: 0, discarded_messages: 3, originals: 1 } })
+    expect(detailWords(t, run)).toEqual(['3 discarded messages', '1 stored original of an e-mail'])
+  })
+
+  it('says what was chosen in the guided step after an upgrade', () => {
+    const kind = 'personal_data.upgrade_step_confirmed'
+    const off = { on: false, retention_months: 12, discarded_on: false, discarded_retention_days: 30 }
+    const step = (after: object) => detailWords(t, entry(kind, { before: off, after }))
+    expect(step({ ...off, on: true, retention_months: 24, originals: 2 })).toEqual([
+      'Anonymised by themselves: from Off to On', 'Retention time: from 12 months to 24 months',
+      'Discarded messages anonymised by themselves: Off', 'Retention time of discarded messages: 30 days', '2 stored originals of e-mails',
+    ])
+  })
+
   it('names who did it, or says that nobody is known to have', () => {
     expect(byWhomWords(t, { by_whom: 'agent', by_name: 'Ada' })).toBe('Ada')
     expect(byWhomWords(t, { by_whom: 'nobody', by_name: null })).toBe('Nobody known')

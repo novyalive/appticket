@@ -167,8 +167,10 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/admin/installation-key",
             "GET /api/admin/mail",
             "GET /api/admin/permissions",
+            "GET /api/admin/personal-data/discarded-messages/{days}",
             "GET /api/admin/personal-data/retention",
             "GET /api/admin/personal-data/retention/{months}",
+            "GET /api/admin/personal-data/upgrade-step",
             "GET /api/admin/remote-sessions",
             "GET /api/admin/roles",
             "GET /api/admin/security-record",
@@ -432,6 +434,11 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let leaving = another_session(&api, ADA, ADAS_PASSWORD).await;
     let of = |agent: Uuid, what: &str| format!("/api/admin/agents/{agent}{what}");
     let march = "from=2026-03-01&to=2026-03-31";
+    // As after an upgrade, with the guided step to do.
+    sqlx::query("UPDATE personal_data_retention SET upgrade_step_due = true")
+        .execute(&db)
+        .await
+        .unwrap();
     let mut walked = vec![
         once(Change {
             by: Some((&session, ada)),
@@ -580,6 +587,20 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             "/api/ticket-work-recording".to_owned(),
             Some(json!({"on": true, "acknowledged": true})),
             &["ticket_work_recording.turned_on"],
+        ),
+        once(change(
+            "POST /api/admin/personal-data/upgrade-step",
+            "/api/admin/personal-data/upgrade-step".to_owned(),
+            Some(
+                json!({"confirmed": {"tickets": 0, "requesters": 0, "messages": 0, "originals": 0}}),
+            ),
+            &["personal_data.upgrade_step_confirmed"],
+        )),
+        change(
+            "PUT /api/admin/personal-data/discarded-messages",
+            "/api/admin/personal-data/discarded-messages".to_owned(),
+            Some(json!({"on": false, "days": 90})),
+            &["personal_data.retention_changed"],
         ),
         change(
             "PUT /api/admin/personal-data/retention",

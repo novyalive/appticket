@@ -15,8 +15,10 @@ use crate::roles::Permission;
 use crate::security_record::{self, Concerned, Recording, What};
 use crate::triage::attributed_customer;
 
+pub mod by_time;
 pub mod customers;
 pub mod retention;
+pub mod upgrade_step;
 
 /// What an anonymised requester is called, for whoever reads no `anonymised_at`. The database refuses any
 /// other, as it does for the texts of [`empty`] (migration 0108).
@@ -490,7 +492,7 @@ pub async fn requester(
     if let Some(theirs) = theirs {
         require_name(name, &to_type(&theirs, id), "requester")?;
     }
-    let held = hold_and_end_sign_ins(&mut tx, recording.by, &[id], &[]).await?;
+    let held = hold_and_end_sign_ins(&mut tx, recording.by, &[id], &[], &[]).await?;
     // Not found when merged into another meanwhile, where all that was theirs is now.
     let now = extent_in(&mut tx, id).await?;
     let Some(held) = held else {
@@ -514,7 +516,8 @@ struct Theirs {
     /// The customer that is anonymised with them, if one is, and the mail domains it has until then.
     customer: Option<Uuid>,
     domains: Vec<String>,
-    /// The messages on no ticket that are of that customer ([`on_no_ticket_of`]). Found once, so that one received
+    /// The messages on no ticket that go with them, whoever they are from: those of that customer
+    /// ([`on_no_ticket_of`]), or discarded ones past their retention time. Found once, so that one received
     /// after that is not among those that go.
     on_no_ticket: Vec<Uuid>,
 }
@@ -597,7 +600,8 @@ pub(crate) async fn anonymise(
     requesters: &[Uuid],
     tickets: &[Uuid],
 ) -> Result<bool> {
-    let Some(held) = hold_and_end_sign_ins(tx, &Actor::core(), requesters, tickets).await? else {
+    let held = hold_and_end_sign_ins(tx, &Actor::core(), requesters, tickets, &[]).await?;
+    let Some(held) = held else {
         return Ok(false);
     };
     empty(tx, at, held).await?;
@@ -613,28 +617,35 @@ struct Held {
     of_others: Vec<Uuid>,
 }
 
-/// Holds what is to be emptied of `requesters` and `tickets`, and takes their sign-ins from the requesters, which
-/// come before their tickets in the order of locks. None when all of it is anonymised already. Refused when a
-/// requester has not departed or a ticket is not closed, and when `by` is an agent who by now may no longer do it.
-/// Whoever anonymises on a condition of their own, as [`retention`] does, looks at it again once this is held.
+/// Holds what is to be emptied of `requesters` and `tickets`, with the messages `discarded`, and takes their sign-ins
+/// from the requesters, which come before their tickets in the order of locks. None when all of it is anonymised
+/// already. Refused when a requester has not departed or a ticket is not closed, and when `by` is an agent who by now
+/// may no longer do it. Whoever anonymises on a condition of their own, as [`by_time`] does, looks at it again once this is held.
 async fn hold_and_end_sign_ins(
     tx: &mut Transaction<'_, Postgres>,
     by: &Actor,
     requesters: &[Uuid],
     tickets: &[Uuid],
+    discarded: &[Uuid],
 ) -> Result<Option<Held>> {
     // In the order of `advisory_locks`. What is locked first is known by reading it, and read again once
     // those after are held.
-    let theirs = Theirs::of(tx, requesters).await?;
+    let theirs = Theirs {
+        on_no_ticket: discarded.to_vec(),
+        ..Theirs::of(tx, requesters).await?
+    };
     let own = tickets_of(tx, requesters, tickets).await?;
     lock_in_the_inbox(tx, &theirs, &own).await?;
     let requesters = lock_requesters(tx, requesters).await?;
-    let theirs = Theirs::of(tx, &requesters).await?;
+    let theirs = Theirs {
+        on_no_ticket: discarded.to_vec(),
+        ..Theirs::of(tx, &requesters).await?
+    };
     end_sign_ins(tx, &theirs).await?;
     crate::agents::require_still(tx, by, Permission::ManagePersonalData, ANONYMISE).await?;
     let own = tickets_of(tx, &requesters, tickets).await?;
     let of_others = lock_tickets(tx, &theirs, &own).await?;
-    if requesters.is_empty() && own.is_empty() {
+    if requesters.is_empty() && own.is_empty() && discarded.is_empty() {
         return Ok(None);
     }
     lock_messages(tx, &theirs, &own).await?;
@@ -675,7 +686,7 @@ async fn empty(tx: &mut Transaction<'_, Postgres>, at: OffsetDateTime, held: Hel
         .bind(&of_others)
         .execute(&mut **tx)
         .await?;
-    let emptied = empty_messages(tx, at, &theirs, &own).await?;
+    let (emptied, mut addresses) = empty_messages(tx, at, &theirs, &own).await?;
     sqlx::query(
         "UPDATE notes SET body = '[anonymised]', removed_passages = '{}', anonymised_at = $2
          WHERE ticket_id = ANY($1)",
@@ -697,6 +708,8 @@ async fn empty(tx: &mut Transaction<'_, Postgres>, at: OffsetDateTime, held: Hel
         .execute(&mut **tx)
         .await?;
     empty_requesters(tx, at, &theirs).await?;
+    addresses.extend(theirs.addresses);
+    forget_addresses(tx, &addresses).await?;
     remove_events(tx, &emptied).await
 }
 
@@ -1077,17 +1090,25 @@ async fn lock_messages(
     Ok(())
 }
 
-/// Empties the messages on the tickets `own` and those received from `theirs`, which it returns; takes the
-/// addresses from what was sent to them elsewhere, and the Message-IDs that are gone from what answers them. The
-/// originals still stored of what others wrote there, or in answer, go too: nothing reads them, and their headers
-/// and quotes may tell who it was.
+/// Empties the messages on the tickets `own` and those received from `theirs`, which it returns with the addresses
+/// they were from or to; takes the addresses from what was sent to them elsewhere, and the Message-IDs that are gone
+/// from what answers them. The originals still stored of what others wrote there, or in answer, go too: nothing reads
+/// them, and their headers and quotes may tell who it was.
 async fn empty_messages(
     tx: &mut Transaction<'_, Postgres>,
     at: OffsetDateTime,
     theirs: &Theirs,
     own: &[Uuid],
-) -> Result<Vec<Uuid>> {
+) -> Result<(Vec<Uuid>, Vec<String>)> {
     let messages = messages_to_empty(tx, theirs, own).await?;
+    let addresses = sqlx::query_scalar(concat!(
+        "SELECT DISTINCT address FROM (SELECT ",
+        their_address!(),
+        " AS address FROM messages m WHERE m.id = ANY($1)) written WHERE address IS NOT NULL"
+    ))
+    .bind(&messages)
+    .fetch_all(&mut **tx)
+    .await?;
     let identifiers = identifiers(tx, &messages, own).await?;
     sqlx::query(concat!(
         "UPDATE messages m SET to_address = $3, to_anonymised_at = $4, last_error = NULL,
@@ -1134,7 +1155,7 @@ async fn empty_messages(
     .execute(&mut **tx)
     .await?;
     if messages.is_empty() && identifiers.is_empty() {
-        return Ok(messages);
+        return Ok((messages, addresses));
     }
     // It reads every message. With many identifiers the time goes in comparing them: `= ANY` looks them up in a
     // hash table, which `&&` does not, as long as the plan is made for them and not kept.
@@ -1153,7 +1174,7 @@ async fn empty_messages(
     .persistent(false)
     .execute(&mut **tx)
     .await?;
-    Ok(messages)
+    Ok((messages, addresses))
 }
 
 /// Takes the texts from `proposals`. What the statistics count, and by which they tell whom to count it for, stays:
@@ -1253,8 +1274,12 @@ async fn empty_requesters(
             .execute(&mut **tx)
             .await?;
     }
-    // That somebody had an address is kept while a message from or to it stays: whoever gets it next is not
-    // to be taken for who wrote that.
+    Ok(())
+}
+
+/// That somebody who is anonymised had one of `addresses` is kept only while a message from or to it stays: whoever
+/// gets it next is not to be taken for who wrote that.
+async fn forget_addresses(tx: &mut Transaction<'_, Postgres>, addresses: &[String]) -> Result<()> {
     sqlx::query(concat!(
         "DELETE FROM requester_address_periods
          WHERE requester_id IS NULL AND address = ANY($1)
@@ -1264,7 +1289,7 @@ async fn empty_requesters(
         their_address!(),
         " = ANY($1)))"
     ))
-    .bind(&theirs.addresses)
+    .bind(addresses)
     .execute(&mut **tx)
     .await?;
     Ok(())

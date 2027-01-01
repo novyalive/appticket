@@ -76,12 +76,14 @@
 //! written on the tickets, as a passage being removed does, the announcements' recipients among it, and last
 //! the events and their deliveries. The failures are counted by nobody who takes anything of this.
 //!
-//! Those whose retention time has passed are anonymised by one core at a time, which takes
+//! Those whose retention time has passed, discarded messages too, are anonymised by one core at a time, which takes
 //! [`ANONYMISING_BY_TIME`], without waiting for it, then the row that says whether and after how long
 //! (`personal_data_retention`), and then goes on as above, with no agent, before its count in that row. It waits
 //! for what somebody else holds, such as a message being sent, for a few seconds and then lets go of everything.
-//! Whoever changes that row is taken first, and nothing after it but the entry; whoever tells of how many were
-//! anonymised takes it with nothing else but the entry.
+//! The originals of e-mails are removed in the same turn, in transactions of their own, which take nothing after that
+//! row but messages that nobody holds. Whoever changes that row, in the guided step after an upgrade too, is taken
+//! first, and nothing after it but the entry; whoever tells of how many were anonymised takes it with nothing else
+//! but the entry.
 //!
 //! A customer whose anonymising begins is taken after its messages of the inbox, and then its external references and
 //! domains, its requesters with their addresses, those of its assets that have a holder and the agent who asks for

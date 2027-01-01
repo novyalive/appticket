@@ -40,7 +40,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::actor::{Actor, Who};
-use crate::anonymising::retention::{AnonymisedByTime, PersonalDataRetention};
+use crate::anonymising::by_time::AnonymisedByTime;
+use crate::anonymising::retention::{DiscardedMessagesRetention, PersonalDataRetention};
+use crate::anonymising::upgrade_step::Choice;
 use crate::asset_kinds::AssetKind;
 use crate::catalog::CustomerRef;
 use crate::clock::Clock;
@@ -559,12 +561,21 @@ pub enum Kind {
     CustomerAnonymised,
     /// Whether closed tickets and departed requesters are anonymised by themselves was changed, or their
     /// retention time: `before` and `after` have `on`, `retention_months` or both, whichever changed. When it was on
-    /// by default and waited to be confirmed, they have `confirmed` too.
+    /// by default and waited to be confirmed, they have `confirmed` too. Of anonymising discarded messages it is
+    /// the same, in `discarded_on`, `discarded_retention_days` and `discarded_confirmed`.
     #[serde(rename = "personal_data.retention_changed")]
     #[sqlx(rename = "personal_data.retention_changed")]
     PersonalDataRetentionChanged,
-    /// The core anonymised closed tickets and departed requesters whose retention time had passed: `after` says
-    /// how many since the last entry of this kind, in `tickets` and `requesters`.
+    /// An agent did the guided step after an upgrade: `before` and `after` have whether closed tickets and departed
+    /// requesters are anonymised by themselves, in `on`, and after how many months, in `retention_months`, and the
+    /// same of discarded messages, in `discarded_on` and `discarded_retention_days`; `after` also how many stored
+    /// `originals` of e-mails are removed from then on.
+    #[serde(rename = "personal_data.upgrade_step_confirmed")]
+    #[sqlx(rename = "personal_data.upgrade_step_confirmed")]
+    UpgradeStepConfirmed,
+    /// The core anonymised closed tickets, departed requesters and discarded messages whose retention time had
+    /// passed, or removed stored originals of e-mails: `after` says how many since the last entry of this kind, in
+    /// `tickets`, `requesters`, `discarded_messages` and `originals`, the last two when there were some.
     #[serde(rename = "personal_data.anonymised")]
     #[sqlx(rename = "personal_data.anonymised")]
     AnonymisedByTime,
@@ -986,6 +997,16 @@ pub enum What<'a> {
         before: PersonalDataRetention,
         after: PersonalDataRetention,
     },
+    DiscardedMessagesRetentionChanged {
+        before: DiscardedMessagesRetention,
+        after: DiscardedMessagesRetention,
+    },
+    UpgradeStepConfirmed {
+        before: Choice,
+        after: Choice,
+        /// How many originals of e-mails are removed from then on.
+        originals: i64,
+    },
     AnonymisedByTime(AnonymisedByTime),
     SiteCreated {
         customer: Uuid,
@@ -1383,7 +1404,9 @@ impl What<'_> {
             What::RequesterAnonymised => Kind::RequesterAnonymised,
             What::CustomerAnonymisingBegan => Kind::CustomerAnonymisingBegan,
             What::CustomerAnonymised => Kind::CustomerAnonymised,
-            What::PersonalDataRetentionChanged { .. } => Kind::PersonalDataRetentionChanged,
+            What::PersonalDataRetentionChanged { .. }
+            | What::DiscardedMessagesRetentionChanged { .. } => Kind::PersonalDataRetentionChanged,
+            What::UpgradeStepConfirmed { .. } => Kind::UpgradeStepConfirmed,
             What::AnonymisedByTime(_) => Kind::AnonymisedByTime,
             What::SiteCreated { .. } => Kind::SiteCreated,
             What::SiteEdited(_) => Kind::SiteEdited,
@@ -1712,6 +1735,25 @@ impl What<'_> {
                     json!({"on": kept.on, "retention_months": kept.months, "confirmed": confirmed})
                 };
                 changed(values(before), values(after), 1)
+            }
+            What::DiscardedMessagesRetentionChanged { before, after } => {
+                let values = |kept: DiscardedMessagesRetention| {
+                    json!({
+                        "discarded_on": kept.on,
+                        "discarded_retention_days": kept.days,
+                        "discarded_confirmed": !kept.waits_to_be_confirmed,
+                    })
+                };
+                changed(values(before), values(after), 1)
+            }
+            What::UpgradeStepConfirmed {
+                before,
+                after,
+                originals,
+            } => {
+                let mut after = json!(after);
+                after["originals"] = json!(originals);
+                (Some(json!(before)), Some(after))
             }
             What::AnonymisedByTime(done) => (None, Some(json!(done))),
             What::SettingMissing(name) | What::SettingGiven(name) => {

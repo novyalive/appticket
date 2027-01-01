@@ -307,7 +307,8 @@ none does.
 | Customer: anonymising began | `customer.anonymising_began` | security | warning |
 | Customer anonymised | `customer.anonymised` | security | notice |
 | Anonymising by itself changed | `personal_data.retention_changed` | security | warning |
-| Tickets and requesters anonymised by themselves | `personal_data.anonymised` | security | notice |
+| Guided step after the upgrade confirmed | `personal_data.upgrade_step_confirmed` | security | warning |
+| Personal data anonymised by itself | `personal_data.anonymised` | security | notice |
 | Syslog server set up | `syslog_server.set_up` | security | notice |
 | SLA added | `sla.created` | configuration | notice |
 | SLA renamed | `sla.renamed` | configuration | notice |

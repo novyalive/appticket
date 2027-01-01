@@ -145,8 +145,8 @@ pub enum RequesterCommand {
 
 #[derive(Subcommand)]
 pub enum PersonalDataCommand {
-    /// Show whether closed tickets and departed requesters are anonymised by themselves, and after how
-    /// long. Who manages personal data changes it in Administration.
+    /// Show whether closed tickets, departed requesters and discarded messages are anonymised by themselves, and
+    /// after how long. Who manages personal data changes it in Administration.
     Retention,
 }
 
@@ -156,10 +156,23 @@ pub async fn personal_data(
     command: PersonalDataCommand,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    use crate::anonymising::retention::current;
+    use crate::anonymising::retention::{PersonalDataSet, current, in_days};
     use crate::security_record::retention::in_months;
     let PersonalDataCommand::Retention = command;
-    let kept = current(db).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let PersonalDataSet {
+        tickets_and_requesters: kept,
+        discarded_messages: discarded,
+        upgrade_step_due,
+        ..
+    } = current(db).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    if upgrade_step_due {
+        writeln!(
+            out,
+            "nothing is removed by itself yet: this installation was upgraded, and somebody who manages personal data \
+             has to choose first, in the guided step in Administration, Personal data"
+        )?;
+        return Ok(());
+    }
     let months = in_months(kept.months);
     if kept.waits_to_be_confirmed {
         writeln!(
@@ -179,6 +192,26 @@ pub async fn personal_data(
             out,
             "anonymising by itself is off: closed tickets and departed requesters keep their data; the \
              retention time that is set, {months}, counts once it is turned on in Administration"
+        )?;
+    }
+    let days = in_days(discarded.days);
+    if discarded.waits_to_be_confirmed {
+        writeln!(
+            out,
+            "anonymising discarded messages waits to be confirmed in Administration: it is on since this installation \
+             was made, and some were discarded before; after it a discarded message is anonymised {days} after it was \
+             discarded"
+        )?;
+    } else if discarded.on {
+        writeln!(
+            out,
+            "a discarded message is anonymised {days} after it was discarded"
+        )?;
+    } else {
+        writeln!(
+            out,
+            "discarded messages are not anonymised by themselves; the retention time that is set, {days}, counts once \
+             it is turned on in Administration"
         )?;
     }
     Ok(())

@@ -89,6 +89,7 @@ impl Kind {
             | Kind::CustomerAnonymisingBegan
             | Kind::PersonalDataRetentionChanged
             | Kind::InstallationKeyReplaced
+            | Kind::UpgradeStepConfirmed
             | Kind::SyslogServerChanged => (Security, Warning),
             Kind::AgentAdded
             | Kind::AgentEdited
@@ -323,6 +324,7 @@ impl Kind {
         Kind::CustomerAnonymisingBegan,
         Kind::CustomerAnonymised,
         Kind::PersonalDataRetentionChanged,
+        Kind::UpgradeStepConfirmed,
         Kind::AnonymisedByTime,
         Kind::SiteCreated,
         Kind::SiteEdited,

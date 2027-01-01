@@ -34,8 +34,8 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         ("PUT", "/api/admin/security-record/retention") => {
             Some("change how long the activity record is kept")
         }
-        ("GET" | "PUT", path) if path.starts_with("/api/admin/personal-data/retention") => {
-            Some("change whether and when tickets and requesters are anonymised by themselves")
+        ("GET" | "PUT" | "POST", path) if path.starts_with("/api/admin/personal-data/") => {
+            Some("change whether and when personal data is anonymised by itself")
         }
         ("PUT" | "DELETE", "/api/admin/security-record/syslog-server")
         | ("POST", "/api/admin/security-record/syslog-server/try") => {
@@ -192,6 +192,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             let uri = path
                 .replace("{name}", "watchtower")
                 .replace("{months}", "6")
+                .replace("{days}", "30")
                 .replace("{number}", &brightfield_ticket.to_string())
                 .replace(
                     "{id}",
@@ -250,8 +251,10 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/identity-provider",
             "GET /api/admin/installation-key",
             "GET /api/admin/mail",
+            "GET /api/admin/personal-data/discarded-messages/{days}",
             "GET /api/admin/personal-data/retention",
             "GET /api/admin/personal-data/retention/{months}",
+            "GET /api/admin/personal-data/upgrade-step",
             "GET /api/admin/remote-sessions",
             "GET /api/admin/security-record",
             "GET /api/admin/security-record/choices",
@@ -260,6 +263,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/security-record/retention/{months}",
             "GET /api/admin/security-record/syslog-server",
             "GET /api/figures-per-agent/record",
+            "POST /api/admin/personal-data/upgrade-step",
             "POST /api/admin/security-record/syslog-server/try",
             "POST /api/asset-kinds",
             "POST /api/customers/all",
@@ -284,6 +288,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/admin/addons/live-details-order",
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
+            "PUT /api/admin/personal-data/discarded-messages",
             "PUT /api/admin/personal-data/retention",
             "PUT /api/admin/security-record/retention",
             "PUT /api/admin/security-record/syslog-server",

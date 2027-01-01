@@ -26,6 +26,7 @@ mod anonymised;
 mod anonymising;
 mod anonymising_by_time;
 mod anonymising_customers;
+mod anonymising_discarded;
 mod anonymising_from_the_page;
 mod anonymising_meanwhile;
 mod anonymising_whose;
@@ -127,6 +128,7 @@ mod tickets_within_access;
 mod topic_proposals;
 mod topics;
 mod unknown_proposals;
+mod upgrade_step;
 
 /// What the core logs on this thread while the guard [`Logs::capture`] returns is kept.
 #[derive(Clone, Default)]
