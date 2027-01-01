@@ -92,6 +92,12 @@ for that. Not a sign-in through the identity provider that the browser has begun
 from.
 _Avoid_: Partial session, pending login, half sign-in
 
+**Known browser**:
+A browser where an agent has signed in with a password within the last 90 days: their failed sign-ins
+there are counted apart from those of browsers they never used. It is asked for the password and for
+everything else as any other is.
+_Avoid_: Trusted browser, trusted device, remembered browser
+
 **Deactivated**:
 Said of an agent who no longer works at the help desk; their history stays, but they cannot sign in
 and no ticket can be assigned to them.

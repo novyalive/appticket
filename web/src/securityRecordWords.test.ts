@@ -23,7 +23,7 @@ afterAll(() => {
 const entry = (kind: SecurityRecordEntry['kind'], said: object = {}): SecurityRecordEntry => ({
   id: 'e', category: 'security', severity: 'notice', kind, at: '2026-01-05T09:00:00Z', by_whom: 'agent', by_agent_id: 'a', by_name: 'Ada',
   address: null, concerns: 'agent', concerns_id: 'b', concerns_name: 'Bo', sign_in_method: null,
-  refused_for: null, before: null, after: null, customers: [], mentioned: [], ...said,
+  refused_for: null, known_browser: null, before: null, after: null, customers: [], mentioned: [], ...said,
 })
 
 const brightfield = { id: 'c-1', name: 'Brightfield', is_help_desk: false }
@@ -45,6 +45,16 @@ describe('an entry of the activity record', () => {
     expect(kindWords(t, { kind })).toBe(what)
     const said = { sign_in_method, refused_for: refused_for && [...refused_for] }
     expect(detailWords(t, entry(kind, said))).toEqual(detail ? [detail] : [])
+  })
+
+  it('says whether the browser refused was a known one, which an entry from before does not', () => {
+    const lines = (known_browser: boolean | null, words = t) =>
+      detailWords(words, entry('agent.sign_in_refused', { sign_in_method: 'password', refused_for: ['account'], known_browser }))
+    expect(lines(true)).toEqual(['Too many failed sign-ins for the account', 'From a known browser'])
+    expect(lines(false)).toEqual(['Too many failed sign-ins for the account', 'Not from a known browser'])
+    expect(lines(null)).toEqual(['Too many failed sign-ins for the account'])
+    expect(lines(true, tIt)).toEqual(["Troppi accessi non riusciti per l'account", "Da un browser conosciuto"])
+    expect(lines(false, tIt)).toEqual(["Troppi accessi non riusciti per l'account", "Non da un browser conosciuto"])
   })
 
   it('says how long the record was kept before and after a change', () => {

@@ -477,7 +477,7 @@ pub fn entries_in(messages: &[Message]) -> Vec<Value> {
             let limits = limits.split(',').map(str::to_owned);
             limits.collect::<Vec<String>>()
         }));
-        for name in ["before", "after"] {
+        for name in ["known_browser", "before", "after"] {
             let value = values.remove(name);
             entry[name] = json!(value.map(|v| serde_json::from_str::<Value>(&v).unwrap()));
         }

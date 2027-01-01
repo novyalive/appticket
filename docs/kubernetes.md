@@ -507,6 +507,11 @@ again later. An agent who changes their own password gives the current one withi
 and a wrong one counts as a failed sign-in. At most `failures` + 4 passwords are checked per
 account within a window: keep that below the directory's own lockout threshold.
 
+A browser where the agent has signed in with their password within the last 90 days has a count of its
+own, with the same limits, so that failures elsewhere do not hold the agent back there
+([the guide](guide/README.md#when-a-password-is-wrong)). The browser keeps a cookie for it,
+`hd_known_browser`, which lets nobody in. The count per address is one for all browsers.
+
 A sign-in counts under the address of the connection it comes on. Behind the chart's Ingress
 every connection comes from the ingress controller, which passes the browser's address on in
 `X-Forwarded-For`; the core believes that header only from the proxies listed in

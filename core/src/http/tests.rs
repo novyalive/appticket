@@ -47,6 +47,7 @@ mod inbound_mail_limits;
 mod inbox_time_limit;
 mod inbox_within_access;
 mod installation_wide;
+mod known_browser;
 mod link_by_hand;
 mod link_proposals_by_hardware_uuid;
 mod live_details;

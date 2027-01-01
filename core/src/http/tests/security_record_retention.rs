@@ -372,6 +372,7 @@ async fn a_change_of_the_retention_time_is_recorded(db: PgPool) {
                 "concerns_name": null,
                 "sign_in_method": null,
                 "refused_for": null,
+                "known_browser": null,
                 "before": {"retention_months": before},
                 "after": {"retention_months": after},
                 "customers": [],

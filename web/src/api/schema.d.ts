@@ -2640,7 +2640,9 @@ export interface paths {
          *     the two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose
          *     session it had.
          * @description Repeated failures for the e-mail or from the same address are slowed, then refused for a
-         *     while (`Retry-After` says how long) without the password being checked. While local sign-in is
+         *     while (`Retry-After` says how long) without the password being checked. Signing in also sets the cookie
+         *     `hd_known_browser`, for 90 days: sent back with the next attempts, it has those for the agent's e-mail
+         *     counted apart from the ones of browsers they never signed in with. While local sign-in is
          *     off every attempt is refused before anything is checked, the same way for every account.
          */
         post: operations["sign_in"];
@@ -2728,8 +2730,9 @@ export interface paths {
          *     that contains the agent's name, their e-mail or the help desk's name, or is the one they were given by
          *     someone else: `code` says which.
          * @description A wrong current password (403) counts as a failed sign-in of the agent's account and from the
-         *     address, and failed sign-ins count here: past the limits the change is slowed, then refused for
-         *     a while (`Retry-After` says how long) without the password being checked.
+         *     address, in the count of the browser when `hd_known_browser` says it is a known one, and failed
+         *     sign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`
+         *     says how long) without the password being checked.
          */
         put: operations["change_password"];
         post?: never;
@@ -6816,6 +6819,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["Kind"];
+            /**
+             * @description Whether the attempt came from a browser known to the account's agent, whose failures are counted apart;
+             *     null but for `agent.sign_in_refused`, and for those from before the record said it.
+             */
+            known_browser?: boolean | null;
             /**
              * @description The customer, the requester, the site, the asset or the service the entry concerns, and the
              *     requesters and assets in `before` and `after`, as they are now: the entry has their identifiers alone.

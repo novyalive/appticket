@@ -60,7 +60,7 @@ use crate::topics::PATH_SEPARATOR;
 macro_rules! entry_columns {
     () => {
         "id, category, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
-         concerns_name, sign_in_method, refused_for, before, after"
+         concerns_name, sign_in_method, refused_for, known_browser, before, after"
     };
 }
 
@@ -683,8 +683,12 @@ pub enum RefusedFor {
 pub enum What<'a> {
     SignedIn(SignInMethod),
     SignInFailed(SignInMethod),
-    /// An attempt with a password, refused for the limits given, whose refusals begin with it.
-    SignInRefused(&'a [RefusedFor]),
+    /// An attempt with a password, refused for the limits given, whose refusals begin with it, and whether it
+    /// came from a browser known to the account's agent.
+    SignInRefused {
+        limits: &'a [RefusedFor],
+        known_browser: bool,
+    },
     SignedOut,
     /// An agent added as the values say.
     AgentAdded {
@@ -1227,7 +1231,7 @@ impl What<'_> {
         match self {
             What::SignedIn(_) => Kind::SignedIn,
             What::SignInFailed(_) => Kind::SignInFailed,
-            What::SignInRefused(_) => Kind::SignInRefused,
+            What::SignInRefused { .. } => Kind::SignInRefused,
             What::SignedOut => Kind::SignedOut,
             What::AgentAdded { .. } => Kind::AgentAdded,
             What::AgentEdited { .. } => Kind::AgentEdited,
@@ -1359,7 +1363,7 @@ impl What<'_> {
     fn sign_in_method(&self) -> Option<SignInMethod> {
         match self {
             What::SignedIn(method) | What::SignInFailed(method) => Some(*method),
-            What::SignInRefused(_) => Some(SignInMethod::Password),
+            What::SignInRefused { .. } => Some(SignInMethod::Password),
             _ => None,
         }
     }
@@ -1424,7 +1428,7 @@ impl What<'_> {
         match *self {
             What::SignedIn(_)
             | What::SignInFailed(_)
-            | What::SignInRefused(_)
+            | What::SignInRefused { .. }
             | What::SignedOut
             // Their kind says it all.
             | What::CustomerDomainAdded
@@ -1762,7 +1766,14 @@ impl What<'_> {
 
     fn refused_for(&self) -> Option<&[RefusedFor]> {
         match self {
-            What::SignInRefused(limits) => Some(limits),
+            What::SignInRefused { limits, .. } => Some(limits),
+            _ => None,
+        }
+    }
+
+    fn known_browser(&self) -> Option<bool> {
+        match self {
+            What::SignInRefused { known_browser, .. } => Some(*known_browser),
             _ => None,
         }
     }
@@ -2015,6 +2026,9 @@ pub struct SecurityRecordEntry {
     /// Which limits on failed sign-ins began to refuse attempts, the account's, the address's or
     /// both; null but for `agent.sign_in_refused`.
     pub refused_for: Option<Vec<RefusedFor>>,
+    /// Whether the attempt came from a browser known to the account's agent, whose failures are counted apart;
+    /// null but for `agent.sign_in_refused`, and for those from before the record said it.
+    pub known_browser: Option<bool>,
     /// The values before a change, by name, such as `role_name` or `permissions`: what the kind says
     /// changed, or all there was of what was removed. Null for the entries of sign-ins and sign-outs,
     /// and when nothing was there before. A customer is there by its identifier only, a new secret as
@@ -2063,6 +2077,7 @@ impl Written {
             concerns_name = entry.concerns_name,
             sign_in_method = entry.sign_in_method.map(text),
             refused_for = entry.refused_for.map(text),
+            known_browser = entry.known_browser,
             // Without `customers` and `mentioned`, whose names no line of the log has.
             before = entry.before.map(|values| values.to_string()),
             after = entry.after.map(|values| values.to_string()),
@@ -2248,12 +2263,13 @@ async fn write_as(
         "WITH entry AS (
          INSERT INTO security_record
              (id, kind, at, by_whom, by_agent_id, by_name, address, concerns, concerns_id,
-              concerns_name, sign_in_method, refused_for, before, after, category)
+              concerns_name, sign_in_method, refused_for, before, after, category,
+              known_browser)
          VALUES ($1, $2, $3, $4, $5,
                  (SELECT ",
         cut_name!("$14"),
         " FROM agents WHERE id = $5),
-                 $6, $7, $8, $9, $10, $11, $12, $13, $16)
+                 $6, $7, $8, $9, $10, $11, $12, $13, $16, $17)
          RETURNING ",
         entry_columns!(),
         "), to_send AS (",
@@ -2279,6 +2295,7 @@ async fn write_as(
     .bind(LONGEST as i32)
     .bind(what.kind().severity())
     .bind(what.kind().category())
+    .bind(what.known_browser())
     .fetch_one(db)
     .await
     .map(Written)

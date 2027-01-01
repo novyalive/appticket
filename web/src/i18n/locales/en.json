@@ -2250,6 +2250,8 @@
   "securityRecord.refusedFor.account": "Too many failed sign-ins for the account",
   "securityRecord.refusedFor.address": "Too many failed sign-ins from the address",
   "securityRecord.refusedFor.both": "Too many failed sign-ins for the account and from the address",
+  "securityRecord.knownBrowser.yes": "From a known browser",
+  "securityRecord.knownBrowser.no": "Not from a known browser",
   "securityRecord.value.changed": "{what}: from {before} to {after}",
   "securityRecord.value.whole": "{what}: {value}",
   "securityRecord.value.added": "Added: {values}",

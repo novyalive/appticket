@@ -23,7 +23,7 @@ afterAll(() => {
 const entry = (kind: SecurityRecordEntry['kind'], said: Partial<SecurityRecordEntry> = {}): SecurityRecordEntry => ({
   id: 'e', category: 'configuration', severity: 'notice', kind, at: '2026-01-05T09:00:00Z', by_whom: 'agent', by_agent_id: 'a',
   by_name: 'Marco', address: null, concerns: 'requester', concerns_id: 'r-1', concerns_name: null, sign_in_method: null,
-  refused_for: null, before: null, after: null, customers: [], mentioned: [], ...said,
+  refused_for: null, known_browser: null, before: null, after: null, customers: [], mentioned: [], ...said,
 })
 const brightfield = { id: 'c-1', name: 'Brightfield', is_help_desk: false }
 const oakmont = { id: 'c-2', name: 'Oakmont', is_help_desk: false }

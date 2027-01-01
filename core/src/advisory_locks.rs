@@ -37,8 +37,9 @@
 //!    it here, before any ticket.
 //! 7. The Administrator role, for a change that takes an agent and roles, or several roles
 //!    (`roles::lock_administrator_role`); then agents, by id, after [`FIRST_SIGN_INS`] when one signs in through
-//!    an identity provider for the first time; then their roles, sign-ins under way, sessions and
-//!    identities. An agent whom a change records, as the author of what they write or in the ticket's history, is taken
+//!    an identity provider for the first time; then their roles, sign-ins under way, known browsers,
+//!    sessions and identities. An agent whom a change records, as the author of what they write or in the
+//!    ticket's history, is taken
 //!    here too (`agents::lock_signed_in`), and so are the assignees a change takes off tickets, whom
 //!    the history names. One given to a ticket while its move waited for it is taken after the ticket,
 //!    but not waited for: the move is refused instead (`tickets::hold_assignees`).
@@ -126,7 +127,7 @@
 
 use sqlx::PgConnection;
 
-/// Password sign-ins as one account.
+/// Password sign-ins as one account, in one of its counts: a known browser's, or that of all others.
 pub const SIGN_INS_OF_ACCOUNT: i32 = 1;
 /// Password sign-ins from one network address.
 pub const SIGN_INS_FROM_ADDRESS: i32 = 2;

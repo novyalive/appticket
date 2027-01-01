@@ -83,6 +83,21 @@ English: a word of another language with a year after it may be taken, and is st
 Nothing of a password leaves the help desk's core to be checked. A password you had from before this
 rule goes on working until you change it.
 
+## When a password is wrong
+
+After five wrong passwords in a quarter of an hour the help desk makes you wait before it checks the next
+ones, and after nine it refuses them for a while, the right one too: the page says for how long. Whoever runs
+the help desk may have set other numbers. The current password, asked when you change it, counts in the same
+way.
+
+The browsers you sign in with are counted apart from all others. If somebody elsewhere keeps getting the
+password of your e-mail address wrong, you still sign in from the browser you always use. It stays known for
+90 days from your last sign-in there with a password, until your password changes or you delete the browser's
+cookies. Changing the password in **Your account** keeps known only the browser you change it in. A known
+browser still asks you for the password, and agents who share one are each counted on their own.
+
+Too many wrong passwords from one network address are refused in every browser there.
+
 ## Whether your work on tickets is recorded
 
 A help desk can have the work on tickets in its activity record: who opened, changed or replied on which

@@ -14,6 +14,7 @@ use crate::customer_access::{
     CustomerAccess, CustomerAccessChange, CustomerAccessView, DefaultCustomerAccess,
 };
 use crate::error::{Error, Result, rule};
+use crate::known_browsers::{self, Marks};
 use crate::passwords::{Owner, PasswordRefused, Turn};
 use crate::roles::{self, Grant, Permission};
 use crate::security_record::{self, Concerned, NameAndEmail, NamedRole, Recording, What, Written};
@@ -885,7 +886,8 @@ async fn work_out_own_change(
 }
 
 /// An agent changes their own password; every session but `keep_session`, the one they ask from,
-/// ends. `None`, and nothing changes, when `current` is not their password, also when another change
+/// ends, and so does every known browser of theirs but the one they ask from, which has `marks`.
+/// `None`, and nothing changes, when `current` is not their password, also when another change
 /// went first. An agent without a local password has none to change. Refused when `keep_session` has
 /// ended, as it does when another agent resets the password or deactivates the agent: judged with the
 /// agent locked, so that the change never undoes theirs.
@@ -894,6 +896,7 @@ pub async fn change_own_password(
     turn: Turn,
     recording: Recording<'_>,
     keep_session: &str,
+    marks: &Marks,
     current: &str,
     new: &str,
 ) -> Result<Option<()>> {
@@ -917,7 +920,9 @@ pub async fn change_own_password(
     let Some(hash) = change.after? else {
         return Ok(None);
     };
+    let this_browser = known_browsers::set_aside(&mut tx, agent, marks).await?;
     let entry = keep_chosen_password(&mut tx, recording, agent, &hash, Some(keep_session)).await?;
+    known_browsers::put_back(&mut tx, this_browser).await?;
     tx.commit().await?;
     entry.log();
     Ok(Some(()))
@@ -1493,6 +1498,7 @@ mod tests {
                 turn_for_tests().await,
                 by_ada,
                 &here,
+                &Marks::default(),
                 "wrong password",
                 "the second tram of the day"
             )
@@ -1506,6 +1512,7 @@ mod tests {
                 turn_for_tests().await,
                 by_ada,
                 &here,
+                &Marks::default(),
                 "the first tram of the day",
                 "short"
             )
@@ -1518,6 +1525,7 @@ mod tests {
                 turn_for_tests().await,
                 by_ada,
                 &here,
+                &Marks::default(),
                 "the first tram of the day",
                 "the second tram of the day"
             )
@@ -1571,6 +1579,7 @@ mod tests {
                 turn_for_tests().await,
                 testing::recording(&acting(vera)),
                 &session,
+                &Marks::default(),
                 "",
                 "a new umbrella by the door"
             )

@@ -122,6 +122,7 @@ async fn a_sign_in_with_a_local_password_is_recorded(db: PgPool) {
             "concerns_name": "Ada",
             "sign_in_method": "password",
             "refused_for": null,
+            "known_browser": null,
             "before": null,
             "after": null,
             "customers": [],
@@ -169,6 +170,7 @@ async fn a_failed_sign_in_as_an_agent_is_recorded(db: PgPool) {
                 "concerns_name": name,
                 "sign_in_method": "password",
                 "refused_for": null,
+                "known_browser": null,
                 "before": null,
                 "after": null,
                 "customers": [],
@@ -612,17 +614,17 @@ async fn a_failed_sign_in_does_not_wait_for_a_change_of_the_agent(db: PgPool) {
 
 /// The statements that `sqlx` tells of, as the database was asked them.
 #[derive(Clone, Default)]
-struct Statements(Arc<Mutex<Vec<String>>>);
+pub(super) struct Statements(Arc<Mutex<Vec<String>>>);
 
 impl Statements {
     /// Hears those of this thread until what this returns is dropped.
-    fn capture(&self) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
+    pub(super) fn capture(&self) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
         use tracing_subscriber::layer::SubscriberExt;
         super::heard_by(tracing_subscriber::registry().with(self.clone()))
     }
 
     /// Those heard since they were last taken.
-    fn take(&self) -> Vec<String> {
+    pub(super) fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap())
     }
 }
@@ -708,8 +710,9 @@ async fn an_attempt_whose_client_goes_away_is_recorded_all_the_same(db: PgPool) 
         holder
     };
 
-    // Between the count of the attempt and the check of its password.
-    let holder = holding("LOCK TABLE agents IN ACCESS EXCLUSIVE MODE").await;
+    // As the entry of a failure is written, and as a change waits for the agent.
+    let no_entries = "LOCK TABLE security_record IN SHARE MODE";
+    let holder = holding(no_entries).await;
     let sign_in = sign_in_from(&api.state, OFFICE, &[], ADA, "guess");
     go_away_while_it_waits(&api, holder, sign_in).await;
     let holder = holding("SELECT 1 FROM agents FOR UPDATE").await;
@@ -717,7 +720,6 @@ async fn an_attempt_whose_client_goes_away_is_recorded_all_the_same(db: PgPool) 
     let change = session.call("PUT", "/api/session/password", Some(change));
     go_away_while_it_waits(&api, holder, change).await;
     // As the entry is written, with what it tells of not committed yet.
-    let no_entries = "LOCK TABLE security_record IN SHARE MODE";
     let holder = holding(no_entries).await;
     let sign_in = sign_in_from(&api.state, OFFICE, &[], ADA, ADAS_PASSWORD);
     go_away_while_it_waits(&api, holder, sign_in).await;

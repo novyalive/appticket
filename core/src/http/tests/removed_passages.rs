@@ -380,6 +380,7 @@ const WITHOUT_TICKET_TEXTS: &[(&str, &[&str])] = &[
         "how people sign in: identifiers, addresses, hashes and the product's own mail",
         &[
             "agent_identities",
+            "agent_known_browsers",
             "agent_sign_in_tries",
             "agent_sign_ins_under_way",
             "identity_provider_sign_ins",

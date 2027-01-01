@@ -235,7 +235,8 @@ The entry of an agent given another role, on one line:
 - An entry of the work on a ticket has its number in `concerns_name`, and no `address`.
 - The values are the ones [the API](../upgrading.md#scripts-that-use-the-api) gives an entry, by the same
   names, without those it does not have. `before` and `after` are JSON. `refused_for` is `account`,
-  `address` or `account,address`. Customers are there by their internal identifier only.
+  `address` or `account,address`, and `known_browser`, beside it, `true` or `false`. Customers are
+  there by their internal identifier only.
 - A line break or another control character in a name is written as `\n` or `\u0085`, so that a message is
   always one line.
 - The number after the `@` in `hd-security-record@32473` is the one reserved for documentation, as the

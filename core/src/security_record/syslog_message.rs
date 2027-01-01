@@ -113,6 +113,10 @@ fn messages(entry: &SecurityRecordEntry, hostname: &str) -> Vec<String> {
         ("concerns_name", entry.concerns_name.clone()),
         ("sign_in_method", entry.sign_in_method.map(word)),
         ("refused_for", entry.refused_for.as_ref().map(limits)),
+        (
+            "known_browser",
+            entry.known_browser.map(|known| known.to_string()),
+        ),
     ] {
         if let Some(value) = value {
             let escaped: String = value.chars().map(escaped).collect();

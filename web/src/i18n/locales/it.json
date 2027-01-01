@@ -2309,6 +2309,8 @@
   "securityRecord.refusedFor.account": "Troppi accessi non riusciti per l'account",
   "securityRecord.refusedFor.address": "Troppi accessi non riusciti dall'indirizzo",
   "securityRecord.refusedFor.both": "Troppi accessi non riusciti per l'account e dall'indirizzo",
+  "securityRecord.knownBrowser.yes": "Da un browser conosciuto",
+  "securityRecord.knownBrowser.no": "Non da un browser conosciuto",
   "securityRecord.value.changed": "{what}: da {before} a {after}",
   "securityRecord.value.whole": "{what}: {value}",
   "securityRecord.value.added": "Aggiunti: {values}",

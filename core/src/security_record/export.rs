@@ -18,7 +18,7 @@ use crate::spreadsheet::{self, CsvFile, Language, Saved, as_text};
 use crate::working_time::TimeZone;
 
 /// The columns, named with the words of the API as an entry has them.
-const COLUMNS: [&str; 16] = [
+const COLUMNS: [&str; 17] = [
     "at",
     "category",
     "severity",
@@ -32,6 +32,7 @@ const COLUMNS: [&str; 16] = [
     "concerns_id",
     "sign_in_method",
     "refused_for",
+    "known_browser",
     "before",
     "after",
     "id",
@@ -164,6 +165,7 @@ impl Words {
             id(entry.concerns_id),
             word(entry.sign_in_method)?,
             word(entry.refused_for)?,
+            word(entry.known_browser)?,
             as_text(&self.values(entry.before)),
             as_text(&self.values(entry.after)),
             entry.id.to_string(),

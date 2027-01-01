@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::actor::Actor;
 use crate::anonymising::Concerns;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
+use crate::known_browsers::{self, Marks};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
 use crate::pages::Before;
@@ -430,19 +431,22 @@ impl AppState {
         self.after_answer.spawn(work).await
     }
 
-    /// Counts an attempt by `actor` at the password of `account`, from `address`, and waits until the
-    /// password may be checked, which then goes on to its end. The waiting ends when whoever asked goes
-    /// away, and gives up their place; the attempt has been counted, and stays so.
+    /// Counts an attempt by `actor` at the password of `account`, from `address` and in the browser that has
+    /// `marks`, and waits until the password may be checked, which then goes on to its end. The waiting
+    /// ends when whoever asked goes away, and gives up their place; the attempt has been counted, and
+    /// stays so.
     async fn attempt(
         &self,
         actor: &Actor,
         account: &str,
+        marks: &Marks,
         address: IpAddr,
     ) -> Result<(Attempt, Turn), ApiError> {
         let (core, actor, account) = (self.clone(), actor.clone(), account.to_owned());
+        let marks = marks.clone();
         let counted = self.to_its_end(async move {
             core.sign_in_limits
-                .count(&core.db, core.recording(&actor), &account, address)
+                .count(&core.db, core.recording(&actor), &account, &marks, address)
                 .await
         });
         let attempt = match counted.await?? {
@@ -1371,8 +1375,9 @@ struct PasswordChange {
 /// someone else: `code` says which.
 ///
 /// A wrong current password (403) counts as a failed sign-in of the agent's account and from the
-/// address, and failed sign-ins count here: past the limits the change is slowed, then refused for
-/// a while (`Retry-After` says how long) without the password being checked.
+/// address, in the count of the browser when `hd_known_browser` says it is a known one, and failed
+/// sign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`
+/// says how long) without the password being checked.
 #[utoipa::path(put, path = "/api/session/password", tag = "session", request_body = PasswordChange,
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
@@ -1382,13 +1387,16 @@ async fn change_password(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
     ActingAgent { agent, actor }: ActingAgent,
+    jar: CookieJar,
     Json(change): Json<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
     // Before the limits: there is no password to guess, so nothing is counted.
     if !agent.has_local_password {
         return Err(crate::agents::no_local_password().into());
     }
-    let (attempt, turn) = state.attempt(&actor, &agent.email, address).await?;
+    let marks = marks_of(&jar);
+    let attempt = state.attempt(&actor, &agent.email, &marks, address);
+    let (attempt, turn) = attempt.await?;
     let core = state.clone();
     let changed = state.to_its_end(async move {
         let recording = core.recording(&actor);
@@ -1398,6 +1406,7 @@ async fn change_password(
                 turn,
                 recording,
                 &agent.token,
+                &marks,
                 &change.current_password,
                 &change.new_password,
             )
@@ -1449,31 +1458,35 @@ struct SignInUnderWay {
     next_step: SignInStep,
 }
 
-/// The answer to the password or the step that got a sign-in as far as `sign_in`: the session's cookie
-/// when nothing is left, or else that of the sign-in under way, with the step that is next. Each takes the
-/// other's place, as [`end_what_it_replaces`] does in the database.
+/// The answer to the password or the step that got a sign-in as far as `sign_in`: the session's cookie,
+/// and that of the known browser, when nothing is left, or else that of the sign-in under way, with the step
+/// that is next. The session and the sign-in under way take each other's place, as [`end_what_it_replaces`]
+/// does in the database.
 fn signed_in_or_next_step(jar: CookieJar, sign_in: SignIn) -> Response {
     match sign_in {
-        SignIn::Completed(token) => {
+        SignIn::Completed { token, marks } => {
             let jar = without_sign_in_under_way(jar);
             let cookie = session_cookie(SESSION_COOKIE, "/", token);
-            (jar.add(cookie), StatusCode::NO_CONTENT).into_response()
+            let jar = jar.add(cookie).add(known_browser_cookie(&marks));
+            (jar, StatusCode::NO_CONTENT).into_response()
         }
         SignIn::UnderWay { token, step } => {
             let jar = without_session(jar);
-            let cookie = session_cookie(sign_in_under_way::COOKIE, UNDER_WAY_PATH, token);
+            let cookie = session_cookie(sign_in_under_way::COOKIE, SIGN_IN_PATH, token);
             let next = SignInUnderWay { next_step: step };
             (jar.add(cookie), Json(next)).into_response()
         }
     }
 }
 
-/// Where the cookie of a sign-in under way goes: to what signs in and out, and nowhere else.
-const UNDER_WAY_PATH: &str = "/api/session";
+/// Where the cookies that only the sign-in needs go, that of a sign-in under way and that of a known browser:
+/// to what signs in and out and changes one's own password, and nowhere else. Signing in is at this path
+/// itself, so that none narrower reaches it.
+const SIGN_IN_PATH: &str = "/api/session";
 
 /// `jar` that makes the browser forget the sign-in under way it came with, if it did.
 fn without_sign_in_under_way(jar: CookieJar) -> CookieJar {
-    jar.remove(Cookie::build(sign_in_under_way::COOKIE).path(UNDER_WAY_PATH))
+    jar.remove(Cookie::build(sign_in_under_way::COOKIE).path(SIGN_IN_PATH))
 }
 
 /// `jar` that makes the browser forget the session it came with, if it did.
@@ -1485,6 +1498,19 @@ fn without_session(jar: CookieJar) -> CookieJar {
 fn under_way_of(jar: &CookieJar) -> Option<String> {
     jar.get(sign_in_under_way::COOKIE)
         .map(|cookie| cookie.value().to_owned())
+}
+
+/// The marks that make the browser of a request a known one, as far as it says.
+fn marks_of(jar: &CookieJar) -> Marks {
+    Marks::read(jar.get(known_browsers::COOKIE).map(Cookie::value))
+}
+
+/// The cookie that carries `marks`: kept from scripts and from plain HTTP as a session's is, but not forgotten
+/// when the browser closes.
+fn known_browser_cookie(marks: &Marks) -> Cookie<'static> {
+    let mut cookie = session_cookie(known_browsers::COOKIE, SIGN_IN_PATH, marks.written());
+    cookie.set_max_age(known_browsers::LASTS);
+    cookie
 }
 
 /// Ends what the browser of a sign-in that got as far as `sign_in` had before, as its cookies said: the
@@ -1513,7 +1539,9 @@ async fn end_what_it_replaces(
 /// session it had.
 ///
 /// Repeated failures for the e-mail or from the same address are slowed, then refused for a
-/// while (`Retry-After` says how long) without the password being checked. While local sign-in is
+/// while (`Retry-After` says how long) without the password being checked. Signing in also sets the cookie
+/// `hd_known_browser`, for 90 days: sent back with the next attempts, it has those for the agent's e-mail
+/// counted apart from the ones of browsers they never signed in with. While local sign-in is
 /// off every attempt is refused before anything is checked, the same way for every account.
 #[utoipa::path(post, path = "/api/session", tag = "session", request_body = SignInRequest,
     responses((status = NO_CONTENT, description = "Signed in"),
@@ -1535,7 +1563,9 @@ async fn sign_in(
     }
     let now = state.session_limits.now();
     let actor = Actor::nobody(address);
-    let (attempt, turn) = state.attempt(&actor, &request.email, address).await?;
+    let marks = marks_of(&jar);
+    let attempt = state.attempt(&actor, &request.email, &marks, address);
+    let (attempt, turn) = attempt.await?;
     let core = state.clone();
     let under_way = under_way_of(&jar);
     let session = jar.get(SESSION_COOKIE).map(|c| c.value().to_owned());
@@ -1543,10 +1573,11 @@ async fn sign_in(
         let recording = core.recording(&actor);
         let SignInRequest { email, password } = &request;
         let check = async {
-            let signed_in = auth::sign_in(&core.db, turn, recording, email, password, now).await?;
+            let signed_in =
+                auth::sign_in(&core.db, turn, recording, email, password, &marks, now).await?;
             Ok(match signed_in {
                 None => Checked::Wrong,
-                Some(sign_in @ SignIn::Completed(_)) => Checked::Completed(sign_in),
+                Some(sign_in @ SignIn::Completed { .. }) => Checked::Completed(sign_in),
                 Some(sign_in @ SignIn::UnderWay { .. }) => Checked::StepsLeft(sign_in),
             })
         };
@@ -1597,6 +1628,7 @@ async fn choose_password(
     Json(ChosenPassword { new_password }): Json<ChosenPassword>,
 ) -> Result<Response, ApiError> {
     let token = under_way_of(&jar).ok_or(ApiError::Unauthorized)?;
+    let marks = marks_of(&jar);
     // Before the turn, which only a sign-in under way is given.
     match sign_in_under_way::count_try(&state.db, &token, state.session_limits.now()).await? {
         Try::Counted => {}
@@ -1612,11 +1644,12 @@ async fn choose_password(
             turn,
             core.recording(&actor),
             &token,
+            &marks,
             &new_password,
             core.session_limits.now(),
         )
         .await?;
-        if let SignIn::Completed(_) = chosen.sign_in
+        if let SignIn::Completed { .. } = chosen.sign_in
             && let Err(error) = core
                 .sign_in_limits
                 .clear_failures(&core.db, &chosen.account)
