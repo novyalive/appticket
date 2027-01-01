@@ -93,9 +93,9 @@ from.
 _Avoid_: Partial session, pending login, half sign-in
 
 **Known browser**:
-A browser where an agent has signed in with a password within the last 90 days: their failed sign-ins
-there are counted apart from those of browsers they never used. It is asked for the password and for
-everything else as any other is.
+A browser where an agent has signed in with a password within the last 90 days, until that password changes
+elsewhere or the agent is deactivated: their failed sign-ins there are counted apart from those of browsers
+they never used. It is asked for the password and for everything else as any other is.
 _Avoid_: Trusted browser, trusted device, remembered browser
 
 **Deactivated**:

@@ -37,12 +37,15 @@
 //!    it here, before any ticket.
 //! 7. The Administrator role, for a change that takes an agent and roles, or several roles
 //!    (`roles::lock_administrator_role`); then agents, by id, after [`FIRST_SIGN_INS`] when one signs in through
-//!    an identity provider for the first time; then their roles, sign-ins under way, known browsers,
-//!    sessions and identities. An agent whom a change records, as the author of what they write or in the
-//!    ticket's history, is taken
-//!    here too (`agents::lock_signed_in`), and so are the assignees a change takes off tickets, whom
-//!    the history names. One given to a ticket while its move waited for it is taken after the ticket,
-//!    but not waited for: the move is refused instead (`tickets::hold_assignees`).
+//!    an identity provider for the first time; then their roles, sign-ins under way, sessions and
+//!    identities. An agent whom a change records, as the author of what they write or in the ticket's
+//!    history, is taken here too (`agents::lock_signed_in`), and so are the assignees a change takes off
+//!    tickets, whom the history names. One given to a ticket while its move waited for it is taken after
+//!    the ticket, but not waited for: the move is refused instead (`tickets::hold_assignees`).
+//!    An agent's known browsers have no place among the rows of theirs: they go before the sign-ins under
+//!    way when the password changes or the agent is deactivated, and are written after the sessions.
+//!    Whoever changes them holds the agent, but for the statement that deletes those whose time has
+//!    passed, which waits for nobody and takes nothing else.
 //! 8. Tickets, by number (their numbers follow the order they were opened in), a parent and its
 //!    children included.
 //! 9. What is written on tickets or after them: their history, deadlines, services, topics (of two

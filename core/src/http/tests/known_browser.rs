@@ -339,10 +339,10 @@ async fn each_sign_in_gives_the_browser_a_mark_of_its_own(db: PgPool) {
     assert!(!is_known(&Browser::new(&state).with_marks(&invented), ADA).await);
 }
 
-/// The cookie is kept from scripts, from other sites and from plain HTTP, goes only to the sign-in, and stays
-/// for as long as the browser is known. The core keeps the mark as a hash.
+/// The cookie is kept from scripts, from other sites and from plain HTTP, goes only to the requests about an
+/// agent's sign-in and session, and stays for as long as the browser is known. The core keeps the mark as a hash.
 #[sqlx::test]
-async fn the_cookie_goes_only_to_the_sign_in_and_no_script_reads_it(db: PgPool) {
+async fn the_cookie_goes_only_to_sign_ins_and_sessions_and_no_script_reads_it(db: PgPool) {
     let state = core_with_ada(&db).await;
     let browser = Browser::new(&state);
     let right = json!({"email": ADA, "password": ADAS_PASSWORD});
@@ -443,6 +443,77 @@ async fn a_password_changed_by_the_agent_keeps_that_browser_alone(db: PgPool) {
         "90 days from the sign-in, not from the change"
     );
     here.signs_in(ADA, NEW).await;
+}
+
+/// The browser an agent changes their password in has another mark from then on, as after a sign-in: a copy of
+/// the one before makes none known. The marks of others there stay.
+#[sqlx::test]
+async fn a_password_changed_by_the_agent_gives_that_browser_another_mark(db: PgPool) {
+    let state = core_with_ada(&db).await;
+    add_bo(&db).await;
+    let shared = Browser::known(&state, BO, ADAS_PASSWORD).await;
+    shared.signs_in(ADA, ADAS_PASSWORD).await;
+    let copied = shared.marks().unwrap();
+    assert_eq!(
+        shared.changes(ADAS_PASSWORD, NEW).await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(!is_known(&Browser::new(&state).with_marks(&copied), ADA).await);
+    assert!(is_known(&shared, ADA).await);
+    assert!(is_known(&shared, BO).await);
+}
+
+/// A change that is made says so and gives the new mark also when the failures there cannot be cleared, and
+/// so does a sign-in: they only stay counted.
+#[sqlx::test]
+async fn failures_that_cannot_be_cleared_do_not_keep_back_the_new_mark(db: PgPool) {
+    let state = core_with_ada(&db).await;
+    let browser = Browser::known(&state, ADA, ADAS_PASSWORD).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION keep_failures() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'kept'; END $$;
+         CREATE TRIGGER keep_failures BEFORE UPDATE ON sign_in_failures
+         FOR EACH STATEMENT EXECUTE FUNCTION keep_failures()",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let before = browser.marks();
+    assert_eq!(
+        browser.changes(ADAS_PASSWORD, NEW).await,
+        StatusCode::NO_CONTENT
+    );
+    let changed = browser.marks();
+    assert_ne!(changed, before);
+    browser.signs_in(ADA, NEW).await;
+    assert_ne!(browser.marks(), changed);
+
+    sqlx::raw_sql("DROP TRIGGER keep_failures ON sign_in_failures")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(is_known(&browser, ADA).await);
+}
+
+/// The limit per address is one for all browsers: what a known browser fails there refuses any other, for
+/// any account, and nobody elsewhere.
+#[sqlx::test]
+async fn the_address_has_one_count_for_known_browsers_and_all_others(db: PgPool) {
+    let state = core_with_ada(&db).await;
+    add_bo(&db).await;
+    let known = Browser::known(&state, ADA, ADAS_PASSWORD).await;
+    let from_the_office = async |browser: &Browser, email: &str, password: &str| {
+        let body = json!({"email": email, "password": password});
+        browser.sends(OFFICE, "POST", "/api/session", body).await.0
+    };
+    for _ in 0..9 {
+        let status = from_the_office(&known, ADA, "a guess").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let other = Browser::new(&state);
+    let status = from_the_office(&other, BO, ADAS_PASSWORD).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    other.signs_in(BO, ADAS_PASSWORD).await;
 }
 
 /// A password changed in a browser that was not known makes it none.
@@ -566,7 +637,15 @@ async fn nothing_tells_a_known_browser_from_another_nor_whether_the_account_exis
         assert_eq!(answers[8].0, StatusCode::UNAUTHORIZED);
         assert_eq!(answers[9].0, StatusCode::TOO_MANY_REQUESTS);
         let waits = state.sign_in_limits.clock().sleeps().split_off(waited);
-        let all = (answers, waits, statements.take());
+        let asked = statements.take();
+        // Whose the marks are is asked without saying whose account it is for: looking that up could take
+        // longer for one that exists.
+        let of_marks: Vec<_> = (asked.iter())
+            .filter(|one| one.contains("agent_known_browsers"))
+            .collect();
+        assert_eq!(of_marks.len(), 11, "{asked:?}");
+        assert!(of_marks.iter().all(|one| !one.contains("email =")));
+        let all = (answers, waits, asked);
         assert_eq!(&all, first.get_or_insert(all.clone()), "{email}");
     }
 }

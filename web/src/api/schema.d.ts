@@ -2732,7 +2732,8 @@ export interface paths {
          * @description A wrong current password (403) counts as a failed sign-in of the agent's account and from the
          *     address, in the count of the browser when `hd_known_browser` says it is a known one, and failed
          *     sign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`
-         *     says how long) without the password being checked.
+         *     says how long) without the password being checked. Where the browser is a known one the change sets
+         *     `hd_known_browser` again, with another value.
          */
         put: operations["change_password"];
         post?: never;

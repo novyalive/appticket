@@ -192,9 +192,10 @@ type Detailed = Pick<SecurityRecordEntry,
 
 /**
  * What stands under it, a line each: for which limits attempts began to be refused and whether the browser
- * was a known one, which the entries from before do not say, or how the sign-in was made or tried; for a change, what it was before and after. Nothing for what its kind
- * says whole, for an export, which {@link exportWords} tells of, and for the other categories, which
- * `settingWords`, `ticketWorkWords` and `operationWords` do.
+ * was a known one, which the entries from before do not say, or how the sign-in was made or tried; for a
+ * change, what it was before and after. Nothing for what its kind says whole, for an export, which
+ * {@link exportWords} tells of, and for the other categories, which `settingWords`, `ticketWorkWords` and
+ * `operationWords` do.
  */
 export function detailWords(t: T, entry: Detailed): string[] {
   const { refused_for, known_browser, sign_in_method } = entry
