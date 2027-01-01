@@ -99,6 +99,7 @@ const subjects = {
   'requester.brought_back': 'requesters',
   'requester.anonymised': 'personalData',
   'personal_data.retention_changed': 'personalData',
+  'personal_data.upgrade_step_confirmed': 'personalData',
   'personal_data.anonymised': 'personalData',
   'site.created': 'sites',
   'site.edited': 'sites',
@@ -228,7 +229,7 @@ export function detailWords(t: T, entry: Detailed): string[] {
   return isExport(entry) || entry.category !== 'security' ? [] : changeWords(t, entry)
 }
 
-/** What changed of anonymising tickets and requesters by itself, or how many were. */
+/** What changed of anonymising by itself, of tickets and requesters or of discarded messages, or how many were. */
 function personalDataWords(t: T, { before, after }: Detailed): string[] {
   const old = (before ?? {}) as PersonalDataValues
   const now = (after ?? {}) as PersonalDataValues
@@ -236,11 +237,21 @@ function personalDataWords(t: T, { before, after }: Detailed): string[] {
   const confirmed = (is: boolean | undefined) =>
     (is === undefined ? undefined : t(is ? 'personalData.confirmed' : 'personalData.waits'))
   const months = (count: number | undefined) => (count === undefined ? undefined : t('securityRecord.retention.months', { count }))
+  const days = (count: number | undefined) => (count === undefined ? undefined : t('discardedMessages.inDays', { count }))
+  const number = (key: 'personalData.tickets' | 'personalData.requesters' | 'discardedMessages.messages' | 'originals.count', count: number | undefined) =>
+    (count ? [t(key, { count })] : [])
+  // The guided step tells how both are set, changed or not.
+  const values = (what: string, was: string | undefined, is: string | undefined) => valueWords(t, what, was === is ? undefined : was, is)
   return [
-    ...valueWords(t, t('personalData.byItself'), state(old.on) ?? confirmed(old.confirmed), state(now.on) ?? confirmed(now.confirmed)),
-    ...valueWords(t, t('personalData.retention'), months(old.retention_months), months(now.retention_months)),
-    ...(now.tickets === undefined ? [] : [t('personalData.tickets', { count: now.tickets })]),
-    ...(now.requesters === undefined ? [] : [t('personalData.requesters', { count: now.requesters })]),
+    ...values(t('personalData.byItself'), state(old.on) ?? confirmed(old.confirmed), state(now.on) ?? confirmed(now.confirmed)),
+    ...values(t('personalData.retention'), months(old.retention_months), months(now.retention_months)),
+    ...values(t('discardedMessages.byItself'), state(old.discarded_on) ?? confirmed(old.discarded_confirmed),
+      state(now.discarded_on) ?? confirmed(now.discarded_confirmed)),
+    ...values(t('discardedMessages.retention'), days(old.discarded_retention_days), days(now.discarded_retention_days)),
+    ...number('personalData.tickets', now.tickets),
+    ...number('personalData.requesters', now.requesters),
+    ...number('discardedMessages.messages', now.discarded_messages),
+    ...number('originals.count', now.originals),
   ]
 }
 
@@ -249,8 +260,13 @@ interface PersonalDataValues {
   /** Whether it no longer waited for an agent to confirm it. */
   confirmed?: boolean
   retention_months?: number
+  discarded_on?: boolean
+  discarded_confirmed?: boolean
+  discarded_retention_days?: number
   tickets?: number
   requesters?: number
+  discarded_messages?: number
+  originals?: number
 }
 
 /** The value called `what`, from what it was to what it is, or as it is when it was not there; nothing without either. */

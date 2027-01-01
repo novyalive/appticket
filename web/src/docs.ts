@@ -8,3 +8,6 @@ export const guideHref = `${docs}guide/`
 
 /** How to install and run the help desk, registering the add-ons included. */
 export const deployHref = `${docs}deploy/`
+
+/** What to do after an upgrade before older personal data goes, keeping the attachments included. */
+export const afterUpgradeHref = `${docs}upgrading/#after-choose-what-happens-to-older-personal-data`

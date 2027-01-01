@@ -130,13 +130,13 @@ the one before may not run on the database they leave: going back then means res
   tickets, sites and assets, from its page or with [`hd customer anonymise`](deploy.md#anonymising-a-customer). It cannot
   be undone. From the upgrade on, no customer can be given by hand, or by an import, a name such as
   `Anonymised customer 1`.
-- **Closed tickets and departed requesters can be anonymised by themselves** once a retention time has passed,
-  12 months unless changed. **It is off after the upgrade, and nothing is anonymised until somebody turns it
-  on:** who has the permission to manage personal data and access to all customers, in Administration,
-  **Personal data**, where they first read how many tickets and requesters it concerns at once ([the
-  guide](guide/personal-data.md#anonymising-by-itself)). It cannot be undone: take a backup before turning it on.
-  In a new installation it is on from the start, with 12 months. A backup of this one restored there brings its
-  own setting with it. If you load only its data, nothing is anonymised until somebody confirms it in
+- **Closed tickets, departed requesters and discarded messages can be anonymised by themselves,** once a retention
+  time has passed: 12 months for tickets and requesters, 30 days for messages, unless changed ([the
+  guide](guide/personal-data.md#anonymising-by-itself)). **After the upgrade nothing is removed until somebody has
+  chosen,** in [a guided step](#after-choose-what-happens-to-older-personal-data), however long it takes. This holds
+  also for an installation made with a build from before the guided step, where anonymising tickets may have been
+  on: it stops until then. In a new installation both are on from the start. A backup of this one restored there
+  brings its own settings with it. If you load only its data, nothing is anonymised until somebody confirms it in
   Administration. `hd personal-data retention` says how it is set.
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
@@ -150,8 +150,9 @@ the one before may not run on the database they leave: going back then means res
 
 - **The original of an e-mail is no longer stored, and neither are its attachments:** they are only in the
   mailbox the help desk reads. Agents see what they saw before, as the originals were never shown. Those stored
-  until the upgrade stay in the database for now. If somebody took attachments from the column `messages.raw`,
-  it is empty for the e-mails received from now on. Keep the mail in the mailbox, and in its backups, for as
+  until the upgrade stay in the database until [the guided step](#after-choose-what-happens-to-older-personal-data)
+  is confirmed, and then are removed. If somebody took attachments from the column `messages.raw`, it is empty for
+  the e-mails received from now on. Keep the mail in the mailbox, and in its backups, for as
   long as the originals may be needed ([Reading the mail](deploy.md#reading-the-mail)).
 - A message kept without its text, because it was too large or could not be read, tells agents, in their language,
   to look for the original in the mailbox. So do those there before the upgrade.
@@ -164,6 +165,54 @@ the one before may not run on the database they leave: going back then means res
 - While the mail server that sends cannot be reached the core connects to it once a minute, to tell when it is
   back; every 30 minutes, and as it starts, when the server refuses the password, so as not to have the account
   locked. While an add-on does not answer, the core asks it once a minute for its assets' states.
+- The start of the new version reads every message once, without the originals, to make two indexes: the core does not
+  answer until it is done. With 600,000 messages it took less than a second on a PC.
+
+### After: choose what happens to older personal data
+
+Administration says that the installation was upgraded until somebody who manages personal data, with access to all
+customers, has gone through a guided step in **Personal data** ([the guide](guide/personal-data.md#after-an-upgrade)).
+The Administrator role can do it. They choose how long closed tickets, departed requesters and discarded messages keep
+their texts and names, or that they keep them, and **confirming it also removes the originals of e-mails stored until
+the upgrade, which hold the only copy in the product of the attachments, and of the whole content of messages that
+could not be read.** None of it can be undone, and nothing is removed by itself before. A requester or a customer
+anonymised by hand does not wait for it, and the originals of their e-mails go with them: take the first two steps
+below before that too.
+
+1. **Take a backup** once the new version runs, and keep it for as long as somebody may ask for something from it.
+   It holds the personal data that goes, so give it an end too.
+2. **Keep the attachments, if you want them, and the messages that could not be read.** They are in the mailbox the
+   help desk reads, for as long as the e-mails stay there. To have them out of the database as well, write each
+   original to a file, which mail programs open and only you can read.
+   With Compose, where the database is the service `db`, from the directory of the installation:
+
+   ```sh
+   (
+   umask 077
+   mkdir originals
+   cat > originals.sql <<'EOF'
+   COPY (SELECT coalesce(t.number::text, 'inbox') || '-' || m.id
+                  || CASE WHEN m.text_not_kept->>'why' = 'unreadable' THEN '-unreadable' ELSE '' END,
+                translate(encode(m.raw, 'base64'), E'\n', '')
+         FROM messages m LEFT JOIN tickets t ON t.id = m.ticket_id
+         WHERE m.raw IS NOT NULL) TO STDOUT;
+   EOF
+   docker compose exec -T db sh -c 'psql -X -q -U "$POSTGRES_USER" "$POSTGRES_DB"' < originals.sql |
+   awk -F '\t' '{ write = "base64 -d > originals/" $1 ".eml"; print $2 | write; close(write) }'
+   )
+   ```
+
+   With the chart's own PostgreSQL it is `kubectl -n helpdesk exec -i hd-postgresql-0 --` in the place of
+   `docker compose exec -T db`. Elsewhere, give `originals.sql` to a `psql` that reaches the help desk's database. Each
+   file is named after the number of its ticket, or `inbox`, and the message, with `unreadable` for one that could not
+   be read. Check that there are as many files as the step counts originals (`ls originals | wc -l`), and open some.
+   They take about as much room as the step says, or more, and have everything those people wrote: keep them where few
+   can read them, and not for ever.
+3. **Go through the step.** The originals are then removed a few at a time, while everybody works, and go on after a
+   restart. Administration says how many are left, and when it is done.
+4. **The database's files do not get smaller by themselves:** PostgreSQL uses again the room that is freed. To give it
+   back to the disk, run `VACUUM FULL messages;` in the help desk's database with the core stopped, which needs as
+   much free room as what stays. The dumps taken from then on are smaller all the same.
 
 ### Scripts that use the API
 
@@ -248,6 +297,16 @@ the one before may not run on the database they leave: going back then means res
   change and the numbers that `GET /api/admin/personal-data/retention/{months}` gives for the time there is to
   be: `{"on": false, "months": 12, "tickets": 120, "requesters": 8}`. Without it, or when any of it is otherwise by
   then, the change is refused (409, `anonymising_not_confirmed`).
+- The same `GET` has how anonymising discarded messages is set in `discarded_messages`, with `days` in the place of
+  `months`, and `PUT /api/admin/personal-data/discarded-messages` changes it in the same way, with `messages` in the
+  place of the two numbers, which `GET /api/admin/personal-data/discarded-messages/{days}` gives.
+- While `upgrade_step_due` is true in that `GET`, nothing is removed by itself and both `PUT` are refused (409,
+  `upgrade_step_due`). `POST /api/admin/personal-data/upgrade-step` does the step: `{"months": 12, "days": 30,
+  "confirmed": {"tickets": 120, "requesters": 8, "messages": 40, "originals": 5300}}`, without `months` or `days`, or
+  with null, for a switch that stays off. `GET` there gives `originals`, `originals_bytes` and `originals_unreadable`.
+  With other numbers than those of now it is refused (409, `anonymising_not_confirmed`), and when it is not to be done
+  too (409, `upgrade_step_done`). `originals_left` and `originals_removed_at` in the first `GET` say how the removal
+  goes.
 - `GET /api/admin/security-record/syslog-server` reads the syslog server the entries are sent to, with the
   same permission and access; `syslog_server` is null when there is none. `not_arriving` is null while the
   entries arrive, and otherwise has `since`, `waiting` and `reason`; `ended_unsent` counts those whose

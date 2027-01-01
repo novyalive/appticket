@@ -201,9 +201,12 @@ Each entry says when it happened, who did it, what it concerns and the address i
   customer](personal-data.md#anonymising-a-customer) with its requesters and tickets. **Customer anonymised** is the
   core's own entry for when nothing is left to do. Both have the customer's identifier and never its name.
 - **Anonymising by itself changed**: an agent turned [anonymising by
-  itself](personal-data.md#anonymising-by-itself) on or off, or changed the retention time, with the values before
-  and after.
-- **Tickets and requesters anonymised by themselves**: how many, since the last such entry, one a day at most.
+  itself](personal-data.md#anonymising-by-itself) on or off, for tickets and requesters or for discarded messages, or
+  changed the retention time, with the values before and after.
+- **Guided step after the upgrade confirmed**: an agent did [the guided step](personal-data.md#after-an-upgrade),
+  with both switches and times before and after and how many stored originals of e-mails are removed.
+- **Personal data anonymised by itself**: how many tickets, requesters and discarded messages, and how many
+  stored originals were removed, since the last such entry, one a day at most.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The entry also says whether they came from a [known
   browser](README.md#when-a-password-is-wrong) of that agent: if not, and the refusal is for the account
@@ -516,7 +519,7 @@ each message says.
 ## Personal data
 
 Here whoever has the permission **Manage personal data** and access to all customers chooses whether closed
-tickets and departed requesters are anonymised by themselves, and after how long. [Anonymising by
-itself](personal-data.md#anonymising-by-itself) says what goes and when, what to check before turning it on, and
-what **Waiting to be confirmed** means. While nothing is anonymised by itself the other pages of Administration say
-so, to who can change it.
+tickets, departed requesters and discarded messages are anonymised by themselves, and after how long.
+[Anonymising by itself](personal-data.md#anonymising-by-itself) says what goes and when, what to check before turning
+it on, and what **Waiting to be confirmed** means. While one of them is off the other pages of Administration say so,
+to who can change it. After an upgrade they ask for [the guided step](personal-data.md#after-an-upgrade) instead.

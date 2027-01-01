@@ -1,4 +1,4 @@
-// A retention time in months, where it is set: a sentence with the number in it and a button to save it. What
+// A retention time in months, or in days, where it is set: a sentence with the number in it and a button to save it. What
 // saving a time asks first is of whoever shows it.
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Problem } from './Problem'
@@ -7,10 +7,10 @@ import { useToast } from './toastContext'
 import { useAction } from './useAction'
 import { focusFirstInput } from './useKeyboardPlace'
 
-export function RetentionMonths({ now, shortest, longest, sentence, label, saveLabel, saved, save, reload, onChanged, onSignedOut }: {
+export function RetentionTimeField({ now, shortest, longest, sentence, label, saveLabel, saved, save, reload, onChanged, onSignedOut }: {
   /** The time there is. */
   now: number
-  /** The limits, in months, that the core and its database hold. */
+  /** The limits that the core and its database hold. */
   shortest: number
   longest: number
   /** The sentence around the field. */
@@ -21,7 +21,7 @@ export function RetentionMonths({ now, shortest, longest, sentence, label, saveL
   /** Told once it is saved. */
   saved: string
   /** Sets the time; false when the agent, asked to confirm it, did not. */
-  save: (months: number) => Promise<boolean>
+  save: (time: number) => Promise<boolean>
   reload: () => Promise<unknown>
   onChanged?: () => void
   onSignedOut: () => void
@@ -33,10 +33,10 @@ export function RetentionMonths({ now, shortest, longest, sentence, label, saveL
   const [draft, setDraft] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
 
-  function edit(months: string) {
+  function edit(time: string) {
     action.clear()
     // Put back to what is set, it is no longer edited.
-    setDraft(months === String(now) ? null : months)
+    setDraft(time === String(now) ? null : time)
   }
 
   async function submit(event: FormEvent) {

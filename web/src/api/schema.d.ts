@@ -798,6 +798,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/personal-data/discarded-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes whether discarded messages are anonymised by themselves, or after how long, or both, by the rules of
+         *     `PUT /api/admin/personal-data/retention`, with the same codes.
+         */
+        put: operations["change_discarded"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/personal-data/discarded-messages/{days}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many discarded messages a retention time concerns, in the whole help desk, were it set now and turned on: what
+         *     to confirm it with. Nothing changes. Needs what reading the retention time does.
+         */
+        get: operations["discarded_concerned"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/personal-data/retention": {
         parameters: {
             query?: never;
@@ -806,8 +846,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Whether closed tickets and departed requesters are anonymised by themselves, and after how long. Needs the
-         *     permission to manage personal data (`personal_data.manage`) and access to all customers.
+         * Whether closed tickets, departed requesters and discarded messages are anonymised by themselves, and after how
+         *     long, and what an upgrade left to choose or to remove. Needs the permission to manage personal data
+         *     (`personal_data.manage`) and access to all customers.
          */
         get: operations["kept"];
         /**
@@ -816,8 +857,8 @@ export interface paths {
          *     while `waits_to_be_confirmed`, and a shorter time are refused, with the code `anonymising_not_confirmed`, how it
          *     is set and the numbers of that moment, unless `confirmed` has those very ones; the core anonymises them soon
          *     after, and it cannot be undone. A `confirmed` with another `on` or other `months` than those set is refused
-         *     whatever is asked. As it is already changes nothing, and is not recorded. Needs what reading the retention time
-         *     does.
+         *     whatever is asked. As it is already changes nothing, and is not recorded. Until the guided step after an upgrade
+         *     is done it is refused, with the code `upgrade_step_due`. Needs what reading the retention time does.
          */
         put: operations["change"];
         post?: never;
@@ -842,6 +883,32 @@ export interface paths {
         get: operations["concerned"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/personal-data/upgrade-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the guided step after an upgrade is to be done, how many originals of e-mails are still stored and how much
+         *     room they take. Nothing changes. Needs what reading the retention time does.
+         */
+        get: operations["step"];
+        put?: never;
+        /**
+         * Does the guided step after an upgrade: both switches are as chosen from then on, and the originals of e-mails still
+         *     stored are removed soon after, whatever was chosen, which cannot be undone. Records it. Refused, with the code
+         *     `anonymising_not_confirmed` and the numbers of that moment, unless `confirmed` has those very ones, and with
+         *     `upgrade_step_done` when it is not to be done. Needs what reading the retention time does.
+         */
+        post: operations["confirm_step"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4924,6 +4991,20 @@ export interface components {
          * @enum {string}
          */
         Category: "security" | "configuration" | "tickets" | "operation";
+        /**
+         * @description What of anonymising discarded messages is to change, as [`ChangePersonalDataRetention`] says it of tickets and
+         *     requesters.
+         */
+        ChangeDiscardedMessagesRetention: {
+            confirmed?: components["schemas"]["DiscardedMessagesConfirmed"] | null;
+            /**
+             * Format: int32
+             * @description The retention time, in days, from 1 to 365. Without it, the one there is.
+             */
+            days?: number | null;
+            /** @description Whether discarded messages are anonymised by themselves from now on. Without it, as they are. */
+            on?: boolean | null;
+        };
         /** @description What of it is to change, and what whoever asks knows that it concerns. */
         ChangePersonalDataRetention: {
             confirmed?: components["schemas"]["PersonalDataConfirmed"] | null;
@@ -4984,6 +5065,22 @@ export interface components {
          * @enum {string}
          */
         Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "ticket_work_recording" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order" | "core" | "database" | "mail_reading" | "mail_sending" | "setting" | "ticket" | "customer" | "requester" | "site" | "asset" | "service" | "personal_data" | "import";
+        /** @description What somebody chooses in the guided step, and the numbers they were shown. */
+        ConfirmUpgradeStep: {
+            confirmed: components["schemas"]["UpgradeStepConfirmed"];
+            /**
+             * Format: int32
+             * @description The retention time of discarded messages, from 1 to 365 days, to have them anonymised by themselves. Without it
+             *     they are not.
+             */
+            days?: number | null;
+            /**
+             * Format: int32
+             * @description The retention time of closed tickets and departed requesters, from 1 to 120 months, to have them anonymised by
+             *     themselves. Without it they are not.
+             */
+            months?: number | null;
+        };
         /** @description What confirms that someone is anonymised. */
         ConfirmedAnonymising: {
             /** @description What the preview said that it concerns, as it gave it. */
@@ -5430,6 +5527,45 @@ export interface components {
          * @enum {string}
          */
         Direction: "inbound" | "outbound";
+        /** @description How many discarded messages a retention time concerns at once. */
+        DiscardedMessagesConcerned: {
+            /**
+             * Format: int64
+             * @description Those whose retention time would have passed, and which still have their texts.
+             */
+            messages: number;
+        };
+        /** @description What whoever confirms a change of it was shown: when it is not so any more, nothing changes. */
+        DiscardedMessagesConfirmed: {
+            /**
+             * Format: int32
+             * @description The retention time in days there was, before the change, as the same says.
+             */
+            days: number;
+            /**
+             * Format: int64
+             * @description The discarded messages that the change concerns at once, as
+             *     `GET /api/admin/personal-data/discarded-messages/{days}` says of the time there is to be.
+             */
+            messages: number;
+            /** @description Whether it was on, before the change, as `GET /api/admin/personal-data/retention` says. */
+            on: boolean;
+        };
+        /** @description Whether discarded messages are anonymised by themselves, and after how long. */
+        DiscardedMessagesRetention: {
+            /**
+             * Format: int32
+             * @description The retention time in days of 24 hours since a message was discarded, from 1 to 365, 30 unless it was changed.
+             */
+            days: number;
+            /** @description Whether they are, as `on` of tickets and requesters says. */
+            on: boolean;
+            /**
+             * @description Whether none is all the same until somebody confirms it, as `waits_to_be_confirmed` of tickets and
+             *     requesters says: there are messages that were discarded before the installation was made.
+             */
+            waits_to_be_confirmed: boolean;
+        };
         /** @description The name of the add-on's system as agents read it. */
         DisplayName: {
             /**
@@ -5786,7 +5922,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -6390,6 +6526,17 @@ export interface components {
         };
         /** @description How long personal data is kept. */
         PersonalDataKept: {
+            discarded_messages: components["schemas"]["DiscardedMessagesRetention"];
+            /**
+             * Format: int64
+             * @description How many originals of e-mails are still to be removed, once that is confirmed: 0 before, and when it is done.
+             */
+            originals_left: number;
+            /**
+             * Format: date-time
+             * @description When the last of them was removed: null before, and when there were none.
+             */
+            originals_removed_at?: string | null;
             /**
              * Format: int64
              * @description How many resolved tickets were never closed and are older than the retention time, since they were
@@ -6398,6 +6545,11 @@ export interface components {
              */
             resolved_past_retention: number;
             retention: components["schemas"]["PersonalDataRetention"];
+            /**
+             * @description Whether nothing is removed by itself, however it is set, until the guided step after an upgrade is
+             *     confirmed: `GET /api/admin/personal-data/upgrade-step`.
+             */
+            upgrade_step_due: boolean;
         };
         /** @description Whether tickets and requesters are anonymised by themselves, and after how long. */
         PersonalDataRetention: {
@@ -6614,7 +6766,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "anonymising_not_confirmed" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "anonymising_changed" | "already_anonymised" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "anonymising_not_confirmed" | "upgrade_step_due" | "upgrade_step_done" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "anonymising_changed" | "already_anonymised" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -8991,6 +9143,53 @@ export interface components {
             /** @description The name it is nested in; none at the top. */
             parent?: string | null;
         };
+        /** @description Whether the guided step is to be done, and what it says of the originals. */
+        UpgradeStep: {
+            /**
+             * @description Whether nothing is removed by itself until it is confirmed: after an upgrade, and once e-mails with their
+             *     originals are loaded from an older installation.
+             */
+            due: boolean;
+            /**
+             * Format: int64
+             * @description How many e-mails have their original still stored.
+             */
+            originals: number;
+            /**
+             * Format: int64
+             * @description About how much room these take in the database, in bytes.
+             */
+            originals_bytes: number;
+            /**
+             * Format: int64
+             * @description How many of them are of a message that could not be read, whose whole content is only there.
+             */
+            originals_unreadable: number;
+        };
+        /** @description What whoever confirms the guided step was shown: when something else would go by now, nothing changes. */
+        UpgradeStepConfirmed: {
+            /**
+             * Format: int64
+             * @description The discarded messages, as `GET /api/admin/personal-data/discarded-messages/{days}` says.
+             */
+            messages: number;
+            /**
+             * Format: int64
+             * @description The originals still stored, as `GET /api/admin/personal-data/upgrade-step` says.
+             */
+            originals: number;
+            /**
+             * Format: int64
+             * @description The departed requesters, as the same says.
+             */
+            requesters: number;
+            /**
+             * Format: int64
+             * @description The closed tickets concerned at once, as `GET /api/admin/personal-data/retention/{months}` says. Of a switch
+             *     left off the numbers are not looked at.
+             */
+            tickets: number;
+        };
         /**
          * @description What of a device remote access opens.
          * @enum {string}
@@ -10948,6 +11147,105 @@ export interface operations {
             };
         };
     };
+    change_discarded: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeDiscardedMessagesRetention"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    discarded_concerned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The retention time, from 1 to 365 days */
+                days: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscardedMessagesConcerned"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     kept: {
         parameters: {
             query?: never;
@@ -11055,6 +11353,86 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Problem"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    step: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeStep"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_step: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmUpgradeStep"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -11391,7 +11769,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -11504,7 +11882,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */

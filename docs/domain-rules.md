@@ -12,8 +12,8 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   attaches it to an existing ticket or discards it.
 - Of an e-mail the help desk keeps what it shows and uses: the sender, the subject, the text and the
   identifiers that tell which messages it answers. The original, with its attachments, its HTML and its
-  other headers, is only in the mailbox, which the core changes nothing of. Originals stored before the
-  upgrade stay in the database for now.
+  other headers, is only in the mailbox, which the core changes nothing of. Originals stored before an
+  upgrade stay in the database until the guided step is confirmed (see "Anonymising"), and then go.
 - An e-mail over the size limit of the install is not read whole: it is kept with its sender and
   subject, joins its ticket, opens one or waits in the inbox by its headers as any
   other, and in place of its text says that it was too large and how large it was. So is one the mail server
@@ -172,7 +172,7 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
 - Needs access to all customers, whatever the role allows: managing agents and roles, add-ons,
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
   exporting the activity record, changing how long the latter is kept and the syslog server it is sent
-  to, reading and changing whether and when tickets and requesters are anonymised by themselves, importing,
+  to, reading and changing whether and when personal data is anonymised by itself, importing,
   asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
   and reading the record of it, turning the recording of the work on tickets on and off, creating, changing
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
@@ -907,17 +907,19 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 - An anonymised requester loses their name, addresses, phone numbers, job title, notes, site, the identity at
   the identity provider, the portal's sessions, links and language, the failed sign-ins counted for their
   addresses and when they last signed in. The requesters merged into them before go with them.
-- On the tickets of others only the messages the requester wrote are emptied, and their address goes from the
+- On the tickets of others only the messages the requester wrote are anonymised, and their address goes from the
   replies sent to them, whose text stays. What others wrote there may still name them, and so may the title of a
   ticket of somebody else that follows one of theirs, or that was opened from an address of theirs: whoever
   anonymises is told on which tickets to look. Of an e-mail of others there, or that answers theirs, the
   original goes too, where it was still stored.
-- A message on no ticket of theirs is emptied only when it is known to be theirs, since that cannot be undone:
+- A message on no ticket of theirs is anonymised only when it is known to be theirs, since that cannot be undone:
   when they had its address at its instant. When nobody had it then, it is of the one who got it afterwards, as a
   sender becomes a requester after their first message, if nobody else ever had that address. Whether somebody
-  did is not known of an address with messages from before the core kept who had each. Nor is it kept of who was
-  anonymised, once no message with their address is left: one they write afterwards, as somebody new, counts as
-  of whoever gets the address next.
+  did is not known of an address with messages from before the core kept who had each, for as long as one of them
+  keeps the address: once they are all anonymised, with a ticket or as discarded messages, one written afterwards
+  counts as of whoever got the address next, as nothing tells any more that somebody else may have had it. Nor
+  is it kept of who was anonymised, once no message with their address is left: one they write afterwards, as
+  somebody new, counts as of whoever gets the address next.
 - Any other message stays, and whoever anonymises is told on which tickets such messages are, and how many are on
   none: one written after an address was removed from them for good, one between two requesters who had the same
   address, which for the first ends when they departed, and one from before the core kept who had each address
@@ -974,8 +976,8 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   customer and its sender neither is nor was a requester of another one. For one that waits that is the customer that
   has the sender's mail domain; for one that was sorted, such as one discarded, the customer kept as it was. It is
   emptied, and leaves the inbox discarded. One sorted when it was nobody's, as before the customer had the domain,
-  stays whole, since it may be somebody else's: whoever anonymises is told how many there are. What stays is counted
-  in the statistics for the customer it was attributed to.
+  stays whole, since it may be somebody else's, until its time as a discarded message has passed (see below): whoever
+  anonymises is told how many there are. What stays is counted in the statistics for the customer it was attributed to.
 - It is called "Anonymised customer" with a number of its own, and so are its sites and assets, numbered within
   it: everyone reads that in their language, also in the files of the statistics, in the record of remote
   sessions, which does not change otherwise, and in older entries of the activity record. Nobody gives a customer
@@ -1041,16 +1043,56 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   the numbers of now. What is confirmed is the change as it was shown: when somebody else changed the switch or
   the time since, nothing changes either, and they read how it is set now. Turning it off and a longer time
   never take a confirmation, and bring back nothing. A batch under way ends first.
-- While nothing is anonymised by itself, the other pages of Administration say so to who can change it.
+- While one of the two switches does nothing, or the guided step is to be done, the other pages of Administration say
+  so to who can change it.
 - Administration also says how many tickets were resolved longer ago than the retention time and never closed,
   whether the switch is on or off. The ticket list can be narrowed to them by every agent, each within their
   customer access.
 - Each change of the switch or the time has an entry of security in the activity record, with both values that
   changed before and after; what is set already changes nothing and has none. What was anonymised by itself
-  has one entry that says how many tickets and how many requesters, never which: at the end of a run and at
-  most one a day, or at once after a change of the switch or the time, so one entry has all that was done
-  since the one before, by a run that was interrupted too. When there was nothing to anonymise there is no
-  entry.
+  has one entry that says how many tickets, requesters and discarded messages, and how many originals were
+  removed, never which: at the end of a run and at most one a day, or at once after a change of a switch or a
+  time, so one entry has all that was done since the one before, by a run that was interrupted too. When there
+  was nothing to anonymise there is no entry.
+
+### Discarded messages
+
+- While it is switched on, the core itself anonymises every discarded message once a retention time of its own has
+  passed since it was discarded: 30 days unless changed, from 1 to 365 days, of 24 hours each. A message is
+  discarded once and for good, so the time never starts again.
+- It loses what a message of an anonymised ticket does: sender, subject, text and identifiers, with what an add-on
+  proposed on it and the events that say it was received. When it came, when and how it was sorted, by when it
+  should have been, and for which customer it counts stay: the statistics are the same. Its identifier also goes
+  from the messages that answer it. Whose it was makes no difference; one that went with its customer before does not
+  go again.
+- Its switch and its time go by the rules of those of tickets and requesters, and each of the two leaves the other
+  as it is: who changes them, what is confirmed and how, the default of a new installation and its waiting, here
+  when a message was discarded before the installation was made, the batches, what is left aside, and the reminder
+  in Administration.
+
+### After an upgrade
+
+- An installation whose database was there before the version that brought this step, with anything in it, has a
+  guided step to do. Until an agent who manages personal data, with access to all customers, confirms it, nothing is
+  removed by itself: no ticket, requester, message or original, however long it takes, and also where anonymising
+  tickets and requesters was on already. Neither switch changes before. What somebody anonymises by hand does not
+  wait for it, and the originals of its messages go with it: a requester, or a customer, with which the core goes on
+  meanwhile. The step then counts what is left.
+- The step says how many closed tickets, departed requesters and discarded messages are past the times that the
+  agent chooses, how many originals of e-mails are stored and about how much room they take, and that these hold the
+  only copy in the product of the attachments, and of the whole content of the messages that could not be read, which
+  it counts. For each switch the agent chooses a time, or to leave it off; none is chosen beforehand, but one that was
+  on already is proposed as it was. Nothing is kept of a step left halfway.
+- It is confirmed with the numbers shown, of what goes at once, and refused when they are others by then. Of two
+  agents the first does it, and the other is told. From then on the switches are as chosen, and nothing waits to be
+  confirmed any more.
+- The stored originals go from then on, also with both switches off, before anything else and in small batches: an
+  interrupted run goes on where it stopped. A message that somebody holds is passed by and its original goes later.
+  Administration says how many are left, and then since when there is none.
+- A new installation has no such step. One into which e-mails with their originals are loaded, as from an older
+  installation, has it from then on.
+- The step has an entry of security in the activity record, with both switches and times before and after and how many
+  originals there were.
 
 ## Topics
 

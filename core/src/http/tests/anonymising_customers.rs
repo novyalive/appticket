@@ -19,8 +19,8 @@ use super::security_record::refuse_entries;
 use super::security_record_commands::run;
 use super::slas::{make, office_hours};
 use super::{Client, agent_with, crossed};
+use crate::anonymising::by_time::TICKETS_AT_ONCE as BATCH;
 use crate::anonymising::customers::{self, Begun, UnderWay};
-use crate::anonymising::retention::TICKETS_AT_ONCE as BATCH;
 use crate::cli::{self, CustomerCommand};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
@@ -37,7 +37,7 @@ const ITS: &str = "wombat7730tangle";
 const REFUSED: &str =
     "The customer is anonymised, or is being anonymised: nothing of it can be changed.";
 
-fn of(customer: Uuid, what: &str) -> String {
+pub(super) fn of(customer: Uuid, what: &str) -> String {
     format!("/api/customers/{customer}/{what}")
 }
 
@@ -47,7 +47,7 @@ fn confirming(preview: &Value) -> Value {
 }
 
 impl Desk {
-    async fn offboards(&self, customer: Uuid) {
+    pub(super) async fn offboards(&self, customer: Uuid) {
         let (status, answer) = self
             .marco
             .call("POST", &of(customer, "offboard"), None)
@@ -55,12 +55,12 @@ impl Desk {
         assert_eq!(status, DONE, "{answer}");
     }
 
-    async fn shown(&self, customer: Uuid) -> Value {
+    pub(super) async fn shown(&self, customer: Uuid) -> Value {
         self.marco.get(&of(customer, "anonymising-preview")).await
     }
 
     /// Marco confirms what he is shown.
-    async fn confirms(&self, customer: Uuid) {
+    pub(super) async fn confirms(&self, customer: Uuid) {
         let confirmed = confirming(&self.shown(customer).await);
         let path = of(customer, "anonymise");
         let accepted = StatusCode::ACCEPTED;
@@ -68,7 +68,7 @@ impl Desk {
     }
 
     /// A core that has just started goes on with what is under way.
-    async fn goes_on(&self) {
+    pub(super) async fn goes_on(&self) {
         customers::go_on(&self.db, &Clock::system(), &mut UnderWay::new()).await;
     }
 
@@ -81,7 +81,7 @@ impl Desk {
         assert!(page["anonymised_at"].is_string(), "{page}");
     }
 
-    async fn page(&self, customer: Uuid) -> Value {
+    pub(super) async fn page(&self, customer: Uuid) -> Value {
         self.marco.get(&format!("/api/customers/{customer}")).await
     }
 
@@ -122,7 +122,7 @@ impl Desk {
             .unwrap()
     }
 
-    async fn discards(&self, message: Uuid) {
+    pub(super) async fn discards(&self, message: Uuid) {
         let path = format!("/api/inbox/{message}/discard");
         let (status, answer) = self.marco.call("POST", &path, None).await;
         assert_eq!(status, DONE, "{answer}");
@@ -1524,6 +1524,7 @@ async fn it_goes_with_what_is_past_its_time(db: PgPool) {
     desk.confirms(desk.brightfield).await;
     desk.sql(
         "UPDATE personal_data_retention SET anonymises = true;
+         UPDATE messages SET raw = NULL;
          ALTER TABLE tickets DISABLE TRIGGER USER;
          UPDATE tickets SET turn_since = now() - interval '2 years', created_at = now() - interval '2 years';
          ALTER TABLE tickets ENABLE TRIGGER USER;",
@@ -1532,7 +1533,7 @@ async fn it_goes_with_what_is_past_its_time(db: PgPool) {
     let clock = Clock::system();
     let (mut of_time, mut of_customers) = (Default::default(), UnderWay::new());
     tokio::join!(
-        crate::anonymising::retention::anonymise_past(&db, &clock, &mut of_time),
+        crate::anonymising::by_time::anonymise_past(&db, &clock, &mut of_time),
         customers::go_on(&db, &clock, &mut of_customers),
     );
     desk.goes_on().await;

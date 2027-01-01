@@ -18,30 +18,30 @@ use super::security_record_retention::{DAY, clock_at};
 use super::ticket_turns::instant;
 use super::{Client, Logs, agent_with, before_the_upgrade};
 use crate::advisory_locks::{ANONYMISING_BY_TIME, take_the_turn};
-use crate::anonymising::retention::{Rounds, TICKETS_AT_ONCE as BATCH, anonymise_past};
+use crate::anonymising::by_time::{Rounds, TICKETS_AT_ONCE as BATCH, anonymise_past};
 use crate::cli::{self, PersonalDataCommand};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::testing;
 
-const RETENTION: &str = "/api/admin/personal-data/retention";
-const REFUSED: StatusCode = StatusCode::CONFLICT;
+pub(super) const RETENTION: &str = "/api/admin/personal-data/retention";
+pub(super) const REFUSED: StatusCode = StatusCode::CONFLICT;
 
 impl Desk {
     /// The desk while the core's clock says `at`, where nothing is anonymised by itself yet.
-    async fn at(db: &PgPool, at: &str) -> Desk {
+    pub(super) async fn at(db: &PgPool, at: &str) -> Desk {
         let mut desk = Desk::new(db).await;
         desk.marco.state.clock = clock_at(at);
         desk
     }
 
-    fn clock(&self) -> &Clock {
+    pub(super) fn clock(&self) -> &Clock {
         &self.marco.state.clock
     }
 
     /// The clock goes on, or back, to `at`.
-    fn goes_to(&self, at: &str) {
+    pub(super) fn goes_to(&self, at: &str) {
         let by = instant(&json!(at)) - self.clock().now();
         if by.is_negative() {
             self.clock().set_back(by.unsigned_abs());
@@ -51,7 +51,7 @@ impl Desk {
     }
 
     /// The e-mail arrives now; the number of the ticket it is on, if any.
-    async fn receives_now(&self, raw: &str) -> Option<i64> {
+    pub(super) async fn receives_now(&self, raw: &str) -> Option<i64> {
         let mut tx = self.db.begin().await.unwrap();
         crate::mail::store(&mut tx, self.clock(), 1, raw.as_bytes())
             .await
@@ -73,14 +73,14 @@ impl Desk {
     }
 
     /// Whoever has the address `from` opens a ticket with the e-mail `id`.
-    async fn opens(&self, from: &str, id: &str) -> i64 {
+    pub(super) async fn opens(&self, from: &str, id: &str) -> i64 {
         self.clock().advance(Duration::from_secs(1));
         let raw = e_mail(from, id, "", "It jams.\r\n");
         self.receives_now(&raw).await.expect("a ticket")
     }
 
     /// The requester departs, by the core's clock.
-    async fn departs_now(&self, requester: Uuid) {
+    pub(super) async fn departs_now(&self, requester: Uuid) {
         self.departs(requester).await;
         sqlx::query("UPDATE requesters SET departed_at = $2 WHERE id = $1")
             .bind(requester)
@@ -90,12 +90,12 @@ impl Desk {
             .unwrap();
     }
 
-    async fn runs(&self) {
+    pub(super) async fn runs(&self) {
         anonymise_past(&self.db, self.clock(), &mut Rounds::default()).await;
     }
 
     /// What is anonymised by itself from now on, with the numbers it concerns confirmed.
-    async fn keeps(&self, on: bool, months: i32) {
+    pub(super) async fn keeps(&self, on: bool, months: i32) {
         let confirmed = reads(&self.marco, months).await;
         let asked = json!({"on": on, "months": months, "confirmed": confirmed});
         self.marco.does("PUT", RETENTION, asked, DONE).await;
@@ -104,7 +104,7 @@ impl Desk {
     }
 
     /// Whether the ticket has its title and its texts, or neither.
-    async fn has_texts(&self, number: i64) -> bool {
+    pub(super) async fn has_texts(&self, number: i64) -> bool {
         let ticket = self.marco.get(&format!("/api/tickets/{number}")).await;
         let has = ticket["anonymised_at"].is_null();
         assert_eq!(ticket["title"] != "Anonymised ticket", has, "{ticket}");
@@ -117,7 +117,7 @@ impl Desk {
     }
 
     /// Whether the requester has their name.
-    async fn has_name(&self, requester: Uuid) -> bool {
+    pub(super) async fn has_name(&self, requester: Uuid) -> bool {
         let path = format!("/api/requesters/{requester}");
         let requester = self.marco.get(&path).await;
         let has = requester["anonymised_at"].is_null();
@@ -126,7 +126,7 @@ impl Desk {
     }
 
     /// The entries on anonymising by itself: what each is, and its values before and after.
-    async fn told(&self) -> Vec<(String, Value, Value)> {
+    pub(super) async fn told(&self) -> Vec<(String, Value, Value)> {
         let entries = all_entries(&self.marco).await.into_iter();
         entries
             .filter(|entry| entry["concerns"] == "personal_data")
@@ -302,12 +302,18 @@ fn confirmed(on: bool, months: i64, [tickets, requesters]: [i64; 2]) -> Value {
 }
 
 /// How anonymising by itself is set, as the command line says it.
-async fn set(db: &PgPool) -> String {
+pub(super) async fn set(db: &PgPool) -> String {
     let mut out = Vec::new();
     cli::personal_data(db, PersonalDataCommand::Retention, &mut out)
         .await
         .unwrap();
     String::from_utf8(out).unwrap()
+}
+
+/// What it says of tickets and requesters, which comes first.
+async fn set_of_tickets(db: &PgPool) -> String {
+    let said = set(db).await;
+    said.split_inclusive('\n').next().unwrap().to_owned()
 }
 
 const SET_ON: &str = "anonymising by itself is on: a ticket 12 months after it was closed, and a requester \
@@ -319,7 +325,7 @@ const SET_OFF: &str = "anonymising by itself is off: closed tickets and departed
 #[sqlx::test(migrations = false)]
 async fn a_new_installation_starts_with_it_on(db: PgPool) {
     crate::migrations::apply(&db).await.unwrap();
-    assert_eq!(set(&db).await, SET_ON);
+    assert_eq!(set_of_tickets(&db).await, SET_ON);
     let marco = Client::new(&db).await;
     let kept = marco.get(RETENTION).await;
     let on = json!({"on": true, "months": 12, "waits_to_be_confirmed": false});
@@ -348,7 +354,7 @@ async fn a_new_installation_starts_with_it_on(db: PgPool) {
     let off = json!({"on": false});
     marco.does("PUT", RETENTION, off, DONE).await;
     crate::migrations::apply(&db).await.unwrap();
-    assert_eq!(set(&db).await, SET_OFF);
+    assert_eq!(set_of_tickets(&db).await, SET_OFF);
 }
 
 /// The ticket was closed 13 months ago.
@@ -468,7 +474,7 @@ async fn an_upgraded_installation_starts_with_it_off_and_loses_nothing(db: PgPoo
 
     for _ in 0..2 {
         crate::migrations::apply(&db).await.unwrap();
-        assert_eq!(set(&db).await, SET_OFF);
+        assert!(set(&db).await.contains("nothing is removed by itself yet"));
         anonymise_past(&db, &Clock::system(), &mut Rounds::default()).await;
         assert_eq!(texts().await, before);
     }
@@ -483,7 +489,7 @@ async fn an_upgraded_installation_starts_with_it_off_and_loses_nothing(db: PgPoo
 async fn a_first_start_that_stopped_midway_leaves_it_off(db: PgPool) {
     sqlx::migrate!().run(&db).await.unwrap();
     crate::migrations::apply(&db).await.unwrap();
-    assert_eq!(set(&db).await, SET_OFF);
+    assert_eq!(set_of_tickets(&db).await, SET_OFF);
 }
 
 /// A shorter time whose numbers are confirmed ends the waiting too, and a run that follows does what was confirmed.
@@ -757,8 +763,8 @@ async fn only_those_who_manage_personal_data_of_every_customer_change_it(db: PgP
             "lena@northgate.test",
             &it[..],
             CustomerAccess::Only(vec![desk.brightfield]),
-            "Only an agent with access to all customers can change whether and when tickets and requesters are \
-             anonymised by themselves.",
+            "Only an agent with access to all customers can change whether and when personal data is anonymised by \
+             itself.",
         ),
     ] {
         let agent = agent_with(&db, email, permissions, &access).await;
@@ -774,11 +780,11 @@ async fn only_those_who_manage_personal_data_of_every_customer_change_it(db: PgP
             assert_eq!(answer["error"], why);
         }
     }
-    assert_eq!(set(&db).await, SET_OFF);
+    assert_eq!(set_of_tickets(&db).await, SET_OFF);
     let tom = agent_with(&db, "tom@northgate.test", &it, &CustomerAccess::All).await;
     let on = json!({"on": true, "confirmed": reads(&tom, 12).await});
     tom.does("PUT", RETENTION, on, DONE).await;
-    assert_eq!(set(&db).await, SET_ON);
+    assert_eq!(set_of_tickets(&db).await, SET_ON);
 }
 
 /// Who waits to change it is asked again whether they may: a role that lost the permission meanwhile, or a session that
@@ -819,7 +825,7 @@ async fn who_may_change_it_is_asked_again_after_waiting(db: PgPool) {
                 holder.commit().await.unwrap();
             });
         assert_eq!(answered, status, "{answer}");
-        assert_eq!(set(&db).await, SET_ON);
+        assert_eq!(set_of_tickets(&db).await, SET_ON);
     }
 }
 

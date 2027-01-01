@@ -397,9 +397,9 @@ _Avoid_: Subscription, product, offering
 ## Personal data and security
 
 **Anonymised**:
-Said of a requester, a customer or a ticket whose personal data and texts were removed for good, so
-that nobody can tell any more who the person was; what the statistics count stays. It cannot be
-undone.
+Said of a requester, a customer, a ticket or a message whose personal data and texts were removed
+for good, so that nobody can tell any more who the person was; what the statistics count
+stays. It cannot be undone.
 _Avoid_: Deleted, erased, redacted, pseudonymised, departed
 
 **Removed passage**:
@@ -416,6 +416,16 @@ _Avoid_: Placeholder, tag
 How long the help desk keeps something before it is anonymised or removed by itself, such as a
 ticket from the day it was closed, or an entry of the Activity record from when it was written.
 _Avoid_: Expiry, expiration, archiving, TTL
+
+**Original** (of an e-mail):
+An e-mail as it came, with its attachments. It is only in the mailbox: the help desk no longer stores it, and
+those stored before an upgrade are removed once the Guided step is confirmed.
+_Avoid_: Raw message, source, EML
+
+**Guided step**:
+What an installation that was upgraded asks, once, of who manages personal data: how long to keep what is
+anonymised by itself, or not to. Nothing is removed by itself until it is confirmed.
+_Avoid_: Wizard, setup, onboarding
 
 **Activity record**:
 The one record of what happened in the help desk and in the product: who did what, from where and, of a

@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use crate::anonymising::retention::AnonymisingNotConfirmed;
 use crate::passwords::PasswordRefused;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::slas::SlaRefused;
@@ -37,9 +36,15 @@ pub enum Error {
     /// A shorter retention time of the activity record, sent without saying that it removes as many
     /// entries as it does: a rule as `Rule`, with a code in the API.
     RetentionNotConfirmed(RetentionNotConfirmed),
-    /// Anonymising tickets and requesters by itself was not turned on, or sooner than before: what was confirmed
-    /// is not what it concerns.
-    AnonymisingNotConfirmed(AnonymisingNotConfirmed),
+    /// Anonymising by itself was not turned on, or sooner than before: what was confirmed is not what it concerns,
+    /// as the text says.
+    AnonymisingNotConfirmed(String),
+    /// Whether and when something is anonymised by itself does not change until the guided step after an upgrade
+    /// is done: a rule as `Rule`, with a code in the API.
+    UpgradeStepDue,
+    /// The guided step after an upgrade is not to be done, or was done meanwhile: a rule as `Rule`, with a code in
+    /// the API.
+    UpgradeStepDone,
     /// A syslog server without encryption, sent without saying that whoever asks knows what that means: a
     /// rule as `Rule`, with a code in the API.
     UnencryptedNotAcknowledged,
@@ -110,7 +115,15 @@ impl fmt::Display for Error {
             Error::Sla(why) => write!(f, "{why}"),
             Error::Password(why) => write!(f, "{why}"),
             Error::RetentionNotConfirmed(why) => write!(f, "{why}"),
-            Error::AnonymisingNotConfirmed(why) => write!(f, "{why}"),
+            Error::AnonymisingNotConfirmed(why) => f.write_str(why),
+            Error::UpgradeStepDue => f.write_str(
+                "nothing was changed: this installation was upgraded, and whether and when personal data is \
+                 anonymised by itself is chosen in the guided step first, in Administration, Personal data",
+            ),
+            Error::UpgradeStepDone => f.write_str(
+                "nothing was changed: the guided step is not to be done, or somebody else has just done it; read how \
+                 anonymising by itself is set now",
+            ),
             Error::UnencryptedNotAcknowledged => f.write_str(
                 "without encryption, whoever can read the network on the way reads the entries, and \
                  nothing says that the server is the right one: to have them sent all the same, say so \

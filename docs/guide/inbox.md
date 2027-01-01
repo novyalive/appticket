@@ -19,7 +19,8 @@ Sorting needs the permission **Sort the inbox**. For each message, one of:
   refused.
 - **Attach to a ticket**, by its number. A waiting or resolved ticket goes back to Open. A closed
   ticket takes no more messages.
-- **Discard**: the message becomes part of no ticket.
+- **Discard**: the message becomes part of no ticket. It cannot be brought back, and after some days it is
+  [anonymised](personal-data.md#discarded-messages), if the help desk has that on.
 
 A message that was too large, or that could not be read, says so in place of its text, and may have no sender or
 subject. Read [the original in the mailbox](tickets.md#attachments-and-originals) before you sort it.

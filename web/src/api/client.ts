@@ -1427,9 +1427,11 @@ export async function setSecurityRecordRetention(entries: EntriesKept, months: n
   await call('PUT', '/api/admin/security-record/retention', request)
 }
 
-/** Whether closed tickets and departed requesters are anonymised by themselves, and after how long. */
-export function getPersonalDataRetention(): Promise<Schemas['PersonalDataKept']> {
-  return json('GET', '/api/admin/personal-data/retention')
+export type PersonalDataKept = Schemas['PersonalDataKept']
+
+/** Whether closed tickets and departed requesters are anonymised by themselves, and discarded messages, after how long, and what an upgrade left to do. */
+export function getPersonalDataRetention(ownRefresh: OwnRefresh = false): Promise<PersonalDataKept> {
+  return json('GET', '/api/admin/personal-data/retention', undefined, { ownRefresh })
 }
 
 export type PersonalDataConcerned = Schemas['PersonalDataConcerned']
@@ -1442,6 +1444,30 @@ export function getPersonalDataConcerned(months: number): Promise<PersonalDataCo
 /** Changes what is given of it and leaves the rest as it is by then; turned on, or with a shorter time, with what the agent was `confirmed` to know that it concerns. */
 export async function setPersonalDataRetention(change: Schemas['ChangePersonalDataRetention']): Promise<void> {
   await call('PUT', '/api/admin/personal-data/retention', change)
+}
+
+export type DiscardedMessagesConcerned = Schemas['DiscardedMessagesConcerned']
+
+/** How many discarded messages a retention time of `days` concerns now. */
+export function getDiscardedMessagesConcerned(days: number): Promise<DiscardedMessagesConcerned> {
+  return json('GET', `/api/admin/personal-data/discarded-messages/${days}`)
+}
+
+/** As `setPersonalDataRetention`, of discarded messages. */
+export async function setDiscardedMessagesRetention(change: Schemas['ChangeDiscardedMessagesRetention']): Promise<void> {
+  await call('PUT', '/api/admin/personal-data/discarded-messages', change)
+}
+
+export type UpgradeStepState = Schemas['UpgradeStep']
+
+/** Whether the guided step after an upgrade is to be done, and how much there is of stored originals. */
+export function getUpgradeStep(): Promise<UpgradeStepState> {
+  return json('GET', '/api/admin/personal-data/upgrade-step')
+}
+
+/** Does the guided step: the times chosen, null for what stays off, with the numbers the agent was shown. */
+export async function confirmUpgradeStep(choice: Schemas['ConfirmUpgradeStep']): Promise<void> {
+  await call('POST', '/api/admin/personal-data/upgrade-step', choice)
 }
 
 /** The syslog server the entries of the activity record are sent to, if there is one, and whether they arrive. */

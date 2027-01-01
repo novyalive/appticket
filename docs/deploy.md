@@ -924,7 +924,7 @@ This cannot be undone. To go on, type their name:
 - Read the tickets of others it names: what other people wrote there stays, and may say who the person is. An
   agent [removes those passages](guide/tickets.md#removing-a-passage). A title cannot be changed: it goes only
   when that ticket is anonymised too.
-- On the tickets of others, and in the inbox, only messages known to be theirs are emptied: those of when they
+- On the tickets of others, and in the inbox, only messages known to be theirs are anonymised: those of when they
   had the address. One from or to an address of theirs that may be somebody else's stays, with its sender's name
   and address, and the command names the tickets: read those too. Those on no ticket wait in the inbox, or were
   discarded from it. Only a passage of their text can be removed by hand.
@@ -971,19 +971,25 @@ once you type the name, or with `--name "Brightfield"` in a script. What is said
 
 ### Anonymising by itself
 
-Closed tickets and departed requesters can also be anonymised by themselves, once a retention time has passed.
-Whoever manages personal data chooses it in Administration ([the
+Closed tickets, departed requesters and discarded messages can also be anonymised by themselves, once a retention
+time has passed. Whoever manages personal data chooses it in Administration ([the
 guide](guide/personal-data.md#anonymising-by-itself)): it is on from the start in a new installation, with 12
-months, and off in one that was upgraded. This says how it is set:
+months, and 30 days for discarded messages. One that was upgraded removes nothing until they have chosen, in [the
+guided step](upgrading.md#after-choose-what-happens-to-older-personal-data). This says how it is set:
 
 ```sh
 kubectl -n helpdesk exec deploy/hd-core -- hd personal-data retention
 ```
 
-After a backup is restored the core goes on by the switch and the time that the backup has, and anonymises again
+After a backup is restored the core goes on by the switches and the times that the backup has, and anonymises again
 by itself what is past its time. When only the data of another help desk is loaded into a new installation, which
-has the switch on by default, nothing is anonymised until whoever manages personal data confirms it in
-Administration: the command and the log say that it waits.
+has the switches on by default, nothing is anonymised until whoever manages personal data confirms it in
+Administration: the command and the log say that it waits. With originals of e-mails among that data, they do the
+guided step.
+
+A backup taken after that step was confirmed and before the last original was removed goes on from there too: the core
+removes the originals that it has from its first minute. To have them from such a backup, [write them to
+files](upgrading.md#after-choose-what-happens-to-older-personal-data) before you start the core on it.
 
 A ticket or a requester that the database refuses to anonymise is left aside for a day, with a line in the log that
 has its number or identifier and the code of PostgreSQL's error. The others go on.

@@ -6,7 +6,7 @@ import { getSecurityRecordRemoval, getSecurityRecordRetention, setSecurityRecord
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { Problem } from './Problem'
-import { RetentionMonths } from './RetentionMonths'
+import { RetentionTimeField } from './RetentionTimeField'
 import { useSession } from './session'
 import { useLoad } from './useAction'
 
@@ -73,7 +73,7 @@ function RetentionTime({ entries, now, changes, reload, onChanged, onSignedOut }
   return (
     <div>
       {changes ? (
-        <RetentionMonths now={now} {...limits[entries]} sentence={(months) => rich(`securityRecord.retention.field.${entries}`, { months })}
+        <RetentionTimeField now={now} {...limits[entries]} sentence={(months) => rich(`securityRecord.retention.field.${entries}`, { months })}
           label={t(`securityRecord.retention.months.${entries}`)} saveLabel={t(`securityRecord.retention.save.${entries}`)}
           saved={t(`securityRecord.retention.saved.${entries}`)} save={save} reload={reload} onChanged={onChanged} onSignedOut={onSignedOut} />
       ) : <p>{rich(`securityRecord.retention.set.${entries}`, { months: <strong>{monthsWords(now)}</strong> })}</p>}

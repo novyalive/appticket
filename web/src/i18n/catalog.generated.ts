@@ -14,6 +14,8 @@ export interface Messages {
   "error.agreedDatePast": { plural: false; placeholders: never; tags: never }
   "error.retentionNotConfirmed": { plural: false; placeholders: never; tags: never }
   "error.anonymisingNotConfirmed": { plural: false; placeholders: never; tags: never }
+  "error.upgradeStepDue": { plural: false; placeholders: never; tags: never }
+  "error.upgradeStepDone": { plural: false; placeholders: never; tags: never }
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
   "error.passageRemoved": { plural: false; placeholders: never; tags: never }
   "error.passageChanged": { plural: false; placeholders: never; tags: never }
@@ -1860,6 +1862,10 @@ export interface Messages {
   "admin.securityRecord": { plural: false; placeholders: never; tags: never }
   "admin.anonymisingOff": { plural: false; placeholders: never; tags: never }
   "admin.anonymisingWaits": { plural: false; placeholders: never; tags: never }
+  "admin.discardedOff": { plural: false; placeholders: never; tags: never }
+  "admin.discardedWaits": { plural: false; placeholders: never; tags: never }
+  "admin.upgradeStepDue": { plural: false; placeholders: never; tags: never }
+  "admin.upgradeStep": { plural: false; placeholders: never; tags: never }
   "admin.personalData": { plural: false; placeholders: never; tags: never }
   "admin.sla": { plural: false; placeholders: never; tags: never }
   "admin.notAllowed": { plural: false; placeholders: never; tags: never }
@@ -2009,6 +2015,7 @@ export interface Messages {
   "securityRecord.kind.requester.departed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.anonymised": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.personal_data.retention_changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.personal_data.upgrade_step_confirmed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.personal_data.anonymised": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.brought_back": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.site.created": { plural: false; placeholders: never; tags: never }
@@ -2274,6 +2281,63 @@ export interface Messages {
   "personalData.neverClosedNone": { plural: false; placeholders: never; tags: never }
   "personalData.neverClosed": { plural: true; placeholders: "count"; tags: never }
   "personalData.neverClosedList": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.title": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.line": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.byItself": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.retention": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.inDays": { plural: true; placeholders: "count"; tags: never }
+  "discardedMessages.messages": { plural: true; placeholders: "count"; tags: never }
+  "discardedMessages.whileWaiting": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.whileOn": { plural: false; placeholders: "days"; tags: never }
+  "discardedMessages.whileOff": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.turnOn": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.turnOff": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.noticeWhat": { plural: false; placeholders: "days"; tags: never }
+  "discardedMessages.noticeForGood": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.noticeNow": { plural: false; placeholders: "messages"; tags: never }
+  "discardedMessages.counting": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.confirm": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.confirmOff": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.turnedOn": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.turnedOff": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.field": { plural: false; placeholders: "days"; tags: never }
+  "discardedMessages.days": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.save": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.saved": { plural: false; placeholders: never; tags: never }
+  "discardedMessages.hint": { plural: false; placeholders: "longest" | "shortest"; tags: never }
+  "discardedMessages.confirmShorter": { plural: false; placeholders: "days" | "messages"; tags: never }
+  "discardedMessages.confirmShorterOff": { plural: false; placeholders: "days" | "messages"; tags: never }
+  "originals.count": { plural: true; placeholders: "count"; tags: never }
+  "originals.left": { plural: true; placeholders: "count"; tags: never }
+  "originals.removed": { plural: false; placeholders: "at"; tags: never }
+  "upgradeStep.title": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.line": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.counting": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.ticketsWhat": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.ticketsNow": { plural: false; placeholders: "requesters" | "tickets"; tags: never }
+  "upgradeStep.ticketsOn": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.ticketsOff": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.messagesWhat": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.messagesNow": { plural: false; placeholders: "messages"; tags: never }
+  "upgradeStep.messagesOn": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.messagesOff": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.originals": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.originalsNow": { plural: true; placeholders: "count" | "room"; tags: never }
+  "upgradeStep.originalsUnreadable": { plural: true; placeholders: "count"; tags: never }
+  "upgradeStep.originalsNone": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.originalsWhat": { plural: false; placeholders: never; tags: "link" }
+  "upgradeStep.nothingYet": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.toCheck": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.check": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.ticketsGo": { plural: false; placeholders: "months" | "requesters" | "tickets"; tags: never }
+  "upgradeStep.ticketsStay": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.messagesGo": { plural: false; placeholders: "days" | "messages"; tags: never }
+  "upgradeStep.messagesStay": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.originalsGo": { plural: true; placeholders: "count" | "room"; tags: never }
+  "upgradeStep.forGood": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.confirm": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.back": { plural: false; placeholders: never; tags: never }
+  "upgradeStep.done": { plural: false; placeholders: never; tags: never }
   "syslogServer.title": { plural: false; placeholders: never; tags: never }
   "syslogServer.loading": { plural: false; placeholders: never; tags: never }
   "syslogServer.none": { plural: false; placeholders: never; tags: never }

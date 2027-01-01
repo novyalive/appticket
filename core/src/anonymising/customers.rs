@@ -1,6 +1,6 @@
 //! Anonymising an offboarded customer (docs/domain-rules.md, "Anonymising"; ADR 0022): whoever confirms it begins it
 //! in one transaction, from which nothing can be added to the customer and nothing leads to it from outside; its
-//! tickets and requesters then go a batch at a time, as those past their retention time do ([`super::retention`]),
+//! tickets and requesters then go a batch at a time, as those past their retention time do ([`super::by_time`]),
 //! and last, in one transaction, what it is called with its sites and assets. Only then it counts as anonymised. What
 //! is done stays so: [`go_on`] goes on from there, in any core and after a restart.
 
@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::retention::{Rounds, Whose, anonymise_all};
+use super::by_time::{Rounds, Whose, anonymise_all};
 use super::{
     ADDRESS, Concerns, Held, Theirs, by_number, concerns_of, counted, require_closed, require_name,
     shown, to_type,

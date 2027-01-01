@@ -465,7 +465,7 @@ async fn main() -> anyhow::Result<()> {
                 clock::Clock::system(),
                 Duration::from_secs(60),
             ));
-            tokio::spawn(anonymising::retention::anonymise_past_every(
+            tokio::spawn(anonymising::by_time::anonymise_past_every(
                 db.clone(),
                 clock::Clock::system(),
                 Duration::from_secs(60),

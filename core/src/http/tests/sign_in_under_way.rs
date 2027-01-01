@@ -406,7 +406,7 @@ async fn no_route_takes_a_sign_in_under_way_for_a_session(db: PgPool) {
             let uri = path
                 .split('/')
                 .map(|part| match part {
-                    "{number}" | "{months}" => "12".to_owned(),
+                    "{number}" | "{months}" | "{days}" => "12".to_owned(),
                     "{name}" => "watchtower".to_owned(),
                     "{domain}" => "brightfield.test".to_owned(),
                     "{address}" => "ada%40brightfield.test".to_owned(),
