@@ -33,7 +33,8 @@ RUN HD_DOCS_URL="$HD_DOCS_URL" npm run build
 # it is not). For the other platform, the Rust target and a C cross-compiler, which ring's C and
 # assembly need, are installed, and /src/cross.env names them to cargo. The caches keep
 # downloaded crates and build output between builds on the same machine; they are not part of
-# any image.
+# any image. Each platform has crates of its own: cargo's lock on them is outside the cache, so two
+# platforms built at once would unpack the same crate into each other's files.
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS build
 ARG TARGETARCH
 # Limits parallel compile jobs on small build machines (empty: one per CPU).
@@ -62,7 +63,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY core core
 COPY sdk sdk
 COPY addons addons
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=hd-crates-$TARGETARCH,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     . ./cross.env \
  && if [ -n "$CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi \
