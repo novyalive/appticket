@@ -100,6 +100,8 @@ struct Row {
     id: Uuid,
     number: i64,
     title: String,
+    /// None also where the title is not to be told.
+    anonymised_at: Option<OffsetDateTime>,
     created_at: OffsetDateTime,
     customer_id: Uuid,
     customer: String,
@@ -132,6 +134,7 @@ impl Row {
             id: self.id,
             number: self.number,
             title: self.title,
+            anonymised_at: self.anonymised_at,
             created_at: self.created_at,
             customer_id: self.customer_id,
             customer: self.customer,
@@ -241,10 +244,7 @@ pub async fn tickets_file(
     let query = sqlx::query_as(concat!(
         "SELECT s.*, e.changed_at, e.new_state, e.new_waiting_reason
          FROM (
-             SELECT t.id, t.number,
-                    CASE WHEN $11 AND ",
-        ticket_is_parent!(),
-        " THEN '' ELSE t.title END AS title, t.created_at, t.customer_id, c.name AS customer,
+             SELECT t.id, t.number, told.title, told.anonymised_at, t.created_at, t.customer_id, c.name AS customer,
                     t.topic_id, t.priority, t.origin, t.state,
                     t.sla_version_id AS version,
                     -- The first as the ticket lists them.
@@ -277,6 +277,12 @@ pub async fn tickets_file(
                             WHERE h.ticket_id = t.id AND h.new_priority IS NOT NULL) AS priority_changed,
                     g.name AS assignee
              FROM tickets t JOIN customers c ON c.id = t.customer_id
+             CROSS JOIN LATERAL (
+                 SELECT CASE WHEN hidden THEN '' ELSE t.title END AS title,
+                        CASE WHEN NOT hidden THEN t.anonymised_at END AS anonymised_at
+                 FROM (SELECT $11 AND ",
+        ticket_is_parent!(),
+        " AS hidden) one) told
              LEFT JOIN agents g ON $10 AND g.id = t.assignee_id
              LEFT JOIN LATERAL (",
         last_deadline!("first_response"),
@@ -498,12 +504,16 @@ impl File {
             Some(at) => spreadsheet::instant(&self.zone, at),
             None => Ok(String::new()),
         };
+        let title = match ticket.anonymised_at {
+            Some(at) => anonymised_on(self.language, self.zone.local(at)?.date()),
+            None => as_text(&ticket.title),
+        };
         let time = |time: Option<Duration>| self.hours(time.map(Duration::whole_seconds));
         let topic = ticket.topic_id.and_then(|id| self.topics.get(&id));
         let topic = topic.and_then(|topic| topic.path.get(self.language.tag()));
         let mut cells = vec![
             ticket.number.to_string(),
-            as_text(&ticket.title),
+            title,
             instant(Some(ticket.created_at))?,
             as_text(&ticket.customer),
             as_text(topic.map_or("", String::as_str)),
@@ -543,6 +553,14 @@ impl File {
             self.language.decimal_separator(),
             ten_thousandths % 10_000
         )
+    }
+}
+
+/// What stands for the title of a ticket anonymised on `day`, in the language of whoever reads the file.
+fn anonymised_on(language: Language, day: time::Date) -> String {
+    match language {
+        Language::En => format!("Anonymised on {day}"),
+        Language::It => format!("Anonimizzato il {day}"),
     }
 }
 

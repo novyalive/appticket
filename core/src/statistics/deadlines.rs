@@ -131,6 +131,10 @@ impl DeadlinesNow {
 pub struct MissedDeadline {
     ticket_number: i64,
     title: String,
+    /// Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+    /// Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    anonymised_at: Option<OffsetDateTime>,
     /// Whether it is a parent ticket, which requesters never see: its title can name other customers.
     parent: bool,
     /// The customer and the priority the ticket has now.
@@ -233,6 +237,7 @@ pub(super) async fn missed_in_period(
         id: i64,
         ticket_number: i64,
         title: String,
+        anonymised_at: Option<OffsetDateTime>,
         parent: bool,
         customer_name: String,
         priority: Priority,
@@ -242,7 +247,7 @@ pub(super) async fn missed_in_period(
     }
     let ids: Vec<i64> = late.iter().map(|late| late.id).collect();
     let told: Vec<Told> = sqlx::query_as(concat!(
-        "SELECT d.id, t.number AS ticket_number, t.title, ",
+        "SELECT d.id, t.number AS ticket_number, t.title, t.anonymised_at, ",
         ticket_is_parent!(),
         " AS parent, c.name AS customer_name, t.priority, d.kind, d.ended_at, d.at_all_hours
          FROM ticket_deadlines d JOIN tickets t ON t.id = d.ticket_id
@@ -260,6 +265,7 @@ pub(super) async fn missed_in_period(
             Some(MissedDeadline {
                 ticket_number: told.ticket_number,
                 title: told.title,
+                anonymised_at: told.anonymised_at,
                 parent: told.parent,
                 customer_name: told.customer_name,
                 priority: told.priority,

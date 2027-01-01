@@ -22,6 +22,10 @@ use crate::tickets::{self, TicketState};
 pub struct RelatedTicket {
     pub number: i64,
     pub title: String,
+    /// Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+    /// Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     pub state: TicketState,
     pub customer_name: String,
 }
@@ -32,6 +36,10 @@ pub struct RelatedTicket {
 pub struct ParentTicket {
     pub number: i64,
     pub title: String,
+    /// Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+    /// Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     /// Empty when the parent's customer is outside the agent's customer access.
     pub state: Option<TicketState>,
     /// Empty when the parent's customer is outside the agent's customer access.
@@ -206,7 +214,7 @@ pub async fn related(
     access: &CustomerAccess,
 ) -> Result<(Option<ParentTicket>, Vec<RelatedTicket>)> {
     let parent = sqlx::query_as(
-        "SELECT p.number, p.title,
+        "SELECT p.number, p.title, p.anonymised_at,
                 CASE WHEN within THEN p.state END AS state,
                 CASE WHEN within THEN c.name END AS customer_name
          FROM tickets t
@@ -220,7 +228,7 @@ pub async fn related(
     .fetch_optional(db)
     .await?;
     let children = sqlx::query_as(
-        "SELECT t.number, t.title, t.state, c.name AS customer_name
+        "SELECT t.number, t.title, t.anonymised_at, t.state, c.name AS customer_name
          FROM tickets t JOIN customers c ON c.id = t.customer_id
          WHERE t.parent_id = $1 AND ($2::uuid[] IS NULL OR t.customer_id = ANY($2))
          ORDER BY c.name, t.number",

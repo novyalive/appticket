@@ -145,6 +145,9 @@ pub struct RequesterWithTickets {
     address: Option<String>,
     /// Whether they left their customer.
     departed: bool,
+    /// Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    anonymised_at: Option<OffsetDateTime>,
     customer_name: String,
     tickets: i64,
     #[serde(skip)]
@@ -409,7 +412,7 @@ async fn most_requesters(
     span: &Span,
 ) -> Result<MostRequesters> {
     let query = sqlx::query_as(concat!(
-        "SELECT r.id, r.name, a.address, r.departed_at IS NOT NULL AS departed,
+        "SELECT r.id, r.name, a.address, r.departed_at IS NOT NULL AS departed, r.anonymised_at,
                 c.name AS customer_name, n.tickets, n.of
          FROM (
              SELECT t.requester_id, count(*) AS tickets, count(*) OVER () AS of FROM tickets t

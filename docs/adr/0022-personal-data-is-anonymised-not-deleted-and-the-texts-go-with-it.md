@@ -34,6 +34,11 @@ is known, once the mail server numbers it anew, by when the latest message read 
 nothing of who wrote. A message not read yet with an old date, as one moved there meanwhile, is skipped with
 those read before: it is only in the mailbox, and the log says that some were skipped.
 
+As it cannot be undone, a message on the ticket of somebody else is emptied only when it is known to be the
+person's. So the database keeps who had each address and when, also after it is removed from a requester: that is
+one more thing kept of them, which goes when they are anonymised. What may be somebody else's stays, and whoever
+anonymises is told where.
+
 ## Considered options
 
 - **Deleting tickets with their requester.** Simple to explain, but past statistics would change

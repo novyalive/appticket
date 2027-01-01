@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { requesterCalled } from './anonymised'
 import {
   addDomain,
   addExternalReference,
@@ -36,7 +37,7 @@ import type { Key } from './i18n/catalog'
 import { DepartedMarker } from './DepartedMarker'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
-import { breakAfterAt, requesterLabel } from './people'
+import { breakAfterAt } from './people'
 import {
   customerHref, customersHref, customerTabs, defaultFilters, go, importHref, requesterHref, serviceHref, ticketsHref,
   type CustomerTab,
@@ -683,7 +684,8 @@ function ExternalReferences({ customer: c, readOnly, onChanged, onSignedOut }: P
 }
 
 function Sites({ customer: c, readOnly, onChanged, onSignedOut }: PartProps) {
-  const { t, formatTime, formatNumber } = useI18n()
+  const i18n = useI18n()
+  const { t, formatTime, formatNumber } = i18n
   const action = useAction(onSignedOut)
   // The site being edited, with what is typed for it.
   const [editing, setEditing] = useState<{ id: string; name: string; address: string } | null>(null)
@@ -734,7 +736,7 @@ function Sites({ customer: c, readOnly, onChanged, onSignedOut }: PartProps) {
     let question = ''
     void action.run(async () => {
       const [fresh, assets] = await Promise.all([getCustomer(c.id), listCustomerAssets(c.id)])
-      const requesters = fresh.requester_list.filter((r) => r.site_id === siteId).map((r) => requesterLabel(t, r.name, r.addresses[0]))
+      const requesters = fresh.requester_list.filter((r) => r.site_id === siteId).map((r) => requesterCalled(i18n, r, r.addresses[0]))
       // The active assets that lose the site: those at it now, also through a holder who is there
       // and leaves it, and those whose own site it is, even while they are with their holder
       // elsewhere.
@@ -835,7 +837,8 @@ function Sites({ customer: c, readOnly, onChanged, onSignedOut }: PartProps) {
 }
 
 function Requesters({ customer: c, readOnly, onChanged, onSignedOut }: PartProps) {
-  const { t, formatNumber } = useI18n()
+  const i18n = useI18n()
+  const { t, formatNumber } = i18n
   const { allCustomers } = useSession()
   const action = useAction(onSignedOut)
   const [email, setEmail] = useState('')
@@ -887,7 +890,7 @@ function Requesters({ customer: c, readOnly, onChanged, onSignedOut }: PartProps
             </thead>
             <tbody>
               {c.requester_list.map((r) => {
-                const label = requesterLabel(t, r.name, r.addresses[0])
+                const label = requesterCalled(i18n, r, r.addresses[0])
                 return (
                   <tr key={r.id}>
                     {/* Names and addresses wrap, addresses after their @, so that the table keeps

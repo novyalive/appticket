@@ -35,9 +35,16 @@ fn uri(number: i64, what: &str) -> String {
 }
 
 /// Stores the e-mail as an installation did before the upgrade since which its original is not: with it.
-async fn stored_with_its_original(db: &PgPool, raw: &str) {
+pub(super) async fn stored_with_its_original(db: &PgPool, raw: &str) {
+    // At the database's time, by which it keeps whose an address is, and when.
+    let now: time::OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let clock = Clock::test();
+    clock.advance((now - clock.now()).unsigned_abs());
     let mut tx = db.begin().await.unwrap();
-    crate::mail::store(&mut tx, &Clock::system(), 1, raw.as_bytes())
+    crate::mail::store(&mut tx, &clock, 1, raw.as_bytes())
         .await
         .unwrap();
     let id = crate::mail::Incoming::parse(raw.as_bytes()).unwrap();
@@ -125,47 +132,12 @@ impl Desk {
         answer
     }
 
-    /// The tables with a row that has `words` anywhere, whatever its columns are: also in the bytes and the
-    /// base64 of an e-mail. A table made later is looked in too.
+    /// The tables with a row that has `words` anywhere ([`columns_with`]).
     async fn tables_with(&self, words: &str) -> Vec<String> {
-        let mut forms = vec![words.to_owned()];
-        // As base64 writes it, wherever it falls among the groups of three bytes, without the characters
-        // that what is around it changes.
-        for before in 0..3 {
-            let encoded: String =
-                sqlx::query_scalar("SELECT encode(convert_to($1, 'UTF8'), 'base64')")
-                    .bind(format!("{}{words}", "x".repeat(before)))
-                    .fetch_one(&self.db)
-                    .await
-                    .unwrap();
-            let start = [0, 2, 3][before];
-            forms.push(encoded[start..encoded.len() - 4].to_owned());
-        }
-        // A row as text has its bytes in hexadecimal.
-        let bytes: Vec<String> = forms.iter().map(hex::encode).collect();
-        forms.extend(bytes);
-        let forms: Vec<String> = forms.iter().map(|form| format!("%{form}%")).collect();
-        let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT table_name::text FROM information_schema.tables
-             WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name",
-        )
-        .fetch_all(&self.db)
-        .await
-        .unwrap();
-        let mut found = Vec::new();
-        for table in tables {
-            let has: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT EXISTS (SELECT 1 FROM \"{table}\" one WHERE one::text LIKE ANY($1))"
-            )))
-            .bind(&forms)
-            .fetch_one(&self.db)
-            .await
-            .unwrap();
-            if has {
-                found.push(table);
-            }
-        }
-        found
+        let columns = columns_with(&self.db, words).await;
+        let mut tables: Vec<String> = columns.into_iter().map(|(table, _)| table).collect();
+        tables.dedup();
+        tables
     }
 
     /// The tables with a column for texts, JSON or bytes that have no row.
@@ -202,6 +174,50 @@ impl Desk {
             .unwrap()
             .clone()
     }
+}
+
+/// The columns, each after its table, with `words` in some row, whatever they are: also in the bytes and the
+/// base64 of an e-mail. A table made later is looked in too.
+pub(super) async fn columns_with(db: &PgPool, words: &str) -> Vec<(String, String)> {
+    let mut forms = vec![words.to_owned()];
+    // As base64 writes it, wherever it falls among the groups of three bytes, without the characters
+    // that what is around it changes.
+    for before in 0..3 {
+        let encoded: String = sqlx::query_scalar("SELECT encode(convert_to($1, 'UTF8'), 'base64')")
+            .bind(format!("{}{words}", "x".repeat(before)))
+            .fetch_one(db)
+            .await
+            .unwrap();
+        let start = [0, 2, 3][before];
+        forms.push(encoded[start..encoded.len() - 4].to_owned());
+    }
+    // A column as text has its bytes in hexadecimal.
+    let bytes: Vec<String> = forms.iter().map(hex::encode).collect();
+    forms.extend(bytes);
+    let forms: Vec<String> = forms.iter().map(|form| format!("%{form}%")).collect();
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT table_name::text, column_name::text
+         FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
+         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+         ORDER BY table_name, c.ordinal_position",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let mut found = Vec::new();
+    for (table, column) in columns {
+        let has: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM \"{table}\" WHERE \"{column}\"::text ILIKE ANY($1))"
+        )))
+        .bind(&forms)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        if has {
+            found.push((table, column));
+        }
+    }
+    found
 }
 
 fn text(entry: &Value) -> &str {

@@ -46,14 +46,19 @@ impl<'a> From<&'a str> for Text<'a> {
 
 impl Text<'_> {
     /// Holds the ticket, so that a removal under way ends before, and refuses the text when it was begun
-    /// before a passage was removed there: it may have the passage still, and would bring it back.
+    /// before a passage was removed there: it may have the passage still, and would bring it back. Nothing
+    /// is written on an anonymised ticket.
     pub async fn hold_for(&self, tx: &mut Transaction<'_, Postgres>, ticket: Uuid) -> Result<()> {
-        let now: i32 =
-            sqlx::query_scalar("SELECT removals FROM tickets WHERE id = $1 FOR KEY SHARE")
-                .bind(ticket)
-                .fetch_optional(&mut **tx)
-                .await?
-                .ok_or(Error::NotFound("ticket"))?;
+        let (now, anonymised): (i32, bool) = sqlx::query_as(
+            "SELECT removals, anonymised_at IS NOT NULL FROM tickets WHERE id = $1 FOR KEY SHARE",
+        )
+        .bind(ticket)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(Error::NotFound("ticket"))?;
+        if anonymised {
+            return crate::anonymising::nothing_is_added();
+        }
         match self.removals {
             Some(begun) if begun < now => Err(Error::PassageRemoved),
             _ => Ok(()),
@@ -124,11 +129,12 @@ struct Source {
     body: String,
     removed_passages: Vec<i32>,
     created_at: OffsetDateTime,
+    anonymised: bool,
 }
 
 impl Source {
     /// The text `from` on the ticket `number`. The message of an announcement is not one of the ticket: it
-    /// stays as it was sent.
+    /// stays as it was sent. Refused when it is anonymised: nothing is left of it.
     async fn read(
         tx: &mut Transaction<'_, Postgres>,
         number: i64,
@@ -137,26 +143,33 @@ impl Source {
         let (query, id, what) = match from {
             WrittenOn::Message(id) => (
                 "SELECT m.ticket_id, m.author_id, m.body_text AS body, m.removed_passages,
-                        m.created_at
+                        m.created_at, m.anonymised_at IS NOT NULL AS anonymised
                  FROM messages m JOIN tickets t ON t.id = m.ticket_id
                  WHERE m.id = $1 AND t.number = $2 AND m.announcement_id IS NULL",
                 id,
                 "message",
             ),
             WrittenOn::Note(id) => (
-                "SELECT n.ticket_id, n.author_id, n.body, n.removed_passages, n.created_at
+                "SELECT n.ticket_id, n.author_id, n.body, n.removed_passages, n.created_at,
+                        n.anonymised_at IS NOT NULL AS anonymised
                  FROM notes n JOIN tickets t ON t.id = n.ticket_id
                  WHERE n.id = $1 AND t.number = $2",
                 id,
                 "note",
             ),
         };
-        sqlx::query_as(query)
+        let source: Source = sqlx::query_as(query)
             .bind(id)
             .bind(number)
             .fetch_optional(&mut **tx)
             .await?
-            .ok_or(Error::NotFound(what))
+            .ok_or(Error::NotFound(what))?;
+        if source.anonymised {
+            return rule(format!(
+                "the {what} is anonymised: no passage is left to remove"
+            ));
+        }
+        Ok(source)
     }
 }
 
@@ -181,6 +194,7 @@ impl Scope {
             tx,
             "SELECT id, ticket_id FROM messages
              WHERE direction = 'outbound' AND announcement_id IS NULL AND author_id = $1
+               AND anonymised_at IS NULL
                AND created_at BETWEEN $4 - interval '1 minute' AND $4 + interval '1 minute'
                AND body_text = $2 AND removed_passages = $3 ORDER BY id",
         )
@@ -188,7 +202,7 @@ impl Scope {
         let mut notes = same(
             tx,
             "SELECT id, ticket_id FROM notes
-             WHERE author_id = $1
+             WHERE author_id = $1 AND anonymised_at IS NULL
                AND created_at BETWEEN $4 - interval '1 minute' AND $4 + interval '1 minute'
                AND body = $2 AND removed_passages = $3 ORDER BY id",
         )
@@ -386,7 +400,8 @@ impl Removing {
     ) -> Result<Vec<(Uuid, Stored)>> {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM messages
-             WHERE (ticket_id = ANY($1) AND announcement_id IS NULL) OR id = ANY($2)
+             WHERE ((ticket_id = ANY($1) AND announcement_id IS NULL) OR id = ANY($2))
+               AND anonymised_at IS NULL
              ORDER BY id",
         )
         .bind(scope.ticket_ids())
@@ -483,7 +498,8 @@ impl Removing {
         scope: &Scope,
     ) -> Result<()> {
         let notes: Vec<(Uuid, Uuid, String, Vec<i32>)> = sqlx::query_as(
-            "SELECT id, ticket_id, body, removed_passages FROM notes WHERE ticket_id = ANY($1)
+            "SELECT id, ticket_id, body, removed_passages FROM notes
+             WHERE ticket_id = ANY($1) AND anonymised_at IS NULL
              ORDER BY id FOR UPDATE",
         )
         .bind(scope.ticket_ids())
@@ -514,7 +530,7 @@ impl Removing {
         let tickets: Vec<Uuid> = self.tickets.keys().copied().collect();
         for (query, place) in [
             (
-                "SELECT id, title FROM tickets WHERE id = ANY($1)",
+                "SELECT id, title FROM tickets WHERE id = ANY($1) AND anonymised_at IS NULL",
                 Place::Title,
             ),
             (

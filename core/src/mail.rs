@@ -366,13 +366,14 @@ async fn answered(
 
 /// Whether the sender is a departed requester or a requester of an offboarded customer or, when
 /// not a requester, writes from a domain registered on an offboarded customer. The requester is
-/// locked, so that one departing or coming back meanwhile is seen.
+/// locked, so that one departing or coming back meanwhile is seen; one anonymised meanwhile no longer has
+/// the address, whose sender is then someone new.
 async fn waits_in_the_inbox(
     tx: &mut Transaction<'_, Postgres>,
     address: &str,
 ) -> anyhow::Result<bool> {
-    let requester: Option<bool> = sqlx::query_scalar(
-        "SELECT r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL
+    let requester: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT r.departed_at IS NOT NULL OR c.offboarded_at IS NOT NULL, r.anonymised_at IS NOT NULL
          FROM requester_addresses a
          JOIN requesters r ON r.id = a.requester_id
          JOIN customers c ON c.id = r.customer_id
@@ -382,7 +383,7 @@ async fn waits_in_the_inbox(
     .bind(address)
     .fetch_optional(&mut **tx)
     .await?;
-    if let Some(waits) = requester {
+    if let Some((waits, false)) = requester {
         return Ok(waits);
     }
     let domain = address.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();

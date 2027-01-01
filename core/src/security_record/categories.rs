@@ -85,6 +85,7 @@ impl Kind {
             | Kind::TicketWorkRecordingTurnedOn
             | Kind::TicketWorkRecordingTurnedOff
             | Kind::RetentionChanged
+            | Kind::RequesterAnonymised
             | Kind::SyslogServerChanged => (Security, Warning),
             Kind::AgentAdded
             | Kind::AgentEdited
@@ -308,6 +309,7 @@ impl Kind {
         Kind::RequesterMoved,
         Kind::RequesterDeparted,
         Kind::RequesterBroughtBack,
+        Kind::RequesterAnonymised,
         Kind::SiteCreated,
         Kind::SiteEdited,
         Kind::SiteRetired,

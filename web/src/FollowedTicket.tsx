@@ -1,3 +1,4 @@
+import { ticketTitle } from './anonymised'
 import type { TicketDetail } from './api/client'
 import { useI18n } from './i18n/context'
 import { ticketHref } from './route'
@@ -8,8 +9,9 @@ import { ticketHref } from './route'
  * customer is outside the agent's customer access, for which it does not exist.
  */
 export function FollowedTicket({ followed }: { followed: NonNullable<TicketDetail['follows']> }) {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   return followed.title != null
-    ? <a href={ticketHref(followed.number)}><span className="number">#{followed.number}</span> {followed.title}</a>
+    ? <a href={ticketHref(followed.number)}><span className="number">#{followed.number}</span> {ticketTitle(i18n, { ...followed, title: followed.title })}</a>
     : <span><span className="number">#{followed.number}</span> <span className="muted">{t('ticket.followsOutsideAccess')}</span></span>
 }

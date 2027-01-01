@@ -207,6 +207,20 @@ is removed: close it and select again.
 The [activity record](administration.md#activity-record) says who removed a passage, when and on which ticket,
 never what it was.
 
+## Anonymised tickets
+
+Whoever runs the help desk can [anonymise a requester](../deploy.md#anonymising-a-requester) who left their
+customer, for good, when they ask for it. Their closed tickets stay, with their number, dates, state, priority,
+topic, customer, assignee, links and changes, and every text goes: where the title was you read **Ticket
+anonymised on** and the day, and the same for each message and note. You still see that there were messages and
+when, and which agent wrote each reply and note.
+
+- Nothing can be added to an anonymised ticket: it has no box to write in.
+- On the tickets of other people only the messages the person wrote are gone. What others wrote there stays: if
+  it says who the person is, [remove that passage](#removing-a-passage).
+- The statistics count these tickets as before.
+- If the person writes again, they are somebody new: nothing links them to the tickets there were.
+
 ## What the requester sees
 
 In the portal, requesters read their tickets, with the state, the topic, the messages received and
@@ -215,4 +229,5 @@ On a waiting ticket they read the waiting reason, and the date of an agreed inte
 
 They never see internal notes, drafts, the Assistant's proposals, announcements, parent tickets or
 deadlines. What they write in the portal counts as an e-mail: it opens a waiting or resolved ticket
-again, and on a closed one it opens a new ticket.
+again, and on a closed one it opens a new ticket. On an [anonymised ticket](#anonymised-tickets) nothing
+can be written, and no conversation is shown.

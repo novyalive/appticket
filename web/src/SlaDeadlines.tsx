@@ -1,5 +1,6 @@
 // The deadlines of tickets one by one, on the SLA tab of the statistics: the open tickets by their
 // nearest one, and those missed in the period with by how much. Each leads to its ticket on the bench.
+import { ticketTitle } from './anonymised'
 import type { StatisticsSla, TicketDeadline } from './api/client'
 import { Card } from './Card'
 import { useCustomerReport } from './customerReport'
@@ -98,7 +99,7 @@ export function MissedDeadlines({ missed, of }: { missed: NonNullable<Statistics
                 <th scope="row">
                   {/* Requesters never see a parent ticket, whose title can name other customers. */}
                   <TicketLink number={deadline.ticket_number}
-                    title={forCustomer && deadline.parent ? t('statistics.report.noTitle') : deadline.title} />
+                    title={forCustomer && deadline.parent ? t('statistics.report.noTitle') : ticketTitle(i18n, deadline)} />
                 </th>
                 {!forCustomer && <td>{deadline.customer_name}</td>}
                 <td>{t(`priority.${deadline.priority}`)}</td>

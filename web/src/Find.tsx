@@ -4,6 +4,7 @@
 // narrowed there to the agent's customer access.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
+import { avatarName, requesterCalled, ticketTitle } from './anonymised'
 import {
   findRequesters, getTicket, isNotFound, listAssets, listTickets,
   type AssetWithState, type FoundRequester, type TicketState,
@@ -121,9 +122,12 @@ const mostShown = 6
 interface FoundTicket {
   number: number
   title: string
+  anonymised_at?: string | null
   customer: string
   /** The requester, or the add-on that opened it without one. */
   who: string | null
+  /** Since when that requester is anonymised. */
+  whoAnonymisedAt?: string | null
   state: TicketState
 }
 
@@ -134,7 +138,8 @@ async function findByNumber(text: string): Promise<FoundTicket[]> {
   try {
     const ticket = await getTicket(number)
     return [{
-      number, title: ticket.title, customer: ticket.customer.name, state: ticket.state,
+      number, title: ticket.title, anonymised_at: ticket.anonymised_at, customer: ticket.customer.name, state: ticket.state,
+      whoAnonymisedAt: ticket.requester?.anonymised_at,
       who: ticket.requester?.name || ticket.requester?.email || openedBy(ticket),
     }]
   } catch (error) {
@@ -146,7 +151,8 @@ async function findByNumber(text: string): Promise<FoundTicket[]> {
 /** The tickets with the words of `text`. */
 const findTickets = (text: string): Promise<FoundTicket[]> => ifAny(text, async (q) =>
   (await listTickets({ q, limit: String(mostShown + 1) })).map((ticket) => ({
-    number: ticket.number, title: ticket.title, customer: ticket.customer_name, state: ticket.state,
+    number: ticket.number, title: ticket.title, anonymised_at: ticket.anonymised_at, customer: ticket.customer_name, state: ticket.state,
+    whoAnonymisedAt: ticket.requester_anonymised_at,
     who: ticket.requester_name || ticket.requester_email || openedBy(ticket),
   })))
 
@@ -186,7 +192,8 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
   onClose: () => void
   onSignedOut: () => void
 }) {
-  const { t, locale } = useI18n()
+  const i18n = useI18n()
+  const { t, locale } = i18n
   const session = useSession()
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
@@ -227,6 +234,8 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
   const known = ({ data, error }: { data: unknown; error: unknown }) => current && (data !== null || error !== null)
   const exact = (current && byNumber.data) || []
   const listed = ((current && tickets.data) || []).filter((ticket) => ticket.number !== exact[0]?.number)
+  const whoOf = (ticket: FoundTicket) =>
+    (ticket.whoAnonymisedAt ? requesterCalled(i18n, { anonymised_at: ticket.whoAnonymisedAt }) : ticket.who)
   const all: { name: string; label: string; known: boolean; options: Option[] }[] = [
     { name: 'commands', label: t('find.commands'), known: true, options: commands },
     {
@@ -236,9 +245,9 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
       options: [...exact, ...listed].map((ticket) => ({
         id: `${id}-ticket-${ticket.number}`,
         mark: '#',
-        title: ticket.title,
-        about: <>#{[ticket.number, ticket.who, ticket.customer].filter((part) => part !== null).join(', ')} <TicketStateMark state={ticket.state} /></>,
-        run: () => onOpen(ticketHref(ticket.number), ticketName(ticket.number, ticket.title)),
+        title: ticketTitle(i18n, ticket),
+        about: <>#{[ticket.number, whoOf(ticket), ticket.customer].filter((part) => part !== null).join(', ')} <TicketStateMark state={ticket.state} /></>,
+        run: () => onOpen(ticketHref(ticket.number), ticketName(ticket.number, ticketTitle(i18n, ticket))),
       })),
     },
     {
@@ -265,16 +274,16 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
       known: known(requesters),
       options: ((current && requesters.data) || []).map((requester) => ({
         id: `${id}-requester-${requester.id}`,
-        mark: <Avatar name={requesterLabel(t, requester.name, requester.address)} />,
-        title: requesterLabel(t, requester.name, requester.address),
+        mark: <Avatar name={avatarName(i18n, requester, requesterCalled(i18n, requester, requester.address))} />,
+        title: requesterCalled(i18n, requester, requester.address),
         about: (
           <>
-            {[requester.name ? requester.address : null, requester.customer_name].filter(Boolean).join(', ')}
+            {[requester.name && !requester.anonymised_at ? requester.address : null, requester.customer_name].filter(Boolean).join(', ')}
             {requester.departed && <DepartedMarker />}
             {requester.customer_offboarded && <> <Tag tone="ended">{t('marker.offboarded')}</Tag></>}
           </>
         ),
-        run: () => onOpen(requesterHref(requester.id), requesterLabel(t, requester.name, requester.address)),
+        run: () => onOpen(requesterHref(requester.id), requesterCalled(i18n, requester, requester.address)),
       })),
     },
   ]

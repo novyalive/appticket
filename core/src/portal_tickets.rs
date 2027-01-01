@@ -40,6 +40,10 @@ pub struct PortalTicketList {
 pub struct PortalTicket {
     pub number: i64,
     pub title: String,
+    /// Since when the ticket is anonymised: its title says so, its conversation is gone, and nothing is
+    /// written on it. Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     pub state: TicketState,
     /// What a waiting ticket waits for; none in any other state.
     pub waiting_reason: Option<WaitingReason>,
@@ -68,7 +72,12 @@ pub enum PortalTicketRequester {
     /// A colleague's, in a key requester's list: another requester of their customer, departed or
     /// not, by name or, without one, by the address they registered first; none when they have
     /// neither, as a departed requester whose last address passed to someone else.
-    Colleague { name: Option<String> },
+    Colleague {
+        name: Option<String>,
+        /// Since when they are anonymised, which their name says; null while they are not.
+        #[serde(with = "time::serde::rfc3339::option")]
+        anonymised_at: Option<OffsetDateTime>,
+    },
     /// A ticket without a requester, in a key requester's list.
     #[serde(rename = "none")]
     NoRequester,
@@ -79,6 +88,9 @@ pub enum PortalTicketRequester {
 pub struct PortalTicketDetail {
     pub number: i64,
     pub title: String,
+    /// As in the list.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     pub state: TicketState,
     /// As in the list.
     pub waiting_reason: Option<WaitingReason>,
@@ -98,7 +110,7 @@ pub struct PortalTicketDetail {
     /// their customer, each once. Never a message received from an address that belongs to a
     /// person of another customer than the ticket's, as on a ticket moved without its people, an
     /// internal note, a draft, a proposal, a reply still waiting to leave or sent to someone else,
-    /// nor an announcement.
+    /// nor an announcement. Empty on an anonymised ticket.
     pub conversation: Vec<PortalMessage>,
 }
 
@@ -123,6 +135,9 @@ pub struct PortalMessage {
     pub removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// Since when it is anonymised, as its author: its text says so. Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -132,6 +147,7 @@ struct Seen {
     customer_id: Uuid,
     requester_id: Option<Uuid>,
     title: String,
+    anonymised_at: Option<OffsetDateTime>,
     state: TicketState,
     waiting_reason: Option<WaitingReason>,
     agreed_date: Option<Date>,
@@ -185,7 +201,7 @@ impl Whose {
 macro_rules! seen_query {
     ($by:literal, $rest:literal) => {
         concat!(
-            "SELECT t.id, t.number, t.customer_id, t.requester_id, t.title, t.state,
+            "SELECT t.id, t.number, t.customer_id, t.requester_id, t.title, t.anonymised_at, t.state,
                     t.waiting_reason, t.agreed_date, t.topic_id, t.created_at, t.updated_at
              FROM tickets t
              WHERE ",
@@ -260,7 +276,8 @@ pub async fn list(
     // holds are named, and nobody is looked up for any other requester. A colleague stands there
     // by the address they registered first, as in the agents' lists, never by the one a reply on
     // the ticket went to, which the portal does not say.
-    let colleagues: HashMap<Uuid, Option<String>> = match whose {
+    type Colleague = (Option<String>, Option<OffsetDateTime>);
+    let colleagues: HashMap<Uuid, Colleague> = match whose {
         Whose::Own(_) => HashMap::new(),
         Whose::OfCustomer(_) => {
             let ids: Vec<Uuid> = tickets
@@ -268,14 +285,16 @@ pub async fn list(
                 .filter_map(|t| t.requester_id)
                 .filter(|id| *id != requester.id)
                 .collect();
-            sqlx::query_as::<_, (Uuid, Option<String>)>(
-                "SELECT id, coalesce(nullif(btrim(name), ''), requester_first_address(id))
+            sqlx::query_as::<_, (Uuid, Option<String>, Option<OffsetDateTime>)>(
+                "SELECT id, coalesce(nullif(btrim(name), ''), requester_first_address(id)),
+                        anonymised_at
                  FROM requesters WHERE id = ANY($1)",
             )
             .bind(ids)
             .fetch_all(db)
             .await?
             .into_iter()
+            .map(|(id, name, anonymised_at)| (id, (name, anonymised_at)))
             .collect()
         }
     };
@@ -284,15 +303,20 @@ pub async fn list(
         .map(|t| PortalTicket {
             number: t.number,
             title: t.title,
+            anonymised_at: t.anonymised_at,
             state: t.state,
             waiting_reason: t.waiting_reason,
             agreed_date: t.agreed_date,
             requester: match t.requester_id {
                 None => PortalTicketRequester::NoRequester,
                 Some(id) if id == requester.id => PortalTicketRequester::You,
-                Some(id) => PortalTicketRequester::Colleague {
-                    name: colleagues.get(&id).cloned().flatten(),
-                },
+                Some(id) => {
+                    let (name, anonymised_at) = colleagues.get(&id).cloned().unwrap_or_default();
+                    PortalTicketRequester::Colleague {
+                        name,
+                        anonymised_at,
+                    }
+                }
             },
             topic: topic_path(&topics, t.topic_id),
             updated_at: t.updated_at,
@@ -333,8 +357,10 @@ pub async fn detail(
     // copy when there is one: its copies are queued by one agent with one instant, so they share
     // their author, body and time (`tickets::Outgoing`), which two replies written apart never do.
     // The solution of a child sent on another child of the same requester's shows once that one left.
+    // A message that lost its address as someone was anonymised goes by the customer they were of.
     let mut conversation: Vec<PortalMessage> = sqlx::query_as(
-        "SELECT id, direction, author, yours, automatic, body, removed_passages, created_at
+        "SELECT id, direction, author, yours, automatic, body, removed_passages, created_at,
+                anonymised_at
          FROM (
              SELECT DISTINCT ON (m.created_at,
                                  CASE WHEN m.direction = 'inbound' THEN m.id END,
@@ -347,21 +373,23 @@ pub async fn detail(
                         AND EXISTS (SELECT 1 FROM requester_addresses a
                                     WHERE a.address = m.from_address
                                       AND a.requester_id = $2) AS yours,
-                    m.automatic, m.body_text AS body, m.removed_passages, m.created_at
+                    m.automatic, m.body_text AS body, m.removed_passages, m.created_at,
+                    m.anonymised_at
              FROM messages m
              LEFT JOIN requester_addresses a
                     ON m.direction = 'outbound' AND a.address = m.to_address
              LEFT JOIN requesters r ON r.id = a.requester_id
              LEFT JOIN messages s ON s.id = m.sent_with
-             WHERE m.ticket_id = $1 AND m.announcement_id IS NULL
+             WHERE m.ticket_id = $1 AND m.announcement_id IS NULL AND NOT $5
                AND ((m.direction = 'inbound'
+                     AND coalesce(m.anonymised_customer_id, $4) = $4
                      AND NOT EXISTS (SELECT 1 FROM requester_addresses o
                                      JOIN requesters p ON p.id = o.requester_id
                                      WHERE o.address = m.from_address
                                        AND p.customer_id <> $4))
                     OR (coalesce(m.sent_at, s.sent_at) IS NOT NULL
                         AND (a.requester_id = $2
-                             OR r.customer_id = $3)))
+                             OR r.customer_id = $3 OR m.anonymised_customer_id = $3)))
              ORDER BY m.created_at, CASE WHEN m.direction = 'inbound' THEN m.id END,
                       m.author_id, m.body_text, a.requester_id = $2 DESC, m.id
          ) conversation
@@ -371,6 +399,7 @@ pub async fn detail(
     .bind(requester.id)
     .bind(whose.key_customer())
     .bind(ticket.customer_id)
+    .bind(ticket.anonymised_at.is_some())
     .fetch_all(db)
     .await?;
     for message in &mut conversation {
@@ -384,6 +413,7 @@ pub async fn detail(
     Ok(PortalTicketDetail {
         number: ticket.number,
         title: ticket.title,
+        anonymised_at: ticket.anonymised_at,
         state: ticket.state,
         waiting_reason: ticket.waiting_reason,
         agreed_date: ticket.agreed_date,
@@ -602,11 +632,11 @@ pub struct NewPortalMessage {
 /// otherwise, as a ticket that does not exist. It counts as a message received by e-mail
 /// (docs/domain-rules.md, "Portal"): it reopens a waiting or resolved ticket, and on a closed one
 /// opens a new ticket for the requester, of their customer, with the closed ticket's title, which
-/// follows the closed one for agents, as an e-mail answering it would; add-ons hear of it as of a
-/// message received. It changes no address replies go to. None, as signed out, when their session
-/// ended since the request found them signed in: they departed, moved to another customer or lost
-/// the address it was opened with, or their customer was offboarded. Returns the number of the
-/// ticket the message is on.
+/// follows the closed one for agents, as an e-mail answering it would; on an anonymised one it is
+/// refused, as its title is gone; add-ons hear of it as of a message received. It changes no address
+/// replies go to. None, as signed out, when their session ended since the request found them signed
+/// in: they departed, moved to another customer or lost the address it was opened with, or their
+/// customer was offboarded. Returns the number of the ticket the message is on.
 pub async fn write(
     db: &PgPool,
     clock: &Clock,
@@ -632,6 +662,11 @@ pub async fn write(
         .await?
         .pop()
         .ok_or(Error::NotFound("ticket"))?;
+    if seen.anonymised_at.is_some() {
+        return rule(
+            "the ticket is anonymised: nothing can be added to it, and a new ticket takes its place",
+        );
+    }
     let closed = seen.state == TicketState::Closed;
     let (ticket, number, at) = if closed {
         // A closed ticket changes no more: the message opens a ticket of the writer's own, which

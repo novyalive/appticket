@@ -2,6 +2,7 @@
 // up to five, those not closed first, then the latest closed, and the ticket list filtered on the
 // asset for all of them.
 import { useId } from 'react'
+import { ticketTitle } from './anonymised'
 import type { TicketSummary } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
@@ -24,7 +25,8 @@ export function AssetTickets({ assetId, tickets, title, empty, onTicket = false 
   empty: string
   onTicket?: boolean
 }) {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   const id = useId()
   const list = tickets.data
   const content = (
@@ -37,7 +39,7 @@ export function AssetTickets({ assetId, tickets, title, empty, onTicket = false 
             {list.map((ticket) => (
               <li key={ticket.id}>
                 <a href={ticketHref(ticket.number)}>
-                  <span className="number">#{ticket.number}</span> {ticket.title}
+                  <span className="number">#{ticket.number}</span> {ticketTitle(i18n, ticket)}
                 </a>
                 <span className="when"><ShortInstant at={ticket.updated_at} /></span>
                 <p>

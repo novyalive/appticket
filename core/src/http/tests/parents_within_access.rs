@@ -145,7 +145,7 @@ async fn a_child_shows_a_parent_outside_the_access_by_its_number_and_title_only(
     let o = outage(&db).await;
     assert_eq!(
         seen(&o.lena, o.ada_ticket).await["parent"],
-        json!({"number": o.parent, "title": "Mail is down", "state": null, "customer_name": null})
+        json!({"number": o.parent, "title": "Mail is down", "anonymised_at": null, "state": null, "customer_name": null})
     );
     assert_eq!(
         o.lena
@@ -158,7 +158,7 @@ async fn a_child_shows_a_parent_outside_the_access_by_its_number_and_title_only(
     for agent in [&o.hana, &o.omar] {
         assert_eq!(
             seen(agent, o.ada_ticket).await["parent"],
-            json!({"number": o.parent, "title": "Mail is down", "state": "open",
+            json!({"number": o.parent, "title": "Mail is down", "anonymised_at": null, "state": "open",
                    "customer_name": "Northgate"})
         );
     }

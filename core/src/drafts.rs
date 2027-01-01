@@ -112,11 +112,15 @@ pub(crate) async fn save_proposed(
     let mut tx = db.begin().await?;
     let access = crate::agents::lock_signed_in(&mut tx, agent).await?;
     crate::tickets::require_within(&mut *tx, number, &access).await?;
-    let removals: i32 =
-        sqlx::query_scalar("SELECT removals FROM tickets WHERE number = $1 FOR KEY SHARE")
-            .bind(number)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (removals, anonymised): (i32, bool) = sqlx::query_as(
+        "SELECT removals, anonymised_at IS NOT NULL FROM tickets WHERE number = $1 FOR KEY SHARE",
+    )
+    .bind(number)
+    .fetch_one(&mut *tx)
+    .await?;
+    if anonymised {
+        return crate::anonymising::nothing_is_added();
+    }
     let mut draft: Draft = sqlx::query_as(
         "INSERT INTO drafts (ticket_id, agent_id, mode, body, removed_passages)
          SELECT p.ticket_id, $2, 'reply', p.content ->> 'body', p.removed_passages

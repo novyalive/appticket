@@ -249,8 +249,8 @@ pub(crate) use is_a_reply;
 /// `$narrowing` is the narrowing to that access and `$parent` whether the ticket is a parent, which
 /// receives the answers of key requesters of every customer the failure affects. A limited agent
 /// sees there only the messages of requesters of their customers: a sender who is nobody's
-/// requester is never guessed, as in the inbox, and is for agents with access to all customers.
-/// Expands to a literal, to put into `concat!`.
+/// requester is never guessed, as in the inbox, and is for agents with access to all customers. An anonymised
+/// one is shown to whom it was before. Expands to a literal, to put into `concat!`.
 macro_rules! message_shown {
     ($narrowing:literal, $parent:literal) => {
         concat!(
@@ -258,7 +258,9 @@ macro_rules! message_shown {
             $narrowing,
             "::uuid[] IS NULL OR m.direction = 'outbound' OR NOT ",
             $parent,
-            " OR EXISTS (SELECT 1 FROM requester_addresses ra
+            " OR m.anonymised_customer_id = ANY(",
+            $narrowing,
+            ") OR EXISTS (SELECT 1 FROM requester_addresses ra
                          JOIN requesters r ON r.id = ra.requester_id
                          WHERE ra.address = m.from_address AND r.customer_id = ANY(",
             $narrowing,
@@ -1680,6 +1682,10 @@ pub struct TicketDetail {
     pub id: Uuid,
     pub number: i64,
     pub title: String,
+    /// Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+    /// Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     pub state: TicketState,
     pub priority: Priority,
     /// What the ticket is about, from the list of topics; none until an agent gives it one.
@@ -1764,6 +1770,21 @@ macro_rules! title_within_access {
 }
 pub(crate) use title_within_access;
 
+/// The SQL expression for since when the ticket `$ticket` is anonymised, as [`title_within_access!`] gives its
+/// title. Expands to a literal, to put into `concat!`.
+macro_rules! anonymised_within_access {
+    ($ticket:literal) => {
+        concat!(
+            "CASE WHEN $2::uuid[] IS NULL OR ",
+            $ticket,
+            ".customer_id = ANY($2) THEN ",
+            $ticket,
+            ".anonymised_at END"
+        )
+    };
+}
+pub(crate) use anonymised_within_access;
+
 /// The closed ticket a ticket follows, or that a message waiting in the inbox answers, or a ticket
 /// that follows a closed one, or the one a reply was sent on. An agent without access to its customer,
 /// such as when it was moved since or is another customer's, sees its number only, and cannot open it.
@@ -1772,6 +1793,10 @@ pub struct FollowedTicket {
     pub number: i64,
     /// Empty when the ticket's customer is outside the agent's customer access.
     pub title: Option<String>,
+    /// Since when the ticket is anonymised, which its title says; null while it is not, and when the title
+    /// is.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1809,6 +1834,9 @@ pub struct Requester {
     pub ticket_count: i64,
     /// The requester has left their customer: their messages wait in the inbox.
     pub departed: bool,
+    /// Since when they are anonymised: they have no address, and their name says so. Null while they are not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1875,6 +1903,14 @@ pub struct MessageEntry {
     /// A mail system wrote it by itself, such as an out-of-office reply. One that joined the ticket
     /// it answers changed nothing else there; one an agent attached reopened it as any other.
     pub automatic: bool,
+    /// Since when it is anonymised: its subject and its text say so, and `(anonymised)` is in place of the
+    /// requester's address. Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
+    /// Since when whoever a reply was sent to is anonymised, with `(anonymised)` in place of their address,
+    /// while the agent's text stays; null otherwise.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub to_anonymised_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -1894,6 +1930,9 @@ pub struct NoteEntry {
     pub removed_passages: Vec<i32>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// Since when it is anonymised, which its text says; null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
 }
 
 /// The ticket as an agent with access to all customers sees it, without its remote sessions,
@@ -1945,6 +1984,7 @@ async fn detail_of(
     struct Row {
         id: Uuid,
         title: String,
+        anonymised_at: Option<OffsetDateTime>,
         state: TicketState,
         priority: Priority,
         topic_id: Option<Uuid>,
@@ -1956,6 +1996,7 @@ async fn detail_of(
         requester_name: Option<String>,
         requester_tickets: Option<i64>,
         requester_departed: Option<bool>,
+        requester_anonymised_at: Option<OffsetDateTime>,
         assignee_id: Option<Uuid>,
         assignee_name: Option<String>,
         origin: TicketOrigin,
@@ -1967,6 +2008,7 @@ async fn detail_of(
         worked_on_by_agent: bool,
         follows_number: Option<i64>,
         follows_title: Option<String>,
+        follows_anonymised_at: Option<OffsetDateTime>,
         created_at: OffsetDateTime,
         turn_since: OffsetDateTime,
         updated_at: OffsetDateTime,
@@ -1974,19 +2016,22 @@ async fn detail_of(
     // The ticket followed is judged by the customer it has now, which may since have moved out of
     // the agent's access, or never been within it.
     let row: Row = sqlx::query_as(concat!(
-        "SELECT t.id, t.title, t.state, t.priority, t.topic_id, c.id AS customer_id,
+        "SELECT t.id, t.title, t.anonymised_at, t.state, t.priority, t.topic_id, c.id AS customer_id,
                 c.name AS customer_name, c.is_help_desk AS customer_is_help_desk,
                 r.id AS requester_id, ticket_requester_address(t.id) AS requester_address,
                 r.name AS requester_name,
                 (SELECT count(*) FROM tickets o WHERE o.requester_id = r.id) AS requester_tickets,
                 r.departed_at IS NOT NULL AS requester_departed,
+                r.anonymised_at AS requester_anonymised_at,
                 a.id AS assignee_id, a.name AS assignee_name, t.origin,
                 t.waiting_reason, t.agreed_date, t.removals,
                 ad.name AS opened_by_addon, ad.display_name AS opened_by_addon_display_name,
                 t.worked_on_by_agent,
                 f.number AS follows_number, ",
         title_within_access!("f"),
-        " AS follows_title,
+        " AS follows_title, ",
+        anonymised_within_access!("f"),
+        " AS follows_anonymised_at,
                 t.created_at, t.turn_since, t.updated_at
          FROM tickets t
          JOIN customers c ON c.id = t.customer_id
@@ -2006,7 +2051,9 @@ async fn detail_of(
     let followed_by: Vec<FollowedTicket> = sqlx::query_as(concat!(
         "SELECT t.number, ",
         title_within_access!("t"),
-        " AS title
+        " AS title, ",
+        anonymised_within_access!("t"),
+        " AS anonymised_at
          FROM tickets t WHERE t.follows_id = $1
          ORDER BY t.created_at DESC, t.number DESC",
     ))
@@ -2025,7 +2072,9 @@ async fn detail_of(
                 message_gave_up(m, $3) OR coalesce(message_gave_up(s, $3), false) AS gave_up,
                 CASE WHEN o.id IS NOT NULL THEN jsonb_build_object('number', o.number, 'title', ",
         title_within_access!("o"),
-        ") END AS sent_on_ticket, m.written_in_portal, m.automatic
+        ", 'anonymised_at', ",
+        anonymised_within_access!("o"),
+        ") END AS sent_on_ticket, m.written_in_portal, m.automatic, m.anonymised_at, m.to_anonymised_at
          FROM messages m LEFT JOIN agents a ON a.id = m.author_id
          LEFT JOIN messages s ON s.id = m.sent_with LEFT JOIN tickets o ON o.id = s.ticket_id
          WHERE m.ticket_id = $1 AND m.announcement_id IS NULL
@@ -2042,7 +2091,8 @@ async fn detail_of(
     // a limited agent sees none there.
     let mut notes: Vec<NoteEntry> = sqlx::query_as(
         "SELECT n.id, coalesce(a.name, ad.name) AS author_name, n.addon_id IS NOT NULL AS by_addon,
-                ad.display_name AS addon_display_name, n.body, n.removed_passages, n.created_at
+                ad.display_name AS addon_display_name, n.body, n.removed_passages, n.created_at,
+                n.anonymised_at
          FROM notes n
          LEFT JOIN agents a ON a.id = n.author_id
          LEFT JOIN addons ad ON ad.id = n.addon_id
@@ -2099,6 +2149,7 @@ async fn detail_of(
         id: row.id,
         number,
         title: row.title,
+        anonymised_at: row.anonymised_at,
         state: row.state,
         priority: row.priority,
         topic,
@@ -2121,6 +2172,7 @@ async fn detail_of(
                 name: row.requester_name,
                 ticket_count: row.requester_tickets.unwrap_or(1),
                 departed: row.requester_departed.unwrap_or(false),
+                anonymised_at: row.requester_anonymised_at,
             }),
         key_requesters: Some(key_requesters),
         assignee: row.assignee_id.map(|id| Party {
@@ -2142,6 +2194,7 @@ async fn detail_of(
         follows: row.follows_number.map(|number| FollowedTicket {
             number,
             title: row.follows_title,
+            anonymised_at: row.follows_anonymised_at,
         }),
         followed_by,
         proposals,

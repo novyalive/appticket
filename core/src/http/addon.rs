@@ -279,6 +279,10 @@ pub struct OpenTicketsFilter {
 pub struct AddonTicketSummary {
     number: i64,
     title: String,
+    /// Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.
+    /// Null while it is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    anonymised_at: Option<OffsetDateTime>,
     state: TicketState,
     priority: Priority,
     customer_id: Uuid,
@@ -296,7 +300,7 @@ pub struct AddonTicketSummary {
 macro_rules! select_summaries {
     ($rest:literal) => {
         concat!(
-            "SELECT t.number, t.title, t.state, t.priority, t.customer_id,
+            "SELECT t.number, t.title, t.anonymised_at, t.state, t.priority, t.customer_id,
                     ticket_requester_address(t.id) AS requester_email,
                     CASE WHEN t.opened_by_addon_id = $1 THEN t.addon_reference END AS reference,
                     t.updated_at

@@ -1,11 +1,11 @@
 // How an entry of the record tells of a change to a customer, a requester, a site, an asset or a service, of an
 // import and of what an add-on changed of its assets. The core keeps identifiers and the names of the fields
 // only, never what they hold, and gives with each entry what they are called now.
+import { requesterCalled } from './anonymised'
 import type { SecurityRecordEntry } from './api/client'
 import type { I18n } from './i18n/translate'
 import { customerWords, valueWords } from './securityRecordWords'
 
-type T = I18n['t']
 type Mentioned = SecurityRecordEntry['mentioned'][number]
 
 /** The fields that change, as the core names them: `FIELDS` in core/src/security_record/fields.rs, whose test reads this list. */
@@ -38,7 +38,8 @@ interface Values extends Counts {
 const told = new Set<SecurityRecordEntry['concerns']>(['customer', 'requester', 'site', 'asset', 'service', 'import'])
 
 /** What stands under such an entry, a line each; nothing for the others. */
-export function changeWords({ t, formatTime }: Pick<I18n, 't' | 'formatTime'>, entry: SecurityRecordEntry): string[] {
+export function changeWords(words: Pick<I18n, 't' | 'formatTime' | 'formatDate'>, entry: SecurityRecordEntry): string[] {
+  const { t, formatTime } = words
   const { kind, concerns, customers, mentioned } = entry
   if (!told.has(concerns) && kind !== 'addon.assets_changed') return []
   const old = (entry.before ?? {}) as Values
@@ -46,7 +47,7 @@ export function changeWords({ t, formatTime }: Pick<I18n, 't' | 'formatTime'>, e
   const lines: string[] = []
   const value = (what: string, is: string | undefined) => lines.push(...valueWords(t, what, undefined, is))
   /** By the name of now, with what became of it since. */
-  const called = (it: Mentioned) => [it.name, it.became && t(`securityRecord.changed.since.${it.became}`)].filter(Boolean).join(', ')
+  const called = (it: Mentioned) => [it.anonymised_at ? requesterCalled(words, it) : it.name, it.became && t(`securityRecord.changed.since.${it.became}`)].filter(Boolean).join(', ')
   const find = (id: string) => mentioned.find((one) => one.id === id)
 
   if (now.fields) {
@@ -89,9 +90,10 @@ export function changeWords({ t, formatTime }: Pick<I18n, 't' | 'formatTime'>, e
  * for what has the name of then.
  */
 export function concernedNowWords(
-  t: T,
+  words: Pick<I18n, 't' | 'formatDate'>,
   { concerns, concerns_id, mentioned }: Pick<SecurityRecordEntry, 'concerns' | 'concerns_id' | 'mentioned'>,
 ): { name: string | null; about: string[] } {
+  const { t } = words
   if (!concerns_id || !told.has(concerns)) return { name: null, about: [] }
   const it = mentioned.find(({ id }) => id === concerns_id)
   if (!it) return { name: null, about: [t('securityRecord.changed.gone')] }
@@ -103,5 +105,5 @@ export function concernedNowWords(
     // In a language with genders a site is of another than an asset or a service.
     case 'retired': about.push(t(concerns === 'site' ? 'securityRecord.changed.siteRetired' : 'marker.retired')); break
   }
-  return { name: it.name ?? null, about }
+  return { name: it.anonymised_at ? requesterCalled(words, it) : it.name ?? null, about }
 }

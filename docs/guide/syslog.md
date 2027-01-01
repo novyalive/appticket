@@ -300,6 +300,7 @@ none does.
 | Activity record exported | `security_record.exported` | security | notice |
 | Statistics exported | `statistics.exported` | security | notice |
 | Passage removed from a message or a note | `ticket.passage_removed` | security | notice |
+| Requester anonymised | `requester.anonymised` | security | warning |
 | Syslog server set up | `syslog_server.set_up` | security | notice |
 | SLA added | `sla.created` | configuration | notice |
 | SLA renamed | `sla.renamed` | configuration | notice |

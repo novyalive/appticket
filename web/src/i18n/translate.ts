@@ -13,6 +13,8 @@ export interface I18n {
   /** The message with elements in it: placeholders take nodes, tags take a wrapper. */
   rich: <K extends Key>(key: K, vars: RichVars<K>) => ReactNode
   formatTime: (iso: string) => string
+  /** The day alone, by the browser's clock. */
+  formatDate: (iso: string) => string
   formatNumber: (value: number) => string
   /**
    * What to tell the agent about a failed call: the sentence of its code when the core refused with one
@@ -91,6 +93,7 @@ export function createI18n({ locale, catalog }: Loaded, setLocale: (locale: Loca
   const plurals = new Intl.PluralRules(formatting)
   const numbers = new Intl.NumberFormat(formatting)
   const dates = new Intl.DateTimeFormat(formatting, { dateStyle: 'short', timeStyle: 'short' })
+  const days = new Intl.DateTimeFormat(formatting, { dateStyle: 'medium' })
 
   function template(key: Key, count: unknown): string {
     const message: string | Plural = catalog[key]
@@ -137,6 +140,7 @@ export function createI18n({ locale, catalog }: Loaded, setLocale: (locale: Loca
       return createElement(Fragment, null, ...(parts(template(key, values.count), values) as ReactNode[]))
     },
     formatTime: (iso) => dates.format(new Date(iso)),
+    formatDate: (iso) => days.format(new Date(iso)),
     formatNumber: (n) => numbers.format(n),
     errorText: (error) => {
       if (error instanceof BrokenOff) return catalog['error.brokenOff']

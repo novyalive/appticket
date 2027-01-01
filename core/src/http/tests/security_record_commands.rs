@@ -10,6 +10,7 @@ use super::security_record::{all_entries, refuse_entries, told};
 use super::security_record_changes::access;
 use crate::Command;
 use crate::cli;
+use crate::testing;
 
 /// The commands that need no entry, as [`commands`] has them, with why.
 const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
@@ -93,6 +94,9 @@ pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
     let args = [&["hd"], args].concat();
     match crate::tests::parse(&args)?.command {
         Command::Customer(command) => cli::customer(db, command).await,
+        Command::Requester(command) => {
+            cli::requester(db, command, &mut std::io::empty(), &mut Vec::new()).await
+        }
         Command::Agent(command) => cli::agent(db, command).await,
         Command::Role(command) => cli::role(db, command).await,
         Command::Addon(command) => cli::addon(db, command).await,
@@ -166,6 +170,11 @@ const WALKED: &[Change] = &[
         "customer add NAME --domain --help-desk",
         &["Brightfield", "--domain", "brightfield.test"],
         &[("customer.created", "customer")],
+    )),
+    once(change(
+        "requester anonymise REQUESTER --name",
+        &["ada@oakmont.test", "--name", "Ada Reed"],
+        &[("requester.anonymised", "requester")],
     )),
     once(change(
         "role add NAME --permission",
@@ -294,6 +303,13 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         .await
         .unwrap();
     role_with(&db, "Unused", &[]).await;
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    let ada = testing::requester(&db, oakmont, "ada@oakmont.test").await;
+    sqlx::query("UPDATE requesters SET name = 'Ada Reed', departed_at = now() WHERE id = $1")
+        .bind(ada)
+        .execute(&db)
+        .await
+        .unwrap();
     for change in WALKED {
         // Without what it takes, which `args` gives.
         let command: Vec<&str> = change

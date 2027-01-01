@@ -5,6 +5,7 @@
 // show (AssetsOnTicket.tsx).
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
+import { ticketTitle } from './anonymised'
 import {
   announce,
   clearParent,
@@ -234,8 +235,9 @@ function Parent({ ticket, onChanged, onSignedOut }: Props) {
  * not opened, as it is not found.
  */
 function RelatedTicket({ ticket, children }: { ticket: NonNullable<TicketDetail['parent']>; children?: ReactNode }) {
-  const { t } = useI18n()
-  const called = <><span className="number">#{ticket.number}</span> {ticket.title}</>
+  const i18n = useI18n()
+  const { t } = i18n
+  const called = <><span className="number">#{ticket.number}</span> {ticketTitle(i18n, ticket)}</>
   if (ticket.state == null) {
     return (
       <div className="related-ticket outside">

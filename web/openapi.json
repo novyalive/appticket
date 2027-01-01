@@ -2768,6 +2768,7 @@
                 "requester.moved",
                 "requester.departed",
                 "requester.brought_back",
+                "requester.anonymised",
                 "site.created",
                 "site.edited",
                 "site.retired",
@@ -3080,6 +3081,7 @@
                 "requester.moved",
                 "requester.departed",
                 "requester.brought_back",
+                "requester.anonymised",
                 "site.created",
                 "site.edited",
                 "site.retired",
@@ -13395,6 +13397,14 @@
           "updated_at"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.\nNull while it is not."
+          },
           "customer_id": {
             "type": "string",
             "format": "uuid"
@@ -13756,6 +13766,14 @@
           "address": {
             "type": "string",
             "description": "Their contact address when it was sent."
+          },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are anonymised: they have no name, and `(anonymised)` is in place of their address,\nwhile the announcement stays as it was sent. Null while they are not."
           },
           "customer_id": {
             "type": "string",
@@ -15908,6 +15926,14 @@
           "number"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised, which its title says; null while it is not, and when the title\nis."
+          },
           "number": {
             "type": "integer",
             "format": "int64"
@@ -15937,6 +15963,14 @@
               "null"
             ],
             "description": "The first registered of their addresses the text is in, else the first of all; none for a\ndeparted requester whose addresses passed to others."
+          },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are anonymised: they have no address, and their name says so. Null while they are not."
           },
           "customer_name": {
             "type": "string"
@@ -16509,6 +16543,7 @@
           "requester.moved",
           "requester.departed",
           "requester.brought_back",
+          "requester.anonymised",
           "site.created",
           "site.edited",
           "site.retired",
@@ -16874,6 +16909,14 @@
           "id"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when a requester, or the one they were merged into, is anonymised, which the name says; null\nwhile they are not, and for anything else."
+          },
           "became": {
             "oneOf": [
               {
@@ -16934,6 +16977,14 @@
           "automatic"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is anonymised: its subject and its text say so, and `(anonymised)` is in place of the\nrequester's address. Null while it is not."
+          },
           "author_name": {
             "type": [
               "string",
@@ -17025,6 +17076,14 @@
               "string",
               "null"
             ]
+          },
+          "to_anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when whoever a reply was sent to is anonymised, with `(anonymised)` in place of their address,\nwhile the agent's text stays; null otherwise."
           },
           "written_in_portal": {
             "type": "boolean",
@@ -17585,6 +17644,14 @@
             ],
             "description": "The display name the add-on that wrote it gave, if any: agents read it in place of\n`author_name`."
           },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is anonymised, which its text says; null while it is not."
+          },
           "author_name": {
             "type": "string",
             "description": "The name of the agent who wrote it, or of the add-on."
@@ -17727,6 +17794,14 @@
           "title"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.\nNull while it is not."
+          },
           "customer_name": {
             "type": [
               "string",
@@ -17890,6 +17965,14 @@
           "created_at"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is anonymised, as its author: its text says so. Null while it is not."
+          },
           "author": {
             "type": [
               "string",
@@ -18043,6 +18126,14 @@
             "format": "date",
             "description": "The day the intervention the ticket waits for is agreed for, as year, month and day; none\nwith any other reason."
           },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title says so, its conversation is gone, and nothing is\nwritten on it. Null while it is not."
+          },
           "number": {
             "type": "integer",
             "format": "int64"
@@ -18106,12 +18197,20 @@
             "format": "date",
             "description": "As in the list."
           },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "As in the list."
+          },
           "conversation": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PortalMessage"
             },
-            "description": "The messages the help desk received on the ticket and the replies it sent to the requester,\nat one of their addresses, oldest first; to a key requester, the replies sent to anyone of\ntheir customer, each once. Never a message received from an address that belongs to a\nperson of another customer than the ticket's, as on a ticket moved without its people, an\ninternal note, a draft, a proposal, a reply still waiting to leave or sent to someone else,\nnor an announcement."
+            "description": "The messages the help desk received on the ticket and the replies it sent to the requester,\nat one of their addresses, oldest first; to a key requester, the replies sent to anyone of\ntheir customer, each once. Never a message received from an address that belongs to a\nperson of another customer than the ticket's, as on a ticket moved without its people, an\ninternal note, a draft, a proposal, a reply still waiting to leave or sent to someone else,\nnor an announcement. Empty on an anonymised ticket."
           },
           "created_at": {
             "type": "string",
@@ -18202,6 +18301,14 @@
               "kind"
             ],
             "properties": {
+              "anonymised_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Since when they are anonymised, which their name says; null while they are not."
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -18562,6 +18669,14 @@
           "customer_name"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.\nNull while it is not."
+          },
           "customer_name": {
             "type": "string"
           },
@@ -18939,6 +19054,14 @@
             },
             "description": "All the requester's addresses, the first registered first."
           },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are anonymised: they have no address, and their name says so. Null while they are not."
+          },
           "departed": {
             "type": "boolean",
             "description": "The requester has left their customer: their messages wait in the inbox."
@@ -19018,6 +19141,14 @@
               "type": "string"
             },
             "description": "The requester's addresses, the first registered first."
+          },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the requester is anonymised: none of their details are left, and nothing of theirs can be\nchanged. Null while they are not."
           },
           "customer": {
             "$ref": "#/components/schemas/RequesterCustomer"
@@ -19135,6 +19266,14 @@
               "type": "string"
             },
             "description": "The requester's e-mail addresses, the first registered first; there is at least one unless\nthe requester has departed."
+          },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are anonymised: they have no address, and their name says so. Null while they are not."
           },
           "contact_address": {
             "type": [
@@ -20815,6 +20954,14 @@
           "at_all_hours"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.\nNull while it is not."
+          },
           "at_all_hours": {
             "type": "boolean",
             "description": "Whether that is by the clock."
@@ -21335,6 +21482,14 @@
               "null"
             ],
             "description": "The first registered of their addresses; none for a departed requester whose addresses passed\nto others."
+          },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are anonymised: they have no address, and their name says so. Null while they are not."
           },
           "customer_name": {
             "type": "string"
@@ -22914,6 +23069,14 @@
           "timeline"
         ],
         "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.\nNull while it is not."
+          },
           "assets": {
             "type": "array",
             "items": {
@@ -23238,6 +23401,14 @@
               }
             ]
           },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket is anonymised: its title, messages and notes say so, and nothing is added to it.\nNull while it is not."
+          },
           "asset_problem": {
             "type": "boolean",
             "description": "One of the ticket's assets has a problem: its asset state is `problem` in the list of\nassets now, from the same bulk reads of the add-ons, for which this list waits no longer\nthan that one does. False when none has, and when the add-ons that would say so do not\nanswer, do not offer the read or are switched off."
@@ -23292,6 +23463,14 @@
           },
           "priority": {
             "$ref": "#/components/schemas/Priority"
+          },
+          "requester_anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the ticket's requester is anonymised, which their name says; null while they are not."
           },
           "requester_departed": {
             "type": "boolean",

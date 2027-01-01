@@ -73,7 +73,8 @@ export function changeWords({ change, made_by: by }: ShownChange, ticket: OfTick
   }
   if (by.kind === 'message') {
     const message = messageOf(by.message_id, ticket.timeline)
-    if (!message) return t('entry.stateChanged.message', values)
+    // Nobody is named for one that is anonymised.
+    if (!message || message.anonymised_at) return t('entry.stateChanged.message', values)
     return writtenByRequester(message.from_address, ticket.requester) ? t('entry.stateChanged.requester', values)
       : t('entry.stateChanged.sender', { ...values, name: message.from_name || message.from_address })
   }

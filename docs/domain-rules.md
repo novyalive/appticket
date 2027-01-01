@@ -81,6 +81,8 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   held assets of one pass to the other, which remains, and so does their identity at the identity
   provider for requesters, unless the one that remains has their own there: then it goes. A merge
   cannot be undone, and requesters of different customers are never merged.
+- A departed requester is anonymised with all their tickets, once these are closed: who they were goes for
+  good, and they never change, come back or are merged again (see "Anonymising").
 - A requester identified with the wrong customer is moved, from their own page or by moving one of
   their tickets, under the rule for moving tickets below: all their tickets move with them. The
   assets they hold stay with their customer and lose their holder, they leave their site, and they
@@ -634,6 +636,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - A closed ticket changes no more: no state change, no assignee change, no reply, no message
   attached from the inbox. Agents can still add internal notes to it, and a passage can still be removed
   from what is written on it (see "Removing a passage").
+- A closed ticket is anonymised, with its requester or alone: its texts go for good, and nothing is added to
+  it any more (see "Anonymising").
 - Opening a ticket from an inbox message makes the sender its requester, registered with the
   ticket's customer if new, with the name the message carries; a sender who is already a requester of another customer is refused.
 - A ticket links zero or more assets of its own customer and zero or more services its customer
@@ -835,6 +839,63 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   may have the passage still: the agent reads it again first. One that does not say it, as a script's may
   not, is taken as written after. What an agent has typed is not lost for that: it stays in front of them
   where it can, and is not saved again until they change it or send it.
+
+## Anonymising
+
+Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md).
+
+- Whoever runs the help desk anonymises a requester from the command line (`hd requester anonymise`), which
+  shows first whom and what it concerns and wants their name typed. It cannot be undone.
+- It is for a requester who departed, with every ticket of theirs closed; otherwise it is refused, with the
+  reason, and nothing changes. It is done all at once or not at all, and done again it changes nothing more.
+- An anonymised ticket loses its title, its messages, whoever wrote them, with their subjects, senders,
+  recipients and identifiers, its internal notes, the agents' drafts and what add-ons proposed there with their
+  reasons. Everything else stays as it was: its number, instants, states, priority, topic, customer, assignee,
+  requester, links, history and deadlines, that there was each message and note, when and by which agent, and
+  the tickets it follows, that follow it, its parent and its children. When it was last updated does not change.
+- An anonymised requester loses their name, addresses, phone numbers, job title, notes, site, the identity at
+  the identity provider, the portal's sessions, links and language, the failed sign-ins counted for their
+  addresses and when they last signed in. The requesters merged into them before go with them.
+- On the tickets of others only the messages the requester wrote are emptied, and their address goes from the
+  replies sent to them, whose text stays. What others wrote there may still name them, and so may the title of a
+  ticket of somebody else that follows one of theirs, or that was opened from an address of theirs: whoever
+  anonymises is told on which tickets to look. Of an e-mail of others there, or that answers theirs, the
+  original goes too, where it was still stored.
+- A message on no ticket of theirs is emptied only when it is known to be theirs, since that cannot be undone:
+  when they had its address at its instant. When nobody had it then, it is of the one who got it afterwards, as a
+  sender becomes a requester after their first message, if nobody else ever had that address. Whether somebody
+  did is not known of an address with messages from before the core kept who had each. Nor is it kept of who was
+  anonymised, once no message with their address is left: one they write afterwards, as somebody new, counts as
+  of whoever gets the address next.
+- Any other message stays, and whoever anonymises is told on which tickets such messages are, and how many are on
+  none: one written after an address was removed from them for good, one between two requesters who had the same
+  address, which for the first ends when they departed, and one from before the core kept who had each address
+  when nobody is known to have had it then. It keeps its sender's name and address, and is looked at by hand.
+- For this the database keeps who had each address, from when to when, also once it was removed or passed to
+  somebody else, and a merge gives it all to the requester who remains. Nothing shows it. When the requester is
+  anonymised it goes, but for an address that a message which stays is from or to: of that one it keeps when
+  somebody had it, not who.
+- Their messages that wait in the inbox leave it, discarded, and count in no figure of the messages sorted in
+  time. An e-mail to them, or on their tickets, that has not been sent yet never is. Add-ons no longer get the
+  events that say one of those messages was received.
+- An announcement stays as it was sent, with its text, whether the ticket it was sent from is anonymised or
+  not. As one of its recipients the requester loses their name and their address, and who else received it
+  stays. It is the one change an announcement ever has, and the database allows no other.
+- In the place of what is gone everyone reads that it is anonymised and since when, in their language: agents
+  on every page, requesters in the portal, where the conversation of an anonymised ticket is not shown. The API
+  says since when in `anonymised_at`, and has words in English in those places, such as "Anonymised ticket".
+- Whoever saw a ticket or a message before sees that there is one: an agent with a list of customers and a key
+  requester do as if the message were still from their customer.
+- Nothing is added to an anonymised ticket: no note, message, draft, proposal or remote session, by agents,
+  requesters or add-ons. A key requester who writes on one in the portal is told to open a new ticket.
+- The statistics, their files included, are the same as before, but for the titles and the names.
+- A later e-mail from the address of an anonymised requester is from somebody new: a new requester where its
+  mail domain is registered, and a message in the inbox otherwise. Nobody can tell that they wrote before, and
+  an answer to a message that is gone answers nothing.
+- The activity record has one entry for each requester (see "Security record"): when, by whom and the
+  requester's identifier, and neither who they were nor how many tickets they had.
+- What has left stays as it was: an e-mail already sent, what an add-on already received, the mailbox the help
+  desk reads, a backup. After a backup is restored, anonymising is done again.
 
 ## Topics
 

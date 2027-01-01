@@ -84,7 +84,7 @@ async fn requesters_are_found_by_name_or_by_any_address(db: PgPool) {
     let ada_by = |address: &str| {
         json!([{"id": r.ada, "name": "Ada Marsh", "address": address,
                 "customer_name": "Brightfield", "customer_offboarded": false,
-                "departed": false}])
+                "departed": false, "anonymised_at": null}])
     };
     // By name whatever the case, with the address registered first.
     assert_eq!(
