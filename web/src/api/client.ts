@@ -8,6 +8,8 @@ export type AddonState = Schemas['AddonState']
 export type NameListState = Schemas['NameListState']
 export type ConflictList = Schemas['ConflictList']
 export type Agent = Schemas['Agent']
+export type AnonymisingConcerns = Schemas['AnonymisingConcerns']
+export type AnonymisingPreview = Schemas['AnonymisingPreview']
 export type AgentAccount = Schemas['AgentAccount']
 export type AgentEntry = Schemas['AgentEntry']
 export type Announcement = Schemas['Announcement']
@@ -952,6 +954,20 @@ export function previewRequesterMove(id: string, customerId: string): Promise<Mo
 export function moveRequester(id: string, customerId: string): Promise<Moved> {
   const request: Schemas['RequesterMoveTarget'] = { customer_id: customerId }
   return json('POST', `${requesterPath(id)}/move`, request)
+}
+
+/** What anonymising the requester would do now, and what it is refused for. */
+export function previewAnonymisingRequester(id: string): Promise<AnonymisingPreview> {
+  return json('GET', `${requesterPath(id)}/anonymising-preview`)
+}
+
+/**
+ * Anonymises the requester, with all their tickets, for good: `name` is theirs, as typed, and `concerns` what
+ * the agent saw, or else it is refused.
+ */
+export async function anonymiseRequester(id: string, name: string, concerns: AnonymisingConcerns): Promise<void> {
+  const request: Schemas['ConfirmedAnonymising'] = { name, concerns }
+  await call('POST', `${requesterPath(id)}/anonymise`, request)
 }
 
 /** No new tickets from then on; the customer's history stays. Refused for the help desk. */

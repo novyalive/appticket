@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::anonymising::Concerns;
 use crate::passwords::PasswordRefused;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::slas::SlaRefused;
@@ -43,6 +44,9 @@ pub enum Error {
     PassageRemoved,
     /// A passage that the text does not have there any more: a rule as `Rule`, with a code in the API.
     PassageChanged,
+    /// Anonymising someone concerns something else than what was confirmed, as it is now: a rule as `Rule`,
+    /// with a code in the API.
+    AnonymisingChanged(Concerns),
     /// The session the agent asked from has ended since: they are no longer signed in.
     SessionEnded,
     Internal(anyhow::Error),
@@ -115,6 +119,11 @@ impl fmt::Display for Error {
             Error::PassageChanged => f.write_str(
                 "the text or the conversation changed meanwhile, as when another passage is removed: \
                  nothing was removed; reload and select the passage again",
+            ),
+            Error::AnonymisingChanged(now) => write!(
+                f,
+                "nothing was changed: what it concerns is no longer what was confirmed, but {now}; read it \
+                 again, and confirm that"
             ),
             Error::SessionEnded => f.write_str("the session has ended"),
             Error::Internal(error) => write!(f, "{error:#}"),

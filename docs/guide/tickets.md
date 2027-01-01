@@ -209,7 +209,7 @@ never what it was.
 
 ## Anonymised tickets
 
-Whoever runs the help desk can [anonymise a requester](../deploy.md#anonymising-a-requester) who left their
+Who manages personal data can [anonymise a requester](personal-data.md#anonymising-a-requester) who left their
 customer, for good, when they ask for it. Their closed tickets stay, with their number, dates, state, priority,
 topic, customer, assignee, links and changes, and every text goes: where the title was you read **Ticket
 anonymised on** and the day, and the same for each message and note. You still see that there were messages and

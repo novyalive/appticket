@@ -6,7 +6,7 @@
 //! something that does not exist (ADR 0012). Creating, offboarding and bringing back customers
 //! belong to the whole installation and need access to all customers, checked before anything is
 //! looked up. So do registering a mail domain and giving a requester an address nobody has outside
-//! the customer's mail domains, on a customer within the access.
+//! the customer's mail domains, on a customer within the access, and anonymising a requester.
 
 use axum::{
     Json,
@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
+use crate::anonymising;
 use crate::auth::SignedIn;
 use crate::customers::{
     self, ChosenSla, CustomerDetail, CustomerDetails, CustomerSlaValues, CustomerSummary,
@@ -48,6 +49,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(merge_requester))
         .routes(routes!(preview_requester_move))
         .routes(routes!(move_requester))
+        .routes(routes!(preview_anonymising))
+        .routes(routes!(anonymise))
         .routes(routes!(mark_key_requester, unmark_key_requester))
         .routes(routes!(add_address))
         .routes(routes!(remove_address))
@@ -513,6 +516,71 @@ async fn move_requester(
         .await
     });
     Ok(Json(done.await??))
+}
+
+/// Fails unless the agent can anonymise the requester `id`.
+async fn require_to_anonymise(
+    state: &AppState,
+    agent: &SignedIn,
+    id: Uuid,
+) -> Result<(), ApiError> {
+    requesters::require_within(&state.db, id, &agent.customer_access).await?;
+    agent.customer_access.require_all(anonymising::ANONYMISE)?;
+    agent.grant.require(Permission::ManagePersonalData)?;
+    Ok(())
+}
+
+/// What anonymising the requester would do now: what goes for good, and on which tickets what stays may say
+/// who they are. It says too what it is refused for, if they have not departed or have tickets that are not
+/// closed. Once they are anonymised it concerns nothing any more, and says since when they are. It needs the
+/// permission to manage personal data and access to all customers.
+#[utoipa::path(get, path = "/api/requesters/{id}/anonymising-preview", tag = "customers",
+    params(("id" = Uuid, Path, description = "The requester")),
+    responses((status = OK, body = anonymising::Extent), (status = NOT_FOUND, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn preview_anonymising(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<Json<anonymising::Extent>, ApiError> {
+    require_to_anonymise(&state, &agent, id).await?;
+    Ok(Json(anonymising::extent(&state.db, id).await?))
+}
+
+/// What confirms that someone is anonymised.
+#[derive(Deserialize, ToSchema)]
+pub struct ConfirmedAnonymising {
+    /// Their name, typed by whoever confirms it, as the preview gives it.
+    name: String,
+    /// What the preview said that it concerns, as it gave it.
+    concerns: anonymising::Concerns,
+}
+
+/// Anonymises a requester who departed, with all their tickets, which have to be closed: who they were and
+/// every text of their tickets go for good, which cannot be undone. Refused, with nothing changed, when the
+/// name is not theirs and, with the `code` `anonymising_changed`, when what it concerns is no longer what was
+/// confirmed: the preview then says what it is. Done again, it changes nothing. It needs the permission to
+/// manage personal data and access to all customers.
+#[utoipa::path(post, path = "/api/requesters/{id}/anonymise", tag = "customers",
+    params(("id" = Uuid, Path, description = "The requester")), request_body = ConfirmedAnonymising,
+    responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn anonymise(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Path(id): Path<Uuid>,
+    Json(confirmed): Json<ConfirmedAnonymising>,
+) -> Result<StatusCode, ApiError> {
+    require_to_anonymise(&state, &agent, id).await?;
+    let core = state.clone();
+    let done = state.to_its_end(async move {
+        let ConfirmedAnonymising { name, concerns } = confirmed;
+        let recording = core.recording(&actor);
+        anonymising::requester(&core.db, recording, id, &name, Some(&concerns)).await
+    });
+    done.await??;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, ToSchema)]

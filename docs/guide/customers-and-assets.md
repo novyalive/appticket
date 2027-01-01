@@ -50,14 +50,14 @@ in to the portal.
 
 Removing an address ends at once the portal sessions opened with it. The database still keeps who had it and
 when, which no page shows: it tells whose a message is if the requester is
-[anonymised](../deploy.md#anonymising-a-requester).
+[anonymised](personal-data.md#anonymising-a-requester).
 
 With a list of customers as your access, you give a requester a new address only at one of the
 customer's mail domains. You can also pass them the address of a requester who departed from another
 of your customers.
 
-A requester who departed can be [anonymised](../deploy.md#anonymising-a-requester) by whoever runs
-the help desk, for good, once their tickets are closed. Their page then says **Requester anonymised
+A requester who departed can be [anonymised](personal-data.md#anonymising-a-requester) for good by who manages
+personal data, once their tickets are closed. Their page then says **Requester anonymised
 on** and the day in the place of their name, and nothing on it can change; [their
 tickets](tickets.md#anonymised-tickets) lose their texts.
 

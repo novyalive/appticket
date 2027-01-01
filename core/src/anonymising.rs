@@ -4,8 +4,10 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, rule};
@@ -17,6 +19,10 @@ use crate::triage::attributed_customer;
 pub const REQUESTER: &str = "Anonymised requester";
 /// What stands for an address that is gone.
 pub const ADDRESS: &str = "(anonymised)";
+
+/// Completes "only an agent with access to all customers can …": what goes, and what stays and has to be looked
+/// at, is on other customers' tickets too.
+pub(crate) const ANONYMISE: &str = "anonymise requesters";
 
 /// Refuses what would be added to an anonymised ticket.
 pub(crate) fn nothing_is_added<T>() -> Result<T> {
@@ -76,41 +82,63 @@ macro_rules! opened_the_ticket {
 }
 
 /// What anonymising a requester concerns, to be read before it is done.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+#[schema(as = AnonymisingPreview)]
 pub struct Extent {
-    /// The name to type to confirm it ([`name_to_type`]), as it is shown ([`shown`]).
+    /// The name to type to confirm it, on one line and without the characters that do not show: theirs or,
+    /// without one, their first address and, with neither, their identifier.
     pub name: String,
+    #[serde(skip)]
     customer: String,
+    /// When they departed from their customer; null while they have not, and it is refused.
+    #[serde(with = "time::serde::rfc3339::option")]
     departed_at: Option<OffsetDateTime>,
     /// Since when they are anonymised already, and nothing is left to do.
+    #[serde(with = "time::serde::rfc3339::option")]
     pub anonymised_at: Option<OffsetDateTime>,
-    /// How many tickets of theirs lose their texts.
-    tickets: i64,
-    /// Those of them that are not closed, for which it is refused, by number.
+    /// Their tickets that are not closed, for which it is refused, by number.
     not_closed: Vec<i64>,
-    /// The tickets of others that follow one of theirs, by number: such a ticket may have been opened with the
-    /// title of the one it follows, which stays.
-    follow_theirs: Vec<i64>,
     #[sqlx(skip)]
-    messages: Messages,
+    pub concerns: Concerns,
 }
 
-/// The messages on no ticket of theirs, and those not sent.
-#[derive(Debug, Default, sqlx::FromRow)]
-struct Messages {
-    /// The tickets of others that have messages of theirs, by number.
+/// What goes for good when someone is anonymised, and what stays and may say who they are. Tickets are given by
+/// number, in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = AnonymisingConcerns)]
+pub struct Concerns {
+    /// How many tickets of theirs lose their title and every text.
+    tickets: i64,
+    /// How many messages are emptied: those on their tickets, whoever wrote them, and those they wrote
+    /// elsewhere, on tickets of others or on none.
+    messages: i64,
+    /// How many internal notes are emptied, all on their tickets.
+    notes: i64,
+    /// The tickets of others that have messages of theirs: what others wrote there stays.
     on_tickets_of_others: Vec<i64>,
-    /// Their messages that wait in the inbox.
+    /// Their messages that wait in the inbox, and are discarded.
     waiting_in_the_inbox: i64,
     /// The e-mails to them, or on their tickets, that have not left yet and never will.
     not_sent: i64,
-    /// The tickets opened from an address of theirs that are not theirs any more, by number: their titles stay,
-    /// also when it is not known whose the address was.
-    opened_by_them: Vec<i64>,
+    /// The tickets of others whose title stays and may be of theirs: opened from an address of theirs, also
+    /// when it is not known whose it was, or following a ticket of theirs, whose title it may have.
+    titles_that_stay: Vec<i64>,
     /// The tickets of others with messages that stay, from or to an address of theirs, of when it is not known
     /// whose it was.
     unclear_on: Vec<i64>,
-    /// How many of these are on no ticket.
+    /// How many of these messages are on no ticket.
+    unclear_elsewhere: i64,
+}
+
+/// The part of [`Concerns`] that the messages on no ticket of theirs, and those not sent, tell.
+#[derive(sqlx::FromRow)]
+struct Messages {
+    on_tickets_of_others: Vec<i64>,
+    waiting_in_the_inbox: i64,
+    not_sent: i64,
+    /// The tickets opened from an address of theirs that are not theirs any more.
+    opened_by_them: Vec<i64>,
+    unclear_on: Vec<i64>,
     unclear_elsewhere: i64,
 }
 
@@ -143,22 +171,20 @@ fn to_type(name: &str, id: Uuid) -> String {
 
 /// What anonymising the requester concerns now.
 pub async fn extent(db: &PgPool, requester: Uuid) -> Result<Extent> {
-    let mut tx = db.begin().await?;
+    extent_in(&mut db.begin().await?, requester).await
+}
+
+async fn extent_in(tx: &mut Transaction<'_, Postgres>, requester: Uuid) -> Result<Extent> {
     let mut extent: Extent = sqlx::query_as(concat!(
         "SELECT ",
         name_to_type!(),
         " AS name, c.name AS customer, r.departed_at, r.anonymised_at,
-                (SELECT count(*) FROM tickets t
-                 WHERE t.requester_id = r.id AND t.anonymised_at IS NULL) AS tickets,
                 ARRAY(SELECT t.number FROM tickets t
-                      WHERE t.requester_id = r.id AND t.state <> 'closed' ORDER BY t.number) AS not_closed,
-                ARRAY(SELECT t.number FROM tickets t JOIN tickets f ON f.id = t.follows_id
-                      WHERE f.requester_id = r.id AND t.requester_id IS DISTINCT FROM r.id
-                            AND t.anonymised_at IS NULL) AS follow_theirs
+                      WHERE t.requester_id = r.id AND t.state <> 'closed' ORDER BY t.number) AS not_closed
          FROM requesters r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1"
     ))
     .bind(requester)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or(Error::NotFound("requester"))?;
     extent.name = to_type(&extent.name, requester);
@@ -166,8 +192,22 @@ pub async fn extent(db: &PgPool, requester: Uuid) -> Result<Extent> {
     if extent.anonymised_at.is_some() {
         return Ok(extent);
     }
-    let theirs = Theirs::of(&mut tx, &[requester]).await?;
-    extent.messages = sqlx::query_as(concat!(
+    let theirs = Theirs::of(tx, &[requester]).await?;
+    let own = tickets_of(tx, &[requester], &[]).await?;
+    let emptied = messages_to_empty(tx, &theirs, &own).await?;
+    let notes: i64 = sqlx::query_scalar("SELECT count(*) FROM notes WHERE ticket_id = ANY($1)")
+        .bind(&own)
+        .fetch_one(&mut **tx)
+        .await?;
+    // Such a ticket may have been opened with the title of the one it follows.
+    let follow_theirs: Vec<i64> = sqlx::query_scalar(
+        "SELECT t.number FROM tickets t JOIN tickets f ON f.id = t.follows_id
+         WHERE f.requester_id = $1 AND t.requester_id IS DISTINCT FROM $1 AND t.anonymised_at IS NULL",
+    )
+    .bind(requester)
+    .fetch_all(&mut **tx)
+    .await?;
+    let messages: Messages = sqlx::query_as(concat!(
         "SELECT coalesce(array_agg(DISTINCT number ORDER BY number) FILTER (
                     WHERE theirs AND inbound AND on_one_of_others), '{}') AS on_tickets_of_others,
                 count(*) FILTER (WHERE theirs AND inbound AND ticket_id IS NULL
@@ -180,7 +220,7 @@ pub async fn extent(db: &PgPool, requester: Uuid) -> Result<Extent> {
                     WHERE unclear AND on_one_of_others), '{}') AS unclear_on,
                 count(*) FILTER (WHERE unclear AND ticket_id IS NULL) AS unclear_elsewhere
          FROM (SELECT m.ticket_id, m.discarded_at, m.sent_at, m.sent_with, m.direction = 'inbound' AS inbound,
-                      t.number, t.requester_id IS NOT DISTINCT FROM $3 AS on_their_own,
+                      t.number, t.requester_id IS NOT DISTINCT FROM $3 AND m.announcement_id IS NULL AS on_their_own,
                       t.id IS NOT NULL AND t.requester_id IS DISTINCT FROM $3 AS on_one_of_others,
                       coalesce(",
         opened_the_ticket!(),
@@ -204,9 +244,28 @@ pub async fn extent(db: &PgPool, requester: Uuid) -> Result<Extent> {
     .bind(&theirs.addresses)
     .bind(&theirs.requesters)
     .bind(requester)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
+    let titles: BTreeSet<i64> = follow_theirs
+        .into_iter()
+        .chain(messages.opened_by_them)
+        .collect();
+    extent.concerns = Concerns {
+        tickets: own.len() as i64,
+        messages: emptied.len() as i64,
+        notes,
+        on_tickets_of_others: messages.on_tickets_of_others,
+        waiting_in_the_inbox: messages.waiting_in_the_inbox,
+        not_sent: messages.not_sent,
+        titles_that_stay: titles.into_iter().collect(),
+        unclear_on: messages.unclear_on,
+        unclear_elsewhere: messages.unclear_elsewhere,
+    };
     Ok(extent)
+}
+
+fn counted(count: i64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// The tickets `numbers`, as agents know them.
@@ -218,9 +277,7 @@ fn by_number(numbers: &[i64]) -> String {
 /// As the command line shows it before it is done.
 impl std::fmt::Display for Extent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let counted = |count: i64, one: &str, many: &str| {
-            format!("{count} {}", if count == 1 { one } else { many })
-        };
+        let concerns = &self.concerns;
         writeln!(f, "{}, a requester of {}", self.name, self.customer)?;
         writeln!(f, "What goes for good:")?;
         writeln!(
@@ -230,31 +287,28 @@ impl std::fmt::Display for Extent {
         write!(
             f,
             "- the title, the messages and the notes of {}",
-            counted(self.tickets, "ticket of theirs", "tickets of theirs")
+            counted(concerns.tickets, "ticket of theirs", "tickets of theirs")
         )?;
         let on = |numbers: &[i64]| {
             let many = numbers.len() as i64;
             let tickets = counted(many, "ticket of others", "tickets of others");
             format!("{tickets}: {}", by_number(numbers))
         };
-        let messages = &self.messages;
-        if !messages.on_tickets_of_others.is_empty() {
-            let tickets = on(&messages.on_tickets_of_others);
+        if !concerns.on_tickets_of_others.is_empty() {
+            let tickets = on(&concerns.on_tickets_of_others);
             write!(f, "\n- what they wrote on {tickets}")?;
         }
-        if messages.waiting_in_the_inbox > 0 {
-            let waiting = counted(messages.waiting_in_the_inbox, "message", "messages");
+        if concerns.waiting_in_the_inbox > 0 {
+            let waiting = counted(concerns.waiting_in_the_inbox, "message", "messages");
             write!(f, "\n- {waiting} of theirs waiting in the inbox, discarded")?;
         }
-        if messages.not_sent > 0 {
-            let emails = counted(messages.not_sent, "e-mail", "e-mails");
+        if concerns.not_sent > 0 {
+            let emails = counted(concerns.not_sent, "e-mail", "e-mails");
             write!(f, "\n- {emails} not sent yet, which will not be")?;
         }
-        let titles: BTreeSet<i64> = self.follow_theirs.iter().copied().collect();
-        let titles = &titles | &messages.opened_by_them.iter().copied().collect();
-        let titles: Vec<i64> = titles.into_iter().collect();
-        let unclear = !messages.unclear_on.is_empty() || messages.unclear_elsewhere > 0;
-        let with_others = !messages.on_tickets_of_others.is_empty();
+        let titles = &concerns.titles_that_stay;
+        let unclear = !concerns.unclear_on.is_empty() || concerns.unclear_elsewhere > 0;
+        let with_others = !concerns.on_tickets_of_others.is_empty();
         if with_others || !titles.is_empty() || unclear {
             write!(f, "\nWhat stays, and may say who they are:")?;
         }
@@ -264,7 +318,7 @@ impl std::fmt::Display for Extent {
         if !titles.is_empty() {
             let many = titles.len() as i64;
             let tickets = counted(many, "ticket of others", "tickets of others");
-            let numbers = by_number(&titles);
+            let numbers = by_number(titles);
             write!(
                 f,
                 "\n- the title of {tickets}, opened from an address of theirs or following a ticket of theirs: \
@@ -273,11 +327,11 @@ impl std::fmt::Display for Extent {
         }
         if unclear {
             let mut where_they_are = Vec::new();
-            if !messages.unclear_on.is_empty() {
-                where_they_are.push(format!("on {}", on(&messages.unclear_on)));
+            if !concerns.unclear_on.is_empty() {
+                where_they_are.push(format!("on {}", on(&concerns.unclear_on)));
             }
-            if messages.unclear_elsewhere > 0 {
-                where_they_are.push(format!("{} on no ticket", messages.unclear_elsewhere));
+            if concerns.unclear_elsewhere > 0 {
+                where_they_are.push(format!("{} on no ticket", concerns.unclear_elsewhere));
             }
             let where_they_are = where_they_are.join(", and ");
             write!(
@@ -286,6 +340,21 @@ impl std::fmt::Display for Extent {
             )?;
         }
         Ok(())
+    }
+}
+
+/// In short, for whoever confirmed something else.
+impl std::fmt::Display for Concerns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let others = self.on_tickets_of_others.len() as i64;
+        write!(
+            f,
+            "{} of theirs, {}, {} and {} with messages of theirs",
+            counted(self.tickets, "ticket", "tickets"),
+            counted(self.messages, "message", "messages"),
+            counted(self.notes, "note", "notes"),
+            counted(others, "ticket of others", "tickets of others"),
+        )
     }
 }
 
@@ -328,12 +397,14 @@ pub enum Done {
 }
 
 /// Anonymises the requester with all their tickets, as whoever typed `name` asks: refused, with nothing
-/// changed, when it is not theirs ([`Extent::name`]). The entry of the record has their identifier only.
+/// changed, when it is not theirs ([`Extent::name`]), and when it concerns something else than `seen`, if they
+/// confirm what they saw: then the error says what it is now. The entry of the record has their identifier only.
 pub async fn requester(
     db: &PgPool,
     recording: Recording<'_>,
     id: Uuid,
     name: &str,
+    seen: Option<&Concerns>,
 ) -> Result<Done> {
     let mut tx = db.begin().await?;
     let read = async |tx: &mut Transaction<'_, Postgres>| -> Result<(String, bool)> {
@@ -355,6 +426,14 @@ pub async fn requester(
         return rule(
             "that is not the requester's name, which is to be typed as shown: nothing was changed",
         );
+    }
+    if let Some(seen) = seen {
+        // Held first, so that what is compared is what `anonymise`, which holds the same, then finds.
+        let held = hold(&mut tx, &[id], &[]).await?;
+        let now = extent_in(&mut tx, id).await?.concerns;
+        if held.is_some() && now != *seen {
+            return Err(Error::AnonymisingChanged(now));
+        }
     }
     if !anonymise(&mut tx, recording.clock.now(), &[id], &[]).await? {
         // Anonymised meanwhile, or merged into another, where all that was theirs is now: not found.
@@ -455,6 +534,29 @@ pub(crate) async fn anonymise(
     requesters: &[Uuid],
     tickets: &[Uuid],
 ) -> Result<bool> {
+    let Some(held) = hold(tx, requesters, tickets).await? else {
+        return Ok(false);
+    };
+    empty(tx, at, held).await?;
+    Ok(true)
+}
+
+/// What [`anonymise`] empties, held so that nothing of it changes meanwhile.
+struct Held {
+    theirs: Theirs,
+    /// Their tickets, and those anonymised alone.
+    own: Vec<Uuid>,
+    /// The tickets of others with messages of theirs.
+    of_others: Vec<Uuid>,
+}
+
+/// Holds what [`anonymise`] is to empty, and ends the sign-ins of `requesters`; none when all of it is
+/// anonymised already. Refused as it is.
+async fn hold(
+    tx: &mut Transaction<'_, Postgres>,
+    requesters: &[Uuid],
+    tickets: &[Uuid],
+) -> Result<Option<Held>> {
     // In the order of `advisory_locks`. What is locked first is known by reading it, and read again once
     // those after are held.
     let theirs = Theirs::of(tx, requesters).await?;
@@ -466,9 +568,21 @@ pub(crate) async fn anonymise(
     let own = tickets_of(tx, &requesters, tickets).await?;
     let of_others = lock_tickets(tx, &theirs, &own).await?;
     if requesters.is_empty() && own.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
+    Ok(Some(Held {
+        theirs,
+        own,
+        of_others,
+    }))
+}
 
+async fn empty(tx: &mut Transaction<'_, Postgres>, at: OffsetDateTime, held: Held) -> Result<()> {
+    let Held {
+        theirs,
+        own,
+        of_others,
+    } = held;
     // A ticket is written once (`advisory_locks`). What an agent is writing may quote what goes, on the
     // tickets of others too: it is refused, as after a passage is removed.
     sqlx::query(
@@ -498,8 +612,7 @@ pub(crate) async fn anonymise(
         .execute(&mut **tx)
         .await?;
     empty_requesters(tx, at, &theirs).await?;
-    remove_events(tx, &emptied).await?;
-    Ok(true)
+    remove_events(tx, &emptied).await
 }
 
 /// The tickets of `requesters` and those of `tickets` that are not anonymised yet.

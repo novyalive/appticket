@@ -21,7 +21,7 @@ use crate::clock::Clock;
 use crate::security_record::Recording;
 use crate::testing;
 
-const HOLD_TICKET: &str = "SELECT 1 FROM tickets WHERE id = $1 FOR UPDATE";
+pub(super) const HOLD_TICKET: &str = "SELECT 1 FROM tickets WHERE id = $1 FOR UPDATE";
 const HOLD_REQUESTER: &str = "SELECT 1 FROM requesters WHERE id = $1 FOR UPDATE";
 
 /// Anonymises the ticket alone, as an answer of the API is given to [`crossed`].

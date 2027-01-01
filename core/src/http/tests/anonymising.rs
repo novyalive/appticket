@@ -447,7 +447,7 @@ async fn every_column_is_known(db: PgPool) {
 /// Ada's history with the help desk, with [`TELLING`] in all that tells of her and in every text of her
 /// tickets, and nowhere else; and she departed, every ticket of hers closed. Gives her two tickets and
 /// Bo's.
-async fn history(desk: &Desk) -> [i64; 3] {
+pub(super) async fn history(desk: &Desk) -> [i64; 3] {
     let Desk { db, marco, .. } = desk;
     let kinds = [crate::addons::MESSAGE_RECEIVED.to_owned()];
     let line = Recording::command_line();
@@ -686,7 +686,7 @@ async fn nothing_is_left_of_a_requester(db: PgPool) {
 
 impl Desk {
     /// The entries of the activity record of requesters anonymised.
-    async fn recorded(&self) -> Vec<Value> {
+    pub(super) async fn recorded(&self) -> Vec<Value> {
         let page = "/api/admin/security-record?kind=requester.anonymised";
         self.marco.get(page).await["entries"]
             .as_array()

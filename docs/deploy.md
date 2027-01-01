@@ -844,8 +844,9 @@ addresses and details go for good, with the title, the messages and the notes of
 statistics stay as they are. Nobody can undo it, and nobody can tell afterwards who they were
 ([what goes and what stays](domain-rules.md#anonymising)).
 
-First an agent closes their tickets and marks them as departed on their page
-([Requesters](guide/customers-and-assets.md#requesters)). Then run the command with one of their addresses, or
+An agent who manages personal data does it from the requester's page
+([Personal data](guide/personal-data.md), which also says what to do when a person asks for it). From the
+command line, an agent first closes their tickets and marks them as departed on their page. Then run the command with one of their addresses, or
 with their identifier, the last part of the address of their page:
 
 ```sh
@@ -884,8 +885,8 @@ This cannot be undone. To go on, type their name:
 - It is refused, with the reason, for somebody who has not departed or who has a ticket that is not closed.
 - It is done all at once: if it stops midway nothing has changed, and you run it again. Run again after it is
   done, with the identifier, it says so and changes nothing.
-- The [activity record](guide/administration.md#activity-record) says that the command line anonymised a
-  requester, when, and their identifier.
+- The [activity record](guide/administration.md#activity-record) says that the command line, or which
+  agent, anonymised a requester, when, and their identifier.
 - PostgreSQL keeps in its files what was overwritten, and samples of it for its planner, until it cleans up, which
   it does by itself sooner or later. To have it done at once, run `VACUUM (ANALYZE);` in the help desk's
   database afterwards, with the user the core connects as.

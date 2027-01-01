@@ -164,7 +164,7 @@ pub async fn requester(
             typed
         }
     };
-    let done = crate::anonymising::requester(db, Recording::command_line(), id, &name)
+    let done = crate::anonymising::requester(db, Recording::command_line(), id, &name, None)
         .await
         .map_err(fail)?;
     writeln!(
