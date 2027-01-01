@@ -7,9 +7,10 @@
 # pull request, and then scripts/check-bills-of-materials.sh.
 #
 # Usage:
-#   bash scripts/bills-of-materials.sh VERSION DIRECTORY OUTDIR
+#   bash scripts/bills-of-materials.sh VERSION DIRECTORY REGISTRY OUTDIR
 #
-# DIRECTORY has <image>.tar for each image, in the OCI format. OUTDIR gets a file for each platform
+# DIRECTORY has <image>.tar for each image, in the OCI format; REGISTRY is where a release publishes
+# them, such as ghcr.io/novyalive, by which each bill of materials names its image. OUTDIR gets a file for each platform
 # of each, hd-core-VERSION-amd64.spdx.json and so on, which names the image's digest for that
 # platform: its content is what the digest is of.
 #
@@ -23,13 +24,14 @@ set -euo pipefail
 
 syft_image=docker.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
 
-if [ $# -ne 3 ] || [[ "$1" == -* ]]; then
-  echo "usage: $0 VERSION DIRECTORY OUTDIR" >&2
+if [ $# -ne 4 ] || [[ "$1" == -* ]]; then
+  echo "usage: $0 VERSION DIRECTORY REGISTRY OUTDIR" >&2
   exit 2
 fi
 version=$1
 directory=$2
-out=$3
+registry=$3
+out=$4
 engine=${CONTAINER_ENGINE:-docker}
 # shellcheck source=scripts/images.sh
 source "$(dirname "$0")/images.sh"
@@ -44,13 +46,13 @@ done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# The tool has no capability, not even that of reading what its user may not.
+# The tool has no right to read what its user may not.
 chmod 755 "$work"
 mkdir -p "$out"
 
 for image in "${images[@]}"; do
   archive=$directory/$image.tar
-  for architecture in amd64 arm64; do
+  for architecture in "${architectures[@]}"; do
     name=$image-$version-$architecture
     # The digest of the image for this platform, which its bill of materials says it is of.
     digest=$(skopeo inspect --raw "oci-archive:$archive" | jq -er --arg architecture "$architecture" \
@@ -61,10 +63,9 @@ for image in "${images[@]}"; do
     mkdir -m 777 "$work/$name.out"
     skopeo copy --quiet --preserve-digests --override-os linux --override-arch "$architecture" \
       "oci-archive:$archive" "oci:$work/$name:$version" || fail "$archive cannot be read for linux/$architecture"
-    "$engine" run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
-      --security-opt no-new-privileges -e SYFT_CHECK_FOR_APP_UPDATE=false \
+    "$engine" run --rm --network none "${sandbox[@]}" -e SYFT_CHECK_FOR_APP_UPDATE=false \
       -e SYFT_FILE_METADATA_SELECTION=none -v "$work/$name:/image:ro" -v "$work/$name.out:/out" \
-      "$syft_image" scan oci-dir:/image --quiet --source-name "ghcr.io/novyalive/$image" \
+      "$syft_image" scan oci-dir:/image --quiet --source-name "$registry/$image" \
       --source-version "$version" --output spdx-json=/out/bill.json \
       || fail "there is no bill of materials of $archive for linux/$architecture"
     # What Syft writes is made valid SPDX, and a bill of packages:
@@ -90,6 +91,6 @@ for image in "${images[@]}"; do
     mv "$work/$name.spdx.json" "$out/$name.spdx.json"
     rm -rf "${work:?}/$name"
     echo "bills-of-materials: $out/$name.spdx.json, $(jq '.packages | length' "$out/$name.spdx.json") packages," \
-      "of ghcr.io/novyalive/$image@$digest"
+      "of $registry/$image@$digest"
   done
 done

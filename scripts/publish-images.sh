@@ -2,14 +2,14 @@
 # Publishes the four images to a registry, each for amd64 and arm64, under a release's version. It
 # builds nothing: it copies the archives that were built and scanned before
 # (.github/workflows/images.yml), so that what is published is what was scanned, and checks that the
-# registry has them with the same digest. With --latest it moves `latest` to a version that is there,
-# which a release does once the signatures of everything it has published are verified; a pre-release
-# (1.2.3-rc.1) moves nothing. The release workflow runs it (.github/workflows/release.yml) and CI runs
+# registry has them with the same digest. With --latest it moves `latest` to those same images, by
+# their digests, which a release does once the signatures of everything it has published are verified; a
+# pre-release (1.2.3-rc.1) moves nothing. The release workflow runs it (.github/workflows/release.yml) and CI runs
 # it against a throwaway registry (scripts/test-publish-images.sh).
 #
 # Usage:
 #   bash scripts/publish-images.sh [--plain-http] VERSION DIRECTORY REGISTRY
-#   bash scripts/publish-images.sh --latest [--plain-http] VERSION REGISTRY
+#   bash scripts/publish-images.sh --latest [--plain-http] VERSION DIGESTS REGISTRY
 #
 # DIRECTORY has <image>.tar for each image, in the OCI format; REGISTRY is where they go, such as
 # ghcr.io/novyalive, which gives ghcr.io/novyalive/hd-core:VERSION. Log in first, with docker or
@@ -17,7 +17,9 @@
 # missing, cannot be read or lacks a platform, nor when the registry has VERSION already with another
 # image: a version that someone may have installed does not change. The same images go through again, so
 # a run that stopped halfway can go on. On GitHub it gives its step the output `digests`, the digest of
-# each image by its name, for the jobs that sign them. Needs skopeo, which GitHub's runners have, and jq.
+# each image by its name ({"hd-core": "sha256:...", ...}), for the jobs that sign and verify them. DIGESTS
+# is that, and --latest moves nothing when VERSION is another image in the registry by then. Needs
+# skopeo, which GitHub's runners have, and jq.
 set -euo pipefail
 
 latest=
@@ -30,13 +32,13 @@ if [ "${1:-}" = --plain-http ]; then
   plain_http=(tls-verify=false)
   shift
 fi
-if [ $# -ne $((latest ? 2 : 3)) ] || [[ "$1" == -* ]]; then
-  echo "usage: $0 [--plain-http] VERSION DIRECTORY REGISTRY | --latest [--plain-http] VERSION REGISTRY" >&2
+if [ $# -ne 3 ] || [[ "$1" == -* ]]; then
+  echo "usage: $0 [--plain-http] VERSION DIRECTORY REGISTRY | --latest [--plain-http] VERSION DIGESTS REGISTRY" >&2
   exit 2
 fi
 version=$1
 directory=$2
-registry=${*: -1}
+registry=$3
 # shellcheck source=scripts/images.sh
 source "$(dirname "$0")/images.sh"
 
@@ -67,11 +69,16 @@ if [ -n "$latest" ]; then
     echo "publish-images: $version is a pre-release: latest stays as it is"
     exit 0
   fi
-  # All of them are there before any moves.
+  # All of them are as they were published before any moves.
   for image in "${images[@]}"; do
-    skopeo inspect --raw "${plain_http[@]/#/--}" "docker://$registry/$image:$version" > /dev/null \
+    digests[$image]=$(jq -er --arg image "$image" \
+      '.[$image] | capture("^sha256:(?<digest>[0-9a-f]{64})$").digest' <<< "$2") \
+      || refuse "the digest of $image is not given: latest stays as it is"
+    published=$(digest_of "docker://$registry/$image:$version" "${plain_http[@]/#/--}") \
       || refuse "the registry does not have $registry/$image:$version: latest stays as it is"
-    digests[$image]=$(digest_of "docker://$registry/$image:$version" "${plain_http[@]/#/--}")
+    [ "$published" = "${digests[$image]}" ] \
+      || refuse "$registry/$image:$version is sha256:$published, and not sha256:${digests[$image]}, which was" \
+        "published and verified: latest stays as it is"
   done
   for image in "${images[@]}"; do
     publish "$image" "docker://$registry/$image@sha256:${digests[$image]}" latest "${plain_http[@]/#/--src-}"
@@ -85,9 +92,9 @@ for image in "${images[@]}"; do
   platforms=$(skopeo inspect --raw "oci-archive:$archive" \
     | jq -r '[.manifests[]?.platform | "\(.os)/\(.architecture)"] | join(" ")') \
     || refuse "$archive cannot be read: nothing is published"
-  for platform in linux/amd64 linux/arm64; do
-    [[ " $platforms " == *" $platform "* ]] \
-      || refuse "$archive lacks $platform: nothing is published"
+  for architecture in "${architectures[@]}"; do
+    [[ " $platforms " == *" linux/$architecture "* ]] \
+      || refuse "$archive lacks linux/$architecture: nothing is published"
   done
   digests[$image]=$(digest_of "oci-archive:$archive")
 done

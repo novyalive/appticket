@@ -17,7 +17,10 @@
 # - an image that a script in scripts/ runs on what is published, as the scanner of
 #   scripts/scan-images.sh, which the script names in a variable of its own, <name>_image=, to a
 #   digest; so is the one of a default, ${NAME:-image}. One that whoever runs the script has to give,
-#   ${1:?...}, is theirs.
+#   ${1:?...}, is theirs;
+# - a tool that such a script downloads, as the one of scripts/check-bills-of-materials.sh, which the
+#   script names in a variable of its own, <name>_url=, to a checksum beside it, <name>_sha256=. That the
+#   script compares it, this cannot tell.
 #
 # It reads the workflows in .github/workflows, every action.yml and every file named as a Dockerfile
 # or Containerfile, as git lists them. A stage of the same Dockerfile and an action of this
@@ -296,7 +299,7 @@ done
 
 for file in "${files[@]}"; do
   [[ "$file" =~ ^scripts/[^/]+\.sh$ && "$file" != scripts/test-* && -f "$file" ]] || continue
-  grep -qE '^ *((readonly|local|export) +)?[a-z_]+_image=' "$file" || continue
+  grep -qE '^ *((readonly|local|export) +)?[a-z_]+_(image|url)=' "$file" || continue
   output=$(awk "$image_check"'
     { sub(/\r$/, "") }
     /^ *((readonly|local|export) +)?[a-z_]+_image=/ {
@@ -308,6 +311,18 @@ for file in "${files[@]}"; do
       sub(/["\047 \t;].*$/, "")
       found(FNR, image_problem($0))
     }
+    /^ *((readonly|local|export) +)?[a-z_]+_(url|sha256)=/ {
+      name = $0
+      sub(/=.*$/, "", name)
+      sub(/^.* /, "", name)
+      value = substr($0, index($0, "=") + 1)
+      gsub(/["\047]/, "", value)
+      sub(/[ \t;].*$/, "", value)
+      if (sub(/_url$/, "", name)) address[name] = FNR
+      else if (sub(/_sha256$/, "", name) && is_hex(value, 64)) checksum[name] = 1
+    }
+    END { for (name in address) if (!(name in checksum))
+      found(address[name], name "_url is not fixed to its checksum: write " name "_sha256=... beside it") }
   ' "./$file")
   while IFS= read -r line; do
     [ -z "$line" ] || problem "$line"

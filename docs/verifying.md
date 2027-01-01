@@ -20,7 +20,12 @@ There is no key to fetch or to trust: each says which repository, workflow, tag 
 GitHub vouches for it. They are kept on GitHub, and those of the images and of the chart beside them in the
 registry too.
 
-A release runs the commands of this page on itself, and comes out only when they all succeed.
+Before it comes out, a release runs on itself the commands of these sections:
+[The images](#the-images), [The chart](#the-chart), [The Compose archive](#the-compose-archive),
+[The signatures in the registry](#the-signatures-in-the-registry),
+[Without access to the internet](#without-access-to-the-internet) but for the copy to your registry, and
+[The bills of materials](#the-bills-of-materials), for every image and platform, but for the scan with Grype. When
+one of them fails, the release stops. The others are for what you have installed.
 
 ## Before you begin
 
@@ -120,6 +125,17 @@ and [Kyverno](https://kyverno.io/docs/policy-types/image-validating-policy/). As
 things: the repository, the workflow and the tag. The other images that the chart runs, such as PostgreSQL,
 are not this project's and do not have its signatures.
 
+### The signatures in the registry
+
+Those tools read the signatures that are in the registry beside the images and the chart, not those on GitHub.
+This checks that they are there, and that they say the same:
+
+```sh
+for name in hd-core hd-assistant hd-zabbix hd-meshcentral charts/hd; do
+  signed "oci://ghcr.io/novyalive/$name:$version" --bundle-from-oci
+done
+```
+
 ## With Compose
 
 Check the archive before you unpack it and the images before `docker compose up`, as above. To check the
@@ -197,12 +213,13 @@ They are files of the [GitHub release](https://github.com/novyalive/appticket/re
 signed "hd-core-$version-amd64.spdx.json"
 ```
 
-The signature of the image holds it too, and this writes it from there, into `hd-core-amd64.json`:
+The signature of the image holds it too, and this writes it from there, into `hd-core-amd64.json`, or fails when
+the image is not signed with it:
 
 ```sh
 signed "oci://ghcr.io/novyalive/hd-core:$version" \
   --predicate-type https://spdx.dev/Document/v2.3 --format json \
-  --jq "[.[].verificationResult.statement.predicate | select(.name == \"hd-core-$version-amd64\")][0]" \
+  --jq "[.[].verificationResult.statement.predicate | select(.name == \"hd-core-$version-amd64\")][0] // error(\"not signed\")" \
   > hd-core-amd64.json
 ```
 

@@ -269,6 +269,11 @@ jobs:
         run: bash scripts/node-version.sh
       - name: The checks on versions, tested
         run: bash scripts/test-fixed-versions.sh
+      # Only the jobs of a release that sign may sign, and nothing is announced before it is verified.
+      - name: The jobs of a release and their rights
+        run: bash scripts/release-jobs.sh
+      - name: The check on the jobs of a release, tested
+        run: bash scripts/test-release-jobs.sh
       # The README and the install guides say which version to install and where its guide is.
       - name: The guides' versions
         run: bash scripts/guide-versions.sh
@@ -567,7 +572,9 @@ jobs:
     uses: ./.github/workflows/images.yml
     with:
       tag: v0.0.0-ci
+      registry: ghcr.io/novyalive
       show-only: true
+      cache: true
 
   # Publishing the images, without a release: the script that a release runs (release.yml) copies the
   # images that the job above built and scanned to a throwaway registry, and the weekly scan
@@ -601,9 +608,8 @@ jobs:
           path: ${{ runner.temp }}/bills-of-materials
       - run: bash scripts/test-bills-of-materials.sh 0.0.0-ci "$RUNNER_TEMP/bills-of-materials"
 
-  # What stands between a release and its announcement: the jobs of release.yml and what they may do,
-  # and the commands of docs/verifying.md, on what another project has signed. Nothing is signed here:
-  # that needs the identity of a release.
+  # What stands between a release and its announcement: the commands of docs/verifying.md, on what other
+  # projects have signed. Nothing is signed here: that needs the identity of a release.
   verify-release:
     runs-on: ubuntu-latest
     steps:

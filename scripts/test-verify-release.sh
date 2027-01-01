@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Tests what stands between a release and its announcement: the jobs of .github/workflows/release.yml,
-# in which order they are and what each may do, and scripts/verify-release.sh, which runs the commands
-# of docs/verifying.md.
+# Tests scripts/verify-release.sh, which runs the commands of docs/verifying.md on a release before it
+# is announced.
 #
 # Nothing of this repository can be signed outside a release, which alone has the identity for it. So
-# the commands run here on what another project has signed in the same way, an image of GoReleaser's
-# release 2.20.7: with that project's name in the place of this one's they have to accept it, and with
-# anything else, this project's name to begin with, to refuse it. Only the part on the bills of
-# materials, which that project does not sign, has a gh played here.
+# the commands run here on what other projects have signed in the same way: with their names in the place
+# of this one's they have to accept it, and with anything else, this project's name to begin with, to
+# refuse it. What is real and what is played:
+# - the signatures on GitHub, with and without access to the internet: an image of GoReleaser's release
+#   2.20.7, which stands for each of our images and, as a file, for the chart and the Compose archive. The
+#   copy of the image and the chart's download are played, and so is what the version names in the registry;
+# - the signatures in the registry, and a bill of materials in the signature of an image: an image of
+#   Fission's release 1.27.0, whose signatures have both, with nothing played;
+# - the comparison of the bills of materials with the files that a release attaches, for each image and
+#   platform: a gh played here gives the signatures. Theirs have one bill each, attached to nothing.
 #
 # Usage:
 #   bash scripts/test-verify-release.sh
@@ -22,56 +27,6 @@ trap 'rm -rf "$work"' EXIT
 source "$root/scripts/cases.sh"
 # shellcheck source=scripts/images.sh
 source "$root/scripts/images.sh"
-
-# The workflow: what each job needs, by way of others too, and what it may write.
-awk '
-  /^ *#/ { next }
-  /^jobs:/ { jobs = 1; next }
-  !jobs { next }
-  /^  [a-z-]+:/ { job = $1; sub(/:$/, "", job); print job, "is"; next }
-  /^    needs:/ { sub(/^    needs: */, ""); gsub(/[][,]/, " "); n = split($0, word, " ")
-    for (i = 1; i <= n; i++) print job, "needs", word[i] }
-  /^      [a-z-]+: *write/ { sub(/:/, "", $1); print job, "writes", $1 }
-' "$root/.github/workflows/release.yml" > "$work/jobs"
-# waits JOB FOR: whether JOB needs FOR, by way of others too.
-waits() {
-  local needed
-  for needed in $(awk -v job="$1" '$1 == job && $2 == "needs" { print $3 }' "$work/jobs"); do
-    if [ "$needed" = "$2" ] || waits "$needed" "$2"; then return 0; fi
-  done
-  return 1
-}
-signing=$(awk '$2 == "writes" && ($3 == "id-token" || $3 == "attestations") { print $1 }' "$work/jobs" | sort -u)
-[ "$(paste -sd ' ' - <<< "$signing")" = "sign-chart sign-files sign-images" ] \
-  || problem "the jobs that may sign are: $signing"
-for job in $signing; do
-  grep -q "^$job writes id-token$" "$work/jobs" && grep -q "^$job writes attestations$" "$work/jobs" \
-    || problem "$job lacks one of the two rights"
-  waits verify "$job" || problem "verify does not wait for $job"
-done
-if grep -lE '^ *(id-token|attestations): *write' "$root"/.github/workflows/*.yml \
-  | grep -vE '/(release|docs-site)\.yml$'; then problem "another workflow may sign"; fi
-if grep -E '^ *attestations: *write' "$root/.github/workflows/docs-site.yml"; then problem "docs-site.yml may sign"; fi
-if grep -hE '^permissions: *write-all|^ *permissions: *write-all' "$root"/.github/workflows/*.yml; then
-  problem "a workflow may write everything"
-fi
-finish "only the jobs of a release that sign may sign"
-
-[ "$(awk '$2 == "writes" && $3 == "contents" { print $1 }' "$work/jobs")" = release ] \
-  || problem "the GitHub release is not made by the job release alone"
-for job in latest release docs-site; do
-  waits "$job" verify || problem "$job does not wait for verify"
-done
-waits chart sign-images || problem "the chart comes out before the images it runs are signed"
-if grep -q "^verify writes" "$work/jobs"; then problem "verify may write"; fi
-if grep -E '^    if:.*(always|failure|cancelled) *\(|continue-on-error' "$root/.github/workflows/release.yml"; then
-  problem "a job goes on although one before it failed"
-fi
-finish "a release whose verification fails is not announced, nor the latest"
-
-[ "$(grep -E '^        image: \[' "$root/.github/workflows/release.yml" | tr -d ' ')" \
-  = "image:[$(IFS=,; echo "${images[*]}")]" ] || problem "sign-images does not sign ${images[*]}"
-finish "every image is signed"
 
 # What GoReleaser signed: its image, whose list of platforms, as a file, has the same digest.
 version=2.20.7
@@ -91,6 +46,8 @@ last=${*: -1}
 case "$*" in
   "copy --all --preserve-digests docker://"*) cp "$INDEX" "$(sed 's/^oci-archive://' <<< "$last")" ;;
   "inspect --raw oci-archive:"*) cat "${last#oci-archive:}" ;;
+  # What the version names in the registry.
+  "inspect --raw docker://ghcr.io/"*) cat "${TAGGED:-$INDEX}" ;;
   *) echo "skopeo $* is not played here" >&2; exit 1 ;;
 esac
 SKOPEO
@@ -100,6 +57,7 @@ cat > "$work/bin/helm" <<'HELM'
 HELM
 chmod +x "$work/bin/skopeo" "$work/bin/helm"
 export INDEX="$work/index"
+echo "${image%:*}@sha256:$(sha256sum "$work/index" | cut -d ' ' -f 1)" > "$work/published"
 
 # start CASE GUIDE VERSION FILE SECTION...: verifies, beside the others, a release whose Compose archive is
 # FILE.
@@ -110,7 +68,7 @@ start() {
   cp "$file" "$work/$name/hd-compose-$of.tar.gz"
   {
     status=0
-    PATH="$work/bin:$PATH" GUIDE="$guide" bash "$root/scripts/verify-release.sh" "$of" "$work/$name" "$@" \
+    PATH="$work/bin:$PATH" GUIDE="$guide" bash "$root/scripts/verify-release.sh" "$of" "$work/$name" "$work/published" "$@" \
       > "$work/$name.output" 2>&1 || status=$?
     echo "$status" > "$work/$name.status"
   } &
@@ -138,6 +96,46 @@ sed -E "/attestation download|docker:/ { s#novyalive/appticket#goreleaser/gorele
   s#ghcr\.io/novyalive/[a-z\$/-]*:\\\$version#ghcr.io/goreleaser/goreleaser:v\$version#g }" \
   "$root/docs/verifying.md" > "$work/foreign.md"
 start foreign "$work/foreign.md" "$version" "$work/index" "Without access to the internet"
+TAGGED="$work/changed.file" start moved "$work/theirs.md" "$version" "$work/index" "The Compose archive"
+# What is signed in the registry and with a bill of materials: an image of Fission's.
+fission=ghcr.io/fission/fission-bundle:v1.27.0
+skopeo inspect --raw "docker://$fission" > "$work/fission.index"
+echo "${fission%:*}@sha256:$(sha256sum "$work/fission.index" | cut -d ' ' -f 1)" > "$work/fission.published"
+sed -e 's#novyalive/appticket#fission/fission#g' -e 's#/release\.yml#/release.yaml#g' \
+  -e "s#ghcr\.io/novyalive/[a-z\$/-]*:\\\$version#${fission%:*}:v\$version#g" \
+  "$root/docs/verifying.md" > "$work/fission.md"
+mkdir "$work/fission"
+touch "$work/fission/none"
+registry() {
+  TAGGED="$work/fission.index" PATH="$work/bin:$PATH" GUIDE="$1" bash "$root/scripts/verify-release.sh" 1.27.0 \
+    "$work/fission" "$work/fission.published" "The signatures in the registry" > "$work/$2.output" 2>&1 \
+    && echo 0 > "$work/$2.status" || echo $? > "$work/$2.status"
+}
+registry "$work/fission.md" registry &
+# GoReleaser's are on GitHub only.
+start github "$work/theirs.md" "$version" "$work/index" "The signatures in the registry"
+# The command that writes the bill of materials, as the page has it after what it begins with.
+block() {
+  awk -v has="$1" '
+    { sub(/\r$/, "") }
+    /^```sh$/ { inside = 1; text = ""; next }
+    /^```$/ && inside { if (index(text, has)) { printf "%s", text; n++ }; inside = 0; next }
+    inside { text = text $0 "\n" }
+    END { exit n != 1 }' "$work/fission.md"
+}
+# bill NAME DIRECTORY: runs it for the bill of materials called NAME; theirs is called ".".
+bill() {
+  mkdir "$work/$2"
+  {
+    echo 'set -euo pipefail'
+    block 'signed() {' | sed 's/^version=.*/version=1.27.0/'
+    block '> hd-core-amd64.json' | sed "s#hd-core-\$version-amd64#$1#"
+  } > "$work/$2.sh"
+  (cd "$work/$2" && bash "$work/$2.sh") > "$work/$2.output" 2>&1 && echo 0 > "$work/$2.status" \
+    || echo $? > "$work/$2.status"
+}
+bill . their-bill &
+bill another no-bill &
 wait
 
 ends theirs 0 "says that $version is what its release has built" "the page's commands accept what a release has signed"
@@ -150,6 +148,13 @@ ends changed 1 "HTTP 404: Not Found" "a file that was changed is refused"
 ends workflow 1 "verifying with issuer" "what another workflow has signed is refused"
 ends tag 1 "expected SourceRepositoryRef to be refs/tags/v2.20.6" "what is signed for another version is refused"
 ends foreign 1 "verifying with issuer" "the signature of another repository, carried along, is refused"
+ends moved 1 "and not sha256:" "a version that is another image in the registry than the one published is refused"
+ends registry 0 "says that 1.27.0 is what its release has built" "the signatures in the registry are accepted"
+ends github 1 "no attestations found" "what is signed on GitHub and not in the registry is refused there"
+jq -e '.spdxVersion == "SPDX-2.3" and (.packages | length > 100)' "$work/their-bill/hd-core-amd64.json" > /dev/null \
+  || problem "what it writes is not a bill of materials"
+ends their-bill 0 "" "the page's command writes the bill of materials that an image is signed with"
+ends no-bill 1 "not signed" "and fails when the image is not signed with that one"
 
 # The bills of materials, with a gh that gives what $work/played has as the image's signature.
 cat > "$work/bin/gh" <<'GH'
@@ -160,6 +165,7 @@ case "$*" in
   *"verify oci://"*"--predicate-type https://spdx.dev/Document/v2.3 --format json"*)
     while [ "$1" != --jq ]; do shift; done
     jq -s '[.[] | {verificationResult: {statement: {predicate: .}}}]' "$PLAYED"/* | jq "$2" ;;
+  "attestation verify oci://ghcr.io/goreleaser/goreleaser@"*) ;;
   "attestation verify "*.spdx.json" "*) [ -f "$3" ] ;;
   *) exit 1 ;;
 esac
@@ -168,7 +174,7 @@ chmod +x "$work/bin/gh"
 export PLAYED="$work/played"
 mkdir "$work/bills"
 for image in "${images[@]}"; do
-  for architecture in amd64 arm64; do
+  for architecture in "${architectures[@]}"; do
     name=$image-1.2.3-$architecture
     jq -n --arg name "$name" '{$name, packages: [{name: "libssl3t64", versionInfo: "3.5.4"}]}' \
       > "$work/bills/$name.spdx.json"
@@ -177,19 +183,31 @@ for image in "${images[@]}"; do
 done
 bills() {
   echo 0 > "$work/bills.status"
-  PATH="$work/bin:$PATH" bash "$root/scripts/verify-release.sh" 1.2.3 "$work/bills" \
+  PATH="$work/bin:$PATH" bash "$root/scripts/verify-release.sh" 1.2.3 "$work/bills" "$work/published" \
     "The bills of materials" "Searching for a library" > "$work/bills.output" 2>&1 || echo $? > "$work/bills.status"
 }
 bills
 ends bills 0 "hd-zabbix-1.2.3-arm64: libssl3t64 3.5.4" "each bill of materials is the one its image is signed with"
 jq -c '.packages = []' "$work/bills/hd-zabbix-1.2.3-arm64.spdx.json" > "$work/played/hd-zabbix-1.2.3-arm64.json"
 bills
-ends bills 1 "+ diff /dev/fd/" "one that is not is refused"
+ends bills 1 "+ diff signed.json attached.json" "one that is not is refused"
 sed 's/> hd-core-amd64\.json$/> elsewhere.json/' "$root/docs/verifying.md" > "$work/elsewhere.md"
 GUIDE="$work/elsewhere.md" bills
 ends bills 1 "does not write the bill of materials" "a page whose command the comparison does not know is refused"
 rm "$work/played/hd-zabbix-1.2.3-arm64.json"
 bills
-ends bills 1 "+ diff /dev/fd/" "one that its image is not signed with is refused"
+ends bills 1 "not signed" "one that its image is not signed with is refused"
+# As it would be if the page's command wrote nothing and succeeded: the file that is attached is empty too.
+sed 's# // error(\\"not signed\\")# // empty#' "$root/docs/verifying.md" > "$work/silent.md"
+if cmp -s "$work/silent.md" "$root/docs/verifying.md"; then problem "the page's command is another"; fi
+: > "$work/bills/hd-zabbix-1.2.3-arm64.spdx.json"
+GUIDE="$work/silent.md" bills
+ends bills 1 "+ jq -eS . hd-zabbix-arm64.json" "two that are empty are not taken for the same"
+
+# What was published has to be said, for each image and the chart.
+echo 0 > "$work/whole.status"
+bash "$root/scripts/verify-release.sh" 1.2.3 "$work/bills" "$work/published" > "$work/whole.output" 2>&1 \
+  || echo $? > "$work/whole.status"
+ends whole 1 "the digest with which hd-core was published is not given" "a release that does not say what it published is refused"
 
 summary

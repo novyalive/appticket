@@ -4,12 +4,16 @@ name: Images
 # anything is published: a high or critical one that has a fix fails it (scripts/scan-images.sh;
 # docs/development.md, Vulnerabilities in the images, says what to do). Only then the run keeps them,
 # as its artifact `images`: an archive in the OCI format for each, hd-core.tar and so on, which
-# scripts/publish-images.sh copies to a registry as they are. Beside them it keeps their bills of
-# materials, made of the same archives and checked (scripts/bills-of-materials.sh), as its artifact
-# `bills-of-materials`.
+# scripts/publish-images.sh copies to a registry as they are. Of the same archives a second job makes
+# their bills of materials (scripts/bills-of-materials.sh), the artifact `bills-of-materials`, and checks
+# them.
 #
 # release.yml runs it on a version tag and ci.yml on every pull request, with show-only, which shows
-# what would stop a release and stops nothing. It publishes nothing and has no right to.
+# what would stop a release and stops nothing, and with cache. It publishes nothing and has no right to.
+#
+# What a release signs is built in the release, from the source and from what is fixed to a digest or a
+# checksum: it reads none of the caches that other runs write on GitHub, the two that the builder's
+# actions have by themselves included (scripts/release-jobs.sh checks it).
 on:
   workflow_call:
     inputs:
@@ -17,8 +21,16 @@ on:
         description: The version tag that the images say they are of, such as v1.2.3
         type: string
         required: true
+      registry:
+        description: Where a release publishes the images, such as ghcr.io/novyalive
+        type: string
+        required: true
       show-only:
         description: Show what would stop a release, without failing
+        type: boolean
+        default: false
+      cache:
+        description: Start from what other runs have built; not for what is published
         type: boolean
         default: false
 
@@ -41,9 +53,11 @@ jobs:
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64
+          cache-image: ${{ inputs.cache }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          cache-binary: ${{ inputs.cache }}
       - name: Where the images go
         run: mkdir "$RUNNER_TEMP/images"
 
@@ -66,8 +80,8 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/images/hd-core.tar
           labels: ${{ steps.core.outputs.labels }}
           cache-from: |
-            type=gha,scope=hd
-            type=gha,scope=hd-arm64
+            ${{ inputs.cache && 'type=gha,scope=hd' || '' }}
+            ${{ inputs.cache && 'type=gha,scope=hd-arm64' || '' }}
 
       # Same Rust build stage as the core: it comes from the builder's cache.
       - id: assistant
@@ -87,8 +101,8 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/images/hd-assistant.tar
           labels: ${{ steps.assistant.outputs.labels }}
           cache-from: |
-            type=gha,scope=hd
-            type=gha,scope=hd-arm64
+            ${{ inputs.cache && 'type=gha,scope=hd' || '' }}
+            ${{ inputs.cache && 'type=gha,scope=hd-arm64' || '' }}
 
       # The Zabbix add-on, from the same Rust build stage.
       - id: zabbix
@@ -108,8 +122,8 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/images/hd-zabbix.tar
           labels: ${{ steps.zabbix.outputs.labels }}
           cache-from: |
-            type=gha,scope=hd
-            type=gha,scope=hd-arm64
+            ${{ inputs.cache && 'type=gha,scope=hd' || '' }}
+            ${{ inputs.cache && 'type=gha,scope=hd-arm64' || '' }}
 
       # The MeshCentral add-on, from the same Rust build stage.
       - id: meshcentral
@@ -129,8 +143,8 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/images/hd-meshcentral.tar
           labels: ${{ steps.meshcentral.outputs.labels }}
           cache-from: |
-            type=gha,scope=hd
-            type=gha,scope=hd-arm64
+            ${{ inputs.cache && 'type=gha,scope=hd' || '' }}
+            ${{ inputs.cache && 'type=gha,scope=hd-arm64' || '' }}
 
       - name: No known vulnerability that has a fix
         run: |
@@ -142,23 +156,6 @@ jobs:
         env:
           SHOW_ONLY: ${{ inputs.show-only }}
 
-      # After the scan, which has no need of them: it reads the same lists in the images.
-      - name: The bills of materials, for each image and platform
-        run: |
-          bash scripts/bills-of-materials.sh "${TAG#v}" "$RUNNER_TEMP/images" "$RUNNER_TEMP/bills-of-materials"
-          bash scripts/check-bills-of-materials.sh "${TAG#v}" "$RUNNER_TEMP/bills-of-materials"
-        env:
-          TAG: ${{ inputs.tag }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bills-of-materials
-          path: ${{ runner.temp }}/bills-of-materials/
-          if-no-files-found: error
-          # Also when this job runs again because what comes after this failed.
-          overwrite: true
-          retention-days: 7
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images
@@ -167,3 +164,34 @@ jobs:
           # Their layers are compressed already.
           compression-level: 0
           retention-days: 7
+
+  # The bills of materials, for each image and platform. They are checked with a tool that is downloaded,
+  # apart from the images and once the files are handed over: one that fails stops the release just the same.
+  bills-of-materials:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: ${{ runner.temp }}/images
+      - name: Make them
+        run: >-
+          bash scripts/bills-of-materials.sh "${TAG#v}" "$RUNNER_TEMP/images" "$REGISTRY"
+          "$RUNNER_TEMP/bills-of-materials"
+        env:
+          TAG: ${{ inputs.tag }}
+          REGISTRY: ${{ inputs.registry }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bills-of-materials
+          path: ${{ runner.temp }}/bills-of-materials/
+          if-no-files-found: error
+          # Also when this job runs again because the check failed.
+          overwrite: true
+          retention-days: 7
+      - name: Check them
+        run: bash scripts/check-bills-of-materials.sh "${TAG#v}" "$RUNNER_TEMP/bills-of-materials"
+        env:
+          TAG: ${{ inputs.tag }}

@@ -545,7 +545,7 @@ run, on Linux with Podman, skopeo, jq and Java:
 
 ```sh
 gh run download <run> -n images -D images
-CONTAINER_ENGINE=podman bash scripts/bills-of-materials.sh 0.0.0-ci images bills
+CONTAINER_ENGINE=podman bash scripts/bills-of-materials.sh 0.0.0-ci images ghcr.io/novyalive bills
 bash scripts/check-bills-of-materials.sh 0.0.0-ci bills
 ```
 
@@ -595,7 +595,8 @@ Every action the workflows use is fixed to a commit, with its version beside it,
 image of `deploy/Dockerfile` to a digest, with its tag. So are the tools that build and publish the
 images and the chart: QEMU's and BuildKit's images to a digest, Helm to a version. And so are the
 scanner of the images and the tool that makes their bills of materials, to the digest of their own, and, to a
-checksum, cargo-auditable and the tool that checks the bills. `scripts/fixed-versions.sh`, which CI runs, fails
+checksum, cargo-auditable and the tool that checks the bills: the checksum is compared by the build and by
+`scripts/check-bills-of-materials.sh` when they download them. `scripts/fixed-versions.sh`, which CI runs, fails
 on one that is not, and its header says what it leaves out.
 
 GitHub's Dependabot proposes the updates, as `.github/dependabot.yml` asks: on Mondays, in one pull
@@ -740,16 +741,21 @@ support the TypeScript 7 the UI is built with.
 A version is released by pushing its tag, `v1.2.3`, on the commit of `main` that sets the version.
 `.github/workflows/release.yml` then:
 
-1. builds the images, scans them and makes their [bills of materials](#the-bills-of-materials); it goes on
-   when nothing stops it ([Vulnerabilities in the images](#vulnerabilities-in-the-images));
+1. builds the images, without the caches that CI starts from, scans them and makes their
+   [bills of materials](#the-bills-of-materials); it goes on when nothing stops it
+   ([Vulnerabilities in the images](#vulnerabilities-in-the-images));
 2. publishes the images and then the chart under the version, and signs each of them, and the files of the
    GitHub release, with [GitHub's attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations);
-3. verifies all of it with the commands of [Verifying a release](verifying.md), which it reads from that page;
-4. only then moves the images' tag `latest`, for a final version, and makes the GitHub release, whose title
-   and notes are the tag's description, with the Compose archive and the bills of materials.
+3. verifies all of it with the commands of [Verifying a release](verifying.md), which it reads from that page,
+   and that the version is in the registry what was published, by its digests;
+4. only then moves the images' tag `latest` to those digests, for a final version, and makes the GitHub
+   release, whose title and notes are the tag's description, with the Compose archive and the bills of
+   materials.
 
-The run of *CI* on that commit of `main` shows beforehand what the scan finds, and runs all of this but the
-signing, which needs the identity that GitHub gives to a release alone. **So try a pre-release first** (`v1.2.3-rc.1`,
+The run of *CI* on that commit of `main` shows beforehand what the scan finds, and tests each of these steps but the
+signing, which needs the identity that GitHub gives to a release alone: the verification runs there on what
+other projects have signed. What each job may do and in which order they are, `scripts/release-jobs.sh` checks,
+with a list of every right: a change of one is a change of the list too. **So try a pre-release first** (`v1.2.3-rc.1`,
 [below](#trying-a-pre-release-first)) when `release.yml`, `images.yml`, a script they run or `docs/verifying.md` has
 changed since the last release. Write the description first, in a file outside the
 repository:

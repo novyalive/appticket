@@ -154,6 +154,7 @@ development apart, as the latest release has them, with a search.
 | [Installing with Compose](docs/compose.md) | A single host: install, HTTPS, backups, upgrades, restore |
 | [A PostgreSQL database of your own](docs/external-database.md) | What the DBA creates, how the core connects, secrets from files |
 | [Importing](docs/importing.md) | Customers, sites, requesters and assets from CSV files |
+| [Verifying a release](docs/verifying.md) | The signatures of the images, the chart and the Compose archive, and what is in each image |
 | [Upgrading](docs/upgrading.md) | What changes with each version, also for scripts that use the API |
 | [Add-on contract](sdk/README.md) | Registering an add-on, events, the core's API for add-ons, live details |
 | [Local development](docs/development.md) | Running the core, the UI and the add-ons on a development machine, and the tests |

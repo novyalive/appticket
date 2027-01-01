@@ -1,7 +1,9 @@
 # How the check scripts count their cases, sourced by them (scripts/chart-checks.sh for the chart's,
 # scripts/guide-versions.sh, scripts/guide-links.sh, scripts/pipe-readers.sh,
-# scripts/fixed-ports.sh, scripts/fixed-versions.sh, scripts/node-version.sh and the tests
-# scripts/test-fixed-versions.sh, scripts/test-scan-clean.sh and scripts/test-scan-images.sh):
+# scripts/fixed-ports.sh, scripts/fixed-versions.sh, scripts/node-version.sh, scripts/release-jobs.sh,
+# scripts/check-bills-of-materials.sh and the tests scripts/test-fixed-versions.sh,
+# scripts/test-scan-clean.sh, scripts/test-scan-images.sh, scripts/test-release-jobs.sh,
+# scripts/test-bills-of-materials.sh and scripts/test-verify-release.sh):
 # `problem` notes what went wrong in the current case, `finish` closes it with one line, ok or
 # FAILED with its problems, and `summary` ends the script with how many cases failed, exiting with 1
 # when any did.
