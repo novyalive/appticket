@@ -49,8 +49,9 @@
   through CloudNativePG (chart only) or external
   ([ADR 0009](docs/adr/0009-two-ways-to-install-three-ways-to-get-the-database.md)).
 - **A release is signed and verified before it is announced,** with GitHub's attestations and no key of
-  the project's. Only the jobs of `release.yml` that sign may, and its verification runs the commands it
-  reads from `docs/verifying.md`. Each image carries the list of its crates and npm packages; what bundles
+  the project's ([ADR 0023](docs/adr/0023-a-release-is-signed-with-github-s-identity-and-announced-only-once-verified.md)).
+  Only the jobs of `release.yml` that sign may (`scripts/release-jobs.sh`), and its verification runs the
+  commands it reads from `docs/verifying.md`. Each image carries the list of its crates and npm packages; what bundles
   or compiles a library in another way adds it there (`docs/development.md`, The bills of materials).
 - **The guide for agents and administrators** is `docs/guide/`, a page per task: a change of what
   they see or do updates its page, and what an upgrade changes, also for scripts that use the API,

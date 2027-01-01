@@ -49,7 +49,7 @@ tr -d '\r' < "$root/Cargo.lock" \
 
 expected=()
 for image in "${images[@]}"; do
-  for architecture in amd64 arm64; do
+  for architecture in "${architectures[@]}"; do
     name=$image-$version-$architecture
     bill=$directory/$name.spdx.json
     expected+=("$name.spdx.json")
@@ -66,7 +66,7 @@ for image in "${images[@]}"; do
       --rawfile crates "$work/crates" --slurpfile manifest "$root/web/package.json" \
       --slurpfile lock "$root/web/package-lock.json" '
       # The packages of a kind, by what their address (purl) starts with.
-      def of_kind($kind): [.packages[] | . as $package
+      def of_kind($kind): [.packages[]? | . as $package
         | (.externalRefs[]? | select(.referenceType == "purl") | .referenceLocator
             | select(startswith("pkg:\($kind)/"))) as $purl
         | {name, version: .versionInfo, $purl}];

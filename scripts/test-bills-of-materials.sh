@@ -40,7 +40,7 @@ cp -r "$made" "$work/bills"
 check 0
 finish "the bills of materials of this build have what is in the images"
 
-# purl KIND: the filter that leaves only the packages of KIND.
+# of_kind KIND: the condition, for jq, that a package is of KIND: deb, cargo or npm.
 of_kind() {
   echo "any(.externalRefs[]?; .referenceLocator | startswith(\"pkg:$1/\"))"
 }

@@ -13,9 +13,10 @@ name: Release
 #
 # What it publishes is signed with GitHub's attestations, which have the identity of this workflow and
 # need no key: each image with its bills of materials, the chart, and the files of the GitHub release.
-# Then the job verify runs the commands of docs/verifying.md on all of it, and only when they succeed
-# does `latest` move and the GitHub release come out. Only the three jobs sign-images, sign-chart and
-# sign-files have the right to sign, and they run nothing of the repository's. A signature needs that
+# Then the job verify runs the commands of docs/verifying.md on all of it, and only when they succeed, and
+# the version is in the registry what this run has published, does `latest` move, to the same digests, and
+# the GitHub release come out. Only the three jobs sign-images, sign-chart and sign-files have the right to
+# sign, and they run nothing of the repository's (scripts/release-jobs.sh checks it). A signature needs that
 # identity, so a pre-release is where this is tried (docs/development.md, Releasing a version).
 #
 # A run that stopped goes on with `gh run rerun <run> --failed`: what is published already stays as it
@@ -81,7 +82,8 @@ jobs:
           if-no-files-found: error
 
   # The images, built and scanned before anything is published: a high or critical vulnerability that
-  # has a fix stops the release here. CI runs the same workflow on every pull request.
+  # has a fix stops the release here. CI runs the same workflow on every pull request, with the caches
+  # that a release does not read.
   build-images:
     needs: [tag-agrees-with-chart, release-notes, compose-archive]
     permissions:
@@ -89,6 +91,7 @@ jobs:
     uses: ./.github/workflows/images.yml
     with:
       tag: ${{ github.ref_name }}
+      registry: ghcr.io/novyalive
 
   # Copied to the registry as they were scanned, with the same digests.
   images:
@@ -235,9 +238,10 @@ jobs:
             dist/*.spdx.json
 
   # What is published and signed, with the commands that the guide gives to whoever installs it
-  # (docs/verifying.md). What comes after, which announces the release, waits for it.
+  # (docs/verifying.md), and that the version is what this run has published, by the digests. What comes
+  # after, which announces the release, waits for it.
   verify:
-    needs: [compose-archive, build-images, sign-images, sign-chart, sign-files]
+    needs: [compose-archive, build-images, images, chart, sign-images, sign-chart, sign-files]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -256,14 +260,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: What this run has published
+        run: |
+          jq -r 'to_entries[] | "ghcr.io/novyalive/\(.key)@\(.value)"' <<< "$IMAGES" > "$RUNNER_TEMP/published"
+          echo "ghcr.io/novyalive/charts/hd@$CHART" >> "$RUNNER_TEMP/published"
+        env:
+          IMAGES: ${{ needs.images.outputs.digests }}
+          CHART: ${{ needs.chart.outputs.digest }}
       - name: Verify the release as the guide says
-        run: bash scripts/verify-release.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/release"
+        run: bash scripts/verify-release.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/release" "$RUNNER_TEMP/published"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # The images' tag `latest`, for a final version.
+  # The images' tag `latest`, for a final version: on the digests that were signed and verified.
   latest:
-    needs: verify
+    needs: [images, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -276,7 +287,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Move latest to this version, unless it is a pre-release
-        run: bash scripts/publish-images.sh --latest "${GITHUB_REF_NAME#v}" ghcr.io/novyalive
+        run: bash scripts/publish-images.sh --latest "${GITHUB_REF_NAME#v}" "$DIGESTS" ghcr.io/novyalive
+        env:
+          DIGESTS: ${{ needs.images.outputs.digests }}
 
   # Last, once everything is published and verified: the GitHub release of the tag, with the Compose
   # archive and the bills of materials. A pre-release version (1.2.3-rc.1) is a pre-release here too, as

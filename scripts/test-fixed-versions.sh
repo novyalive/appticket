@@ -322,6 +322,13 @@ core_image=\${1:?usage}
 other_image="\${OTHER:-docker.example.com/scanner:1.2@$digest}"
 SCRIPT
 taken "a script's image fixed to its digest, and one that whoever runs it gives"
+sum=${digest#sha256:}
+for checksum in "" "tool_sha256=" "tool_sha256=${sum%?}" "other_sha256=$sum" "tool_sha256=\$(sha256sum tool)"; do
+  printf 'tool_url=https://example.com/tool-1.2\n%s\n' "$checksum" > "$REPO/scripts/scan.sh"
+  refused "a tool that a script downloads, with $checksum" "scripts/scan.sh:1: " "not fixed to its checksum"
+done
+printf 'tool_url=https://example.com/tool-1.2\ntool_sha256=%s\n' "$sum" > "$REPO/scripts/scan.sh"
+taken "a tool that a script downloads, with its checksum"
 rm -r "$REPO/scripts"
 
 # Node.js: the files of this repository that name its version, each changed alone.

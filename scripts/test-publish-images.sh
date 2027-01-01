@@ -114,7 +114,8 @@ done
 echo "ok 4 - a pre-release, with the digests of what was built and scanned"
 
 # 5. A final version becomes the latest only when it is asked for, after what it publishes is verified;
-# a pre-release does not, nor a version that is not whole. The jobs that sign get each digest.
+# a pre-release does not, nor a version that is not whole or is not the one that was verified. The jobs
+# that sign get each digest.
 GITHUB_OUTPUT="$work/output" publish 1.2.4 "$built" "$registry" > /dev/null
 for image in "${images[@]}"; do
   [ "$(digest_of "$image:1.2.4")" = "$(digest_of "$image:1.2.4-rc.1")" ] || fail "$image:1.2.4 is another image"
@@ -122,16 +123,29 @@ for image in "${images[@]}"; do
   [ "$(sed -n 's/^digests=//p' "$work/output" | jq -r --arg image "$image" '.[$image]')" \
     = "sha256:$(digest_of "$image:1.2.4")" ] || fail "the digest of $image is not given: $(cat "$work/output")"
 done
-bash "$root/scripts/publish-images.sh" --latest --plain-http 1.2.4-rc.1 "$registry" > /dev/null
+digests=$(sed -n 's/^digests=//p' "$work/output")
+# latest VERSION DIGESTS: moves latest.
+latest() {
+  bash "$root/scripts/publish-images.sh" --latest --plain-http "$@" "$registry" 2>&1
+}
+latest 1.2.4-rc.1 "$digests" > /dev/null
 skopeo copy --quiet --all --dest-tls-verify=false "oci-archive:$built/${images[0]}.tar" \
   "docker://$registry/${images[0]}:1.2.3"
-if output=$(bash "$root/scripts/publish-images.sh" --latest --plain-http 1.2.3 "$registry" 2>&1); then
-  fail "a version that is not whole is the latest: $output"
+if output=$(latest 1.2.3 "$digests"); then fail "a version that is not whole is the latest: $output"; fi
+# The last image's tag has moved since it was published, or its digest is not known.
+other=$(jq -c --arg image "${images[-1]}" --arg digest "sha256:$(sha256sum "$work/output" | cut -d ' ' -f 1)" \
+  '.[$image] = $digest' <<< "$digests")
+if output=$(latest 1.2.4 "$other") || [[ "$output" != *"${images[-1]}:1.2.4 is sha256:"*"latest stays as it is"* ]]; then
+  fail "a version that is another image than the one that was verified: $output"
+fi
+if output=$(latest 1.2.4 "$(jq -c --arg image "${images[-1]}" 'del(.[$image])' <<< "$digests")") \
+  || [[ "$output" != *"the digest of ${images[-1]} is not given"* ]]; then
+  fail "a version whose digests are not all known: $output"
 fi
 for image in "${images[@]}"; do
-  [ -z "$(digest_of "$image:latest")" ] || fail "a pre-release or a version that is not whole is the latest $image"
+  [ -z "$(digest_of "$image:latest")" ] || fail "a version that is not to be the latest is the latest $image"
 done
-bash "$root/scripts/publish-images.sh" --latest --plain-http 1.2.4 "$registry" > /dev/null
+latest 1.2.4 "$digests" > /dev/null
 for image in "${images[@]}"; do
   [ "$(digest_of "$image:latest")" = "$(digest_of "$image:1.2.4")" ] || fail "$image:1.2.4 is not the latest"
 done

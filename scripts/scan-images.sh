@@ -30,6 +30,8 @@ set -euo pipefail
 scanner_image=docker.io/anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
 
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/images.sh
+source "$here/images.sh"
 engine=${CONTAINER_ENGINE:-docker}
 show=()
 crates_needed=
@@ -81,8 +83,7 @@ scanner() {
   local options=()
   while [ "$1" != -- ]; do options+=("$1"); shift; done
   shift
-  "$engine" run --rm --label "hd-scan=$database" \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  "$engine" run --rm --label "hd-scan=$database" "${sandbox[@]}" \
     -e GRYPE_DB_CACHE_DIR=/database -e GRYPE_CHECK_FOR_APP_UPDATE=false "${options[@]}" "$scanner_image" "$@"
 }
 
@@ -94,7 +95,7 @@ for image in "$@"; do
     *.tar) name=$(basename "$image" .tar); source=oci-archive:$image ;;
     *) name=${image##*/}; name=${name%%[:@]*}; source=docker://$image ;;
   esac
-  for architecture in amd64 arm64; do
+  for architecture in "${architectures[@]}"; do
     platform=$name.$architecture
     [ -z "${image_of[$platform]:-}" ] || fail "$name is given twice"
     platforms+=("$platform")
