@@ -10,12 +10,15 @@ CREATE TABLE agent_known_browsers (
     -- SHA-256 of the mark in the browser's cookie, as of a session's token.
     mark_hash     bytea NOT NULL UNIQUE,
     -- When the agent last signed in there.
-    signed_in_at  timestamptz NOT NULL
+    signed_in_at  timestamptz NOT NULL,
+    -- Whether they have come back to it after the first time: when an agent has too many, the others go first.
+    signed_in_again  boolean NOT NULL
 );
 CREATE INDEX agent_known_browsers_agent_id ON agent_known_browsers (agent_id);
 
 -- They rest on the password they were made known with and on the agent being active, and end with either.
--- The one where the agent changed the password is put back by the core, in the same transaction.
+-- The one where the agent changed the password is put back by the core with another mark, in the same
+-- transaction.
 CREATE FUNCTION agent_known_browsers_end() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN

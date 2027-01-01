@@ -315,15 +315,17 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   with an agent's e-mail do not hold them back where they always work, and a known browser past its limit
   holds back no other. The limit per address is one, whatever the browsers.
 - What makes a browser known is a random mark in a cookie, of which the core keeps the hash; scripts of the
-  page do not read it, and it goes only to what signs in and out and changes one's own password. The mark is
-  no credential: the password and every other step are asked as anywhere. It is another one after each
-  sign-in, and none is given by a sign-in with steps left or one through the identity provider. It ends when
-  the agent's password changes or is removed, whoever does it, unless the agent changes it in that same
-  browser, and when the agent is deactivated.
-- Agents who share a browser have a mark each there, the ten who signed in last; an agent has the fifty
-  known browsers where they signed in last. A browser without a mark, or with one of another agent, one that
-  has ended or one made up, counts with those never used. An attempt that fails, or that is refused, is
-  answered the same way, and as quickly, whichever it was and whether or not the account exists.
+  page do not read it, and it goes only to the requests about an agent's own sign-in and session
+  (`/api/session` and what is under it). The mark is no credential: the password and every other step are
+  asked as anywhere. It is another one after each sign-in and after the agent changes their password there,
+  which starts no 90 days anew; none is given by a sign-in with steps left or one through the identity
+  provider. It ends when the agent's password changes or is removed, whoever does it, unless the agent
+  changes it in that same browser, and when the agent is deactivated.
+- Agents who share a browser have a mark each there, the ten who signed in last. An agent has at most fifty
+  known browsers: one more ends first those signed in from only once, the oldest first, then the others in
+  the same order. A browser without a mark, or with one of another agent, one that has ended or one made
+  up, counts with those never used. An attempt that fails, or that is refused, is answered the same way,
+  and as quickly, whichever it was and whether or not the account exists.
 - A password for the directory has one count per person for all browsers, known or not, so that the
   directory's own lockout is not reached.
 - An agent who changes their own password gives the current one, under the same limits and the same

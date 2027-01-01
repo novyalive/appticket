@@ -8572,7 +8572,7 @@
           "session"
         ],
         "summary": "Changes the signed-in agent's password; their other sessions end. Refused (409) for an agent\nwithout a local password, and for a new password that is too short, too long or easily guessed, or\nthat contains the agent's name, their e-mail or the help desk's name, or is the one they were given by\nsomeone else: `code` says which.",
-        "description": "A wrong current password (403) counts as a failed sign-in of the agent's account and from the\naddress, in the count of the browser when `hd_known_browser` says it is a known one, and failed\nsign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`\nsays how long) without the password being checked.",
+        "description": "A wrong current password (403) counts as a failed sign-in of the agent's account and from the\naddress, in the count of the browser when `hd_known_browser` says it is a known one, and failed\nsign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`\nsays how long) without the password being checked. Where the browser is a known one the change sets\n`hd_known_browser` again, with another value.",
         "operationId": "change_password",
         "requestBody": {
           "content": {

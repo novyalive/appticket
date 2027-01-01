@@ -63,7 +63,7 @@ pub enum Checked<T> {
     /// The password is wrong, or the account unknown: a failure.
     Wrong,
     /// The password is right, but the sign-in has steps left: no failure, and nothing that clears those
-    /// there, which the last step does ([`SignInLimits::clear_failures`]).
+    /// there, which the last step does ([`SignInLimits::clear_failures_in_unknown_browsers`]).
     StepsLeft(T),
     /// All that was asked for is done.
     Completed(T),
@@ -153,7 +153,11 @@ impl SignInLimits {
         };
         match checked {
             Checked::Completed(value) => {
-                clear(db, &account, Some(attempt)).await?;
+                if let Err(error) = clear(db, &account, Some(attempt)).await {
+                    // The agent is signed in or their password changed, which an error would not tell them,
+                    // nor give their browser its new mark. The failures stay counted.
+                    tracing::warn!(%error, "clearing the failed sign-ins of an account");
+                }
                 Ok(Some(value))
             }
             Checked::StepsLeft(value) => {
@@ -175,11 +179,16 @@ impl SignInLimits {
         }
     }
 
-    /// Clears the failed sign-ins of `account` in the browsers not known, as the last step of a sign-in to it
-    /// does, whose password was checked before. The password that asks for a step was set by someone else,
-    /// which ended the browsers the agent had: none of them is the one that signs in.
-    pub async fn clear_failures(&self, db: &PgPool, account: &str) -> anyhow::Result<()> {
-        clear(db, &AccountCount::of_all_browsers(account), None).await
+    /// Clears the failed sign-ins of `account` in the browsers not known to its agent, and no others, as the
+    /// last step of a sign-in to it does, whose password was checked before. The password that asks for a
+    /// step was set by someone else, which ended the browsers the agent had: none of them is the one that
+    /// signs in.
+    pub async fn clear_failures_in_unknown_browsers(
+        &self,
+        db: &PgPool,
+        account: &str,
+    ) -> anyhow::Result<()> {
+        clear(db, &AccountCount::of_unknown_browsers(account), None).await
     }
 
     /// Counts a request for a link to sign in to the portal, sent to `account` and asked from
@@ -192,7 +201,7 @@ impl SignInLimits {
         account: &str,
         address: IpAddr,
     ) -> anyhow::Result<bool> {
-        let account = AccountCount::of_all_browsers(account);
+        let account = AccountCount::whichever_browser(account);
         Ok(matches!(
             self.admit(db, Counted::LinkRequest, None, &account, address)
                 .await?,
@@ -354,22 +363,11 @@ impl SignInLimits {
         counted: Counted,
         counted_for: CountedFor<'_>,
     ) -> anyhow::Result<Vec<Failure>> {
-        // Classes of their own, so that requests for links never wait for agents' sign-ins nor the
-        // reverse.
-        let lock_class = match (&counted_for, counted) {
-            (CountedFor::Account(_), Counted::Password) => advisory_locks::SIGN_INS_OF_ACCOUNT,
-            (CountedFor::Address(_), Counted::Password) => advisory_locks::SIGN_INS_FROM_ADDRESS,
-            (CountedFor::Account(_), Counted::LinkRequest) => {
-                advisory_locks::LINK_REQUESTS_OF_ACCOUNT
-            }
-            (CountedFor::Address(_), Counted::LinkRequest) => {
-                advisory_locks::LINK_REQUESTS_FROM_ADDRESS
-            }
-        };
+        let (of_account, from_address) = counted.turns();
         let most = i64::from(self.most_checked());
         let newest = match counted_for {
             CountedFor::Account(count) => {
-                advisory_locks::take_turn(tx, lock_class, &count.turn()).await?;
+                advisory_locks::take_turn(tx, of_account, &count.turn()).await?;
                 sqlx::query_as(BY_ACCOUNT)
                     .bind(counted)
                     .bind(&count.account.0)
@@ -377,7 +375,7 @@ impl SignInLimits {
                     .bind(count.known_browser)
             }
             CountedFor::Address(address) => {
-                advisory_locks::take_turn(tx, lock_class, &address.0).await?;
+                advisory_locks::take_turn(tx, from_address, &address.0).await?;
                 sqlx::query_as(BY_ADDRESS)
                     .bind(counted)
                     .bind(&address.0)
@@ -600,11 +598,11 @@ impl AccountKey {
     }
 }
 
-/// One of the counts of an account, each with the limit: that of a browser known to its agent, or the one of
-/// all other browsers.
+/// One of the counts of an account, each with the limit: that of a browser known to its agent, or the one
+/// without a browser, which is of all those not known ([`AccountCount::of_unknown_browsers`]).
 ///
-/// Whoever must have one limit for all browsers is counted with no browser, whatever marks come with the
-/// attempt ([`AccountCount::of_all_browsers`]). So are requests for links, and so are the passwords of a
+/// Whoever must have one limit whichever the browser has that one alone, whatever marks come with the
+/// attempt ([`AccountCount::whichever_browser`]). So are requests for links, and so are the passwords of a
 /// directory to be, under the person's stable identifier, so that its own lockout is not reached.
 struct AccountCount {
     account: AccountKey,
@@ -612,9 +610,18 @@ struct AccountCount {
 }
 
 impl AccountCount {
-    fn of_all_browsers(account: &str) -> AccountCount {
+    /// The count of the browsers not known to the agent of `account`.
+    fn of_unknown_browsers(account: &str) -> AccountCount {
         AccountCount {
             account: AccountKey::new(account),
+            known_browser: None,
+        }
+    }
+
+    /// The only count of `person`, for whom no browser is told from another.
+    fn whichever_browser(person: &str) -> AccountCount {
+        AccountCount {
+            account: AccountKey::new(person),
             known_browser: None,
         }
     }
@@ -639,6 +646,23 @@ enum Counted {
     Password,
     /// A request for a link to sign in to the portal.
     LinkRequest,
+}
+
+impl Counted {
+    /// The classes of the turns its attempts take, for the account and for the address: of their own, so
+    /// that requests for links never wait for agents' sign-ins nor the reverse.
+    fn turns(self) -> (i32, i32) {
+        match self {
+            Counted::Password => (
+                advisory_locks::SIGN_INS_OF_ACCOUNT,
+                advisory_locks::SIGN_INS_FROM_ADDRESS,
+            ),
+            Counted::LinkRequest => (
+                advisory_locks::LINK_REQUESTS_OF_ACCOUNT,
+                advisory_locks::LINK_REQUESTS_FROM_ADDRESS,
+            ),
+        }
+    }
 }
 
 /// What failures are counted for.
@@ -1052,7 +1076,7 @@ mod tests {
                 Ok(Reserved::Allowed { .. })
             )
         };
-        let person = AccountCount::of_all_browsers("person-7");
+        let person = AccountCount::whichever_browser("ada@example.com");
         let in_a_known_browser = AccountCount {
             account: AccountKey::new("ada@example.com"),
             known_browser: Some(Uuid::new_v4()),

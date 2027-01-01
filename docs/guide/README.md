@@ -94,7 +94,9 @@ The browsers you sign in with are counted apart from all others. If somebody els
 password of your e-mail address wrong, you still sign in from the browser you always use. It stays known for
 90 days from your last sign-in there with a password, until your password changes or you delete the browser's
 cookies. Changing the password in **Your account** keeps known only the browser you change it in. A known
-browser still asks you for the password, and agents who share one are each counted on their own.
+browser still asks you for the password, and agents who share one are each counted on their own, up to the
+ten who signed in there last. You have at most fifty known browsers: when there is one more, those you signed
+in from only once go first, from the oldest.
 
 Too many wrong passwords from one network address are refused in every browser there.
 

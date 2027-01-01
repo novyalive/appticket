@@ -885,9 +885,15 @@ async fn work_out_own_change(
     Ok(OwnChange { before, after })
 }
 
+/// An agent's own password, changed.
+pub struct OwnPasswordChanged {
+    /// The marks of the browser they changed it in from now on, when it is a known one of theirs.
+    pub marks: Option<Marks>,
+}
+
 /// An agent changes their own password; every session but `keep_session`, the one they ask from,
-/// ends, and so does every known browser of theirs but the one they ask from, which has `marks`.
-/// `None`, and nothing changes, when `current` is not their password, also when another change
+/// ends, and so does every known browser of theirs but the one they ask from, which has `marks` and gets
+/// others. `None`, and nothing changes, when `current` is not their password, also when another change
 /// went first. An agent without a local password has none to change. Refused when `keep_session` has
 /// ended, as it does when another agent resets the password or deactivates the agent: judged with the
 /// agent locked, so that the change never undoes theirs.
@@ -899,7 +905,7 @@ pub async fn change_own_password(
     marks: &Marks,
     current: &str,
     new: &str,
-) -> Result<Option<()>> {
+) -> Result<Option<OwnPasswordChanged>> {
     let agent = recording.by.require_agent("change their own password")?;
     let change = work_out_own_change(db, turn, agent, current, new).await?;
     let mut tx = db.begin().await?;
@@ -920,12 +926,12 @@ pub async fn change_own_password(
     let Some(hash) = change.after? else {
         return Ok(None);
     };
-    let this_browser = known_browsers::set_aside(&mut tx, agent, marks).await?;
+    let this_browser = known_browsers::set_aside(&mut tx, marks).await?;
     let entry = keep_chosen_password(&mut tx, recording, agent, &hash, Some(keep_session)).await?;
-    known_browsers::put_back(&mut tx, this_browser).await?;
+    let marks = known_browsers::put_back(&mut tx, agent, marks, this_browser).await?;
     tx.commit().await?;
     entry.log();
-    Ok(Some(()))
+    Ok(Some(OwnPasswordChanged { marks }))
 }
 
 /// Whether the shortcuts that are a single key are on for `agent`.

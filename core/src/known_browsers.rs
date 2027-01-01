@@ -2,7 +2,7 @@
 //! a password marks the browser, for that agent, with a random value in a cookie, kept here as a hash. It
 //! only says which count a failed sign-in goes in ([`crate::sign_in_limits`]), and lets nobody in.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -18,8 +18,9 @@ pub const LASTS: Duration = Duration::days(90);
 /// the longest ago. It bounds the cookie, and the work that an invented one asks for.
 const MOST_AGENTS: usize = 10;
 
-/// How many browsers an agent has at once, the latest they signed in from: a script that signs in without
-/// keeping the cookie makes one each time.
+/// How many browsers an agent has at once. A script that signs in without keeping the cookie makes one each
+/// time, so those signed in from only once are the first to go: a browser the agent comes back to before
+/// they have signed in from fifty others stays known from then on.
 const MOST_BROWSERS: i64 = 50;
 
 /// What stands between two marks in the cookie.
@@ -47,135 +48,159 @@ impl Marks {
     }
 }
 
-/// The known browser that `marks` make of a browser for the agent with `email`, by its identifier, which stays
-/// the same while it is known. `None` without a mark of theirs: none, one of another agent, one that has ended
-/// or one made up, and also when no agent has that address. Whichever it is, the database is asked the same.
+/// A known browser of an agent, as it is kept.
+#[derive(sqlx::FromRow)]
+struct KnownBrowser {
+    /// Stays while the browser is known, whatever its mark.
+    id: Uuid,
+    agent_id: Uuid,
+    mark_hash: Vec<u8>,
+    signed_in_at: OffsetDateTime,
+    /// Whether the agent has come back to it, and signed in there more than once.
+    signed_in_again: bool,
+}
+
+impl KnownBrowser {
+    fn holds(&self, now: OffsetDateTime) -> bool {
+        self.signed_in_at > now - LASTS
+    }
+
+    /// Keeps it as it is now, in `tx`, which holds its agent.
+    async fn keep(&self, tx: &mut PgConnection) -> sqlx::Result<()> {
+        sqlx::query(
+            "INSERT INTO agent_known_browsers
+                 (id, agent_id, mark_hash, signed_in_at, signed_in_again)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (id) DO UPDATE
+             SET mark_hash = excluded.mark_hash, signed_in_at = excluded.signed_in_at,
+                 signed_in_again = excluded.signed_in_again",
+        )
+        .bind(self.id)
+        .bind(self.agent_id)
+        .bind(&self.mark_hash)
+        .bind(self.signed_in_at)
+        .bind(self.signed_in_again)
+        .execute(tx)
+        .await?;
+        Ok(())
+    }
+}
+
+/// One that a mark of a browser makes known, and to whom.
+#[derive(sqlx::FromRow)]
+pub struct OfMark {
+    /// The agent's address now.
+    email: String,
+    #[sqlx(flatten)]
+    browser: KnownBrowser,
+}
+
+/// The browser that has `marks`, as each of their agents knows it, the latest who signed in there first; also
+/// where its time has passed and it is not deleted yet. It is asked by the marks alone, so that what the
+/// database does for it depends on nothing but what was sent.
+async fn of_marks(db: impl PgExecutor<'_>, marks: &Marks) -> sqlx::Result<Vec<OfMark>> {
+    sqlx::query_as(
+        "SELECT k.id, k.agent_id, a.email, k.mark_hash, k.signed_in_at, k.signed_in_again
+         FROM agent_known_browsers k JOIN agents a ON a.id = k.agent_id
+         WHERE k.mark_hash = ANY($1)
+         ORDER BY k.signed_in_at DESC, k.id",
+    )
+    .bind(marks.hashes())
+    .fetch_all(db)
+    .await
+}
+
+/// The known browser that `marks` make of a browser for the agent whose account is `email`, as whoever signs in
+/// types it, by its identifier. `None` without a mark of theirs: none, one of another agent, one that has ended
+/// or one made up, and also when no agent has that address.
 pub async fn known_to(
     db: &PgPool,
     email: &str,
     marks: &Marks,
     now: OffsetDateTime,
 ) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar(
-        "SELECT k.id FROM agent_known_browsers k JOIN agents a ON a.id = k.agent_id
-         WHERE k.mark_hash = ANY($1) AND k.signed_in_at > $2 AND a.email = $3
-         ORDER BY k.signed_in_at DESC, k.id LIMIT 1",
+    // As the account itself is looked up, in `auth::sign_in`.
+    let email = email.trim().to_lowercase();
+    let known = of_marks(db, marks).await?;
+    Ok((known.iter())
+        .find(|one| one.browser.holds(now) && one.email == email)
+        .map(|one| one.browser.id))
+}
+
+/// The marks a browser has from now on, where `mark` is the one just given to `agent`: that one, then those it
+/// had of other agents that are still among `kept`.
+fn with_new(mark: String, agent: Uuid, marks: &Marks, kept: &[OfMark]) -> Marks {
+    let others = (marks.0.iter()).filter(|mark| {
+        let hash = token_hash(mark);
+        (kept.iter()).any(|one| one.browser.agent_id != agent && one.browser.mark_hash == hash)
+    });
+    Marks(
+        std::iter::once(mark)
+            .chain(others.cloned())
+            .take(MOST_AGENTS)
+            .collect(),
     )
-    .bind(marks.hashes())
-    .bind(now - LASTS)
-    .bind(email.trim().to_lowercase())
-    .fetch_optional(db)
-    .await
 }
 
 /// Marks the browser that has `marks` as one of `agent`, whom `tx` holds and who signs in there at `now`.
 /// The mark is a new one at every sign-in, so that one somebody else had a copy of, or put there, serves no
-/// more. Returns the marks the browser has from now on: this one, then those of other agents that still hold.
+/// more. Returns the marks the browser has from now on.
 pub async fn mark(
     tx: &mut PgConnection,
     agent: Uuid,
     marks: &Marks,
     now: OffsetDateTime,
 ) -> sqlx::Result<Marks> {
-    let hashes = marks.hashes();
-    let of_others: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT mark_hash FROM agent_known_browsers
-         WHERE mark_hash = ANY($1) AND signed_in_at > $2 AND agent_id <> $3",
-    )
-    .bind(&hashes)
-    .bind(now - LASTS)
-    .bind(agent)
-    .fetch_all(&mut *tx)
-    .await?;
-
+    let mut kept = of_marks(&mut *tx, marks).await?;
+    kept.retain(|one| one.browser.holds(now));
+    let known = kept.iter().find(|one| one.browser.agent_id == agent);
     let mark = crate::secret::random();
-    let renewed = sqlx::query(
-        "UPDATE agent_known_browsers SET mark_hash = $1, signed_in_at = $2
-         WHERE id = (SELECT id FROM agent_known_browsers
-                     WHERE mark_hash = ANY($3) AND signed_in_at > $4 AND agent_id = $5
-                     ORDER BY signed_in_at DESC, id LIMIT 1)",
-    )
-    .bind(token_hash(&mark))
-    .bind(now)
-    .bind(&hashes)
-    .bind(now - LASTS)
-    .bind(agent)
-    .execute(&mut *tx)
-    .await?;
-    if renewed.rows_affected() == 0 {
-        sqlx::query(
-            "INSERT INTO agent_known_browsers (id, agent_id, mark_hash, signed_in_at)
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(agent)
-        .bind(token_hash(&mark))
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
+    let browser = KnownBrowser {
+        id: known.map_or_else(Uuid::new_v4, |one| one.browser.id),
+        agent_id: agent,
+        mark_hash: token_hash(&mark),
+        signed_in_at: now,
+        signed_in_again: known.is_some(),
+    };
+    browser.keep(&mut *tx).await?;
+    if known.is_none() {
         sqlx::query(
             "DELETE FROM agent_known_browsers WHERE id IN (
-                 SELECT id FROM agent_known_browsers WHERE agent_id = $1
-                 ORDER BY signed_in_at DESC, id OFFSET $2)",
+                 SELECT id FROM agent_known_browsers WHERE agent_id = $1 AND id <> $2
+                 ORDER BY signed_in_again DESC, signed_in_at DESC, id OFFSET $3)",
         )
         .bind(agent)
-        .bind(MOST_BROWSERS)
-        .execute(&mut *tx)
+        .bind(browser.id)
+        .bind(MOST_BROWSERS - 1)
+        .execute(tx)
         .await?;
     }
-    let others = (marks.0.iter().zip(&hashes))
-        .filter(|(_, hash)| of_others.contains(hash))
-        .map(|(mark, _)| mark.clone());
-    Ok(Marks(
-        std::iter::once(mark)
-            .chain(others)
-            .take(MOST_AGENTS)
-            .collect(),
-    ))
+    Ok(with_new(mark, agent, marks, &kept))
 }
 
-/// A known browser set aside while its agent changes their password there.
-#[derive(sqlx::FromRow)]
-pub struct Kept {
-    id: Uuid,
-    agent_id: Uuid,
-    mark_hash: Vec<u8>,
-    signed_in_at: OffsetDateTime,
+/// Sets aside the browser that has `marks` while `agent`, whom `tx` holds, changes their password there, to be
+/// put back once it has changed ([`put_back`]): the database ends the agent's known browsers then
+/// (migration 0109).
+pub async fn set_aside(tx: &mut PgConnection, marks: &Marks) -> sqlx::Result<Vec<OfMark>> {
+    of_marks(tx, marks).await
 }
 
-/// The known browser that `marks` make of a browser for `agent`, whom `tx` holds, to be put back
-/// ([`put_back`]) once their password has changed: the database ends them all then (migration 0109). One
-/// whose time has passed comes back as it was, and is known no more than before.
-pub async fn set_aside(
+/// Puts back the browser `aside` when it is one of `agent`, with a new mark: whoever had a copy of the one before
+/// has the browser no more. Its time goes on from the last sign-in there, and has passed if it had. Returns the
+/// marks the browser has from now on, or `None` when it was not a known one of theirs, and is none now.
+pub async fn put_back(
     tx: &mut PgConnection,
     agent: Uuid,
     marks: &Marks,
-) -> sqlx::Result<Option<Kept>> {
-    sqlx::query_as(
-        "SELECT id, agent_id, mark_hash, signed_in_at FROM agent_known_browsers
-         WHERE mark_hash = ANY($1) AND agent_id = $2
-         ORDER BY signed_in_at DESC, id LIMIT 1",
-    )
-    .bind(marks.hashes())
-    .bind(agent)
-    .fetch_optional(tx)
-    .await
-}
-
-/// Puts back what [`set_aside`] gave: its time goes on from the last sign-in there.
-pub async fn put_back(tx: &mut PgConnection, kept: Option<Kept>) -> sqlx::Result<()> {
-    let Some(kept) = kept else { return Ok(()) };
-    sqlx::query(
-        "INSERT INTO agent_known_browsers (id, agent_id, mark_hash, signed_in_at)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(kept.id)
-    .bind(kept.agent_id)
-    .bind(kept.mark_hash)
-    .bind(kept.signed_in_at)
-    .execute(tx)
-    .await?;
-    Ok(())
+    mut aside: Vec<OfMark>,
+) -> sqlx::Result<Option<Marks>> {
+    let Some(known) = (aside.iter_mut()).find(|one| one.browser.agent_id == agent) else {
+        return Ok(None);
+    };
+    let mark = crate::secret::random();
+    known.browser.mark_hash = token_hash(&mark);
+    known.browser.keep(tx).await?;
+    Ok(Some(with_new(mark, agent, marks, &aside)))
 }
 
 /// Deletes those whose time has passed; rows another request holds go with a later call. A failure is only
@@ -250,9 +275,9 @@ mod tests {
         }
     }
 
-    /// An agent's fifty-first browser takes the place of the one they signed in from the longest ago.
+    /// An agent's fifty-first browser takes the place of the oldest of those they signed in from only once.
     #[sqlx::test]
-    async fn an_agent_has_the_fifty_browsers_they_signed_in_from_last(db: PgPool) {
+    async fn a_fifty_first_browser_ends_the_oldest_signed_in_from_once(db: PgPool) {
         let agent = crate::testing::agent(&db, &email(0)).await;
         let another = crate::testing::agent(&db, &email(1)).await;
         let others = signs_in(&db, another, &Marks::default(), 0).await;
@@ -266,6 +291,31 @@ mod tests {
             assert_eq!(known(&db, 0, marks).await, n != 1, "{n}");
         }
         assert!(known(&db, 1, &others).await);
+    }
+
+    /// However many browsers an agent signs in from once, as a script that keeps no cookie does, one they came
+    /// back to before fifty others stays known; only when all are of those does the oldest go, and never the
+    /// one just marked.
+    #[sqlx::test]
+    async fn the_browsers_signed_in_from_once_go_first(db: PgPool) {
+        let agent = crate::testing::agent(&db, &email(0)).await;
+        let first = signs_in(&db, agent, &Marks::default(), 0).await;
+        let first = signs_in(&db, agent, &first, 1).await;
+        let once = signs_in(&db, agent, &Marks::default(), 2).await;
+        for n in 3..=52 {
+            signs_in(&db, agent, &Marks::default(), n).await;
+        }
+        assert!(known(&db, 0, &first).await);
+        assert!(!known(&db, 0, &once).await);
+
+        for n in 53..=101 {
+            let marks = signs_in(&db, agent, &Marks::default(), n).await;
+            signs_in(&db, agent, &marks, n).await;
+        }
+        assert!(known(&db, 0, &first).await);
+        let latest = signs_in(&db, agent, &Marks::default(), 102).await;
+        assert!(known(&db, 0, &latest).await);
+        assert!(!known(&db, 0, &first).await);
     }
 
     /// Those whose time has passed are deleted, and the others stay.

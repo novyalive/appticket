@@ -1377,7 +1377,8 @@ struct PasswordChange {
 /// A wrong current password (403) counts as a failed sign-in of the agent's account and from the
 /// address, in the count of the browser when `hd_known_browser` says it is a known one, and failed
 /// sign-ins count here: past the limits the change is slowed, then refused for a while (`Retry-After`
-/// says how long) without the password being checked.
+/// says how long) without the password being checked. Where the browser is a known one the change sets
+/// `hd_known_browser` again, with another value.
 #[utoipa::path(put, path = "/api/session/password", tag = "session", request_body = PasswordChange,
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
         (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
@@ -1389,7 +1390,7 @@ async fn change_password(
     ActingAgent { agent, actor }: ActingAgent,
     jar: CookieJar,
     Json(change): Json<PasswordChange>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<(CookieJar, StatusCode), ApiError> {
     // Before the limits: there is no password to guess, so nothing is counted.
     if !agent.has_local_password {
         return Err(crate::agents::no_local_password().into());
@@ -1421,7 +1422,13 @@ async fn change_password(
             .await
     });
     match changed.await? {
-        Ok(Some(())) => Ok(StatusCode::NO_CONTENT),
+        Ok(Some(changed)) => {
+            let jar = match &changed.marks {
+                Some(marks) => jar.add(known_browser_cookie(marks)),
+                None => jar,
+            };
+            Ok((jar, StatusCode::NO_CONTENT))
+        }
         Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
         // Refused for something else than the current password, which is no failure.
         Err(error) => Err(match error.downcast::<crate::error::Error>() {
@@ -1480,8 +1487,8 @@ fn signed_in_or_next_step(jar: CookieJar, sign_in: SignIn) -> Response {
 }
 
 /// Where the cookies that only the sign-in needs go, that of a sign-in under way and that of a known browser:
-/// to what signs in and out and changes one's own password, and nowhere else. Signing in is at this path
-/// itself, so that none narrower reaches it.
+/// to the requests about an agent's own sign-in and session, and nowhere else. Signing in is at this path
+/// itself and changing one's own password under it, so that none narrower reaches both.
 const SIGN_IN_PATH: &str = "/api/session";
 
 /// `jar` that makes the browser forget the sign-in under way it came with, if it did.
@@ -1652,7 +1659,7 @@ async fn choose_password(
         if let SignIn::Completed { .. } = chosen.sign_in
             && let Err(error) = core
                 .sign_in_limits
-                .clear_failures(&core.db, &chosen.account)
+                .clear_failures_in_unknown_browsers(&core.db, &chosen.account)
                 .await
         {
             // The agent is signed in and their password changed, which an error would not tell them.

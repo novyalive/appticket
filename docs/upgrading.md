@@ -242,10 +242,12 @@ the one before may not run on the database they leave: going back then means res
   20 tries in 10 minutes. From then on it signs in with the new one, which answers 204 as before. To leave a
   script as it is, sign in once by hand with the password it was given and give it the one you choose.
   Scripts whose agent had its password before the upgrade go on working.
-- Signing in with a password also sets the cookie `hd_known_browser`. A script may send it back at the next
-  sign-in, and then its own wrong passwords are counted apart from those of others, or leave it out and sign in
-  as before. An entry of the activity record gives `known_browser`, `true` or `false` when attempts at signing
-  in began to be refused, and null for all others.
+- Signing in with a password also sets the cookie `hd_known_browser`, and so does `PUT /api/session/password`
+  in a browser that has it. A script had better keep it and send it at the next sign-in: its wrong passwords
+  are then counted apart from those of others. One that leaves it out signs in as before, but each sign-in
+  counts as another browser of its agent, who has at most fifty: when there is one more, those signed in from
+  only once go first, from the oldest. An entry of the activity record gives `known_browser`, `true` or
+  `false` when attempts at signing in began to be refused, and null for all others.
 - **Only an Administrator changes the URL of an add-on.** `PUT /api/admin/addons/{name}/url` is refused
   (403) for an agent whose role only has the permission to manage add-ons (`addons.manage`), which reads
   the URL, switches add-ons on and off and sets their order for live details as before. In Administration
