@@ -258,9 +258,15 @@ async fn the_figures_of_a_past_period_stay_the_same(db: PgPool) {
 
     let recording = Recording::command_line();
     let name = anonymising::extent(&db, ada).await.unwrap().name;
-    anonymising::requester(&db, recording, ada, &name, None)
-        .await
-        .unwrap();
+    anonymising::requester(
+        &db,
+        recording,
+        ada,
+        anonymising::Confirmed::ByName(&name),
+        None,
+    )
+    .await
+    .unwrap();
     let stay = "SELECT count(*) FROM messages WHERE from_address = $1 AND anonymised_at IS NULL";
     for (address, expected) in [(ADA, 0), (old, 2)] {
         let left: i64 = sqlx::query_scalar(stay)
@@ -342,9 +348,15 @@ async fn the_customers_figures_stay_the_same(desk: &Desk, pages: &[String], file
         files_before.push(desk.files(file).await);
     }
     let line = Recording::command_line();
-    customers::begin(db, line, *brightfield, "Brightfield", None)
-        .await
-        .unwrap();
+    customers::begin(
+        db,
+        line,
+        *brightfield,
+        anonymising::Confirmed::ByName("Brightfield"),
+        None,
+    )
+    .await
+    .unwrap();
     customers::go_on(db, &desk.state.clock, &mut customers::UnderWay::new()).await;
     let stays = "SELECT count(*) FROM messages WHERE from_address = 'orders@shop.test' AND anonymised_at IS NULL";
     let stays: i64 = sqlx::query_scalar(stays).fetch_one(db).await.unwrap();

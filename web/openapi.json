@@ -24384,7 +24384,7 @@
           },
           {
             "type": "object",
-            "description": "No agent known to the core: a ticket lost its assignee as they were deactivated from the command\nline.",
+            "description": "No agent known to the core, but the command line: a ticket lost its assignee as they were deactivated\nthere, or was closed there to be anonymised again after a backup was restored.",
             "required": [
               "kind"
             ],

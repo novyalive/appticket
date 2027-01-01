@@ -565,6 +565,22 @@ async fn move_by_hand(
     Ok(())
 }
 
+/// Closes the ticket from the command line, whatever state it is in, to be anonymised again after a backup was
+/// restored ([`crate::anonymising::repeated`]): no solution is asked for, and nobody is told, requesters or add-ons.
+/// One that is closed already stays as it is.
+pub(crate) async fn close_again(db: &PgPool, clock: &Clock, number: i64) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let (ticket, state) = lock(&mut tx, number).await?;
+    if state == TicketState::Closed {
+        return Ok(());
+    }
+    let at = ticket_history::instant_on(&mut tx, ticket, clock).await?;
+    let (to, by) = (NewState::Closed, Changer::CommandLine);
+    change_state(&mut tx, ticket, to, by, Written::Unasked, at).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The data of `ticket.state_changed`.
 #[derive(Serialize, ToSchema)]
 pub struct TicketStateChanged {
@@ -727,6 +743,9 @@ async fn move_state(
                 .fetch_one(&mut **tx)
                 .await?,
         },
+        // No add-on is told, as it could write to somebody of it: the ticket was closed before, and is only closed
+        // again.
+        Changer::CommandLine => return Ok(found),
     };
     let data = TicketStateChanged {
         ticket_number: number,

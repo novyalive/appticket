@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::acting_agent::ActingAgent;
 use super::exports::{Download, hand_out};
 use super::{ApiError, AppState, Problem, asked_language};
-use crate::anonymising::{self, customers::Begun};
+use crate::anonymising::{self, Confirmed, customers::Begun};
 use crate::auth::SignedIn;
 use crate::customers::{
     self, ChosenSla, CustomerDetail, CustomerDetails, CustomerSlaValues, CustomerSummary,
@@ -585,7 +585,14 @@ async fn anonymise(
     let done = state.to_its_end(async move {
         let ConfirmedAnonymising { name, concerns } = confirmed;
         let recording = core.recording(&actor);
-        anonymising::requester(&core.db, recording, id, &name, Some(&concerns)).await
+        anonymising::requester(
+            &core.db,
+            recording,
+            id,
+            Confirmed::ByName(&name),
+            Some(&concerns),
+        )
+        .await
     });
     match done.await?? {
         anonymising::Done::Anonymised => Ok(StatusCode::NO_CONTENT),
@@ -714,7 +721,14 @@ async fn anonymise_customer(
     let begun = state.to_its_end(async move {
         let ConfirmedCustomerAnonymising { name, concerns } = confirmed;
         let recording = core.recording(&actor);
-        anonymising::customers::begin(&core.db, recording, id, &name, Some(&concerns)).await
+        anonymising::customers::begin(
+            &core.db,
+            recording,
+            id,
+            Confirmed::ByName(&name),
+            Some(&concerns),
+        )
+        .await
     });
     match begun.await?? {
         Begun::Now => Ok(StatusCode::ACCEPTED),

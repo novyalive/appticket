@@ -285,7 +285,8 @@ async fn main() -> anyhow::Result<()> {
             cli::requester(&db, command, input, out).await
         }
         Command::PersonalData(command) => {
-            cli::personal_data(&db, command, &mut std::io::stdout()).await
+            let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
+            cli::personal_data(&db, command, input, out).await
         }
         Command::Agent(command) => cli::agent(&db, command).await,
         Command::Role(command) => cli::role(&db, command).await,

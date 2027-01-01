@@ -80,6 +80,19 @@ there, and the installation's key of the old install, from its copy, in `secrets
 chmod 700 secrets
 docker compose run --rm db-password
 docker compose run --rm -T dumps restore < hd-20261125T023000Z.dump
+```
+
+If a requester or a customer was anonymised by hand after the dump was taken, the restore has brought them back:
+anonymise them again now, before the core starts
+([After a backup is restored](../../docs/deploy.md#after-a-backup-is-restored) says how to get the list `again.txt`):
+
+```sh
+docker compose run --rm -T core personal-data anonymise-again --file - < again.txt
+```
+
+Then start the help desk:
+
+```sh
 docker compose up -d
 ```
 
@@ -93,7 +106,7 @@ that fails changes nothing, and says why. The objects restored belong to `HD_DAT
 of the new install has already started, start over with its database removed before restoring,
 and its dumps kept: `docker compose down`, then `docker volume rm hd_db-data` (the volume of the
 database, named after the project `hd`, or the `COMPOSE_PROJECT_NAME` of `.env`; with Podman,
-`podman volume rm`), then, only once it is removed, the last two commands.
+`podman volume rm`), then, only once it is removed, the restore and what follows it.
 `docker compose down -v` would remove the volume `dumps` too, and on the host of the old install,
 whose project is `hd` as well, the old install's dumps with it.
 
@@ -135,6 +148,13 @@ And in the install's directory, with the dump there:
 
 ```sh
 docker compose run --rm -T dumps restore < hd-20261125T023000Z.dump
+```
+
+Then, as in a fresh install, [anonymise again](../../docs/deploy.md#after-a-backup-is-restored) who was anonymised by
+hand after the dump was taken, if anybody was, and start the help desk:
+
+```sh
+docker compose run --rm -T core personal-data anonymise-again --file - < again.txt
 docker compose up -d
 ```
 

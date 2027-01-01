@@ -10,7 +10,7 @@ use crate::tickets::TicketState;
 /// What is written on a ticket together with a change of its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Written {
-    /// Nothing, by who is not asked for a solution: an add-on, or a message that joins the ticket.
+    /// Nothing, by who is not asked for a solution: an add-on, a message that joins the ticket, or the command line.
     Unasked,
     /// A reply, sent as the change is made: the help desk sends mail.
     Reply,
@@ -102,6 +102,8 @@ pub(crate) fn judge(
     match (to, by, written) {
         (TicketState::Open | TicketState::Waiting, _, _) => Ok(()),
         (TicketState::Closed, _, _) if from == TicketState::Resolved => Ok(()),
+        // What was solved since the backup that was restored is not known any more.
+        (TicketState::Closed, Changer::CommandLine, _) => Ok(()),
         (TicketState::Closed, _, _) => Err(SolutionRefused::NotResolved),
         // An add-on resolves the tickets it opened without a text.
         (TicketState::Resolved, Changer::Addon(_), _) => Ok(()),

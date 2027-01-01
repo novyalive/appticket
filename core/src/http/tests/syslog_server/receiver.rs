@@ -317,6 +317,8 @@ fn next_frame(unread: &mut Vec<u8>) -> Option<String> {
 /// A message, by the parts RFC 5424 gives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
+    /// As it came.
+    pub raw: String,
     pub length: usize,
     pub facility: u8,
     pub severity: u8,
@@ -402,6 +404,7 @@ impl Message {
         let text: String = rest.collect();
         assert!(text.is_ascii(), "{text}");
         Message {
+            raw: message.to_owned(),
             length: message.len(),
             facility: priority / 8,
             severity: priority % 8,

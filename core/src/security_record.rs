@@ -995,9 +995,15 @@ pub enum What<'a> {
     },
     RequesterDeparted,
     RequesterBroughtBack,
-    RequesterAnonymised,
+    /// `repeated` when it was done before the restored backup was made ([`crate::anonymising::repeated`]).
+    RequesterAnonymised {
+        repeated: bool,
+    },
     RequesterExported,
-    CustomerAnonymisingBegan,
+    /// `repeated` as for a requester.
+    CustomerAnonymisingBegan {
+        repeated: bool,
+    },
     CustomerAnonymised,
     PersonalDataRetentionChanged {
         before: PersonalDataRetention,
@@ -1407,9 +1413,9 @@ impl What<'_> {
             What::RequesterMoved { .. } => Kind::RequesterMoved,
             What::RequesterDeparted => Kind::RequesterDeparted,
             What::RequesterBroughtBack => Kind::RequesterBroughtBack,
-            What::RequesterAnonymised => Kind::RequesterAnonymised,
+            What::RequesterAnonymised { .. } => Kind::RequesterAnonymised,
             What::RequesterExported => Kind::RequesterExported,
-            What::CustomerAnonymisingBegan => Kind::CustomerAnonymisingBegan,
+            What::CustomerAnonymisingBegan { .. } => Kind::CustomerAnonymisingBegan,
             What::CustomerAnonymised => Kind::CustomerAnonymised,
             What::PersonalDataRetentionChanged { .. }
             | What::DiscardedMessagesRetentionChanged { .. } => Kind::PersonalDataRetentionChanged,
@@ -1528,14 +1534,18 @@ impl What<'_> {
             | What::RequesterNoLongerKeyRequester
             | What::RequesterDeparted
             | What::RequesterBroughtBack
-            | What::RequesterAnonymised
+            | What::RequesterAnonymised { repeated: false }
             | What::RequesterExported
-            | What::CustomerAnonymisingBegan
+            | What::CustomerAnonymisingBegan { repeated: false }
             | What::CustomerAnonymised
             | What::SiteRetired
             | What::AssetRetired
             | What::ServiceCreated
             | What::ServiceRetired => (None, None),
+            What::RequesterAnonymised { repeated: true }
+            | What::CustomerAnonymisingBegan { repeated: true } => {
+                (None, Some(json!({"repeated": true})))
+            }
             What::AgentAdded {
                 email,
                 role,

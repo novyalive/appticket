@@ -304,9 +304,14 @@ fn confirmed(on: bool, months: i64, [tickets, requesters]: [i64; 2]) -> Value {
 /// How anonymising by itself is set, as the command line says it.
 pub(super) async fn set(db: &PgPool) -> String {
     let mut out = Vec::new();
-    cli::personal_data(db, PersonalDataCommand::Retention, &mut out)
-        .await
-        .unwrap();
+    cli::personal_data(
+        db,
+        PersonalDataCommand::Retention,
+        &mut std::io::empty(),
+        &mut out,
+    )
+    .await
+    .unwrap();
     String::from_utf8(out).unwrap()
 }
 

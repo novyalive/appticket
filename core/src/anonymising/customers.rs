@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::by_time::{Rounds, Whose, anonymise_all};
 use super::{
-    ADDRESS, Concerns, Held, Theirs, by_number, concerns_of, counted, require_closed, require_name,
+    ADDRESS, Concerns, Confirmed, Held, Theirs, by_number, concerns_of, counted, require_closed,
     shown, to_type,
 };
 use crate::advisory_locks::{ANONYMISING_BY_TIME, take_the_turn};
@@ -188,15 +188,38 @@ async fn tickets_to_anonymise(
 }
 
 impl Extent {
+    pub(super) fn offboarded(&self) -> bool {
+        self.offboarded_at.is_some()
+    }
+
+    pub(super) fn not_closed(&self) -> &[i64] {
+        &self.not_closed
+    }
+
     /// Fails with why the customer is not anonymised as it is now, if it is not.
     pub fn require_ready(&self) -> Result<()> {
-        if self.is_help_desk {
-            return rule("the help desk's own organization cannot be anonymised");
-        }
+        self.require_a_customer()?;
         if self.offboarded_at.is_none() {
             return rule("the customer is active: offboard it first");
         }
         require_closed(&self.not_closed)?;
+        self.require_nested_in_none()
+    }
+
+    /// Fails with why the customer is not anonymised even once it is offboarded and its tickets are closed.
+    pub(super) fn require_possible(&self) -> Result<()> {
+        self.require_a_customer()?;
+        self.require_nested_in_none()
+    }
+
+    fn require_a_customer(&self) -> Result<()> {
+        if self.is_help_desk {
+            return rule("the help desk's own organization cannot be anonymised");
+        }
+        Ok(())
+    }
+
+    fn require_nested_in_none(&self) -> Result<()> {
         let Some(first) = self.nested_in_others.first() else {
             return Ok(());
         };
@@ -312,8 +335,8 @@ pub enum Begun {
     Already,
 }
 
-/// Begins to anonymise the customer, as whoever typed `name` asks: refused, with nothing changed, when it is not the
-/// customer's ([`Extent::name`]), and when it concerns something else than `seen`, if they confirm what they saw:
+/// Begins to anonymise the customer, as whoever `confirmed` it asks: refused, with nothing changed, when the name typed
+/// is not the customer's ([`Extent::name`]), and when it concerns something else than `seen`, if they confirm what they saw:
 /// then the error says what it is now. The entry of the record has the customer's identifier only.
 ///
 /// From then on nothing can be added to it and it does not come back. What leads to it from outside goes here: its
@@ -324,7 +347,7 @@ pub async fn begin(
     db: &PgPool,
     recording: Recording<'_>,
     id: Uuid,
-    name: &str,
+    confirmed: Confirmed<'_>,
     seen: Option<&CustomerConcerns>,
 ) -> Result<Begun> {
     let mut tx = db.begin().await?;
@@ -336,7 +359,7 @@ pub async fn begin(
             .ok_or(Error::NotFound("customer"))?;
     // A wrong name is refused before anything is waited for, and compared again once all of it is held.
     if kept.1.is_none() {
-        require_name(name, &to_type(&kept.0, id), "customer")?;
+        confirmed.require(&to_type(&kept.0, id), "customer")?;
     }
     // In the order of `advisory_locks`.
     let itself = of_itself(&mut tx, id).await?;
@@ -379,7 +402,7 @@ pub async fn begin(
     let all = all_of(&mut tx, id).await?;
     let now = extent_in(&mut tx, id, &all).await?;
     now.require_ready()?;
-    require_name(name, &now.name, "customer")?;
+    confirmed.require(&now.name, "customer")?;
     if seen.is_some_and(|seen| now.concerns != *seen) {
         return Err(Error::AnonymisingChanged(now.concerns.to_string()));
     }
@@ -421,7 +444,9 @@ pub async fn begin(
     }
     super::end_addresses(&mut tx, id, last).await?;
     forget_sign_ins_at(&mut tx, &itself.domains).await?;
-    let what = What::CustomerAnonymisingBegan;
+    let what = What::CustomerAnonymisingBegan {
+        repeated: confirmed.repeats(),
+    };
     security_record::record_and_commit(tx, recording, what, &Concerned::Customer(id)).await?;
     Ok(Begun::Now)
 }

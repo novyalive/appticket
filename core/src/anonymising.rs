@@ -17,6 +17,7 @@ use crate::triage::attributed_customer;
 
 pub mod by_time;
 pub mod customers;
+pub mod repeated;
 pub mod retention;
 pub mod upgrade_step;
 
@@ -422,6 +423,11 @@ impl std::fmt::Display for Concerns {
 }
 
 impl Extent {
+    /// Whether they departed from their customer.
+    fn departed(&self) -> bool {
+        self.departed_at.is_some()
+    }
+
     /// Fails with why the requester is not anonymised as they are now, if they are not.
     pub fn require_ready(&self) -> Result<()> {
         require_departed(self.departed_at.is_some())?;
@@ -461,6 +467,30 @@ fn require_name(typed: &str, name: &str, whom: &str) -> Result<()> {
     ))
 }
 
+/// What says that someone, or a customer, is to be anonymised, which cannot be undone.
+#[derive(Debug, Clone, Copy)]
+pub enum Confirmed<'a> {
+    /// Whoever asks for it typed this name.
+    ByName(&'a str),
+    /// It was done before, and the backup that was restored is older: whoever asks for it has the identifier from
+    /// the activity record ([`repeated`]), whose entry says that it was done again.
+    Before,
+}
+
+impl Confirmed<'_> {
+    /// Fails unless it is so for `whom`, whose name to type is `name`.
+    fn require(self, name: &str, whom: &str) -> Result<()> {
+        match self {
+            Confirmed::ByName(typed) => require_name(typed, name, whom),
+            Confirmed::Before => Ok(()),
+        }
+    }
+
+    fn repeats(self) -> bool {
+        matches!(self, Confirmed::Before)
+    }
+}
+
 /// Whether [`requester`] did anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Done {
@@ -469,14 +499,14 @@ pub enum Done {
     Already,
 }
 
-/// Anonymises the requester with all their tickets, as whoever typed `name` asks: refused, with nothing
-/// changed, when it is not theirs ([`Extent::name`]), and when it concerns something else than `seen`, if they
+/// Anonymises the requester with all their tickets, as whoever `confirmed` it asks: refused, with nothing
+/// changed, when the name typed is not theirs ([`Extent::name`]), and when it concerns something else than `seen`, if they
 /// confirm what they saw: then the error says what it is now. The entry of the record has their identifier only.
 pub async fn requester(
     db: &PgPool,
     recording: Recording<'_>,
     id: Uuid,
-    name: &str,
+    confirmed: Confirmed<'_>,
     seen: Option<&Concerns>,
 ) -> Result<Done> {
     let mut tx = db.begin().await?;
@@ -490,7 +520,7 @@ pub async fn requester(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(theirs) = theirs {
-        require_name(name, &to_type(&theirs, id), "requester")?;
+        confirmed.require(&to_type(&theirs, id), "requester")?;
     }
     let held = hold_and_end_sign_ins(&mut tx, recording.by, &[id], &[], &[]).await?;
     // Not found when merged into another meanwhile, where all that was theirs is now.
@@ -498,12 +528,14 @@ pub async fn requester(
     let Some(held) = held else {
         return Ok(Done::Already);
     };
-    require_name(name, &now.name, "requester")?;
+    confirmed.require(&now.name, "requester")?;
     if seen.is_some_and(|seen| now.concerns != *seen) {
         return Err(Error::AnonymisingChanged(now.concerns.to_string()));
     }
     empty(&mut tx, recording.clock.now(), held).await?;
-    let what = What::RequesterAnonymised;
+    let what = What::RequesterAnonymised {
+        repeated: confirmed.repeats(),
+    };
     security_record::record_and_commit(tx, recording, what, &Concerned::Requester(id)).await?;
     Ok(Done::Anonymised)
 }

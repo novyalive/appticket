@@ -1,6 +1,6 @@
 //! Administrative commands run from the command line.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -9,6 +9,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::agents;
+use crate::anonymising::Confirmed;
+use crate::anonymising::repeated::{self, Outcome, Whom};
 use crate::auth::SessionLimitSettings;
 use crate::installation_key::InstallationKey;
 use crate::passwords::Passwords;
@@ -196,17 +198,132 @@ pub enum PersonalDataCommand {
     /// Show whether closed tickets, departed requesters and discarded messages are anonymised by themselves, and
     /// after how long. Who manages personal data changes it in Administration.
     Retention,
+    /// After a backup was restored, anonymise again the requesters and the customers that were anonymised by hand
+    /// since it was made, by the identifiers that the activity record gave: in the core's log, on the syslog server
+    /// or in an export. It asks for no name and cannot be undone. What the core anonymises by itself it does again by
+    /// itself. Run twice, the second time changes nothing. It fails when somebody is left to anonymise.
+    AnonymiseAgain(AnonymiseAgainArgs),
 }
 
-/// `hd personal-data`.
+#[derive(clap::Args)]
+// Not the group that the struct makes by itself, which has the option too.
+#[command(group(clap::ArgGroup::new("whom").required(true).multiple(true).args(["requesters", "customers", "file"])))]
+pub struct AnonymiseAgainArgs {
+    /// The identifier of a requester; repeat for several.
+    #[arg(long = "requester", value_name = "IDENTIFIER")]
+    requesters: Vec<Uuid>,
+    /// The identifier of a customer, with which its requesters and tickets go; repeat for several.
+    #[arg(long = "customer", value_name = "IDENTIFIER")]
+    customers: Vec<Uuid>,
+    /// A file that lists them, one a line, as `requester IDENTIFIER` or `customer IDENTIFIER`; `-` reads it from the
+    /// standard input. With a line that is neither nothing is changed.
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// Also those that the backup has as they were before: mark the requesters as departed, offboard the customers
+    /// and close their tickets, sending no e-mail, and then anonymise them. Without it they are left as they are,
+    /// and listed with why.
+    #[arg(long)]
+    close_and_depart: bool,
+}
+
+impl AnonymiseAgainArgs {
+    /// Whom it is asked for, each once and the customers first.
+    fn whom(&self, input: &mut impl Read) -> anyhow::Result<Vec<Whom>> {
+        let given = self.requesters.iter().copied().map(Whom::Requester);
+        let mut all: Vec<Whom> = given
+            .chain(self.customers.iter().copied().map(Whom::Customer))
+            .collect();
+        if let Some(file) = &self.file {
+            let mut text = String::new();
+            if file.as_os_str() == "-" {
+                input.read_to_string(&mut text)
+            } else {
+                std::fs::File::open(file).and_then(|mut file| file.read_to_string(&mut text))
+            }
+            .with_context(|| format!("reading {}, which has to be UTF-8 text", file.display()))?;
+            let listed = repeated::listed(&text).map_err(|wrong| {
+                let first: Vec<String> = wrong.iter().take(10).map(usize::to_string).collect();
+                let more = if wrong.len() > 10 { ", …" } else { "" };
+                // Not what the lines say: whoever gives another file by mistake may have names in it.
+                anyhow::anyhow!(
+                    "nothing was changed: each line of the list is `requester` or `customer`, a space and an \
+                     identifier, and these are not: {}{more}",
+                    first.join(", ")
+                )
+            })?;
+            all.extend(listed);
+        }
+        all.sort_unstable();
+        all.dedup();
+        if all.is_empty() {
+            anyhow::bail!("nothing was changed: the list has no identifier");
+        }
+        Ok(all)
+    }
+}
+
+/// `hd personal-data anonymise-again`, which says what came of each and fails when somebody is left to anonymise.
+async fn anonymise_again(
+    db: &PgPool,
+    args: AnonymiseAgainArgs,
+    input: &mut impl Read,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let all = args.whom(input)?;
+    let (mut done, mut already, mut unknown, mut left) = (0, 0, 0, 0);
+    let mut not_ready = false;
+    for &whom in &all {
+        let recording = Recording::command_line();
+        let outcome = repeated::anonymise(db, recording, whom, args.close_and_depart)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "stopped at {whom}, and nothing was done for those after it: run the command again. {e}"
+                )
+            })?;
+        writeln!(out, "{whom}: {outcome}")?;
+        out.flush()?;
+        match &outcome {
+            Outcome::Anonymised => done += 1,
+            Outcome::Already => already += 1,
+            Outcome::Unknown => unknown += 1,
+            outcome => {
+                left += 1;
+                not_ready |= matches!(outcome, Outcome::NotReady(_));
+            }
+        }
+    }
+    writeln!(
+        out,
+        "{done} anonymised, {already} already, {unknown} skipped, {left} left"
+    )?;
+    if left == 0 {
+        return Ok(());
+    }
+    let how = if not_ready {
+        "; those that are not ready are of when the backup was made: with --close-and-depart their tickets are closed, \
+         and they depart or are offboarded, with no e-mail to anybody"
+    } else {
+        ""
+    };
+    anyhow::bail!(
+        "{left} of {} left to anonymise, as said above{how}",
+        all.len()
+    )
+}
+
+/// `hd personal-data`, which reads a list from `input` when it is told to.
 pub async fn personal_data(
     db: &PgPool,
     command: PersonalDataCommand,
+    input: &mut impl Read,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     use crate::anonymising::retention::{PersonalDataSet, current, in_days};
     use crate::security_record::retention::in_months;
-    let PersonalDataCommand::Retention = command;
+    if let PersonalDataCommand::AnonymiseAgain(args) = command {
+        return anonymise_again(db, args, input, out).await;
+    }
     let PersonalDataSet {
         tickets_and_requesters: kept,
         discarded_messages: discarded,
@@ -294,9 +411,15 @@ async fn anonymise_customer(
             Some(name) => name,
             None => typed_name(input, out, "its")?,
         };
-        customers::begin(db, Recording::command_line(), id, &name, None)
-            .await
-            .map_err(fail)?;
+        customers::begin(
+            db,
+            Recording::command_line(),
+            id,
+            Confirmed::ByName(&name),
+            None,
+        )
+        .await
+        .map_err(fail)?;
     }
     writeln!(out, "under way: nothing can be added to it any more")?;
     out.flush()?;
@@ -453,9 +576,15 @@ pub async fn requester(
         Some(name) => name,
         None => typed_name(input, out, "their")?,
     };
-    let done = crate::anonymising::requester(db, Recording::command_line(), id, &name, None)
-        .await
-        .map_err(no_requester)?;
+    let done = crate::anonymising::requester(
+        db,
+        Recording::command_line(),
+        id,
+        Confirmed::ByName(&name),
+        None,
+    )
+    .await
+    .map_err(no_requester)?;
     writeln!(
         out,
         "{}",

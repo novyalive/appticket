@@ -719,7 +719,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   sent, and the next solution to a requester is a reply.
 - Only a resolved ticket is closed, however it was resolved: an open or a waiting one is resolved
   first, and one reopened is resolved again. Tickets closed from another state before this rule, and
-  those resolved with nothing written, stay as they are.
+  those resolved with nothing written, stay as they are. So do those closed, from whatever state the
+  restored backup had them in, to anonymise somebody again (see "Anonymising").
 - An add-on resolves the tickets it opened without a text, as nobody asked and its own notes say what
   happened; an agent then closes them.
 - A ticket is waiting only with a waiting reason, and has one only while it waits. The reasons
@@ -990,6 +991,17 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   by themselves are told together (see below), and those who go with a customer have no entry of their own.
 - What has left stays as it was: an e-mail already sent, what an add-on already received, the mailbox the help
   desk reads, a backup. After a backup is restored, anonymising is done again.
+- Whoever runs the help desk repeats, from the command line (`hd personal-data anonymise-again`), what was
+  anonymised by hand after the backup was made: requesters and customers, by the identifiers that the security
+  record gave, which the core's log and a syslog server have too. What is anonymised by itself is done again by
+  itself. An identifier nobody has is said and passed over, as is somebody anonymised already; a list with a line
+  that is no identifier changes nothing.
+- Who is still there in the backup, a customer active in it, and their tickets not closed are left as they are, and
+  the command says why, unless it is told to end that too. Then the requester departs or the customer is offboarded,
+  each with its own entry, and their tickets are closed from whatever state they are in, without a solution: no
+  e-mail leaves, no add-on is told, the statistics count none as resolved for it, and the ticket's history says when
+  it was closed and that who did it is not known. A customer that cannot be anonymised in any case stays as it was.
+- The entries of what was repeated say so, and that it was the command line.
 
 ### A customer
 

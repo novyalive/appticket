@@ -22,7 +22,8 @@
 #      database a dump was taken of, and changed after it, the restore Job of a file that is no dump
 #      and of the dump cut inside its data, and the restore from elsewhere of the cut dump on standard
 #      input, each fail and change nothing; the guide's restore of the dump, with the Job and from
-#      elsewhere, leaves nothing added after it;
+#      elsewhere, leaves nothing added after it, and its command after the Job anonymises again a customer
+#      that the dump has as active, only once it is told to;
 #   2. an upgrade to a later version of the chart, after the guide's dump before upgrading: the
 #      generated password and the installation's key are the same, the volume is the same, the new
 #      core reaches the database, and a row written before is there; the guide's way back, after a
@@ -527,6 +528,9 @@ step "1e. Restore as the guide does: a broken dump changes nothing, a good one l
 # Rows enough for the dump's data to run well past its table of contents, so that the dump cut in
 # half below is cut inside its data, after pg_restore has sent part of it on.
 sql "create table restore_bulk as select g as id, md5(g::text) as note from generate_series(1, 200000) g" > /dev/null
+# A customer that the dump has as active, whoever anonymised it later.
+k exec deploy/hd-core -- hd customer add "Oakmont Castings" --domain oakmont.example.com > /dev/null
+former=$(sql "select id from customers where name = 'Oakmont Castings'")
 k create job --from=cronjob/hd-dumps hd-dump-before-restore
 k wait --for=condition=complete job/hd-dump-before-restore --timeout=300s
 k logs job/hd-dump-before-restore > "$work/dump.txt"
@@ -613,6 +617,21 @@ grep -Fx "restored $dump" "$work/restore.txt" > /dev/null \
 ready
 expect_restored "the guide's restore Job of $dump"
 health
+
+# What the guide has after it: the second block of the section. The customer is active in the dump,
+# which takes the option that docs/deploy.md adds.
+echo "customer $former" > "$work/guide/again.txt"
+again=$(guide_block "#### Restoring a dump" sh 2)
+if guide_commands "$again" > "$work/again.txt" 2>&1; then
+  fail "an active customer was anonymised again without being told to: $(cat "$work/again.txt")"
+fi
+grep "^customer $former: not anonymised: it is active" "$work/again.txt" > /dev/null \
+  || fail "the guide's command to anonymise again said: $(cat "$work/again.txt")"
+guide_commands "${again/--file/--close-and-depart --file}" > "$work/again.txt" 2>&1 \
+  || fail "anonymising again failed: $(cat "$work/again.txt")"
+[ "$(sql "select name from customers where id = '$former'")" = "Anonymised customer 1" ] \
+  || fail "the customer is not anonymised again: $(cat "$work/again.txt")"
+ok "the guide's command anonymised again a customer that the dump had brought back"
 
 # And from elsewhere, the whole dump.
 change_after_dump

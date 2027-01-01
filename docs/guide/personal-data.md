@@ -258,12 +258,36 @@ tickets, requesters and discarded messages, and never which.
 
 ## What it does not reach
 
-- **The mailbox the help desk reads**, where the person's e-mails still are, with their attachments: delete them
-  there.
-- **E-mails already sent**, to them or to others.
-- **What an add-on already received**, and the service behind the [Assistant](../../addons/assistant/README.md)'s
-  model.
-- **Backups.** A restored one brings the data back, and it has to be anonymised again. Keep the identifiers of
-  those you anonymised, which the activity record has, for as long as you keep the backups, and somewhere else
-  than in the help desk: a restored record does not have the latest. What was anonymised by itself has no such list:
-  the help desk goes on by the switch and the time that the backup has, and anonymises again what is past it.
+Some copies are outside the help desk, and removing them is up to you and to whoever runs it. Set them up once, before
+somebody asks, and go through the list each time you anonymise somebody.
+
+- **The mailbox the help desk reads.** The e-mails are still there, with their attachments.
+  - Delete the person's e-mails when you anonymise them, from every folder, sent mail and the bin included. The help
+    desk never deletes any.
+  - Have the mail service delete by itself the e-mails older than a time you choose, which may be as long as the
+    retention time here. Leave time for those the help desk has not read yet.
+  - Ask whoever runs the mail service how long it keeps deleted e-mails, in backups of its own too.
+- **E-mails already sent**, to them or to others, which nobody can take back.
+- **Backups.** What you anonymise is still in those made before.
+  - Give them an end: how many dumps are kept is `dumps.keep` [on Kubernetes](../kubernetes.md#backups) and
+    `HD_DUMPS_KEEP` [with Compose](../compose.md#backups), 7 unless changed, and the backups of CloudNativePG have a
+    `retentionPolicy`.
+  - Give the same end to whatever no setting here reaches: the copies on another disk or in the cloud, snapshots of a
+    volume or of the whole machine, and the dump taken before an upgrade.
+  - The time after which the last backup with a person's data is gone is the one to tell them, if they ask.
+  - **A restored backup brings the data back.** What you anonymised by hand has to be anonymised again, with the
+    identifiers that the activity record has: whoever runs the help desk [does it with a
+    command](../deploy.md#after-a-backup-is-restored). Keep a copy of the record outside the help desk for as long as
+    you keep the backups, best of all [on a syslog server](administration.md#a-copy-on-a-syslog-server), as a restored
+    record does not have the latest. What was anonymised by itself needs nothing: the help desk goes on by the switch
+    and the time that the backup has, and anonymises again what is past it.
+- **What an [add-on](administration.md#add-ons) already received**, and the system it reads: what a monitoring or
+  a remote access tool says of a person or of a customer is removed there.
+- **The service behind the [Assistant](../../addons/assistant/README.md#providers)'s model**, which gets the messages
+  the Assistant reads, with names and addresses. The help desk cannot ask it to forget anything.
+  - With a service on the internet, set there that requests and answers are not kept, or for how long, and that they
+    train no model. Where there is no such setting, see what the contract says, and keep that with your other
+    agreements on personal data.
+  - With a model on your own servers, see what that server writes in its logs, and give them an end.
+  - If neither is good enough, leave the Assistant off: the rest of the help desk works without it.
+- **Files that somebody exported**, such as the statistics, and **the originals** kept before an upgrade.

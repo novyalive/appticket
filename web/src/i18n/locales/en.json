@@ -2508,6 +2508,7 @@
   "securityRecord.changed.addressFrom": "The address was of {requester}",
   "securityRecord.changed.addressFromNameless": "The address was of a requester without a name",
   "securityRecord.changed.addressFromGone": "The address was of a requester no longer there",
+  "securityRecord.changed.repeated": "Repeated after a backup was restored",
   "securityRecord.changed.asset": "Asset",
   "securityRecord.changed.addon": "Add-on",
   "securityRecord.changed.added": "Added",

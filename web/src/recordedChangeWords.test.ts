@@ -46,6 +46,13 @@ describe('a change to what the help desk serves', () => {
     expect(changeWords(words, made('portal'))).toEqual(['Customer: Brightfield', 'At a first sign-in to the portal'])
   })
 
+  it('says that an anonymising was repeated after a restore', () => {
+    const repeated = { by_whom: 'command_line', after: { repeated: true } } as const
+    expect(changeWords(words, entry('requester.anonymised', repeated))).toEqual(['Repeated after a backup was restored'])
+    expect(changeWords(words, entry('customer.anonymising_began', repeated))).toEqual(['Repeated after a backup was restored'])
+    expect(changeWords(words, entry('requester.anonymised', { by_whom: 'command_line' }))).toEqual([])
+  })
+
   it('names the customers of a requester who was moved', () => {
     const moved = entry('requester.moved', {
       before: { customer_id: 'c-1' }, after: { customer_id: 'c-2' }, customers: [brightfield, oakmont],

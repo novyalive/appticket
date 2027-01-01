@@ -2209,6 +2209,7 @@ export interface Messages {
   "securityRecord.changed.addressFrom": { plural: false; placeholders: "requester"; tags: never }
   "securityRecord.changed.addressFromNameless": { plural: false; placeholders: never; tags: never }
   "securityRecord.changed.addressFromGone": { plural: false; placeholders: never; tags: never }
+  "securityRecord.changed.repeated": { plural: false; placeholders: never; tags: never }
   "securityRecord.changed.asset": { plural: false; placeholders: never; tags: never }
   "securityRecord.changed.addon": { plural: false; placeholders: never; tags: never }
   "securityRecord.changed.added": { plural: false; placeholders: never; tags: never }
