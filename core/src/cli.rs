@@ -12,7 +12,7 @@ use crate::agents;
 use crate::auth::SessionLimitSettings;
 use crate::installation_key::InstallationKey;
 use crate::passwords::Passwords;
-use crate::personal_data_export::Limits;
+use crate::personal_data_export::FileLimits;
 use crate::roles::{self, Permission};
 use crate::secret;
 use crate::security_record::{Concerned, Recording, What, record_and_commit};
@@ -349,23 +349,23 @@ async fn export_requester(
         false => Some(new_private_file(output)?),
     };
     let exported = async {
-        let limits = Limits::command_line();
+        let limits = FileLimits::command_line();
         let recording = Recording::command_line();
         let saved = crate::personal_data_export::export(db, recording, requester, language, limits)
             .await
             .map_err(no_requester)?;
-        match &file {
-            Some(file) => {
-                let mut file: &std::fs::File = file;
-                file.write_all(&saved.content)?;
-                file.sync_all()
-                    .with_context(|| format!("writing {}", output.display()))
+        for part in saved.content {
+            match &file {
+                Some(file) => (&*file).write_all(&part),
+                None => out.write_all(&part),
             }
-            None => {
-                out.write_all(&saved.content)?;
-                out.flush().context("writing the file")
-            }
+            .with_context(|| format!("writing {}", output.display()))?;
         }
+        match &file {
+            Some(file) => file.sync_all(),
+            None => out.flush(),
+        }
+        .with_context(|| format!("writing {}", output.display()))
     }
     .await;
     if let Err(why) = exported {
@@ -414,24 +414,20 @@ pub async fn requester(
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let fail = no_requester;
-    let (requester, name) = match command {
-        RequesterCommand::Anonymise { requester, name } => (requester, name),
-        RequesterCommand::Export {
-            requester,
-            output,
-            language,
-        } => {
-            let id = crate::requesters::named(db, &requester)
-                .await
-                .map_err(fail)?;
-            return export_requester(db, id, &output, language, out).await;
-        }
-    };
-    let id = crate::requesters::named(db, &requester)
+    let (RequesterCommand::Anonymise { requester, .. }
+    | RequesterCommand::Export { requester, .. }) = &command;
+    let id = crate::requesters::named(db, requester)
         .await
-        .map_err(fail)?;
-    let extent = crate::anonymising::extent(db, id).await.map_err(fail)?;
+        .map_err(no_requester)?;
+    let name = match command {
+        RequesterCommand::Anonymise { name, .. } => name,
+        RequesterCommand::Export {
+            output, language, ..
+        } => return export_requester(db, id, &output, language, out).await,
+    };
+    let extent = crate::anonymising::extent(db, id)
+        .await
+        .map_err(no_requester)?;
     if let Some(since) = extent.anonymised_at {
         writeln!(
             out,
@@ -440,7 +436,7 @@ pub async fn requester(
         )?;
         return Ok(());
     }
-    extent.require_ready().map_err(fail)?;
+    extent.require_ready().map_err(no_requester)?;
     writeln!(out, "{extent}")?;
     let name = match name {
         Some(name) => name,
@@ -448,7 +444,7 @@ pub async fn requester(
     };
     let done = crate::anonymising::requester(db, Recording::command_line(), id, &name, None)
         .await
-        .map_err(fail)?;
+        .map_err(no_requester)?;
     writeln!(
         out,
         "{}",

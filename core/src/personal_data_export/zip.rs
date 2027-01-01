@@ -12,31 +12,33 @@ const PERMISSIONS: u32 = 0o100_600 << 16;
 const FLAGS: u16 = 1 << 11;
 const STORED: u16 = 0;
 
-/// A ZIP file with `files`, each a name and its content, changed `at`, by its own clock. Together they have to
-/// stay below 4 GB, which the format counts up to.
-pub fn stored(files: &[(&'static str, Vec<u8>)], at: OffsetDateTime) -> anyhow::Result<Vec<u8>> {
+/// A ZIP file with `files`, each a name and its content, changed `at`, by its own clock: in parts, one after the
+/// other, so that no content is copied. Together they have to stay below 4 GB, which the format counts up to.
+pub fn stored(
+    files: Vec<(&'static str, Vec<u8>)>,
+    at: OffsetDateTime,
+) -> anyhow::Result<Vec<Vec<u8>>> {
     let size: usize = files.iter().map(|(_, content)| content.len() + 256).sum();
     anyhow::ensure!(u32::try_from(size).is_ok(), "too large for a ZIP file");
-    let (mut zip, mut directory) = (Vec::with_capacity(size), Vec::new());
+    let (mut parts, mut directory) = (Vec::new(), Vec::new());
+    let count = files.len() as u16;
+    let mut from = 0u32;
     let (time, day) = written(at);
     for (name, content) in files {
-        let (from, length) = (zip.len() as u32, content.len() as u32);
+        let length = content.len() as u32;
         // What the file and its line in the directory both say of it.
         let mut told = Vec::new();
         for short in [NEEDED, FLAGS, STORED, time, day] {
             told.extend(short.to_le_bytes());
         }
-        for long in [checksum(content), length, length] {
+        for long in [checksum(&content), length, length] {
             told.extend(long.to_le_bytes());
         }
         // The length of the name, and of more about the file, which has none.
         told.extend((name.len() as u16).to_le_bytes());
         told.extend(0u16.to_le_bytes());
 
-        zip.extend(b"PK\x03\x04");
-        zip.extend(&told);
-        zip.extend(name.as_bytes());
-        zip.extend(content);
+        let header = [b"PK\x03\x04", &*told, name.as_bytes()].concat();
 
         directory.extend(b"PK\x01\x02");
         directory.extend(MADE_BY.to_le_bytes());
@@ -46,17 +48,19 @@ pub fn stored(files: &[(&'static str, Vec<u8>)], at: OffsetDateTime) -> anyhow::
         directory.extend(PERMISSIONS.to_le_bytes());
         directory.extend(from.to_le_bytes());
         directory.extend(name.as_bytes());
+        from += header.len() as u32 + length;
+        parts.extend([header, content]);
     }
-    let (from, length, count) = (zip.len() as u32, directory.len() as u32, files.len() as u16);
-    zip.extend(directory);
-    zip.extend(b"PK\x05\x06");
-    zip.extend([0; 4]);
-    zip.extend(count.to_le_bytes());
-    zip.extend(count.to_le_bytes());
-    zip.extend(length.to_le_bytes());
-    zip.extend(from.to_le_bytes());
-    zip.extend([0; 2]);
-    Ok(zip)
+    let length = directory.len() as u32;
+    directory.extend(b"PK\x05\x06");
+    directory.extend([0; 4]);
+    directory.extend(count.to_le_bytes());
+    directory.extend(count.to_le_bytes());
+    directory.extend(length.to_le_bytes());
+    directory.extend(from.to_le_bytes());
+    directory.extend([0; 2]);
+    parts.push(directory);
+    Ok(parts)
 }
 
 /// The time and the day of `at` as the format writes them: to two seconds, from 1980 on.
@@ -134,8 +138,10 @@ mod tests {
 
     #[test]
     fn a_file_has_what_was_put_in_it() {
-        let files = [("a.html", b"<p>".to_vec()), ("b.json", Vec::new())];
-        let zip = stored(&files, datetime!(2027-03-04 05:06:07 UTC)).unwrap();
+        let files = vec![("a.html", b"<p>".to_vec()), ("b.json", Vec::new())];
+        let zip = stored(files, datetime!(2027-03-04 05:06:07 UTC))
+            .unwrap()
+            .concat();
         let there = opened(&zip);
         assert_eq!(there[0], ("a.html".to_owned(), b"<p>".to_vec()));
         assert_eq!(there[1], ("b.json".to_owned(), Vec::new()));

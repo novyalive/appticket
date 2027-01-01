@@ -22,6 +22,7 @@ use self::words::{Words, fill};
 use crate::actor::Actor;
 use crate::error::{Error, Result, rule};
 use crate::long_reads::{limit_each_query, next_row, one_moment, or_took_too_long};
+use crate::portal;
 use crate::portal_tickets::{EveryOwn, PortalMessage, PortalTicketDetail};
 use crate::removed_passages;
 use crate::roles::Permission;
@@ -43,28 +44,42 @@ const NOTES: &str = "check-before-sending_internal-notes.html";
 
 /// How much one export may take.
 #[derive(Debug, Clone, Copy)]
-pub struct Limits {
+pub struct FileLimits {
     /// How long the database may take over each read before it gives it up.
-    pub for_the_database: Duration,
+    for_the_database: Duration,
     /// The most bytes of the files together.
     most_bytes: usize,
+    by_command: bool,
 }
 
-impl Limits {
+impl FileLimits {
     /// Those of the other files made for agents.
-    pub fn for_agents(for_the_database: Duration) -> Limits {
-        Limits {
+    pub fn for_agents(for_the_database: Duration) -> FileLimits {
+        FileLimits {
             for_the_database,
             most_bytes: spreadsheet::MAX_BYTES,
+            by_command: false,
         }
     }
 
-    /// Of the command line, which nobody else waits behind: what is too much for the page is still to be given to
-    /// who asks for it.
-    pub fn command_line() -> Limits {
-        Limits {
+    /// Of the command line, which nobody else waits behind. It is run beside the core, in the same container and
+    /// so within the same memory, which the largest file, held whole, has to fit in too.
+    pub fn command_line() -> FileLimits {
+        FileLimits {
             for_the_database: Duration::from_secs(30 * 60),
-            most_bytes: 8 * spreadsheet::MAX_BYTES,
+            most_bytes: 2 * spreadsheet::MAX_BYTES,
+            by_command: true,
+        }
+    }
+
+    /// What to do about a file that took too long.
+    pub fn when_too_slow(&self) -> &'static str {
+        match self.by_command {
+            true => "try again when it is less busy",
+            false => {
+                "try again when it is less busy, or have whoever runs the help desk make it with the command hd \
+                 requester export, which waits longer"
+            }
         }
     }
 }
@@ -78,11 +93,15 @@ pub async fn export(
     recording: Recording<'_>,
     requester: Uuid,
     otherwise: Language,
-    limits: Limits,
+    limits: FileLimits,
 ) -> Result<Saved> {
     let now = recording.clock.now();
-    let content = or_took_too_long(zipped(db, requester, otherwise, limits, now).await)?;
-    or_took_too_long(record(db, recording, requester, limits).await)?;
+    let too_slow = limits.when_too_slow();
+    let content = or_took_too_long(
+        zipped(db, requester, otherwise, limits, now).await,
+        too_slow,
+    )?;
+    or_took_too_long(record(db, recording, requester, limits).await, too_slow)?;
     Ok(Saved {
         name: format!("personal-data_{requester}.zip"),
         content,
@@ -95,7 +114,7 @@ async fn record(
     db: &PgPool,
     recording: Recording<'_>,
     requester: Uuid,
-    limits: Limits,
+    limits: FileLimits,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
     limit_each_query(&mut tx, limits.for_the_database).await?;
@@ -152,7 +171,7 @@ struct Who {
     created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
     departed_at: Option<OffsetDateTime>,
-    portal_language: Option<String>,
+    portal_language: Option<portal::Language>,
     #[serde(with = "time::serde::rfc3339::option")]
     portal_signed_in_at: Option<OffsetDateTime>,
     #[sqlx(skip)]
@@ -205,7 +224,22 @@ struct Sent {
     subject: String,
 }
 
-/// A ticket of theirs, as the portal shows it.
+impl Sent {
+    fn told(&self, words: &Words) -> String {
+        let from = mailbox(self.from_name.as_deref(), &self.from_address);
+        fill(words.sent_from, &[&from, &self.subject])
+    }
+}
+
+/// An address with the name beside it, if there is one.
+fn mailbox(name: Option<&str>, address: &str) -> String {
+    match name.map(str::trim) {
+        None | Some("") => address.to_owned(),
+        Some(name) => format!("{name} <{address}>"),
+    }
+}
+
+/// A ticket of theirs, as the portal shows it, whose conversation follows it.
 #[derive(Serialize)]
 struct Ticket {
     number: i64,
@@ -221,13 +255,12 @@ struct Ticket {
     created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
-    conversation: Vec<Message>,
 }
 
 impl Ticket {
-    /// What the portal shows of a ticket, each message with what `of` says of how it was sent. Every field is
-    /// named, so that one the portal shows later does not compile until it is here.
-    fn told(ticket: PortalTicketDetail, mut of: impl FnMut(Uuid) -> Option<Sent>) -> Ticket {
+    /// What the portal shows of a ticket. Every field is named, so that one the portal shows later does not
+    /// compile until it is here.
+    fn told(ticket: PortalTicketDetail) -> Ticket {
         let PortalTicketDetail {
             number,
             title,
@@ -238,12 +271,8 @@ impl Ticket {
             topic,
             created_at,
             updated_at,
-            conversation,
+            conversation: _,
         } = ticket;
-        let with_how = |message: PortalMessage| Message {
-            sent: of(message.id),
-            message,
-        };
         Ticket {
             number,
             title,
@@ -254,7 +283,6 @@ impl Ticket {
             topic,
             created_at,
             updated_at,
-            conversation: conversation.into_iter().map(with_how).collect(),
         }
     }
 }
@@ -304,15 +332,14 @@ async fn zipped(
     db: &PgPool,
     requester: Uuid,
     otherwise: Language,
-    limits: Limits,
+    limits: FileLimits,
     now: OffsetDateTime,
-) -> Result<Vec<u8>> {
+) -> Result<Vec<Vec<u8>>> {
     let mut tx = one_moment(db).await?;
     limit_each_query(&mut tx, limits.for_the_database).await?;
     require_whole(&mut tx, requester).await?;
     let who = who(&mut tx, requester).await?;
-    let language = who.portal_language.as_deref().and_then(Language::named);
-    let language = language.unwrap_or(otherwise);
+    let language = who.portal_language.map_or(otherwise, Language::from);
     let zone = slas::installation_time_zone(&mut *tx).await?;
     let changed = zone.local(now)?;
     let notes = Page::new(language, zone.clone(), Words::of(language).notes_title);
@@ -323,10 +350,7 @@ async fn zipped(
         noted: false,
         limits,
     };
-    let zone: String = sqlx::query_scalar("SELECT time_zone FROM installation_settings")
-        .fetch_one(&mut *tx)
-        .await?;
-    files.begin(&who, language, now, &zone)?;
+    files.begin(&who, language, now)?;
     files.theirs(&mut tx, requester).await?;
     files.notes(&mut tx, requester, &who.notes).await?;
     tx.commit().await?;
@@ -335,7 +359,7 @@ async fn zipped(
     if files.noted {
         named.push((NOTES, files.notes.end()));
     }
-    Ok(zip::stored(&named, changed)?)
+    Ok(zip::stored(named, changed)?)
 }
 
 async fn who(db: &mut PgConnection, requester: Uuid) -> Result<Who> {
@@ -376,7 +400,7 @@ struct Files {
     notes: Page,
     /// Whether there is any note.
     noted: bool,
-    limits: Limits,
+    limits: FileLimits,
 }
 
 impl Files {
@@ -387,36 +411,27 @@ impl Files {
             return Ok(());
         }
         let megabytes = |bytes: usize| bytes / (1024 * 1024);
-        let larger = Limits::command_line().most_bytes;
-        let instead = if most < larger {
-            format!(
-                ": whoever runs the help desk can make one of up to {} MB with the command hd requester export",
-                megabytes(larger)
-            )
-        } else {
-            String::new()
+        let instead = match self.limits.by_command {
+            true => String::new(),
+            false => format!(
+                " here: whoever runs the help desk can make one of up to {} MB with the command hd requester export",
+                megabytes(FileLimits::command_line().most_bytes)
+            ),
         };
         rule(format!(
-            "the file would be larger than {} MB, the most the help desk makes{}{instead}",
+            "the file would be larger than {} MB, the most the help desk makes{instead}",
             megabytes(most),
-            if most < larger { " here" } else { "" },
         ))
     }
 
-    fn begin(
-        &mut self,
-        who: &Who,
-        language: Language,
-        now: OffsetDateTime,
-        zone: &str,
-    ) -> Result<()> {
+    fn begin(&mut self, who: &Who, language: Language, now: OffsetDateTime) -> Result<()> {
         self.data.field("made_at", &Instant(now))?;
         self.data.field("language", &language)?;
         self.data.field("requester", who)?;
 
         let words = self.page.words;
         let page = &mut self.page;
-        page.paragraph(&fill(words.made, &[&page.instant(now)?, zone]));
+        page.paragraph(&fill(words.made, &[&page.instant(now)?, page.zone_name()]));
         page.section(words.who);
         let mut addresses = Vec::new();
         for Address {
@@ -485,9 +500,22 @@ impl Files {
         self.data.begin_list("tickets");
         let mut tickets = EveryOwn::of(&mut *tx, requester).await?;
         let mut any = false;
-        while let Some(ticket) = tickets.next(tx).await? {
+        while let Some((own, ticket)) = tickets.next() {
             any = true;
-            self.ticket(&Ticket::told(ticket, |message| sent.remove(&message)))?;
+            let anonymised = ticket.anonymised_at.is_some();
+            self.begin_ticket(&Ticket::told(ticket))?;
+            let mut messages = own.conversation(&mut *tx);
+            let mut silent = true;
+            while let Some(message) = next_row(&mut messages).await? {
+                silent = false;
+                let sent = sent.remove(&message.id);
+                self.message(&Message { message, sent })?;
+            }
+            if silent && !anonymised {
+                self.page.paragraph(words.no_messages);
+            }
+            self.data.end_item();
+            self.page.end_part();
         }
         self.data.end_list();
         if !any {
@@ -520,7 +548,9 @@ impl Files {
             "SELECT n.subject, n.body, r.name, r.address, n.created_at, m.sent_at
              FROM announcement_recipients r JOIN announcements n ON n.id = r.announcement_id
              LEFT JOIN messages m ON m.announcement_id = r.announcement_id AND m.to_address = r.address
-             WHERE r.requester_id = $1 ORDER BY n.created_at, n.id",
+             WHERE r.requester_id = $1
+                OR r.requester_id IN (SELECT merged_id FROM requester_merges WHERE kept_id = $1)
+             ORDER BY n.created_at, n.id, r.address",
         )
         .bind(requester)
         .fetch(&mut **tx);
@@ -535,8 +565,9 @@ impl Files {
         Ok(())
     }
 
-    fn ticket(&mut self, ticket: &Ticket) -> Result<()> {
-        self.data.item(ticket)?;
+    /// A ticket, whose messages are to follow ([`Files::message`]) until both files end it.
+    fn begin_ticket(&mut self, ticket: &Ticket) -> Result<()> {
+        self.data.begin_item(ticket, "conversation")?;
         let words = self.page.words;
         let page = &mut self.page;
         let number = ticket.number.to_string();
@@ -547,10 +578,10 @@ impl Files {
         if let Some(at) = ticket.anonymised_at {
             page.paragraph(&fill(words.gone, &[&page.day_of(at)?]));
         }
-        let mut state = words.state_of(ticket.state, ticket.waiting_reason);
-        if let Some(day) = ticket.agreed_date {
-            state = fill(words.agreed, &[&state, &page.day(day)]);
-        }
+        let state = match ticket.agreed_date {
+            Some(day) => fill(words.agreed_for, &[&page.day_of_the_week(day)]),
+            None => words.state_of(ticket.state, ticket.waiting_reason),
+        };
         let topic = ticket.topic.as_ref().and_then(|path| {
             let path = path.get(page.language().tag()).or_else(|| path.get("en"));
             path.cloned()
@@ -561,28 +592,31 @@ impl Files {
             (words.opened, vec![page.instant(ticket.created_at)?]),
             (words.changed, vec![page.instant(ticket.updated_at)?]),
         ]);
-        if ticket.conversation.is_empty() && ticket.anonymised_at.is_none() {
-            page.paragraph(words.no_messages);
+        self.within_the_limit()
+    }
+
+    fn message(&mut self, one: &Message) -> Result<()> {
+        self.data.item(one)?;
+        let words = self.page.words;
+        let page = &mut self.page;
+        let Message { message, sent } = one;
+        let mut by = match (message.anonymised_at, &message.author) {
+            (Some(at), _) => fill(words.anonymised, &[&page.day_of(at)?]),
+            (None, Some(author)) => author.clone(),
+            (None, None) => words.help_desk.to_owned(),
+        };
+        if message.yours {
+            by = fill(words.you, &[&by]);
         }
-        for Message { message, .. } in &ticket.conversation {
-            let mut by = match (message.anonymised_at, &message.author) {
-                (Some(at), _) => fill(words.anonymised, &[&page.day_of(at)?]),
-                (None, Some(author)) => author.clone(),
-                (None, None) => words.help_desk.to_owned(),
-            };
-            if message.yours {
-                by = fill(words.you, &[&by]);
-            }
-            if message.direction == Direction::Inbound && message.automatic {
-                by = fill(words.automatic, &[&by]);
-            }
-            let by = format!("{by}, {}", page.instant(message.created_at)?);
-            match message.anonymised_at {
-                Some(at) => page.written(&by, &fill(words.text_gone, &[&page.day_of(at)?]), &[]),
-                None => page.written(&by, &message.body, &message.removed_passages),
-            }
+        if message.direction == Direction::Inbound && message.automatic {
+            by = fill(words.automatic, &[&by]);
         }
-        page.end_part();
+        let mut by = vec![format!("{by}, {}", page.instant(message.created_at)?)];
+        by.extend(sent.as_ref().map(|sent| sent.told(words)));
+        match message.anonymised_at {
+            Some(at) => page.written(&by, &fill(words.text_gone, &[&page.day_of(at)?]), &[]),
+            None => page.written(&by, &message.body, &message.removed_passages),
+        }
         self.within_the_limit()
     }
 
@@ -591,12 +625,15 @@ impl Files {
         self.data.item(&message)?;
         let words = self.page.words;
         let page = &mut self.page;
-        page.part(&message.sent.subject);
-        let at = page.instant(message.created_at)?;
-        let by = match message.ticket_number {
-            Some(number) => fill(words.on_ticket, &[&number.to_string(), &at]),
-            None => fill(words.on_no_ticket, &[&at]),
-        };
+        page.part(&match message.ticket_number {
+            Some(number) => fill(words.on_ticket, &[&number.to_string()]),
+            None => words.on_no_ticket.to_owned(),
+        });
+        let mut when = page.instant(message.created_at)?;
+        if message.automatic {
+            when = fill(words.automatic, &[&when]);
+        }
+        let by = [when, message.sent.told(words)];
         page.written(&by, &message.body, &message.removed_passages);
         page.end_part();
         self.within_the_limit()
@@ -611,8 +648,9 @@ impl Files {
             Some(at) => (words.announced, at),
             None => (words.not_sent, announcement.created_at),
         };
-        let by = fill(when, &[&page.instant(at)?, &announcement.address]);
-        page.written(&by, &announcement.body, &[]);
+        let to = mailbox(announcement.name.as_deref(), &announcement.address);
+        let by = fill(when, &[&page.instant(at)?, &to]);
+        page.written(&[by], &announcement.body, &[]);
         page.end_part();
         self.within_the_limit()
     }
@@ -647,7 +685,11 @@ impl Files {
                 page.part(&fill(words.notes_on, &[&note.ticket_number.to_string()]));
                 on = Some(note.ticket_number);
             }
-            let by = format!("{}, {}", note.author, page.instant(note.created_at)?);
+            let by = [format!(
+                "{}, {}",
+                note.author,
+                page.instant(note.created_at)?
+            )];
             match note.anonymised_at {
                 Some(at) => page.written(&by, &fill(words.text_gone, &[&page.day_of(at)?]), &[]),
                 None => page.written(&by, &note.body, &note.removed_passages),
@@ -704,6 +746,20 @@ impl Json {
 
     fn end_list(&mut self) {
         self.0.push(b']');
+    }
+
+    /// Begins the object `item`, whose last field is the list `name`, until [`Json::end_item`].
+    fn begin_item(&mut self, item: &impl Serialize, name: &'static str) -> Result<()> {
+        self.item(item)?;
+        // Its closing brace, which comes after the list.
+        self.0.pop();
+        self.begin_list(name);
+        Ok(())
+    }
+
+    fn end_item(&mut self) {
+        self.end_list();
+        self.0.push(b'}');
     }
 
     fn end(mut self) -> Vec<u8> {

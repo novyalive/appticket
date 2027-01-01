@@ -29,7 +29,7 @@ use crate::customers::{
 use crate::external_references;
 use crate::key_requesters;
 use crate::name_lists::{self, NameList};
-use crate::personal_data_export::{self, Limits};
+use crate::personal_data_export::{self, FileLimits};
 use crate::requesters;
 use crate::roles::Permission;
 use crate::sites;
@@ -524,14 +524,15 @@ async fn move_requester(
     Ok(Json(done.await??))
 }
 
-/// Fails unless the agent can anonymise the requester `id`.
-async fn require_to_anonymise(
+/// Fails unless the agent can do `to_do`, which concerns all that is kept about the requester `id`.
+async fn require_all_of_a_requester(
     state: &AppState,
     agent: &SignedIn,
     id: Uuid,
+    to_do: &'static str,
 ) -> Result<(), ApiError> {
     requesters::require_within(&state.db, id, &agent.customer_access).await?;
-    agent.customer_access.require_all(anonymising::ANONYMISE)?;
+    agent.customer_access.require_all(to_do)?;
     agent.grant.require(Permission::ManagePersonalData)?;
     Ok(())
 }
@@ -549,7 +550,7 @@ async fn preview_anonymising(
     agent: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<Json<anonymising::Extent>, ApiError> {
-    require_to_anonymise(&state, &agent, id).await?;
+    require_all_of_a_requester(&state, &agent, id, anonymising::ANONYMISE).await?;
     Ok(Json(anonymising::extent(&state.db, id).await?))
 }
 
@@ -579,7 +580,7 @@ async fn anonymise(
     Path(id): Path<Uuid>,
     Json(confirmed): Json<ConfirmedAnonymising>,
 ) -> Result<StatusCode, ApiError> {
-    require_to_anonymise(&state, &agent, id).await?;
+    require_all_of_a_requester(&state, &agent, id, anonymising::ANONYMISE).await?;
     let core = state.clone();
     let done = state.to_its_end(async move {
         let ConfirmedAnonymising { name, concerns } = confirmed;
@@ -603,6 +604,10 @@ struct RequesterExport {
     language: Option<String>,
 }
 
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+struct ZipFile(#[expect(dead_code, reason = "it is what the specification says")] Vec<u8>);
+
 /// A copy of what is kept about a requester, to be given to them, as a ZIP file: a page to read and the same as
 /// JSON, with their details, their addresses and when each was theirs, their tickets with the conversation that
 /// the portal shows them, the messages of theirs that are on no ticket of theirs, and the announcements they
@@ -613,7 +618,7 @@ struct RequesterExport {
 /// data and access to all customers, also once the file is made.
 #[utoipa::path(get, path = "/api/requesters/{id}/export", tag = "customers",
     params(("id" = Uuid, Path, description = "The requester"), RequesterExport),
-    responses((status = OK, body = Vec<u8>, content_type = "application/zip",
+    responses((status = OK, body = inline(ZipFile), content_type = "application/zip",
             description = "The file",
             headers(("content-disposition" = String,
                 description = "`attachment`, with the name of the file, which has the requester's identifier"))),
@@ -633,21 +638,18 @@ async fn export_requester(
     Path(id): Path<Uuid>,
     Query(file): Query<RequesterExport>,
 ) -> Result<Download, ApiError> {
-    requesters::require_within(&state.db, id, &agent.customer_access).await?;
-    agent
-        .customer_access
-        .require_all(personal_data_export::EXPORT)?;
-    agent.grant.require(Permission::ManagePersonalData)?;
+    require_all_of_a_requester(&state, &agent, id, personal_data_export::EXPORT).await?;
     let language = asked_language(&file.language)?;
     // Before a connection to the database, as the other exports.
     let turn = state.exports.turn().await?;
-    let limits = Limits::for_agents(turn.for_the_database());
+    let limits = FileLimits::for_agents(turn.for_the_database());
     let core = state.clone();
     let making = async move {
         let recording = core.recording(&actor);
         personal_data_export::export(&core.db, recording, id, language, limits).await
     };
-    hand_out(state, turn, "application/zip", making).await
+    let what_to_do = limits.when_too_slow();
+    hand_out(state, turn, "application/zip", what_to_do, making).await
 }
 
 /// Fails unless the agent can anonymise the customer `id`.

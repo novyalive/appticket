@@ -6,7 +6,10 @@
 
 use std::collections::HashMap;
 
+use futures_util::{Stream, TryStreamExt};
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgArguments;
+use sqlx::query::QueryAs;
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
@@ -350,13 +353,133 @@ pub async fn detail(
         .await?
         .pop()
         .ok_or(Error::NotFound("ticket"))?;
-    let conversation = conversation(db, requester.id, whose, &ticket).await?;
+    let mut conversation = conversation(SHOWN, requester.id, whose, &ticket)
+        .fetch_all(db)
+        .await?;
+    for message in &mut conversation {
+        removed_passages::show(&mut message.body, &mut message.removed_passages);
+    }
     // The portal reads the ticket again on a timer: the topics only for a ticket that has one.
     let topic = match ticket.topic_id {
         Some(_) => topic_path(&crate::topics::by_id(db).await?, ticket.topic_id),
         None => None,
     };
     Ok(ticket.told(topic, conversation))
+}
+
+/// The conversation of the ticket `$1`, of the customer `$4`, as the portal shows it to the requester `$2`, who is a key
+/// requester of `$3` if of any: nothing when the ticket is anonymised, `$5`. Each piece is an SQL condition on the
+/// message `m`: `$yours`, for one received, whether the requester wrote it; `$received`, whether one received is shown;
+/// `$sent`, whether a reply went to the requester, where `a` is whose its address is now. `$joined` is what they need
+/// beside.
+///
+/// Every message received on the ticket is shown, but one from an address that now belongs to a
+/// person of another customer than the ticket's, departed or not: so, once a ticket is moved to
+/// another customer without its people, what they wrote is not, while a message from an address
+/// that belongs to nobody, such as a supplier in copy, still is. The
+/// ticket's history does not tell which were written before a move, as it does not know those
+/// made before it was kept: the address's owner, read now, decides for every ticket. A requester's own
+/// messages always show: their addresses are of their customer, which is the ticket's.
+///
+/// A reply is stored once for each person it went to, as an agent replying to the key
+/// requesters, or resolving a parent's children, sends it. A requester reads the copies sent to
+/// one of their addresses, as their mailbox received them; a key requester, who speaks for their
+/// customer, the copies sent to an address that still belongs to one of their customer's
+/// people, so not a reply sent to another customer's people when the ticket was moved to the
+/// key requester's customer without those people. Each reply is read once, the requester's own
+/// copy when there is one: its copies are queued by one agent with one instant, so they share
+/// their author, body and time (`tickets::Outgoing`), which two replies written apart never do.
+/// The solution of a child sent on another child of the same requester's shows once that one left.
+/// A message that lost its address as someone was anonymised goes by the customer they were of.
+macro_rules! conversation_query {
+    ($joined:literal, $yours:literal, $received:literal, $sent:literal) => {
+        concat!(
+            "SELECT id, direction, author, yours, automatic, body, removed_passages, created_at,
+                anonymised_at
+         FROM (
+             SELECT DISTINCT ON (m.created_at,
+                                 CASE WHEN m.direction = 'inbound' THEN m.id END,
+                                 m.author_id, m.body_text)
+                    m.id, m.direction,
+                    CASE WHEN m.direction = 'inbound'
+                         THEN coalesce(nullif(btrim(m.from_name), ''), m.from_address)
+                         ELSE nullif(btrim(m.from_name), '') END AS author,
+                    m.direction = 'inbound' AND ",
+            $yours,
+            " AS yours,
+                    m.automatic, m.body_text AS body, m.removed_passages, m.created_at,
+                    m.anonymised_at
+             FROM messages m
+             LEFT JOIN requester_addresses a
+                    ON m.direction = 'outbound' AND a.address = m.to_address
+             LEFT JOIN requesters r ON r.id = a.requester_id
+             LEFT JOIN messages s ON s.id = m.sent_with ",
+            $joined,
+            " WHERE m.ticket_id = $1 AND m.announcement_id IS NULL AND NOT $5
+               AND ((m.direction = 'inbound'
+                     AND coalesce(m.anonymised_customer_id, $4) = $4
+                     AND ",
+            $received,
+            ")
+                    OR (coalesce(m.sent_at, s.sent_at) IS NOT NULL
+                        AND (",
+            $sent,
+            " OR r.customer_id = $3 OR m.anonymised_customer_id = $3)))
+             ORDER BY m.created_at, CASE WHEN m.direction = 'inbound' THEN m.id END,
+                      m.author_id, m.body_text, ",
+            $sent,
+            " DESC, m.id
+         ) conversation
+         ORDER BY created_at, id"
+        )
+    };
+}
+
+/// What the portal shows, where whose an address is now decides whose a message is.
+const SHOWN: &str = conversation_query!(
+    "",
+    "EXISTS (SELECT 1 FROM requester_addresses a
+             WHERE a.address = m.from_address AND a.requester_id = $2)",
+    "NOT EXISTS (SELECT 1 FROM requester_addresses o
+                 JOIN requesters p ON p.id = o.requester_id
+                 WHERE o.address = m.from_address AND p.customer_id <> $4)",
+    "a.requester_id = $2"
+);
+
+/// What a copy of the requester's data has. Whoever is known to have had the address when a message was written
+/// decides whose it is, as when somebody is anonymised (`had_address`): what was theirs is there also once the address
+/// passed on or was removed, and what was of whoever had it before or after them is not. Where that is not known, and
+/// of what others wrote, there is no more than the portal shows.
+const KEPT: &str = conversation_query!(
+    "CROSS JOIN LATERAL (
+         SELECT had_address(CASE m.direction WHEN 'inbound' THEN m.from_address ELSE m.to_address END,
+                            m.created_at) AS requester_id) had",
+    "coalesce(had.requester_id = $2,
+              EXISTS (SELECT 1 FROM requester_addresses a
+                      WHERE a.address = m.from_address AND a.requester_id = $2))",
+    "(coalesce(had.requester_id = $2, false)
+      OR NOT EXISTS (SELECT 1 FROM requesters p
+                     WHERE p.customer_id <> $4
+                       AND (p.id = had.requester_id
+                            OR p.id = (SELECT o.requester_id FROM requester_addresses o
+                                       WHERE o.address = m.from_address))))",
+    "coalesce(had.requester_id = $2, a.requester_id = $2)"
+);
+
+/// The conversation that `query` reads, one of [`SHOWN`] and [`KEPT`], of `ticket`, which is among the tickets of
+/// `whose`, for `reader`. The removed passages are still as they are stored ([`removed_passages::show`]).
+fn conversation(
+    query: &'static str,
+    reader: Uuid,
+    whose: Whose,
+    ticket: &Seen,
+) -> QueryAs<'static, Postgres, PortalMessage, PgArguments> {
+    sqlx::query_as(query)
+        .bind(ticket.id)
+        .bind(reader)
+        .bind(whose.key_customer())
+        .bind(ticket.customer_id)
+        .bind(ticket.anonymised_at.is_some())
 }
 
 /// Every ticket `requester` is the requester of, as the portal shows it to them and to nobody else of their
@@ -379,91 +502,31 @@ impl EveryOwn {
         })
     }
 
-    /// The next, by number, with its conversation; none after the last.
-    pub async fn next(&mut self, db: &mut PgConnection) -> Result<Option<PortalTicketDetail>> {
-        let Some(ticket) = self.left.next() else {
-            return Ok(None);
-        };
-        let whose = Whose::Own(self.requester);
-        let conversation = conversation(db, self.requester, whose, &ticket).await?;
+    /// The next, by number, with its conversation left out, which [`OwnTicket::conversation`] reads; none after the
+    /// last.
+    pub fn next(&mut self) -> Option<(OwnTicket, PortalTicketDetail)> {
+        let ticket = self.left.next()?;
         let topic = topic_path(&self.topics, ticket.topic_id);
-        Ok(Some(ticket.told(topic, conversation)))
+        let requester = self.requester;
+        let conversation = conversation(KEPT, requester, Whose::Own(requester), &ticket);
+        Some((OwnTicket(conversation), ticket.told(topic, Vec::new())))
     }
 }
 
-/// The conversation of `ticket`, which is among the tickets of `whose`, as the portal shows it to `reader`.
-async fn conversation(
-    db: impl PgExecutor<'_>,
-    reader: Uuid,
-    whose: Whose,
-    ticket: &Seen,
-) -> Result<Vec<PortalMessage>> {
-    // Every message received on the ticket is shown, but one from an address that now belongs to a
-    // person of another customer than the ticket's, departed or not: so, once a ticket is moved to
-    // another customer without its people, what they wrote is not, while a message from an address
-    // that belongs to nobody, such as a supplier in copy, still is. The
-    // ticket's history does not tell which were written before a move, as it does not know those
-    // made before it was kept: the address's owner, read now, decides for every ticket. A requester's own
-    // messages always show: their addresses are of their customer, which is the ticket's.
-    //
-    // A reply is stored once for each person it went to, as an agent replying to the key
-    // requesters, or resolving a parent's children, sends it. A requester reads the copies sent to
-    // one of their addresses, as their mailbox received them; a key requester, who speaks for their
-    // customer, the copies sent to an address that still belongs to one of their customer's
-    // people, so not a reply sent to another customer's people when the ticket was moved to the
-    // key requester's customer without those people. Each reply is read once, the requester's own
-    // copy when there is one: its copies are queued by one agent with one instant, so they share
-    // their author, body and time (`tickets::Outgoing`), which two replies written apart never do.
-    // The solution of a child sent on another child of the same requester's shows once that one left.
-    // A message that lost its address as someone was anonymised goes by the customer they were of.
-    let mut conversation: Vec<PortalMessage> = sqlx::query_as(
-        "SELECT id, direction, author, yours, automatic, body, removed_passages, created_at,
-                anonymised_at
-         FROM (
-             SELECT DISTINCT ON (m.created_at,
-                                 CASE WHEN m.direction = 'inbound' THEN m.id END,
-                                 m.author_id, m.body_text)
-                    m.id, m.direction,
-                    CASE WHEN m.direction = 'inbound'
-                         THEN coalesce(nullif(btrim(m.from_name), ''), m.from_address)
-                         ELSE nullif(btrim(m.from_name), '') END AS author,
-                    m.direction = 'inbound'
-                        AND EXISTS (SELECT 1 FROM requester_addresses a
-                                    WHERE a.address = m.from_address
-                                      AND a.requester_id = $2) AS yours,
-                    m.automatic, m.body_text AS body, m.removed_passages, m.created_at,
-                    m.anonymised_at
-             FROM messages m
-             LEFT JOIN requester_addresses a
-                    ON m.direction = 'outbound' AND a.address = m.to_address
-             LEFT JOIN requesters r ON r.id = a.requester_id
-             LEFT JOIN messages s ON s.id = m.sent_with
-             WHERE m.ticket_id = $1 AND m.announcement_id IS NULL AND NOT $5
-               AND ((m.direction = 'inbound'
-                     AND coalesce(m.anonymised_customer_id, $4) = $4
-                     AND NOT EXISTS (SELECT 1 FROM requester_addresses o
-                                     JOIN requesters p ON p.id = o.requester_id
-                                     WHERE o.address = m.from_address
-                                       AND p.customer_id <> $4))
-                    OR (coalesce(m.sent_at, s.sent_at) IS NOT NULL
-                        AND (a.requester_id = $2
-                             OR r.customer_id = $3 OR m.anonymised_customer_id = $3)))
-             ORDER BY m.created_at, CASE WHEN m.direction = 'inbound' THEN m.id END,
-                      m.author_id, m.body_text, a.requester_id = $2 DESC, m.id
-         ) conversation
-         ORDER BY created_at, id",
-    )
-    .bind(ticket.id)
-    .bind(reader)
-    .bind(whose.key_customer())
-    .bind(ticket.customer_id)
-    .bind(ticket.anonymised_at.is_some())
-    .fetch_all(db)
-    .await?;
-    for message in &mut conversation {
-        removed_passages::show(&mut message.body, &mut message.removed_passages);
+/// One of [`EveryOwn`], whose conversation is still to be read.
+pub struct OwnTicket(QueryAs<'static, Postgres, PortalMessage, PgArguments>);
+
+impl OwnTicket {
+    /// Its messages one after the other, as a conversation can be too long to be held whole.
+    pub fn conversation(
+        self,
+        db: &mut PgConnection,
+    ) -> impl Stream<Item = sqlx::Result<PortalMessage>> + Unpin {
+        self.0.fetch(db).map_ok(|mut message| {
+            removed_passages::show(&mut message.body, &mut message.removed_passages);
+            message
+        })
     }
-    Ok(conversation)
 }
 
 impl Seen {

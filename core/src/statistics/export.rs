@@ -17,7 +17,7 @@ use super::{Asked, CountedFrom, Filters, Period, Reader, begin_read};
 use crate::anonymising::customers::Numbered;
 use crate::customer_access::CustomerAccess;
 use crate::error::Result;
-use crate::long_reads::{limit_each_query, next_row};
+use crate::long_reads::{SHORTER, limit_each_query, next_row, or_took_too_long};
 use crate::migrations;
 use crate::parents::ticket_is_parent;
 use crate::sentences::PerLanguage;
@@ -311,7 +311,7 @@ pub async fn tickets_file(
         .bind(making.for_customer)
         .fetch(&mut *tx);
     let mut ticket: Option<(Row, Vec<Change>)> = None;
-    while let Some(row) = next_row::<ChangeRow>(&mut rows).await? {
+    while let Some(row) = or_took_too_long(next_row::<ChangeRow>(&mut rows).await, SHORTER)? {
         let change = row.changed_at.map(|changed_at| Change {
             changed_at,
             new_state: row.new_state,
@@ -371,7 +371,7 @@ pub async fn tickets_file(
     };
     let file = Saved {
         name: format!("tickets_{period}{of_times}{for_customer}.csv"),
-        content: file.csv.content()?,
+        content: vec![file.csv.content()?],
     };
     Ok((file, covered))
 }

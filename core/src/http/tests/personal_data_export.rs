@@ -69,6 +69,50 @@ impl Copy {
         assert!(data.contains(text), "{text}: {data}");
     }
 
+    /// Everything in the JSON file but identifiers, instants and words of a fixed list is on the page too, as
+    /// many times at least.
+    fn page_says_what_the_data_says(&self) {
+        fn texts<'a>(value: &'a Value, name: &str, found: &mut Vec<&'a str>) {
+            const TOLD_OTHERWISE: &[&str] = &[
+                "id",
+                "language",
+                "portal_language",
+                "direction",
+                "state",
+                "waiting_reason",
+                "agreed_date",
+                "topic",
+            ];
+            if TOLD_OTHERWISE.contains(&name) || name.ends_with("_at") && name != "key_requester_at"
+            {
+                return;
+            }
+            match value {
+                Value::String(text) => found.push(text),
+                Value::Array(all) => all.iter().for_each(|one| texts(one, name, found)),
+                Value::Object(all) => all
+                    .iter()
+                    .filter(|(name, _)| !["since", "until"].contains(&name.as_str()))
+                    .for_each(|(name, one)| texts(one, name, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        texts(&self.data, "", &mut found);
+        for text in &found {
+            let written = text
+                .replace('\r', "")
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('\'', "&#39;")
+                .replace('"', "&quot;");
+            let times = found.iter().filter(|other| other.contains(text)).count();
+            let told = self.page.matches(&written).count();
+            assert!(told >= times, "{text}: {told}, not {times}: {}", self.page);
+        }
+    }
+
     /// The values at `place` of the JSON file, in which `*` stands for each of a list.
     fn at(&self, place: &str) -> Vec<&str> {
         let mut there = vec![&self.data];
@@ -217,7 +261,21 @@ async fn every_column_of_a_requester_is_in_the_file_or_said_not_to_be(db: PgPool
 
     let desk = Desk::new(&db).await;
     history(&desk).await;
+    // What one column has no other has, so that none is found thanks to another.
+    let distinct = [
+        "UPDATE messages SET from_name = 'sent by ' || $1, subject = 'subject ' || $1
+         WHERE direction = 'inbound' AND from_address LIKE '%' || $1 || '%'",
+        "UPDATE tickets SET title = 'title ' || $1 WHERE title LIKE '%' || $1 || '%'",
+    ];
+    for distinct in distinct {
+        sqlx::query(distinct)
+            .bind(TELLING)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
     let copy = desk.exported(desk.ada).await;
+    copy.page_says_what_the_data_says();
     assert_eq!(copy.names, [PAGE, DATA, NOTES]);
     for (table, column, place) in IN_THE_FILE {
         let kept: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -681,8 +739,10 @@ async fn an_export_is_within_the_limits_of_the_others(db: PgPool) {
     let (status, answer) = desk.marco.call("GET", &path(desk.ada), None).await;
     holder.rollback().await.unwrap();
     assert_eq!(status, CONFLICT, "{answer}");
-    let why = answer["error"].as_str().unwrap();
-    assert!(why.starts_with("The file took longer to make"), "{why}");
+    let too_long = "The file took longer to make than the help desk waits for one: try again when it is less \
+                    busy, or have whoever runs the help desk make it with the command hd requester export, \
+                    which waits longer.";
+    assert_eq!(answer, json!({"error": too_long}));
 
     desk.marco.state.exports = Exports::default();
     sqlx::query("UPDATE messages SET body_text = repeat('x', 40000) WHERE ticket_id IS NOT NULL")
@@ -691,7 +751,7 @@ async fn an_export_is_within_the_limits_of_the_others(db: PgPool) {
         .unwrap();
     let (status, answer) = desk.marco.call("GET", &path(desk.ada), None).await;
     let why = "The file would be larger than 32 MB, the most the help desk makes here: whoever runs the help \
-               desk can make one of up to 256 MB with the command hd requester export.";
+               desk can make one of up to 64 MB with the command hd requester export.";
     assert_eq!((status, answer), (CONFLICT, json!({"error": why})));
     assert_eq!(desk.exports_recorded().await.len(), 1);
     // With the command, which has room for it.
@@ -912,4 +972,244 @@ fn what_the_command_cannot_do_is_said() {
     for wrong in [&["--output", "-", "--language", "fr"][..], &[]] {
         assert!(parsed(wrong).is_err(), "{wrong:?}");
     }
+}
+
+/// The announcements that somebody received before they were merged into the requester are the requester's.
+#[sqlx::test]
+async fn what_was_theirs_before_a_merge_is_there(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    desk.is_key(desk.bo, BO).await;
+    let bos = desk.bos_ticket("bo").await;
+    let help_desk = testing::help_desk(&db).await;
+    let parent = testing::ticket(&db, help_desk, None, "two@northgate.test").await;
+    let on = json!({"parent_number": parent});
+    desk.marco.does("PUT", &uri(bos, "parent"), on, DONE).await;
+    let told = json!({"body": "The printers are down."});
+    let created = StatusCode::CREATED;
+    desk.marco
+        .does("POST", &uri(parent, "announcements"), told, created)
+        .await;
+    let note = json!({"body": "Bo is on holiday"});
+    desk.marco
+        .does("POST", &uri(bos, "notes"), note, created)
+        .await;
+    let merge = format!("/api/requesters/{}/merge", desk.ada);
+    let merged = json!({"requester_id": desk.bo});
+    desk.marco.does("POST", &merge, merged, DONE).await;
+
+    let copy = desk.exported(desk.ada).await;
+    assert_eq!(copy.at("/announcements/*/address"), [BO]);
+    assert_eq!(copy.at("/announcements/*/body"), ["The printers are down."]);
+    assert_eq!(copy.at("/tickets/*/title"), ["Printer bo"]);
+    assert_eq!(copy.at("/tickets/*/conversation/*/from_address"), [BO]);
+    assert!(copy.at("/requester/addresses/*/address").contains(&BO));
+    assert_eq!(copy.data["messages_elsewhere"], json!([]));
+    assert!(copy.notes.contains("Bo is on holiday"));
+    copy.page_says_what_the_data_says();
+}
+
+/// Whose a message is goes by who had its address when it was written: once it passed to somebody of another
+/// customer, each has what was theirs, and nothing of the other's.
+#[sqlx::test]
+async fn an_address_that_passed_on_gives_each_what_was_theirs(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let adas = desk.adas_ticket("before").await;
+    let accepted = StatusCode::ACCEPTED;
+    let reply = json!({"body": "Restart it.", "then": "waiting"});
+    desk.marco
+        .does("POST", &uri(adas, "replies"), reply, accepted)
+        .await;
+    desk.sends_what_is_due().await;
+    let bos = desk.bos_ticket("bo").await;
+    let raw = e_mail(
+        &format!("{NAME} <{ADA}>"),
+        "too",
+        &answering("bo"),
+        "Mine too.\r\n",
+    );
+    assert_eq!(desk.receives(&raw).await, Some(bos));
+    desk.departs(desk.ada).await;
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    let new = json!({"email": ADA, "name": "Later Holder"});
+    let created = StatusCode::CREATED;
+    let later = desk
+        .marco
+        .does(
+            "POST",
+            &format!("/api/customers/{oakmont}/requesters"),
+            new,
+            created,
+        )
+        .await;
+    let later: Uuid = later["id"].as_str().unwrap().parse().unwrap();
+
+    let raw = e_mail(
+        &format!("Later <{ADA}>"),
+        "after",
+        "",
+        "wombat-question\r\n",
+    );
+    let laters = desk.receives(&raw).await.expect("a ticket");
+    let reply = json!({"body": "wombat-answer", "then": "waiting"});
+    desk.marco
+        .does("POST", &uri(laters, "replies"), reply, accepted)
+        .await;
+    desk.sends_what_is_due().await;
+    // On the ticket of each, a message of when the other had the address.
+    for (ticket, body, of) in [(adas, "wombat-copy", laters), (laters, "walrus-copy", adas)] {
+        let copied = "INSERT INTO messages (id, ticket_id, direction, from_address, from_name, subject,
+                                            body_text, created_at)
+                      SELECT gen_random_uuid(), (SELECT id FROM tickets WHERE number = $1), m.direction,
+                             m.from_address, m.from_name, m.subject, $2, m.created_at
+                      FROM messages m JOIN tickets t ON t.id = m.ticket_id
+                      WHERE t.number = $3 AND m.direction = 'inbound' AND m.rfc_message_id IS NOT NULL";
+        let copied = sqlx::query(copied).bind(ticket).bind(body).bind(of);
+        assert_eq!(copied.execute(&db).await.unwrap().rows_affected(), 1);
+    }
+
+    let copy = desk.exported(desk.ada).await;
+    assert_eq!(copy.at("/tickets/*/title"), ["Printer before"]);
+    assert_eq!(
+        copy.at("/tickets/*/conversation/*/body"),
+        ["It jams.\r\n", "Restart it."]
+    );
+    assert_eq!(copy.data["tickets"][0]["conversation"][0]["yours"], true);
+    // What she wrote on the ticket of the one who has the address now is hers too.
+    let elsewhere = copy.at("/messages_elsewhere/*/body");
+    assert_eq!(elsewhere, ["walrus-copy", "Mine too.\r\n"]);
+    copy.is_without("wombat");
+    copy.is_without("Later");
+
+    let copy = desk.exported(later).await;
+    assert_eq!(copy.at("/tickets/*/title"), ["Printer after"]);
+    assert_eq!(
+        copy.at("/tickets/*/conversation/*/body"),
+        ["wombat-question\r\n", "wombat-answer"]
+    );
+    assert_eq!(copy.at("/messages_elsewhere/*/body"), ["wombat-copy"]);
+    for hers in ["walrus", "It jams.", "Restart it.", "Mine too.", NAME] {
+        copy.is_without(hers);
+    }
+}
+
+/// What they wrote from an address they have no more is theirs, and so are the replies sent to it.
+#[sqlx::test]
+async fn an_address_that_was_removed_keeps_what_was_theirs(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let old = "reed.old@brightfield.test";
+    let addresses = format!("/api/requesters/{}/addresses", desk.ada);
+    let address = json!({"address": old});
+    desk.marco.does("POST", &addresses, address, DONE).await;
+    let raw = e_mail(&format!("A. Reed <{old}>"), "old", "", "It jams.\r\n");
+    let number = desk.receives(&raw).await.unwrap();
+    let reply = json!({"body": "Restart it.", "then": "waiting"});
+    desk.marco
+        .does("POST", &uri(number, "replies"), reply, StatusCode::ACCEPTED)
+        .await;
+    desk.sends_what_is_due().await;
+    let gone = format!("{addresses}/{old}");
+    assert_eq!(desk.marco.call("DELETE", &gone, None).await.0, DONE);
+    sqlx::query("UPDATE tickets SET title = 'The printer on the first floor'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let copy = desk.exported(desk.ada).await;
+    assert_eq!(
+        copy.at("/tickets/*/conversation/*/body"),
+        ["It jams.\r\n", "Restart it."]
+    );
+    assert_eq!(copy.data["tickets"][0]["conversation"][0]["yours"], true);
+    assert_eq!(copy.data["messages_elsewhere"], json!([]));
+    // How she sent it is on the page too, under the message.
+    let message = copy.page.split_once("class=\"message\"").unwrap().1;
+    let message = message.split_once("class=\"text\"").unwrap().0;
+    assert!(
+        message.contains(&format!("A. Reed &lt;{old}&gt;")),
+        "{message}"
+    );
+    assert!(message.contains("Printer old"), "{message}");
+    copy.page_says_what_the_data_says();
+}
+
+/// Each column that refers to a requester, with where what it says is in the file, or why it is not there. One
+/// more is said here before it passes.
+const REFERS: &[(&str, &str)] = &[
+    (
+        "assets.holder_id",
+        "not in the file: the asset is their customer's, and their page lists those they hold, as the guide says",
+    ),
+    ("key_requesters.requester_id", "/requester/key_requester_at"),
+    (
+        "portal_sign_in_links.requester_id",
+        "not in the file: it signs them in, and ends within minutes",
+    ),
+    (
+        "requester_address_periods.requester_id",
+        "/requester/addresses",
+    ),
+    ("requester_addresses.requester_id", "/requester/addresses"),
+    (
+        "requester_identities.requester_id",
+        "/requester/portal_identities",
+    ),
+    (
+        "requester_merges.kept_id",
+        "not in the file: an identifier that nobody has any more, while what was of whoever had it is there",
+    ),
+    (
+        "requester_sessions.requester_id",
+        "not in the file: it keeps them signed in, and ends; when they last signed in is there",
+    ),
+    ("tickets.requester_id", "/tickets"),
+];
+
+#[sqlx::test]
+async fn every_column_that_refers_to_a_requester_is_in_the_file_or_said_not_to_be(db: PgPool) {
+    let refer: Vec<String> = sqlx::query_scalar(
+        "SELECT refers.conrelid::regclass || '.' || one.attname
+         FROM pg_constraint refers
+         JOIN pg_attribute one ON one.attrelid = refers.conrelid AND one.attnum = refers.conkey[1]
+         WHERE refers.contype = 'f' AND refers.confrelid = 'requesters'::regclass AND refers.conparentid = 0
+         ORDER BY 1",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let said: Vec<&str> = REFERS.iter().map(|(column, _)| *column).collect();
+    assert_eq!(refer, said);
+    let desk = Desk::new(&db).await;
+    let copy = desk.exported(desk.ada).await;
+    for (column, place) in REFERS.iter().filter(|(_, said)| said.starts_with('/')) {
+        assert!(copy.data.pointer(place).is_some(), "{column}: {place}");
+    }
+}
+
+/// A ticket that waits for an intervention says for which day, as the portal does.
+#[sqlx::test]
+async fn an_agreed_date_reads_as_in_the_portal(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let number = desk.adas_ticket("one").await;
+    let waits = json!({"state": "waiting", "waiting_reason": "agreed_intervention",
+                       "agreed_date": "2099-01-15"});
+    desk.marco
+        .does("PUT", &uri(number, "state"), waits, DONE)
+        .await;
+    for (language, told) in [
+        ("en", "Intervention agreed for Thursday 15 January 2099"),
+        ("it", "Intervento concordato per giovedì 15 gennaio 2099"),
+    ] {
+        let uri = format!("{}?language={language}", path(desk.ada));
+        let copy = Copy::of(&desk.marco.download(&uri).await.2);
+        assert!(copy.page.contains(told), "{told}: {}", copy.page);
+    }
+}
+
+/// The specification says that the file is one, not a list of numbers.
+#[test]
+fn the_specification_says_it_is_a_file() {
+    let spec = serde_json::to_value(crate::http::openapi()).unwrap();
+    let answer = &spec["paths"]["/api/requesters/{id}/export"]["get"]["responses"]["200"];
+    let schema = &answer["content"]["application/zip"]["schema"];
+    assert_eq!(*schema, json!({"type": "string", "format": "binary"}));
 }

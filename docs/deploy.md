@@ -914,7 +914,10 @@ With Compose it is `docker compose exec -T core hd requester export ada@example.
   alone, and never writes over one that is there.
 - The file is in the language the requester chose in the portal, or else in that of `--language`, `en` or `it`:
   English when you leave it out.
-- It can be up to 256 MB, where one made from the page is up to 32 MB, and is made in memory.
+- It can be up to 64 MB, where one made from the page is up to 32 MB. The command holds it whole in memory and runs
+  in the core's container: with `kubectl exec` and `docker compose exec` it counts against the memory the core is given
+  (`core.resources` in the chart, where the limit is 256 MiB unless you change it). Allow 100 MiB for the largest file,
+  beside what the core itself takes.
 - It is refused, with the reason, for somebody who is anonymised.
 - The [activity record](guide/administration.md#activity-record) says that the command line exported it, when, and the
   requester's identifier.
