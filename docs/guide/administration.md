@@ -166,8 +166,10 @@ syslog server gets it, and has a **severity**, by what happened alone:
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
 - **Signed in**, with a local password or through the identity provider, and **Signed out**. An agent who
-  has to choose a password first has signed in once they have: until then there is no entry. A session
-  that ends on its own, after a time without activity or at its maximum, has no entry.
+  has to choose a password first has signed in once they have: until then there is no entry. **Signed out**
+  is also there, as done by the agent whose session it was, when someone else signs in from the same browser
+  and has a password to choose first. A session that ends on its own, after a time without activity or at
+  its maximum, has no entry.
 - **Sign-in failed**: the password was wrong, the agent has no local password or is deactivated, or the
   identity provider said who it was and the help desk did not let them in. A wrong current password, when
   an agent changes theirs, is one too. Nobody is known to have done it, unless an agent was already
@@ -403,7 +405,7 @@ that is no longer there is only said to be so.
 Requesters' sign-ins to the portal are not in the record. No entry holds a
 password, a token, what a ticket says or who its requester is. Three cases leave no entry: a password typed
 while local sign-in is off, which is not checked; a sign-in through the identity provider refused as it
-sets out, because too many from its address are under way; and a return from the identity provider that
+sets out, because too many from its address were begun; and a return from the identity provider that
 does not say who signed in.
 
 Nobody changes an entry, and the record cannot be switched off in the product, but for [the work on

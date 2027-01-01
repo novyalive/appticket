@@ -6334,7 +6334,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Sends the browser to the identity provider for requesters to sign in to the portal; it comes\nback to the callback. A browser that starts again replaces the sign-in it had under way.",
+        "summary": "Sends the browser to the identity provider for requesters to sign in to the portal; it comes\nback to the callback. A browser that starts again replaces the sign-in it had begun.",
         "operationId": "begin",
         "parameters": [
           {
@@ -6372,7 +6372,7 @@
             }
           },
           "429": {
-            "description": "Too many sign-ins to the portal under way from the client's address; `Retry-After` says when one ends",
+            "description": "Too many sign-ins to the portal begun from the client's address and not finished; `Retry-After` says when one ends",
             "content": {
               "application/json": {
                 "schema": {
@@ -8234,7 +8234,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Signs an agent in and sets the session cookie. With something left to do before, such as choosing a\npassword in place of one given by someone else, the agent is not signed in yet: the answer is 200 with\nthe step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens\nnothing but the steps and lasts 10 minutes. The last step sets the session cookie.",
+        "summary": "Signs an agent in and sets the session cookie. With something left to do before, such as choosing a\npassword in place of one given by someone else, the agent is not signed in yet: the answer is 200 with\nthe step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens\nnothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of\nthe two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose\nsession it had.",
         "description": "Repeated failures for the e-mail or from the same address are slowed, then refused for a\nwhile (`Retry-After` says how long) without the password being checked. While local sign-in is\noff every attempt is refused before anything is checked, the same way for every account.",
         "operationId": "sign_in",
         "requestBody": {
@@ -8305,7 +8305,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Signs the agent out of the help desk, and says where the browser goes to sign out of the\nidentity provider too. Ends a sign-in under way as well, for who leaves it before its last step.",
+        "summary": "Signs the agent out of the help desk, and says where the browser goes to sign out of the\nidentity provider too. Ends a sign-in under way as well.",
         "operationId": "sign_out",
         "responses": {
           "200": {
@@ -8325,7 +8325,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Sends the browser to the identity provider to sign in; it comes back to the callback. A browser\nthat starts again replaces the sign-in it had under way.",
+        "summary": "Sends the browser to the identity provider to sign in; it comes back to the callback. A browser\nthat starts again replaces the sign-in it had begun.",
         "operationId": "begin",
         "responses": {
           "303": {
@@ -8352,7 +8352,7 @@
             }
           },
           "429": {
-            "description": "Too many sign-ins under way from the client's address; `Retry-After` says when one ends",
+            "description": "Too many sign-ins begun from the client's address and not finished; `Retry-After` says when one ends",
             "content": {
               "application/json": {
                 "schema": {
@@ -8369,7 +8369,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Where the identity provider sends the browser back: opens the product's session and goes to\nthe help desk, or back to the sign-in page with `sign_in_error` saying why not:\n`not_in_authorized_group`, `no_email`, `email_of_another_agent`, `email_not_verified`,\n`not_an_agent`, `deactivated` or `failed`. Someone in the authorized group who is not an agent\nyet becomes one.",
+        "summary": "Where the identity provider sends the browser back: opens the product's session and goes to\nthe help desk, or back to the sign-in page with `sign_in_error` saying why not:\n`not_in_authorized_group`, `no_email`, `email_of_another_agent`, `email_not_verified`,\n`not_an_agent`, `deactivated` or `failed`. Someone in the authorized group who is not an agent\nyet becomes one. A sign-in with a password that the browser had under way ends.",
         "operationId": "callback",
         "parameters": [
           {
@@ -8578,13 +8578,25 @@
         }
       }
     },
+    "/api/session/under-way": {
+      "delete": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Leaves the sign-in under way, which ends. Nobody is signed out, and without one it does nothing.",
+        "operationId": "leave_sign_in",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/session/under-way/password": {
       "put": {
         "tags": [
           "session"
         ],
         "summary": "Chooses the agent's own password in place of the one given by someone else, the step of a sign-in under\nway that `choose_password` names, and signs them in when nothing is left. Refused (409) for a password\nthat is too short, too long or easily guessed, that contains the agent's name, their e-mail or the help\ndesk's name, or that is the one given: `code` says which, and the sign-in goes on.",
-        "description": "Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used,\nafter 20 tries, and when the password changes, the agent is deactivated or local sign-in is switched\noff. The agent then signs in again.",
+        "description": "Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used\nor left, when the browser signs in anew, and when the password changes, the agent is deactivated or local\nsign-in is switched off. The agent then signs in again. After 20 tries in 10 minutes, over all the sign-ins\nunder way of an agent, it is refused (429) until the 10 minutes have passed.",
         "operationId": "choose_password",
         "requestBody": {
           "content": {
@@ -8620,6 +8632,25 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until tries are accepted again"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

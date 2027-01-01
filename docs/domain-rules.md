@@ -263,18 +263,25 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   are not. The UI warns before either limit, and the warning before the inactivity limit lets the
   agent stay signed in; the maximum cannot be extended. After either the agent signs in again and
   comes back to the page they were on.
-- A right password with something left to do opens no session. It opens a **sign-in under way**, with a cookie
-  of its own, which serves only for what is left: no other route takes it. The answer says which step is next,
-  and the session opens when nothing is left. It ends 10 minutes after the password, when it is used, after 20
-  tries at its steps, when whoever began it leaves it, when the password changes again, when the agent is
-  deactivated and when local sign-in is switched off; then the agent signs in again. Used twice at once, it
-  opens one session. The steps are looked for again after each one and when the session opens, so that none
-  is skipped.
+- A right password with something left to do opens no session. It opens a **sign-in under way**, with a
+  cookie of its own, which serves only for what is left: no other route takes it. The answer says which step
+  is next, and the session opens when nothing is left. It ends 10 minutes after the password, when it is
+  used, when whoever began it leaves it, when another sign-in of the same browser gets as far or further,
+  when the password changes again, when the agent is deactivated and when local sign-in is switched off; then
+  the agent signs in again. Used twice at once, it opens one session. The steps are looked for again after
+  each one and when the session opens, so that none is skipped.
+- One browser has either a session or a sign-in under way. One that gets under way where an agent is signed
+  in signs that agent out, with its entry in the security record. Leaving it signs nobody out.
+- An agent's steps are tried at most 20 times within 10 minutes from the first try, over all the agent's
+  sign-ins under way; after those a step is refused until the 10 minutes have passed or the password
+  changes. Only whoever has the right password tries them, so that knowing the e-mail address holds
+  nobody back.
 - A local password set by another agent or from the command line, that of the first agent included, is
-  replaced at the first sign-in with it: the agent chooses another, by the rule below, that is not the one
-  given. One that the agent changes in their account counts as chosen, and so do those there when this rule
-  came. Signing in through the identity provider asks for nothing, also of an agent who was given a local
-  password. The new one ends the agent's other sessions, as any change of their own password does.
+  replaced at the first sign-in with it: the agent chooses another, by the rule below, that differs from the
+  one given in at least one character. One that the agent changes in their account counts as chosen, and so
+  do those there when this rule came. Signing in through the identity provider asks for nothing, also of an
+  agent who was given a local password. The new one ends the agent's other sessions, as any change of their
+  own password does.
 - A request with a session, an agent's or a requester's, or with a sign-in under way, that changes
   something is taken only from the installation's own pages: one that the browser says another site
   started is refused before anything is read or changed. A client that says nothing, as a command-line

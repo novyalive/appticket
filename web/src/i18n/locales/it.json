@@ -69,13 +69,13 @@
   "signIn.refused.failed": "L'accesso tramite il provider di identità non è riuscito. Riprova.",
   "signIn.ended.inactivity": "La sessione è terminata dopo un periodo senza attività. Accedi di nuovo per tornare dove eri.",
   "signIn.ended.maximum": "La sessione è terminata: ha raggiunto la durata massima dall'accesso. Accedi di nuovo per tornare dove eri.",
-  "signIn.startsAgain.left": "Hai lasciato l'accesso prima di scegliere la tua password. Accedi di nuovo.",
-  "signIn.startsAgain.ended": "Questo accesso non è più valido, come succede dopo 10 minuti. Accedi di nuovo: con la nuova password se l'avevi appena scelta, altrimenti con quella che ti è stata data.",
+  "signIn.startsAgain.left": "Hai interrotto l'accesso prima di scegliere la tua password. Accedi di nuovo.",
+  "signIn.startsAgain.ended": "Questo accesso è terminato: dura al massimo 10 minuti. Accedi di nuovo: con la nuova password se l'avevi appena scelta, altrimenti con quella che ti è stata data.",
   "signIn.choose.title": "Scegli la tua password",
   "signIn.choose.why": "La password con cui hai fatto l'accesso ti è stata data da qualcun altro. Scegline una che conosci solo tu: d'ora in poi accedi con quella.",
-  "signIn.choose.hint": {
-    "one": "Almeno {count} carattere, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare.",
-    "other": "Almeno {count} caratteri, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare."
+  "signIn.choose.tooManyTries": {
+    "one": "Troppi tentativi. Riprova tra {count} minuto.",
+    "other": "Troppi tentativi. Riprova tra {count} minuti."
   },
   "signIn.choose.submit": "Salva e accedi",
   "signIn.choose.back": "Indietro",
@@ -2008,10 +2008,11 @@
   "account.currentPassword": "Password attuale",
   "account.newPassword": "Nuova password",
   "account.repeatPassword": "Ripetere la nuova password",
-  "account.passwordHint": {
-    "one": "Almeno {count} carattere, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare. Le altre sessioni vengono chiuse; questa resta aperta.",
-    "other": "Almeno {count} caratteri, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare. Le altre sessioni vengono chiuse; questa resta aperta."
+  "account.passwordRule": {
+    "one": "Almeno {count} carattere, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare.",
+    "other": "Almeno {count} caratteri, senza il tuo nome, la tua e-mail o il nome dell'help desk: una frase di quattro o più parole è facile da ricordare e difficile da indovinare."
   },
+  "account.otherSessions": "Le altre sessioni vengono chiuse; questa resta aperta.",
   "account.tooShort": {
     "one": "La nuova password deve avere almeno {count} carattere.",
     "other": "La nuova password deve avere almeno {count} caratteri."

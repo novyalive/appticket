@@ -784,6 +784,47 @@ struct OwnChange {
     after: Result<Option<String>>,
 }
 
+/// The hash to keep of `new`, which an agent chooses for themselves: the rule must take it, and it differs
+/// in at least one character from the one they were `given` by someone else, if it is one they replace.
+/// Compared first, so that the one given costs no more than finding out.
+pub(crate) async fn hash_of_chosen(
+    db: &PgPool,
+    turn: &Turn,
+    owner: Owner<'_>,
+    new: &str,
+    given: Option<&str>,
+) -> Result<String> {
+    if given.is_some() && turn.matches(new, given).await? {
+        return Err(PasswordRefused::SameAsGiven.into());
+    }
+    turn.hash(db, owner, new).await
+}
+
+/// Keeps `hash` as the password that `agent`, whom `tx` holds, chose for themselves, with its entry in the
+/// security record: their sessions end, but the one that `keep_session` opens. Returns the entry, to log
+/// once `tx` is committed.
+pub(crate) async fn keep_chosen_password(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    agent: Uuid,
+    hash: &str,
+    keep_session: Option<&str>,
+) -> sqlx::Result<Written> {
+    sqlx::query("UPDATE agents SET password_hash = $2, password_to_replace = false WHERE id = $1")
+        .bind(agent)
+        .bind(hash)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "DELETE FROM agent_sessions WHERE agent_id = $1 AND token_hash IS DISTINCT FROM $2",
+    )
+    .bind(agent)
+    .bind(keep_session.map(auth::token_hash))
+    .execute(&mut **tx)
+    .await?;
+    write_entry_of_agent(tx, recording, What::AgentPasswordChanged, agent).await
+}
+
 /// Works out the change of `agent`'s own password from `current` to `new`, which the rule must take.
 /// `turn` ends here, before the caller locks the agent.
 async fn work_out_own_change(
@@ -803,18 +844,12 @@ async fn work_out_own_change(
     let after = match before.as_deref() {
         None => Err(no_local_password()),
         Some(kept) if turn.matches(current, Some(kept)).await? => {
-            // From here on it counts as chosen by the agent, as it does not when it stays.
-            if given && new == current {
-                return Ok(OwnChange {
-                    before,
-                    after: Err(PasswordRefused::SameAsGiven.into()),
-                });
-            }
             let owner = Owner {
                 name: &name,
                 email: &email,
             };
-            turn.hash(db, owner, new).await.map(Some)
+            let given = given.then_some(kept);
+            hash_of_chosen(db, &turn, owner, new, given).await.map(Some)
         }
         Some(_) => Ok(None),
     };
@@ -854,17 +889,7 @@ pub async fn change_own_password(
     let Some(hash) = change.after? else {
         return Ok(None);
     };
-    sqlx::query("UPDATE agents SET password_hash = $2, password_to_replace = false WHERE id = $1")
-        .bind(agent)
-        .bind(hash)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM agent_sessions WHERE agent_id = $1 AND token_hash <> $2")
-        .bind(agent)
-        .bind(auth::token_hash(keep_session))
-        .execute(&mut *tx)
-        .await?;
-    let entry = write_entry_of_agent(&mut tx, recording, What::AgentPasswordChanged, agent).await?;
+    let entry = keep_chosen_password(&mut tx, recording, agent, &hash, Some(keep_session)).await?;
     tx.commit().await?;
     entry.log();
     Ok(Some(()))
@@ -1067,10 +1092,12 @@ pub async fn reactivate(db: &PgPool, recording: Recording<'_>, agent: Uuid) -> R
     Ok(())
 }
 
-/// Counts the passwords given so far as chosen by their agents, for the tests of what comes after.
+/// Counts the password given to the agent with the address `email`, if there is one, as chosen by them, for
+/// the tests of what comes after.
 #[cfg(test)]
-pub async fn count_passwords_as_chosen(db: &PgPool) {
-    sqlx::query("UPDATE agents SET password_to_replace = false WHERE password_to_replace")
+pub async fn count_password_as_chosen(db: &PgPool, email: &str) {
+    sqlx::query("UPDATE agents SET password_to_replace = false WHERE email = $1")
+        .bind(email.trim().to_lowercase())
         .execute(db)
         .await
         .unwrap();

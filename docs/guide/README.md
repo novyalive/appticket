@@ -50,13 +50,17 @@ were writing on a ticket is kept as your draft.
 ## Your first sign-in
 
 A password that someone else gave you, when they added you, reset yours or set it from the command line,
-serves to sign in once. The help desk then asks you to **Choose your own password**, which follows
-[the rule below](#your-password) and is not the one you were given, and signs you in. From then on you
-sign in with yours.
+serves only until you choose your own. When you sign in with it, the help desk asks you to **Choose your
+own password**, which follows [the rule below](#your-password) and is not the one you were given, and
+signs you in. From then on you sign in with yours.
 
-You have 10 minutes from the password to the new one, and 20 tries. After that, or if you reload the page
-meanwhile, you start again from your e-mail and the password you were given. If your password is reset
-again in the meantime, sign in with the latest.
+You have 10 minutes from the password to the new one. After that, or if you reload the page meanwhile, you
+start again from your e-mail and the password you were given. If your password is reset again in the
+meantime, sign in with the latest. After 20 tries in 10 minutes the page says how long to wait.
+
+One browser has one sign-in at a time: reaching this step where another agent is signed in signs them out
+of the help desk. It does not sign them out of the identity provider, if they came through it: they do that
+there.
 
 If you sign in through the identity provider, nothing of this is asked of you, even when you have a local
 password too: only signing in with that one, when someone else has set it, asks for another.

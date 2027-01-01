@@ -522,7 +522,7 @@ with an authorized group alone, the core does not start, saying which are missin
 is read when a requester signs in, not at startup. The authorized group is looked for in the ID
 token as the [agents'](#the-authorized-group) is: in a claim at the token's top level, a list of
 strings or a single string, the value compared exactly; the core's log line "the ID token does
-not put the person in the authorized group" says what the claim held. Sign-ins under way are limited
+not put the person in the authorized group" says what the claim held. Sign-ins begun are limited
 per network address as for agents, counted apart from theirs: only a browser navigating to the
 sign-in takes a place, and one that starts again takes the place it had. The e-mail link stays on
 the page, unless [switched off](#switching-the-e-mail-link-off), and still needs `HD_PUBLIC_URL`,
@@ -645,8 +645,8 @@ grant, which a sign-in client usually may not use. It does not check that the pr
 redirect URI, nor what its ID tokens hold (the e-mail, whether it is verified, the authorized
 group's claim): signing in once shows those.
 
-Anyone can open the sign-in through the provider, so at most 20 sign-ins may be under way from
-one address at a time (the address is taken as for
+Anyone can open the sign-in through the provider, so at most 20 sign-ins may be begun and not
+finished from one address at a time (the address is taken as for
 [failed sign-ins](kubernetes.md#failed-sign-ins), so set `core.signIn.trustedProxies` behind a
 proxy); beyond that the core answers 429 with `Retry-After` until one ends. A sign-in ends when the
 agent comes back from the provider signed in there, or after 10 minutes: one cancelled at the
@@ -657,7 +657,7 @@ provider, or refused there, keeps its place until then. What counts against the 
   `Sec-Fetch-Mode` other than `navigate`), starts no sign-in and takes no place: the core answers
   403. A client that does not send these headers counts as a navigation.
 - One sign-in for each browser: one that starts again, known by the cookie of the sign-in it has
-  under way, takes the place it had, and the earlier sign-in can no longer be completed.
+  begun, takes the place it had, and the earlier sign-in can no longer be completed.
 
 How the provider's sign-in finds the agent:
 

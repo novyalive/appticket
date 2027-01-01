@@ -8,10 +8,11 @@ use time::{Duration, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::agents;
 use crate::auth::{self, token_hash};
 use crate::error::{Error, Result};
-use crate::passwords::{Owner, PasswordRefused, Turn};
-use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
+use crate::passwords::{Owner, Turn};
+use crate::security_record::{self, Recording, SignInMethod, Written};
 
 /// Name of the cookie that carries the token of a sign-in under way.
 pub const COOKIE: &str = "hd_sign_in";
@@ -19,8 +20,9 @@ pub const COOKIE: &str = "hd_sign_in";
 /// How long a sign-in lasts from its password to its last step.
 const LASTS: Duration = Duration::minutes(10);
 
-/// How many times the steps of one sign-in are tried: more than anyone needs to find a password the rule
-/// takes, few enough that the work each asks for has an end. Whoever goes on signs in again.
+/// How many times an agent's steps are tried within [`LASTS`], over all their sign-ins under way: more than
+/// anyone needs to find a password the rule takes, few enough that the work each asks for has an end,
+/// however many sign-ins are begun.
 const MOST_TRIES: i32 = 20;
 
 /// What is left to do before the agent is signed in.
@@ -80,19 +82,58 @@ async fn next_step(db: &mut PgConnection, agent: Uuid) -> sqlx::Result<Option<Si
     Ok(to_replace.then_some(SignInStep::ChoosePassword))
 }
 
-/// Counts a try at a step of the sign-in under way that `token` opens, before the work it asks for. `false`
-/// when there is none any more: it ended, or was tried too many times.
-pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::Result<bool> {
-    let counted = sqlx::query(
-        "UPDATE agent_sign_ins_under_way SET tries = tries + 1
-         WHERE token_hash = $1 AND began_at > $2 AND tries < $3",
+/// Whether a step can be tried.
+pub enum Try {
+    Counted,
+    /// There is no sign-in under way any more.
+    Ended,
+    /// The agent's steps were tried too many times, and are again after `retry_after`.
+    TooMany {
+        retry_after: std::time::Duration,
+    },
+}
+
+/// Counts a try at a step of the sign-in under way that `token` opens, before the work it asks for. Each
+/// step does, whichever it is. Only whoever has given the right password has a token to try with, and a
+/// change of the password forgets the tries (migration 0107): nobody else can keep the agent out.
+pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::Result<Try> {
+    let agent: Option<Uuid> = sqlx::query_scalar(
+        "SELECT agent_id FROM agent_sign_ins_under_way WHERE token_hash = $1 AND began_at > $2",
     )
     .bind(token_hash(token))
+    .bind(now - LASTS)
+    .fetch_optional(db)
+    .await?;
+    let Some(agent) = agent else {
+        return Ok(Try::Ended);
+    };
+    // One statement, which two tries at once take one after the other.
+    let counted = sqlx::query(
+        "INSERT INTO agent_sign_in_tries AS t (agent_id, since, tries)
+         SELECT id, $2, 1 FROM agents WHERE id = $1
+         ON CONFLICT (agent_id) DO UPDATE
+         SET since = CASE WHEN t.since > $3 THEN t.since ELSE excluded.since END,
+             tries = CASE WHEN t.since > $3 THEN t.tries + 1 ELSE 1 END
+         WHERE t.since <= $3 OR t.tries < $4",
+    )
+    .bind(agent)
+    .bind(now)
     .bind(now - LASTS)
     .bind(MOST_TRIES)
     .execute(db)
     .await?;
-    Ok(counted.rows_affected() == 1)
+    if counted.rows_affected() == 1 {
+        return Ok(Try::Counted);
+    }
+    let since: Option<OffsetDateTime> =
+        sqlx::query_scalar("SELECT since FROM agent_sign_in_tries WHERE agent_id = $1")
+            .bind(agent)
+            .fetch_optional(db)
+            .await?;
+    let left = since.map_or(Duration::ZERO, |since| since + LASTS - now);
+    Ok(Try::TooMany {
+        retry_after: left.try_into().unwrap_or_default(),
+    })
 }
 
 /// What choosing a password came to.
@@ -130,10 +171,7 @@ pub async fn choose_password(
         name: &name,
         email: &email,
     };
-    let hash = turn.hash(db, owner, new).await?;
-    if turn.matches(new, given.as_deref()).await? {
-        return Err(PasswordRefused::SameAsGiven.into());
-    }
+    let hash = agents::hash_of_chosen(db, &turn, owner, new, given.as_deref()).await?;
     drop(turn);
 
     let mut tx = db.begin().await?;
@@ -171,20 +209,10 @@ pub async fn choose_password(
         return Err(Error::SessionEnded);
     };
     // The database ends the others under way with the password they began with (migration 0107).
-    sqlx::query("UPDATE agents SET password_hash = $2, password_to_replace = false WHERE id = $1")
-        .bind(agent)
-        .bind(hash)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM agent_sessions WHERE agent_id = $1")
-        .bind(agent)
-        .execute(&mut *tx)
-        .await?;
     let changed = {
         let by = &recording.by.as_agent(agent);
         let recording = Recording { by, ..recording };
-        let account = Concerned::of_agent(&mut *tx, agent).await?;
-        security_record::write(&mut *tx, recording, What::AgentPasswordChanged, &account).await?
+        agents::keep_chosen_password(&mut tx, recording, agent, &hash, None).await?
     };
     let (sign_in, signed_in) = go_on(&mut tx, recording, agent, began_at, now).await?;
     tx.commit().await?;
@@ -204,8 +232,27 @@ pub async fn leave(db: &PgPool, token: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Deletes those whose time has passed; rows another request holds go with a later call. A failure is only
-/// logged.
+/// Ends them all, in `tx`, which switches local sign-in off and ends the sessions after them, as whoever
+/// changes a password does.
+pub async fn end_all(tx: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM agent_sign_ins_under_way")
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Ends the sign-in under way, if any, that a browser had as `token`, once another sign-in of that browser
+/// has got as far or further. A failure is only logged: the other is there, and the one before ends on its
+/// own.
+pub async fn replaced(db: &PgPool, token: Option<&str>) {
+    let Some(token) = token else { return };
+    if let Err(error) = leave(db, token).await {
+        tracing::warn!(%error, "ending the sign-in under way that another took the place of");
+    }
+}
+
+/// Deletes those whose time has passed, and the tries that no longer count; rows another request holds go
+/// with a later call. A failure is only logged.
 pub async fn forget_ended(db: &PgPool, now: OffsetDateTime) {
     let deleted = sqlx::query(
         "DELETE FROM agent_sign_ins_under_way WHERE token_hash IN (
@@ -217,5 +264,16 @@ pub async fn forget_ended(db: &PgPool, now: OffsetDateTime) {
     .await;
     if let Err(error) = deleted {
         tracing::warn!(%error, "deleting ended sign-ins under way");
+    }
+    let forgotten = sqlx::query(
+        "DELETE FROM agent_sign_in_tries WHERE agent_id IN (
+             SELECT agent_id FROM agent_sign_in_tries WHERE since <= $1
+             LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(now - LASTS)
+    .execute(db)
+    .await;
+    if let Err(error) = forgotten {
+        tracing::warn!(%error, "deleting the tries of ended sign-ins under way");
     }
 }

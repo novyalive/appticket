@@ -88,7 +88,8 @@ _Avoid_: SSO, IdP, directory, authentication server
 **Sign-in under way**:
 A sign-in of an agent whose password was right and who has something left to do before their session
 opens, such as choosing a password of their own in place of one given by someone else; it serves only
-for that.
+for that. Not a sign-in through the identity provider that the browser has begun and has not come back
+from.
 _Avoid_: Partial session, pending login, half sign-in
 
 **Deactivated**:

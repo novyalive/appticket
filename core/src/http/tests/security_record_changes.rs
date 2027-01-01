@@ -66,6 +66,10 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &["PUT /api/session/single-key-shortcuts"],
     ),
     (
+        "leaving a sign-in before its last step: nobody was signed in",
+        &["DELETE /api/session/under-way"],
+    ),
+    (
         "remote sessions, opened and ended: they have a record of their own, with who and when",
         &[
             "POST /api/addon/remote-sessions/end",

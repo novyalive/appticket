@@ -23,7 +23,7 @@ async fn ada(db: &PgPool) {
     )
     .await
     .unwrap();
-    crate::agents::count_passwords_as_chosen(db).await;
+    crate::agents::count_password_as_chosen(db, "ada@northgate.test").await;
 }
 
 /// Signs Ada in with her password through the API: the `Set-Cookie` line of the session.

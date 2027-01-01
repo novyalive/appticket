@@ -80,7 +80,7 @@ mod security_record_search;
 mod security_record_settings;
 mod services_within_access;
 pub mod session_limits;
-mod sign_in_under_way;
+pub mod sign_in_under_way;
 mod single_key_shortcuts;
 mod sla_what_if;
 mod slas;
@@ -195,7 +195,7 @@ pub const ADA: &str = "ada@brightfield.test";
 /// A signed-in client of the API.
 pub struct Client {
     state: AppState,
-    cookie: String,
+    pub(super) cookie: String,
     bearer: Option<String>,
     pub agent: Uuid,
 }
@@ -3199,9 +3199,12 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
                 addon_writes.push(format!("{} {path}", method.to_uppercase()));
                 continue;
             }
-            // Signing in and out are open to anyone and need no session; the portal is
-            // requesters', with a session cookie of its own, and an add-on's token is none.
-            if path == "/api/session" || path.starts_with("/api/portal/") {
+            // Signing in and out are open to anyone and need no session, and so is leaving a sign-in
+            // under way, which does nothing without its cookie; the portal is requesters', with a
+            // session cookie of its own, and an add-on's token is none.
+            if ["/api/session", "/api/session/under-way"].contains(&&**path)
+                || path.starts_with("/api/portal/")
+            {
                 continue;
             }
             let uri = path

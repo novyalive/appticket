@@ -99,7 +99,7 @@ pub const CALLBACK_PATH: &str = "/api/session/identity-provider/callback";
 /// identity provider for requesters (ADR 0017) is a second side beside the agents'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Side {
-    /// Its name, which the sign-ins under way and the log tell the sides apart by.
+    /// Its name, which the sign-ins begun and the log tell the sides apart by.
     pub name: &'static str,
     /// The prefix of the variables, such as HD_OIDC for HD_OIDC_ISSUER and the others.
     pub variable_prefix: &'static str,
@@ -474,12 +474,12 @@ impl Provider {
     }
 
     /// Sets a sign-in out from `address`: where to send the browser, and the state it must
-    /// bring back; or, with too many sign-ins under way from that address on the provider's side,
+    /// bring back; or, with too many sign-ins begun from that address on the provider's side,
     /// how long until one ends. The provider is asked only for a sign-in allowed to set out.
     ///
     /// `replaced` is the state the browser kept from the sign-in it set out with before, if any:
-    /// still under way on this side, that one ends and gives its place up, wherever it set out
-    /// from. A sign-in refused for the address's limit leaves it under way.
+    /// not finished yet on this side, that one ends and gives its place up, wherever it set out
+    /// from. A sign-in refused for the address's limit leaves it there.
     pub async fn begin(
         &self,
         db: &PgPool,
@@ -522,7 +522,7 @@ impl Provider {
         .bind(&address)
         .fetch_one(&mut *tx)
         .await?;
-        if under_way >= UNDER_WAY_PER_ADDRESS {
+        if under_way >= BEGUN_PER_ADDRESS {
             let wait = first_ends_in.unwrap_or_default().max(1.0);
             return Ok(Begin::TooMany {
                 retry_after: Duration::from_secs_f64(wait),
@@ -545,7 +545,7 @@ impl Provider {
         let client = match self.client().await {
             Ok(client) => client,
             Err(error) => {
-                // Nothing will come back: it does not count as under way.
+                // Nothing will come back: it does not count as begun.
                 let _ = sqlx::query("DELETE FROM identity_provider_sign_ins WHERE state_hash = $1")
                     .bind(&state_hash)
                     .execute(db)
@@ -674,13 +674,13 @@ impl std::error::Error for BrowserError {}
 
 /// How long the browser has to come back from the provider.
 const SIGN_IN_TIME: Duration = Duration::from_secs(10 * 60);
-/// How many sign-ins may be under way from one address at once.
-const UNDER_WAY_PER_ADDRESS: i64 = 20;
+/// How many sign-ins may be begun and not finished from one address at once.
+const BEGUN_PER_ADDRESS: i64 = 20;
 
 /// What setting a sign-in out gives.
 pub enum Begin {
     Redirect(ProviderRedirect),
-    /// Too many sign-ins under way from the address; the first ends after `retry_after`.
+    /// Too many sign-ins begun from the address; the first ends after `retry_after`.
     TooMany {
         retry_after: Duration,
     },
@@ -933,7 +933,7 @@ mod tests {
 
     #[test]
     fn every_side_has_a_name_of_its_own() {
-        // Sign-ins under way are told apart by it.
+        // Sign-ins begun are told apart by it.
         for (n, side) in SIDES.iter().enumerate() {
             assert!(SIDES[n + 1..].iter().all(|other| other.name != side.name));
         }

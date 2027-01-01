@@ -73,9 +73,9 @@
   "signIn.startsAgain.ended": "This sign-in has ended, as it does after 10 minutes. Sign in again: with your new password if you had just chosen it, otherwise with the one you were given.",
   "signIn.choose.title": "Choose your own password",
   "signIn.choose.why": "The password you signed in with was given to you by someone else. Choose one that only you know: you sign in with it from now on.",
-  "signIn.choose.hint": {
-    "one": "At least {count} character, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess.",
-    "other": "At least {count} characters, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess."
+  "signIn.choose.tooManyTries": {
+    "one": "Too many tries. Try again in {count} minute.",
+    "other": "Too many tries. Try again in {count} minutes."
   },
   "signIn.choose.submit": "Save and sign in",
   "signIn.choose.back": "Back",
@@ -1959,10 +1959,11 @@
   "account.currentPassword": "Current password",
   "account.newPassword": "New password",
   "account.repeatPassword": "Repeat the new password",
-  "account.passwordHint": {
-    "one": "At least {count} character, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess. Your other sessions end; this one stays.",
-    "other": "At least {count} characters, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess. Your other sessions end; this one stays."
+  "account.passwordRule": {
+    "one": "At least {count} character, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess.",
+    "other": "At least {count} characters, without your name, your e-mail or the help desk's name: a phrase of four or more words is easy to remember and hard to guess."
   },
+  "account.otherSessions": "Your other sessions end; this one stays.",
   "account.tooShort": {
     "one": "The new password needs at least {count} character.",
     "other": "The new password needs at least {count} characters."

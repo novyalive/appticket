@@ -1972,7 +1972,7 @@ export interface paths {
         };
         /**
          * Sends the browser to the identity provider for requesters to sign in to the portal; it comes
-         *     back to the callback. A browser that starts again replaces the sign-in it had under way.
+         *     back to the callback. A browser that starts again replaces the sign-in it had begun.
          */
         get: operations["begin"];
         put?: never;
@@ -2590,7 +2590,9 @@ export interface paths {
          * Signs an agent in and sets the session cookie. With something left to do before, such as choosing a
          *     password in place of one given by someone else, the agent is not signed in yet: the answer is 200 with
          *     the step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens
-         *     nothing but the steps and lasts 10 minutes. The last step sets the session cookie.
+         *     nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of
+         *     the two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose
+         *     session it had.
          * @description Repeated failures for the e-mail or from the same address are slowed, then refused for a
          *     while (`Retry-After` says how long) without the password being checked. While local sign-in is
          *     off every attempt is refused before anything is checked, the same way for every account.
@@ -2598,7 +2600,7 @@ export interface paths {
         post: operations["sign_in"];
         /**
          * Signs the agent out of the help desk, and says where the browser goes to sign out of the
-         *     identity provider too. Ends a sign-in under way as well, for who leaves it before its last step.
+         *     identity provider too. Ends a sign-in under way as well.
          */
         delete: operations["sign_out"];
         options?: never;
@@ -2615,7 +2617,7 @@ export interface paths {
         };
         /**
          * Sends the browser to the identity provider to sign in; it comes back to the callback. A browser
-         *     that starts again replaces the sign-in it had under way.
+         *     that starts again replaces the sign-in it had begun.
          */
         get: operations["begin"];
         put?: never;
@@ -2638,7 +2640,7 @@ export interface paths {
          *     the help desk, or back to the sign-in page with `sign_in_error` saying why not:
          *     `not_in_authorized_group`, `no_email`, `email_of_another_agent`, `email_not_verified`,
          *     `not_an_agent`, `deactivated` or `failed`. Someone in the authorized group who is not an agent
-         *     yet becomes one.
+         *     yet becomes one. A sign-in with a password that the browser had under way ends.
          */
         get: operations["callback"];
         put?: never;
@@ -2732,6 +2734,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/under-way": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Leaves the sign-in under way, which ends. Nobody is signed out, and without one it does nothing. */
+        delete: operations["leave_sign_in"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session/under-way/password": {
         parameters: {
             query?: never;
@@ -2745,9 +2764,10 @@ export interface paths {
          *     way that `choose_password` names, and signs them in when nothing is left. Refused (409) for a password
          *     that is too short, too long or easily guessed, that contains the agent's name, their e-mail or the help
          *     desk's name, or that is the one given: `code` says which, and the sign-in goes on.
-         * @description Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used,
-         *     after 20 tries, and when the password changes, the agent is deactivated or local sign-in is switched
-         *     off. The agent then signs in again.
+         * @description Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used
+         *     or left, when the browser signs in anew, and when the password changes, the agent is deactivated or local
+         *     sign-in is switched off. The agent then signs in again. After 20 tries in 10 minutes, over all the sign-ins
+         *     under way of an agent, it is refused (429) until the 10 minutes have passed.
          */
         put: operations["choose_password"];
         post?: never;
@@ -13362,7 +13382,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many sign-ins to the portal under way from the client's address; `Retry-After` says when one ends */
+            /** @description Too many sign-ins to the portal begun from the client's address and not finished; `Retry-After` says when one ends */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -14961,7 +14981,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many sign-ins under way from the client's address; `Retry-After` says when one ends */
+            /** @description Too many sign-ins begun from the client's address and not finished; `Retry-After` says when one ends */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15137,6 +15157,23 @@ export interface operations {
             };
         };
     };
+    leave_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     choose_password: {
         parameters: {
             query?: never;
@@ -15176,6 +15213,16 @@ export interface operations {
             };
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    /** @description Seconds until tries are accepted again */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

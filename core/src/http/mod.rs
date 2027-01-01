@@ -30,7 +30,7 @@ use crate::passwords::{PasswordRefused, Passwords, Turn};
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::sign_in_limits::{Attempt, Checked, CountedAttempt, SignInLimits};
-use crate::sign_in_under_way::{self, SignIn, SignInStep};
+use crate::sign_in_under_way::{self, SignIn, SignInStep, Try};
 use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::spreadsheet::Language;
@@ -598,6 +598,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             OpenApiRouter::new()
                 .routes(routes!(current_session, sign_in, sign_out))
                 .routes(routes!(change_password))
+                .routes(routes!(leave_sign_in))
                 .routes(routes!(choose_password))
                 .layer(DefaultBodyLimit::max(PASSWORD_BODY_LIMIT)),
         )
@@ -692,9 +693,13 @@ pub enum ApiError {
     TooManySignIns {
         retry_after: std::time::Duration,
     },
-    /// Too many sign-ins through the identity provider under way from the address: the first
-    /// ends after `retry_after`.
-    TooManySignInsUnderWay {
+    /// Too many sign-ins through the identity provider begun from the address and not finished: the
+    /// first ends after `retry_after`.
+    TooManySignInsBegun {
+        retry_after: std::time::Duration,
+    },
+    /// Too many tries at the steps of an agent's sign-ins under way: refused for `retry_after`.
+    TooManyTries {
         retry_after: std::time::Duration,
     },
     /// A local password while local sign-in is off: the same answer for every account.
@@ -825,13 +830,20 @@ impl IntoResponse for ApiError {
                     "too many failed sign-ins: try again later".to_owned(),
                 )
             }
-            ApiError::TooManySignInsUnderWay { retry_after: wait } => {
+            ApiError::TooManySignInsBegun { retry_after: wait } => {
                 retry_after = Some(whole_seconds(wait));
                 (
                     StatusCode::TOO_MANY_REQUESTS,
-                    "too many sign-ins through the identity provider are under way from this \
-                     address: try again later"
+                    "too many sign-ins through the identity provider were begun from this address \
+                     and not finished: try again later"
                         .to_owned(),
+                )
+            }
+            ApiError::TooManyTries { retry_after: wait } => {
+                retry_after = Some(whole_seconds(wait));
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many tries: try again later".to_owned(),
                 )
             }
             ApiError::TooManyExports => {
@@ -1415,7 +1427,7 @@ struct SignInUnderWay {
 
 /// The answer to the password or the step that got a sign-in as far as `sign_in`: the session's cookie
 /// when nothing is left, or else that of the sign-in under way, with the step that is next. Each takes the
-/// other's place.
+/// other's place, as [`end_what_it_replaces`] does in the database.
 fn signed_in_or_next_step(jar: CookieJar, sign_in: SignIn) -> Response {
     match sign_in {
         SignIn::Completed(token) => {
@@ -1424,6 +1436,7 @@ fn signed_in_or_next_step(jar: CookieJar, sign_in: SignIn) -> Response {
             (jar.add(cookie), StatusCode::NO_CONTENT).into_response()
         }
         SignIn::UnderWay { token, step } => {
+            let jar = without_session(jar);
             let cookie = session_cookie(sign_in_under_way::COOKIE, UNDER_WAY_PATH, token);
             let next = SignInUnderWay { next_step: step };
             (jar.add(cookie), Json(next)).into_response()
@@ -1439,10 +1452,41 @@ fn without_sign_in_under_way(jar: CookieJar) -> CookieJar {
     jar.remove(Cookie::build(sign_in_under_way::COOKIE).path(UNDER_WAY_PATH))
 }
 
+/// `jar` that makes the browser forget the session it came with, if it did.
+fn without_session(jar: CookieJar) -> CookieJar {
+    jar.remove(Cookie::build(SESSION_COOKIE).path("/"))
+}
+
+/// The token of the sign-in under way a request came with.
+fn under_way_of(jar: &CookieJar) -> Option<String> {
+    jar.get(sign_in_under_way::COOKIE)
+        .map(|cookie| cookie.value().to_owned())
+}
+
+/// Ends what the browser of a sign-in that got as far as `sign_in` had before, as its cookies said: the
+/// sign-in `under_way`, and for one that is under way now the `session`, whose agent is signed out. So one
+/// browser has one of the two, and a page loaded anew never shows the desk of another agent. Their session
+/// at the identity provider stays: this browser is not sent there.
+async fn end_what_it_replaces(
+    core: &AppState,
+    recording: Recording<'_>,
+    sign_in: &SignIn,
+    under_way: Option<&str>,
+    session: Option<&str>,
+) -> anyhow::Result<()> {
+    sign_in_under_way::replaced(&core.db, under_way).await;
+    if let (SignIn::UnderWay { .. }, Some(session)) = (sign_in, session) {
+        auth::sign_out(&core.db, recording, session, &core.session_limits).await?;
+    }
+    Ok(())
+}
+
 /// Signs an agent in and sets the session cookie. With something left to do before, such as choosing a
 /// password in place of one given by someone else, the agent is not signed in yet: the answer is 200 with
 /// the step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens
-/// nothing but the steps and lasts 10 minutes. The last step sets the session cookie.
+/// nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of
+/// the two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose
+/// session it had.
 ///
 /// Repeated failures for the e-mail or from the same address are slowed, then refused for a
 /// while (`Retry-After` says how long) without the password being checked. While local sign-in is
@@ -1469,6 +1513,8 @@ async fn sign_in(
     let actor = Actor::nobody(address);
     let (attempt, turn) = state.attempt(&actor, &request.email, address).await?;
     let core = state.clone();
+    let under_way = under_way_of(&jar);
+    let session = jar.get(SESSION_COOKIE).map(|c| c.value().to_owned());
     let signed_in = state.to_its_end(async move {
         let recording = core.recording(&actor);
         let SignInRequest { email, password } = &request;
@@ -1480,9 +1526,15 @@ async fn sign_in(
                 Some(sign_in @ SignIn::UnderWay { .. }) => Checked::StepsLeft(sign_in),
             })
         };
-        core.sign_in_limits
+        let signed_in = core
+            .sign_in_limits
             .conclude(&core.db, recording, attempt, check)
-            .await
+            .await?;
+        if let Some(sign_in) = &signed_in {
+            let (under_way, session) = (under_way.as_deref(), session.as_deref());
+            end_what_it_replaces(&core, recording, sign_in, under_way, session).await?;
+        }
+        anyhow::Ok(signed_in)
     });
     match signed_in.await? {
         Ok(Some(sign_in)) => Ok(signed_in_or_next_step(jar, sign_in)),
@@ -1503,27 +1555,29 @@ struct ChosenPassword {
 /// that is too short, too long or easily guessed, that contains the agent's name, their e-mail or the help
 /// desk's name, or that is the one given: `code` says which, and the sign-in goes on.
 ///
-/// Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used,
-/// after 20 tries, and when the password changes, the agent is deactivated or local sign-in is switched
-/// off. The agent then signs in again.
+/// Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used
+/// or left, when the browser signs in anew, and when the password changes, the agent is deactivated or local
+/// sign-in is switched off. The agent then signs in again. After 20 tries in 10 minutes, over all the sign-ins
+/// under way of an agent, it is refused (429) until the 10 minutes have passed.
 #[utoipa::path(put, path = "/api/session/under-way/password", tag = "session",
     request_body = ChosenPassword,
     responses((status = NO_CONTENT, description = "Signed in"),
         (status = OK, body = SignInUnderWay, description = "The password is changed, and a step is left"),
-        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+        (status = CONFLICT, body = Problem), (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until tries are accepted again")))))]
 async fn choose_password(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
     jar: CookieJar,
     Json(ChosenPassword { new_password }): Json<ChosenPassword>,
 ) -> Result<Response, ApiError> {
-    let token = jar
-        .get(sign_in_under_way::COOKIE)
-        .map(|cookie| cookie.value().to_owned())
-        .ok_or(ApiError::Unauthorized)?;
+    let token = under_way_of(&jar).ok_or(ApiError::Unauthorized)?;
     // Before the turn, which only a sign-in under way is given.
-    if !sign_in_under_way::count_try(&state.db, &token, state.session_limits.now()).await? {
-        return Err(ApiError::Unauthorized);
+    match sign_in_under_way::count_try(&state.db, &token, state.session_limits.now()).await? {
+        Try::Counted => {}
+        Try::Ended => return Err(ApiError::Unauthorized),
+        Try::TooMany { retry_after } => return Err(ApiError::TooManyTries { retry_after }),
     }
     let turn = state.passwords.turn().await?;
     let core = state.clone();
@@ -1573,8 +1627,21 @@ struct SignedOut {
     identity_provider_sign_out: Option<String>,
 }
 
+/// Leaves the sign-in under way, which ends. Nobody is signed out, and without one it does nothing.
+#[utoipa::path(delete, path = "/api/session/under-way", tag = "session",
+    responses((status = NO_CONTENT)))]
+async fn leave_sign_in(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> Result<(CookieJar, StatusCode), ApiError> {
+    if let Some(token) = under_way_of(&jar) {
+        sign_in_under_way::leave(&state.db, &token).await?;
+    }
+    Ok((without_sign_in_under_way(jar), StatusCode::NO_CONTENT))
+}
+
 /// Signs the agent out of the help desk, and says where the browser goes to sign out of the
-/// identity provider too. Ends a sign-in under way as well, for who leaves it before its last step.
+/// identity provider too. Ends a sign-in under way as well.
 #[utoipa::path(delete, path = "/api/session", tag = "session",
     responses((status = OK, body = SignedOut)))]
 async fn sign_out(
@@ -1582,8 +1649,8 @@ async fn sign_out(
     ClientAddress(address): ClientAddress,
     jar: CookieJar,
 ) -> Result<(CookieJar, Json<SignedOut>), ApiError> {
-    if let Some(cookie) = jar.get(sign_in_under_way::COOKIE) {
-        sign_in_under_way::leave(&state.db, cookie.value()).await?;
+    if let Some(token) = under_way_of(&jar) {
+        sign_in_under_way::leave(&state.db, &token).await?;
     }
     let mut identity_provider_sign_out = None;
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
@@ -1600,7 +1667,7 @@ async fn sign_out(
         }
     }
     Ok((
-        without_sign_in_under_way(jar).remove(Cookie::build(SESSION_COOKIE).path("/")),
+        without_session(without_sign_in_under_way(jar)),
         Json(SignedOut {
             identity_provider_sign_out,
         }),

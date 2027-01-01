@@ -19,7 +19,7 @@ use crate::security_record::Recording;
 use crate::testing;
 
 const GIVEN: &str = "seven plain chairs by noon";
-const CHOSEN: &str = "a green ladder over the river";
+pub(in crate::http) const CHOSEN: &str = "a green ladder over the river";
 const STEP: &str = "/api/session/under-way/password";
 
 /// Adds Ada, who is given [`GIVEN`] as her password.
@@ -66,7 +66,7 @@ async fn under_way(state: &AppState, email: &str, password: &str) -> Client {
 }
 
 /// A new agent, and their browser with the sign-in under way that the password given to them opened.
-pub(super) async fn at_the_first_sign_in(api: &Client, email: &str) -> (Uuid, Client) {
+pub(in crate::http) async fn at_the_first_sign_in(api: &Client, email: &str) -> (Uuid, Client) {
     let turn = crate::passwords::turn_for_tests().await;
     let by = Recording::command_line();
     let added = crate::agents::add(&api.state.db, turn, by, email, "New", None, Some(GIVEN)).await;
@@ -74,9 +74,16 @@ pub(super) async fn at_the_first_sign_in(api: &Client, email: &str) -> (Uuid, Cl
 }
 
 /// Chooses `new` in a sign-in under way.
-async fn choose(browser: &Client, new: &str) -> (StatusCode, HeaderMap, Value) {
+pub(in crate::http) async fn choose(browser: &Client, new: &str) -> (StatusCode, HeaderMap, Value) {
     browser
         .call_with_headers("PUT", STEP, Some(json!({"new_password": new})))
+        .await
+}
+
+/// Leaves a sign-in under way, as **Back** on the page does.
+async fn leave(browser: &Client) -> (StatusCode, HeaderMap, Value) {
+    browser
+        .call_with_headers("DELETE", "/api/session/under-way", None)
         .await
 }
 
@@ -186,18 +193,164 @@ async fn the_new_password_follows_the_rules_and_is_not_the_one_given(db: PgPool)
     assert_eq!(choose(&browser, CHOSEN).await.0, StatusCode::NO_CONTENT);
 }
 
-/// What is tried has an end: whoever has the cookie cannot keep the core at work on passwords.
+/// The password given is refused as such also when the rule would not take it any more.
 #[sqlx::test]
-async fn a_sign_in_under_way_ends_after_twenty_tries(db: PgPool) {
+async fn the_one_given_is_refused_before_the_rule_is_asked(db: PgPool) {
+    add_ada(&db).await;
+    let state = AppState::for_tests(&db);
+    let browser = under_way(&state, ADA, GIVEN).await;
+    sqlx::query("UPDATE agents SET name = 'Ada Chairs' WHERE email = $1")
+        .bind(ADA)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (status, _, body) = choose(&browser, GIVEN).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "password_same_as_given");
+}
+
+/// What is tried has an end, however many sign-ins it is tried in: whoever has the password given to an
+/// agent cannot keep the core at work on passwords. Whoever does not have it holds nobody back.
+#[sqlx::test]
+async fn the_steps_are_tried_twenty_times_in_ten_minutes_over_all_the_sign_ins(db: PgPool) {
+    let api = Client::new(&db).await;
+    let state = &api.state;
+    add_ada(&db).await;
+    let (_, bo) = at_the_first_sign_in(&api, "bo@northgate.test").await;
+    let without = Client::with_cookie(state.clone(), "hd_sign_in=invented");
+    for _ in 0..25 {
+        assert_eq!(choose(&without, CHOSEN).await.0, StatusCode::UNAUTHORIZED);
+    }
+    for _ in 0..4 {
+        let browser = under_way(state, ADA, GIVEN).await;
+        for _ in 0..5 {
+            assert_eq!(choose(&browser, "short").await.0, StatusCode::CONFLICT);
+        }
+        assert_eq!(leave(&browser).await.0, StatusCode::NO_CONTENT);
+    }
+    let clock = state.session_limits.clock();
+    clock.advance(Duration::from_secs(4 * 60));
+    let browser = under_way(state, ADA, GIVEN).await;
+    let (status, headers, _) = choose(&browser, CHOSEN).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers[header::RETRY_AFTER], "360");
+    assert_eq!(choose(&bo, CHOSEN).await.0, StatusCode::NO_CONTENT);
+
+    // The sign-in goes on once the ten minutes of the tries have passed.
+    clock.advance(Duration::from_secs(6 * 60));
+    assert_eq!(choose(&browser, CHOSEN).await.0, StatusCode::NO_CONTENT);
+}
+
+/// The tries with a password do not hold back whoever is given the next.
+#[sqlx::test]
+async fn the_tries_go_when_the_password_changes(db: PgPool) {
     add_ada(&db).await;
     let state = AppState::for_tests(&db);
     let browser = under_way(&state, ADA, GIVEN).await;
     for _ in 0..20 {
         assert_eq!(choose(&browser, "short").await.0, StatusCode::CONFLICT);
     }
-    assert_ended(&browser, "tried twenty times").await;
-    let again = under_way(&state, ADA, GIVEN).await;
-    assert_eq!(choose(&again, CHOSEN).await.0, StatusCode::NO_CONTENT);
+    let refused = choose(&browser, CHOSEN).await.0;
+    assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);
+    let next = "three grey doors in a row";
+    run(&db, &["agent", "set-password", ADA, "--password", next])
+        .await
+        .unwrap();
+    let browser = under_way(&state, ADA, next).await;
+    assert_eq!(choose(&browser, CHOSEN).await.0, StatusCode::NO_CONTENT);
+}
+
+/// How many sign-ins are under way.
+async fn how_many(db: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM agent_sign_ins_under_way")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// Signs in from the browser that has `cookies`.
+async fn sign_in_with(
+    state: &AppState,
+    cookies: &str,
+    email: &str,
+    password: &str,
+) -> (StatusCode, HeaderMap) {
+    let browser = Client::with_cookie(state.clone(), cookies);
+    let body = json!({"email": email, "password": password});
+    let (status, headers, _) = browser
+        .call_with_headers("POST", "/api/session", Some(body))
+        .await;
+    (status, headers)
+}
+
+/// One browser has one sign-in: the one it begins ends the one it had under way, whether a step is left or
+/// not; a wrong password ends none.
+#[sqlx::test]
+async fn a_sign_in_ends_the_one_its_browser_had_under_way(db: PgPool) {
+    let api = Client::new(&db).await;
+    let state = &api.state;
+    add_ada(&db).await;
+    let (_, first) = at_the_first_sign_in(&api, "bo@northgate.test").await;
+
+    let (status, headers) = sign_in_with(state, &first.cookie, ADA, "a guess").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(under_way_set_cookie(&headers), None);
+    assert_eq!(how_many(&db).await, 1);
+
+    let (status, headers) = sign_in_with(state, &first.cookie, ADA, GIVEN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ended(&first, "the browser signs in as another agent").await;
+    let set = under_way_set_cookie(&headers).unwrap();
+    let second = Client::with_cookie(state.clone(), set.split(';').next().unwrap());
+    assert_eq!(how_many(&db).await, 1);
+
+    let (_, cy) = at_the_first_sign_in(&api, "cy@northgate.test").await;
+    assert_eq!(choose(&cy, CHOSEN).await.0, StatusCode::NO_CONTENT);
+    let (status, headers) = sign_in_with(state, &second.cookie, "cy@northgate.test", CHOSEN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let gone = under_way_set_cookie(&headers).expect("the cookie is taken away");
+    assert!(gone.contains("Max-Age=0"), "{gone}");
+    assert_ended(&second, "the browser has signed in").await;
+}
+
+/// The session of a browser where another sign-in gets under way ends, signed out: reloading the page does
+/// not show that agent's desk to whoever is signing in.
+#[sqlx::test]
+async fn a_sign_in_under_way_ends_the_session_its_browser_had(db: PgPool) {
+    let api = Client::new(&db).await;
+    let state = &api.state;
+    add_ada(&db).await;
+    let (_, bo) = at_the_first_sign_in(&api, "bo@northgate.test").await;
+    let (_, headers, _) = choose(&bo, CHOSEN).await;
+    let session = session_set_cookie(&headers).unwrap();
+    let session = session.split(';').next().unwrap();
+    let bo = Client::with_cookie(state.clone(), session);
+    bo.get("/api/session").await;
+    let before = all_entries(&api).await.len();
+
+    // A wrong password ends nothing.
+    sign_in_with(state, session, ADA, "a guess").await;
+    bo.get("/api/session").await;
+
+    let (status, headers) = sign_in_with(state, session, ADA, GIVEN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(under_way_set_cookie(&headers).is_some());
+    let gone = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|line| line.to_str().unwrap())
+        .find(|line| line.starts_with("hd_session="))
+        .expect("the session's cookie is taken away");
+    assert!(
+        gone.contains("Max-Age=0") && gone.contains("Path=/"),
+        "{gone}"
+    );
+    let (status, _) = bo.call("GET", "/api/session", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let entries = all_entries(&api).await.split_off(before);
+    let told = told(&entries);
+    assert_eq!(told.len(), 2, "the failure and the sign-out: {told:?}");
+    assert_eq!(told[1], ("agent.signed_out", "New", "New"));
 }
 
 /// The routes that whoever is not signed in reaches, each answered alike with a sign-in under way and
@@ -209,6 +362,7 @@ const OPEN: &[&str] = &[
     "GET /api/session/identity-provider/callback",
     "POST /api/session",
     "DELETE /api/session",
+    "DELETE /api/session/under-way",
     "GET /api/portal/session/options",
     "GET /api/portal/identity-provider",
     "GET /api/portal/identity-provider/callback",
@@ -216,6 +370,9 @@ const OPEN: &[&str] = &[
     "POST /api/portal/session",
     "DELETE /api/portal/session",
 ];
+
+/// Those that end the sign-in under way, which the walk of the others needs.
+const ENDING: &[&str] = &["DELETE /api/session", "DELETE /api/session/under-way"];
 
 /// The steps, the only routes that a sign-in under way opens.
 const STEPS: &[&str] = &["PUT /api/session/under-way/password"];
@@ -243,8 +400,7 @@ async fn no_route_takes_a_sign_in_under_way_for_a_session(db: PgPool) {
         for (method, operation) in operations.as_object().unwrap() {
             let method = method.to_uppercase();
             let route = format!("{method} {path}");
-            // Signing out ends the sign-in under way, which the rest of this needs.
-            if STEPS.contains(&&*route) || route == "DELETE /api/session" {
+            if STEPS.contains(&&*route) || ENDING.contains(&&*route) {
                 continue;
             }
             let uri = path
@@ -275,7 +431,7 @@ async fn no_route_takes_a_sign_in_under_way_for_a_session(db: PgPool) {
         }
     }
     let mut known: Vec<&str> = OPEN.to_vec();
-    known.retain(|route| *route != "DELETE /api/session");
+    known.retain(|route| !ENDING.contains(route));
     known.sort();
     open.sort();
     assert_eq!(
@@ -392,22 +548,37 @@ async fn a_sign_in_under_way_ends_when_local_sign_in_is_switched_off(db: PgPool)
     under_way(&state, ADA, GIVEN).await;
 }
 
-/// Whoever leaves it, as with **Back** on the page, leaves nothing that could go on.
+/// Whoever leaves it, as with **Back** on the page, leaves nothing that could go on. Nobody is signed out:
+/// not who signed in meanwhile in another tab of the browser either.
 #[sqlx::test]
 async fn a_sign_in_under_way_ends_when_it_is_left(db: PgPool) {
+    let api = Client::new(&db).await;
+    let state = &api.state;
     add_ada(&db).await;
-    let state = AppState::for_tests(&db);
-    let browser = under_way(&state, ADA, GIVEN).await;
-    let (status, headers, _) = browser
-        .call_with_headers("DELETE", "/api/session", None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    let browser = under_way(state, ADA, GIVEN).await;
+    let (_, bo) = at_the_first_sign_in(&api, "bo@northgate.test").await;
+    let (_, headers, _) = choose(&bo, CHOSEN).await;
+    let session = session_set_cookie(&headers).unwrap();
+    let session = session.split(';').next().unwrap();
+    let before = all_entries(&api).await.len();
+    let both = Client::with_cookie(state.clone(), &format!("{}; {session}", browser.cookie));
+    let (status, headers, _) = leave(&both).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let gone = under_way_set_cookie(&headers).expect("the cookie is taken away");
     assert!(
         gone.contains("Max-Age=0") && gone.contains("Path=/api/session"),
         "{gone}"
     );
+    assert_eq!(session_set_cookie(&headers), None);
     assert_ended(&browser, "left").await;
+    both.get("/api/session").await;
+    assert_eq!(all_entries(&api).await.len(), before);
+
+    // Signing out leaves none either.
+    let browser = under_way(state, ADA, GIVEN).await;
+    let (status, _) = browser.call("DELETE", "/api/session", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ended(&browser, "signed out").await;
 }
 
 /// What changed while the choice waited for its turn counts as what changed before.
@@ -575,21 +746,80 @@ async fn a_choice_as_local_sign_in_goes_off_is_made_or_refused(db: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// Those whose time has passed are deleted, as the ended sessions are; the others stay.
+/// Whoever ends both an agent's sign-ins under way and their sessions takes them in that order, the switch of
+/// local sign-in as a change of the password: two at once never wait for each other.
+#[sqlx::test]
+async fn the_sign_ins_under_way_end_before_the_sessions(db: PgPool) {
+    let ada = add_ada(&db).await;
+    let state = AppState::for_tests(&db);
+    under_way(&state, ADA, GIVEN).await;
+    let with_password = crate::auth::OpenedWith::Password;
+    crate::auth::tests::open_session(&db, ada, with_password, crate::auth::tests::now())
+        .await
+        .unwrap();
+    let change = async |switch: bool| {
+        let cli = Recording::command_line();
+        if switch {
+            let limits = crate::auth::SessionLimits::for_tests();
+            crate::local_sign_in::switch_off(&db, cli, &limits, true)
+                .await
+                .unwrap();
+        } else {
+            let set = ["agent", "set-password", ADA, "--password", CHOSEN];
+            run(&db, &set).await.unwrap();
+        }
+    };
+    for switch in [false, true] {
+        if switch {
+            under_way(&state, ADA, CHOSEN).await;
+            crate::auth::tests::open_session(&db, ada, with_password, crate::auth::tests::now())
+                .await
+                .unwrap();
+        }
+        let mut holder = db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM agent_sign_ins_under_way FOR UPDATE")
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let meanwhile = async {
+            assert!(testing::some_statement_waits_for_a_lock(&db).await);
+            let free: Vec<i32> =
+                sqlx::query_scalar("SELECT 1 FROM agent_sessions FOR UPDATE SKIP LOCKED")
+                    .fetch_all(&mut *holder)
+                    .await
+                    .unwrap();
+            assert_eq!(free.len(), 1, "the session is not taken yet: {switch}");
+            holder.commit().await.unwrap();
+        };
+        tokio::join!(change(switch), meanwhile);
+    }
+}
+
+/// Those whose time has passed are deleted, as the ended sessions are, and so are the tries; the others stay.
 #[sqlx::test]
 async fn sign_ins_whose_time_has_passed_are_deleted(db: PgPool) {
     add_ada(&db).await;
     let state = AppState::for_tests(&db);
-    under_way(&state, ADA, GIVEN).await;
+    let bo = Recording::command_line();
+    let turn = crate::passwords::turn_for_tests().await;
+    let bo = crate::agents::add(&db, turn, bo, "bo@northgate.test", "Bo", None, Some(GIVEN))
+        .await
+        .unwrap()
+        .id;
     let clock = state.session_limits.clock();
+    let first = under_way(&state, ADA, GIVEN).await;
+    choose(&first, "short").await;
     clock.advance(Duration::from_secs(5 * 60));
     let later = under_way(&state, ADA, GIVEN).await;
+    let bos = under_way(&state, "bo@northgate.test", GIVEN).await;
+    choose(&bos, "short").await;
     clock.advance(Duration::from_secs(5 * 60));
     crate::sign_in_under_way::forget_ended(&db, clock.now()).await;
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_sign_ins_under_way")
-        .fetch_one(&db)
+    assert_eq!(how_many(&db).await, 2);
+    let tried: Vec<Uuid> = sqlx::query_scalar("SELECT agent_id FROM agent_sign_in_tries")
+        .fetch_all(&db)
         .await
         .unwrap();
-    assert_eq!(left, 1);
+    assert_eq!(tried, [bo], "Ada's only try was ten minutes ago");
     assert_eq!(choose(&later, CHOSEN).await.0, StatusCode::NO_CONTENT);
 }

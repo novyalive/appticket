@@ -83,7 +83,7 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
             onChange={(e) => setCurrent(e.target.value)} />
         </label>
         <NewPasswordFields next={next} repeat={repeat} onNext={setNext} onRepeat={setRepeat}
-          hint={t('account.passwordHint', { count: minPasswordLength })} />
+          hint={`${t('account.passwordRule', { count: minPasswordLength })} ${t('account.otherSessions')}`} />
         <InvalidPasswordProblem invalid={invalid} />
         <NotChanged error={action.error} />
         {/* The toast says it, and goes; the line stays, and is not said twice to screen readers. */}

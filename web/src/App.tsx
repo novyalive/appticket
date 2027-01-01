@@ -7,6 +7,7 @@ import {
   currentAgent,
   getTimeLeft,
   identityProviderSignIn,
+  leaveSignIn,
   listTickets,
   notFromOwnPages,
   Refused,
@@ -265,7 +266,7 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
         <ChoosePassword email={email} onDone={enter} onEnded={() => startAgain('ended')}
           onBack={() => {
             // What is left of it ends on its own where the core cannot be reached.
-            void signOut().catch(() => undefined)
+            void leaveSignIn().catch(() => undefined)
             startAgain(null)
           }} />
       </main>

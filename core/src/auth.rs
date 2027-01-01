@@ -637,14 +637,14 @@ pub(crate) mod tests {
     use crate::actor::Actor;
 
     /// Signs in with a local password as [`super::sign_in`] does, from an address of the
-    /// documentation, with no step left: a password that was given counts as chosen first.
+    /// documentation, with no step left: the one given to this agent counts as chosen first.
     pub async fn sign_in(
         db: &PgPool,
         email: &str,
         password: &str,
         now: OffsetDateTime,
     ) -> anyhow::Result<Option<String>> {
-        crate::agents::count_passwords_as_chosen(db).await;
+        crate::agents::count_password_as_chosen(db, email).await;
         let recording = Recording {
             by: &Actor::nobody(std::net::IpAddr::from([192, 0, 2, 1])),
             clock: &Clock::system(),
