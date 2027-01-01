@@ -4,7 +4,9 @@ name: Images
 # anything is published: a high or critical one that has a fix fails it (scripts/scan-images.sh;
 # docs/development.md, Vulnerabilities in the images, says what to do). Only then the run keeps them,
 # as its artifact `images`: an archive in the OCI format for each, hd-core.tar and so on, which
-# scripts/publish-images.sh copies to a registry as they are.
+# scripts/publish-images.sh copies to a registry as they are. Beside them it keeps their bills of
+# materials, made of the same archives and checked (scripts/bills-of-materials.sh), as its artifact
+# `bills-of-materials`.
 #
 # release.yml runs it on a version tag and ci.yml on every pull request, with show-only, which shows
 # what would stop a release and stops nothing. It publishes nothing and has no right to.
@@ -132,13 +134,30 @@ jobs:
 
       - name: No known vulnerability that has a fix
         run: |
-          options=()
-          if [ "$SHOW_ONLY" = true ]; then options=(--show); fi
+          options=(--crates)
+          if [ "$SHOW_ONLY" = true ]; then options+=(--show); fi
           cd "$RUNNER_TEMP/images"
           bash "$GITHUB_WORKSPACE/scripts/scan-images.sh" "${options[@]}" \
             hd-core.tar hd-assistant.tar hd-zabbix.tar hd-meshcentral.tar
         env:
           SHOW_ONLY: ${{ inputs.show-only }}
+
+      # After the scan, which has no need of them: it reads the same lists in the images.
+      - name: The bills of materials, for each image and platform
+        run: |
+          bash scripts/bills-of-materials.sh "${TAG#v}" "$RUNNER_TEMP/images" "$RUNNER_TEMP/bills-of-materials"
+          bash scripts/check-bills-of-materials.sh "${TAG#v}" "$RUNNER_TEMP/bills-of-materials"
+        env:
+          TAG: ${{ inputs.tag }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bills-of-materials
+          path: ${{ runner.temp }}/bills-of-materials/
+          if-no-files-found: error
+          # Also when this job runs again because what comes after this failed.
+          overwrite: true
+          retention-days: 7
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

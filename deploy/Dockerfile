@@ -19,7 +19,12 @@
 # ones (docs/development.md, Updates), and scripts/fixed-versions.sh, run by CI, refuses one
 # without.
 
-# The agents' UI, built into /src/web/dist. It is the same for every platform.
+# Each image says what is in it, to whoever scans it and for the bill of materials that a release
+# makes of it (scripts/bills-of-materials.sh): the system's packages as Debian lists them, the crates
+# in the binary itself, and the npm packages in the UI's bundle under /usr/share/hd/ui-packages.
+
+# The agents' UI, built into /src/web/dist, and the list of the npm packages in it, into
+# /src/web/dist-packages (web/scripts/bundled-packages.ts). It is the same for every platform.
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
@@ -29,13 +34,26 @@ COPY web/ ./
 ARG HD_DOCS_URL=
 RUN HD_DOCS_URL="$HD_DOCS_URL" npm run build
 
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS rust
+
+# cargo-auditable, which writes into each binary the list of the crates compiled into it. It is the
+# same for every platform, and only builds: no image has it. Its source is fixed to a checksum, with
+# a lock file that has those of what it is built from; docs/development.md (Updates) says how to
+# change it.
+FROM --platform=$BUILDPLATFORM rust AS auditable
+ADD --checksum=sha256:fb53604bb3adb21bf08e2ba8277a9b6aa33e3d67345adf53f9889a71b3978cf2 https://static.crates.io/crates/cargo-auditable/cargo-auditable-0.7.8.crate /src/auditable.crate
+RUN mkdir /src/auditable \
+ && tar -xzf /src/auditable.crate --strip-components=1 -C /src/auditable \
+ && cargo install --locked --path /src/auditable --root /out
+
 # The binaries, for the image's platform (TARGETARCH, set by the builder; the builder's own when
 # it is not). For the other platform, the Rust target and a C cross-compiler, which ring's C and
 # assembly need, are installed, and /src/cross.env names them to cargo. The caches keep
 # downloaded crates and build output between builds on the same machine; they are not part of
 # any image. Each platform has crates of its own: cargo's lock on them is outside the cache, so two
 # platforms built at once would unpack the same crate into each other's files.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS build
+FROM --platform=$BUILDPLATFORM rust AS build
+COPY --from=auditable /out/bin/cargo-auditable /usr/local/cargo/bin/cargo-auditable
 ARG TARGETARCH
 # Limits parallel compile jobs on small build machines (empty: one per CPU).
 ARG CARGO_BUILD_JOBS=
@@ -67,7 +85,7 @@ RUN --mount=type=cache,id=hd-crates-$TARGETARCH,target=/usr/local/cargo/registry
     --mount=type=cache,target=/src/target \
     . ./cross.env \
  && if [ -n "$CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi \
- && cargo build --release --locked --target "$TRIPLE" \
+ && cargo auditable build --release --locked --target "$TRIPLE" \
       -p hd-core -p hd-assistant -p hd-zabbix -p hd-meshcentral \
  && mkdir -p /out \
  && cp "target/$TRIPLE/release/hd" "target/$TRIPLE/release/hd-assistant" \
@@ -103,6 +121,7 @@ LABEL org.opencontainers.image.title="hd-core" \
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/hd /usr/local/bin/hd
 COPY --from=web /src/web/dist /usr/share/hd/web
+COPY --from=web /src/web/dist-packages /usr/share/hd/ui-packages
 ENV HD_LISTEN=0.0.0.0:8080 \
     HD_WEB_DIR=/usr/share/hd/web
 USER 10001:10001

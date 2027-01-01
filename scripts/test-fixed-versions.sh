@@ -80,6 +80,8 @@ FROM docker.example.com:5000/team/rust:1.2@$digest AS Build
 COPY --from=web /a /a
 COPY --chown=1:1 --from=0 /b /b
 COPY --from=docker.example.com/tools:1@$digest /c /c
+ADD --chown=1:1 --checksum=$digest https://example.com/tool-1.2.tar.gz /d
+ADD e /e
 from \\
   # a comment between
   build
@@ -244,6 +246,14 @@ COPY --from=docker.example.com/tools:1 /a /a~its digest
 COPY --chown=1:1 --from=docker.example.com/tools:1 /a /a~its digest
 ADD --from=docker.example.com/tools:1 /a /a~its digest
 COPY --from=1 /a /a~its digest
+ADD https://example.com/tool-1.2.tar.gz /a~its checksum
+ADD --chown=1:1 HTTP://example.com/tool-1.2.tar.gz /a~its checksum
+ADD --checksum=sha256:0123 https://example.com/tool-1.2.tar.gz /a~its checksum
+ADD --checksum=\$SUM https://example.com/tool-1.2.tar.gz /a~its checksum
+ADD ["https://example.com/tool-1.2.tar.gz", "/a"]~its checksum
+ADD \$TOOL /a~a variable
+ADD https://github.com/example/tool.git#v1.2 /a~its checksum
+ADD git@example.com:tool.git /a~its checksum
 ONBUILD COPY --from=docker.example.com/tools:1 /a /a~its digest
 RUN --mount=type=bind,from=docker.example.com/tools:1,target=/t true~its digest
 RUN --mount=type=bind,From=docker.example.com/tools:1,target=/t true~its digest

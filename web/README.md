@@ -24,4 +24,8 @@ packages and are bundled into the build, so the core serves them; the build also
 licence text, read from its package, into `dist/font-licences/` (`scripts/font-licences.ts`), and
 fails when it bundles no font or when a font's package no longer ships its text.
 
+The build also lists the npm packages in the bundle beside it, in `dist-packages/`
+(`scripts/bundled-packages.ts`), for the image's bill of materials: take a package's styles from
+TypeScript, as the fonts are, since the build fails on one that a stylesheet imports.
+
 Dependency versions are pinned exactly (`.npmrc` sets `save-exact`).

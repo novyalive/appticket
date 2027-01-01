@@ -5,13 +5,15 @@
 # too), and every week it runs on those of the latest release (scripts/scan-release.sh).
 #
 # Usage:
-#   bash scripts/scan-images.sh [--show] [--plain-http] IMAGE...
+#   bash scripts/scan-images.sh [--show] [--crates] [--plain-http] IMAGE...
 #
 # IMAGE is an archive in the OCI format, <image>.tar, or an image in a registry,
 # ghcr.io/novyalive/hd-core:1.2.3. --show stops nothing; --plain-http reads a test registry over
 # HTTP. Either way it fails when it has not looked: an image that cannot be read or lacks a platform,
 # a vulnerability database that cannot be downloaded, or one that is older than five days, or an image in
-# which the scanner finds no package of the system.
+# which the scanner finds no package of the system. --crates makes it fail, too, when it finds no crate
+# in an image: those built here carry the list of theirs in their binary (deploy/Dockerfile), and those
+# of the releases up to 0.14.0, which the weekly scan may look at, do not.
 #
 # The scanner is Grype, from its image fixed to a digest: docs/development.md (Updates) says how to
 # change it. Only the download of its database has the network. The scan itself has none, no
@@ -30,17 +32,19 @@ scanner_image=docker.io/anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64a
 here=$(cd "$(dirname "$0")" && pwd)
 engine=${CONTAINER_ENGINE:-docker}
 show=()
+crates_needed=
 plain_http=()
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --show) show=(--show) ;;
+    --crates) crates_needed=1 ;;
     --plain-http) plain_http=(--src-tls-verify=false) ;;
     *) break ;;
   esac
   shift
 done
 if [ $# -eq 0 ] || [[ "$1" == -* ]]; then
-  echo "usage: $0 [--show] [--plain-http] IMAGE..." >&2
+  echo "usage: $0 [--show] [--crates] [--plain-http] IMAGE..." >&2
   exit 2
 fi
 
@@ -132,7 +136,7 @@ fetch() {
 # scan PLATFORM: writes its report. What fails in it is to be looked at command by command: bash does
 # not stop by itself at an error in what runs before an ||, as each_platform does below.
 scan() {
-  local packages
+  local packages crates npm
   # Written by the scanner's user, which has no right on a directory of ours.
   mkdir -m 777 "$work/$1.out" || fail "$work cannot be written"
   scanner --network none -v "$database:/database:ro" -v "$work/$1:/image:ro" -v "$work/$1.out:/out" \
@@ -140,12 +144,16 @@ scan() {
     -- --quiet --output json=/out/report.json --output cyclonedx-json=/out/contents.json oci-dir:/image \
     || fail "${image_of[$1]} has not been scanned for linux/${1##*.}"
   # A scanner that does not find what is installed finds no vulnerability either.
-  packages=$(jq '[.components[]?.purl // "" | select(startswith("pkg:deb/"))] | length' \
-    "$work/$1.out/contents.json") || fail "the scanner does not say what is in ${image_of[$1]}"
+  read -r packages crates npm < <(jq -r '[.components[]?.purl // ""] as $purls
+    | ["deb", "cargo", "npm"] | map("pkg:\(.)/" as $kind | $purls | map(select(startswith($kind))) | length)
+    | join(" ")' "$work/$1.out/contents.json") \
+    || fail "the scanner does not say what is in ${image_of[$1]}"
   [ "$packages" -gt 0 ] || fail "no package of the system was found in ${image_of[$1]} for linux/${1##*.}"
+  [ -z "$crates_needed" ] || [ "$crates" -gt 0 ] \
+    || fail "no crate was found in the binary of ${image_of[$1]} for linux/${1##*.}"
   cp "$work/$1.out/report.json" "$work/reports/$1.json" \
     || fail "there is no report of ${image_of[$1]} for linux/${1##*.}"
-  echo "scanned ${image_of[$1]} for linux/${1##*.}, with $packages packages of the system"
+  echo "scanned ${image_of[$1]} for linux/${1##*.}, with $packages packages of the system, $crates crates and $npm npm packages"
 }
 
 each_platform fetch || fail "not every image can be read: nothing has been scanned"
