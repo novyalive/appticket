@@ -18,8 +18,8 @@ pub fn random() -> String {
 
 /// Declares the arguments of a secret: `--<long>` / `<ENV>` with its value hidden, and
 /// `--<long>-file` / `<ENV>_FILE`. The value is reached only through `read`, so that giving both
-/// is refused wherever the secret is used. With `hides_path` no error has the file's path, in whose place
-/// somebody may have put the secret itself.
+/// is refused wherever the secret is used. With `hides_path` the file's path, in whose place somebody
+/// may have put the secret itself, is in no error, nor in the help or where the settings are written out.
 macro_rules! secret {
     ($name:ident {
         long: $long:literal,
@@ -35,7 +35,8 @@ macro_rules! secret {
                 value_name = $value_name, help = $help $(, global = $global)?)]
             value: Option<String>,
             #[arg(id = concat!($env, "_FILE"), long = concat!($long, "-file"),
-                env = concat!($env, "_FILE"), value_name = "FILE",
+                env = concat!($env, "_FILE"), hide_env_values = false $(|| $hides_path)?,
+                value_name = "FILE",
                 help = concat!("A file holding ", $env, ", such as a mounted secret")
                 $(, global = $global)?)]
             file: Option<PathBuf>,
@@ -44,9 +45,11 @@ macro_rules! secret {
         // Without the secret, wherever the settings it is one of are written out.
         impl std::fmt::Debug for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let hides_path = false $(|| $hides_path)?;
+                let shown = |file| if hides_path { Path::new("***") } else { file };
                 f.debug_struct(stringify!($name))
                     .field("value", &self.value.as_ref().map(|_| "***"))
-                    .field("file", &self.file)
+                    .field("file", &self.file.as_deref().map(shown))
                     .finish()
             }
         }
@@ -201,6 +204,17 @@ mod tests {
     fn a_secret_is_not_written_out_with_its_settings() {
         let shown = format!("{:?}", AgentPassword::given("four tall lamps"));
         assert_eq!(shown, r#"AgentPassword { value: Some("***"), file: None }"#);
+        let file = PathBuf::from("agent-password");
+        let shown = format!("{:?}", AgentPassword::from_file(file.clone()));
+        assert_eq!(
+            shown,
+            r#"AgentPassword { value: None, file: Some("agent-password") }"#
+        );
+        let shown = format!("{:?}", InstallationKey::from_file(file));
+        assert_eq!(
+            shown,
+            r#"InstallationKey { value: None, file: Some("***") }"#
+        );
     }
 
     #[test]

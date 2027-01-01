@@ -447,8 +447,12 @@ core starts all the same and says that the key is missing.
 
 **The Secret that the chart generates does not change.** It is immutable: the cluster refuses another key in
 it, which the running core would not notice, and which would be there in the place of the right one at its
-next start. Another key is given on purpose only, once the one in use is lost for good: what was encrypted
-with that one is then read no more. Delete the Secret:
+next start.
+
+When the core has a key already that is not the one used before, as after a dump restored on a new cluster, and
+that one is lost for good, [`hd installation-key replace`](deploy.md#the-installations-key) is enough. To give
+up the key that the generated Secret holds, keep a copy of it for as long as a dump may need it, as what was
+encrypted with it is then read no more, and delete the Secret:
 
 ```sh
 kubectl -n helpdesk delete secret hd-installation-key
@@ -466,6 +470,10 @@ kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
 ```
 
 To give back a key of which there is a copy, name a Secret of your own with it instead.
+
+From then on the cluster refuses `helm rollback` to a revision that has the key that was given up, as it would
+put that key back in the Secret. Go back with `helm upgrade` in its place, to the chart version of that revision
+and with its values: it keeps the key that the Secret holds.
 
 `helm upgrade --dry-run=server` and `helm get manifest` print what the chart renders, the generated key and
 the generated password included, and the release's history in the cluster holds it. Add `--hide-secret` to the
@@ -1356,6 +1364,9 @@ described here. Within one major version:
    helm -n helpdesk rollback hd
    kubectl -n helpdesk scale deploy/hd-core --replicas=0
    ```
+
+   When the installation's key was replaced since that version, the rollback is refused:
+   [The installation's key](#the-installations-key) has the command in its place.
 
 2. Restore the dump taken before the upgrade with the Job of [Restoring a dump](#restoring-a-dump),
    its name from the log of that dump in `DUMP`, which empties the database of the newer

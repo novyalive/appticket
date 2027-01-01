@@ -818,8 +818,8 @@ comes along: it is all in the database. In this order:
    Compose install's database. The chart generates that of its own PostgreSQL, and CloudNativePG that
    of its cluster; with `external`, the password of the database the chart is given goes in the
    database password Secret of [Secrets to create](kubernetes.md#secrets-to-create), which is that
-   file when the Compose install already ran on that database. The other settings of `.env` become these values
-   ([`values.yaml`](../deploy/chart/values.yaml) documents each):
+   file when the Compose install already ran on that database. The other settings of `.env` become
+   these values ([`values.yaml`](../deploy/chart/values.yaml) documents each):
 
    | `.env` | `my-values.yaml` |
    |---|---|

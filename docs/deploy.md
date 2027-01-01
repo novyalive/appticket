@@ -412,10 +412,10 @@ session (see below). No setting keeps a session longer, and there is no "remembe
 ### The installation's key
 
 The installation's key encrypts the secrets of agents' authenticator apps, which the core needs to check
-their codes. No agent sets up an app yet, so nothing is encrypted with it so far. The key comes with the deployment, in `HD_INSTALLATION_KEY` or in the file that
-`HD_INSTALLATION_KEY_FILE` names, and is never in the database. It is 64 hexadecimal digits, 32 random
-bytes; anything else keeps the core from starting, with a message that says what a key is and does not
-repeat what was given.
+their codes. No agent sets up an app yet, so nothing is encrypted with it so far. The key comes with the
+deployment, in `HD_INSTALLATION_KEY` or in the file that `HD_INSTALLATION_KEY_FILE` names, and is never in
+the database. It is 64 hexadecimal digits, 32 random bytes; anything else keeps the core from starting, with
+a message that says what a key is and does not repeat what was given.
 
 - On Kubernetes the chart makes it, unless it is given a Secret of your own
   ([The installation's key](kubernetes.md#the-installations-key) of that guide).
@@ -445,8 +445,8 @@ which fails, with the same message, unless the installation has its key. What it
   install. Give the one used before, and restart the core.
 
 When the key used before is lost for good, what was encrypted with it is lost too, and nothing brings it
-back. Have the key that the core has now take its place (with the chart, [the generated Secret goes
-first](kubernetes.md#the-installations-key)):
+back. Have the key that the core has now take its place, such as the one that the chart made on another
+cluster where the database was restored:
 
 ```sh
 kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
@@ -455,6 +455,10 @@ kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
 It works at once, without a restart, and leaves an entry in the activity record. The secrets encrypted
 with the lost key stay unreadable, and are to be made anew. Should the lost key turn up before that, the
 same command, with the core restarted with that key, puts it back.
+
+To give up a key that is not lost, see first that there is a copy of it for as long as a dump may need it,
+then give the core another one and restart it, and run the same command. The Secret that the chart generated
+is [deleted for that](kubernetes.md#the-installations-key).
 
 ### The requesters' portal
 

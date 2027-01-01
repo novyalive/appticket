@@ -283,7 +283,7 @@ const WALKED: &[Change] = &[
         &[("portal_email_link.switched_on", "portal_email_link")],
     ),
     change(
-        "installation-key replace --installation-key --installation-key-file",
+        "installation-key replace",
         &[
             "--installation-key",
             "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",

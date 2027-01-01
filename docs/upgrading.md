@@ -32,7 +32,8 @@ the one before may not run on the database they leave: going back then means res
   with. Who has something to do:
   - **With the chart, through a tool that renders it without reading the cluster,** such as Argo CD: before the
     upgrade, create the Secret with the key and name it in `core.installationKey.existingSecret`
-    ([the commands](kubernetes.md#the-installations-key)). Otherwise every sync gives the core another key.
+    ([the commands](kubernetes.md#the-installations-key)). Otherwise the first sync makes a key, and the next
+    ones fail, as each has another key and the cluster refuses it.
   - **With the chart, installed by Helm:** nothing before. The upgrade makes the key, in the Secret
     `hd-installation-key`, and the next ones keep it. After it, keep a copy of the key, apart from the backups
     of the database, which do not hold it.
