@@ -148,7 +148,7 @@ development apart, as the latest release has them, with a search.
 
 | | |
 |---|---|
-| [Guide for agents and administrators](docs/guide/README.md) | The inbox, tickets, customers and assets, SLAs, statistics, administration |
+| [Guide for agents and administrators](docs/guide/README.md) | The inbox, tickets, customers and assets, SLAs, statistics, personal data, administration |
 | [Deploying the help desk](docs/deploy.md) | What a release publishes, the first steps, mail, sessions, the portal, identity providers, the add-ons |
 | [Installing on Kubernetes](docs/kubernetes.md) | The Helm chart: database modes, Secrets, backups, upgrades |
 | [Installing with Compose](docs/compose.md) | A single host: install, HTTPS, backups, upgrades, restore |

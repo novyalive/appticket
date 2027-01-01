@@ -559,8 +559,9 @@ pub struct ConfirmedAnonymising {
 /// Anonymises a requester who departed, with all their tickets, which have to be closed: who they were and
 /// every text of their tickets go for good, which cannot be undone. Refused, with nothing changed, when the
 /// name is not theirs and, with the `code` `anonymising_changed`, when what it concerns is no longer what was
-/// confirmed: the preview then says what it is. Done again, it changes nothing. It needs the permission to
-/// manage personal data and access to all customers.
+/// confirmed: the preview then says what it is. Refused with the `code` `already_anonymised` when they are
+/// already, as by another agent meanwhile. It needs the permission to manage personal data and access to all
+/// customers, also once it has waited for other changes to end.
 #[utoipa::path(post, path = "/api/requesters/{id}/anonymise", tag = "customers",
     params(("id" = Uuid, Path, description = "The requester")), request_body = ConfirmedAnonymising,
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
@@ -579,8 +580,10 @@ async fn anonymise(
         let recording = core.recording(&actor);
         anonymising::requester(&core.db, recording, id, &name, Some(&concerns)).await
     });
-    done.await??;
-    Ok(StatusCode::NO_CONTENT)
+    match done.await?? {
+        anonymising::Done::Anonymised => Ok(StatusCode::NO_CONTENT),
+        anonymising::Done::Already => Err(ApiError::AlreadyAnonymised),
+    }
 }
 
 #[derive(Deserialize, ToSchema)]

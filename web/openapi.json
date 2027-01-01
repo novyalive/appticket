@@ -7338,7 +7338,7 @@
         "tags": [
           "customers"
         ],
-        "summary": "Anonymises a requester who departed, with all their tickets, which have to be closed: who they were and\nevery text of their tickets go for good, which cannot be undone. Refused, with nothing changed, when the\nname is not theirs and, with the `code` `anonymising_changed`, when what it concerns is no longer what was\nconfirmed: the preview then says what it is. Done again, it changes nothing. It needs the permission to\nmanage personal data and access to all customers.",
+        "summary": "Anonymises a requester who departed, with all their tickets, which have to be closed: who they were and\nevery text of their tickets go for good, which cannot be undone. Refused, with nothing changed, when the\nname is not theirs and, with the `code` `anonymising_changed`, when what it concerns is no longer what was\nconfirmed: the preview then says what it is. Refused with the `code` `already_anonymised` when they are\nalready, as by another agent meanwhile. It needs the permission to manage personal data and access to all\ncustomers, also once it has waited for other changes to end.",
         "operationId": "anonymise",
         "parameters": [
           {
@@ -18697,6 +18697,7 @@
           "passage_removed",
           "passage_changed",
           "anonymising_changed",
+          "already_anonymised",
           "not_from_own_pages",
           "local_sign_in_off",
           "sign_in_links_unavailable",

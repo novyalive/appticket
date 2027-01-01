@@ -8,9 +8,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::anonymising::{ADA, BO, DONE, Desk, NAME, answering, e_mail, history, uri};
-use super::anonymising_meanwhile::HOLD_TICKET;
+use super::anonymising_meanwhile::{HOLD_CUSTOMER, HOLD_TICKET, Slow};
 use super::anonymising_whose::{HOME, Messages};
 use super::{Client, addon, agent_with, crossed, ticket_id};
+use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::roles::Permission;
 use crate::testing;
@@ -31,6 +32,16 @@ fn confirming(preview: &Value, name: &str) -> Value {
     json!({"name": name, "concerns": preview["concerns"]})
 }
 
+/// That `answer` refuses to anonymise who is already.
+fn refused_as_done((status, answer): (StatusCode, Value)) {
+    assert_eq!(status, CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "already_anonymised");
+    assert_eq!(
+        answer["error"],
+        "The requester is anonymised already: nothing was changed."
+    );
+}
+
 impl Desk {
     async fn preview(&self, requester: Uuid) -> Value {
         self.marco.get(&preview_of(requester)).await
@@ -46,7 +57,7 @@ impl Desk {
 }
 
 /// What the preview counts is what is found anonymised afterwards, and the page then reads as an anonymised
-/// requester's. Asked again it changes nothing, and it concerns nothing any more.
+/// requester's. Asked again it is refused and changes nothing, and it concerns nothing any more.
 #[sqlx::test]
 async fn the_numbers_shown_are_those_of_what_happens(db: PgPool) {
     let desk = Desk::new(&db).await;
@@ -87,7 +98,7 @@ async fn the_numbers_shown_are_those_of_what_happens(db: PgPool) {
     let preview = desk.preview(desk.ada).await;
     assert_eq!(&preview["anonymised_at"], since);
     assert_eq!(preview["concerns"]["messages"], 0);
-    desk.marco.does("POST", &ada, confirmed, DONE).await;
+    refused_as_done(desk.marco.call("POST", &ada, Some(confirmed)).await);
     assert_eq!(&desk.marco.get(&requester).await["anonymised_at"], since);
     assert_eq!(desk.recorded().await.len(), 1);
 }
@@ -226,6 +237,40 @@ async fn without_the_right_name_nothing_happens(db: PgPool) {
     // Spaces that do not show do not count.
     let typed = confirming(&seen, &format!(" {} ", NAME.replace(' ', "  ")));
     desk.marco.does("POST", &ada, typed, DONE).await;
+}
+
+/// A wrong name is refused without waiting for what changes meanwhile, and the right one is compared again after
+/// it.
+#[sqlx::test]
+async fn the_name_is_compared_before_waiting_and_after(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    desk.departs(desk.ada).await;
+    let seen = desk.preview(desk.ada).await;
+    let ada = path(desk.ada);
+    let wrong =
+        "That is not the requester's name, which is to be typed as shown: nothing was changed.";
+    let mut renames = db.begin().await.unwrap();
+    sqlx::query("UPDATE requesters SET name = 'Ada Renshaw' WHERE id = $1")
+        .bind(desk.ada)
+        .execute(&mut *renames)
+        .await
+        .unwrap();
+
+    let asked = desk
+        .marco
+        .call("POST", &ada, Some(confirming(&seen, "Ada")));
+    let at_once = tokio::time::timeout(std::time::Duration::from_secs(20), asked).await;
+    let (status, answer) = at_once.expect("it waits for the change");
+    assert_eq!((status, &answer["error"]), (CONFLICT, &json!(wrong)));
+
+    let asked = desk.marco.call("POST", &ada, Some(confirming(&seen, NAME)));
+    let renamed = async {
+        assert!(testing::some_statement_waits_for_a_lock(&db).await);
+        renames.commit().await.unwrap();
+    };
+    let ((status, answer), ()) = tokio::join!(asked, renamed);
+    assert_eq!((status, &answer["error"]), (CONFLICT, &json!(wrong)));
+    assert_eq!(desk.recorded().await, Vec::<Value>::new());
 }
 
 /// What is missing before it can be done is in the preview, and the reason in the refusal.
@@ -374,6 +419,174 @@ async fn an_announcement_to_others_is_still_sent(db: PgPool) {
             StatusCode::CREATED,
         )
         .await;
-    desk.departs(colleague).await;
     assert_eq!(desk.preview(colleague).await["concerns"]["not_sent"], 0);
+    desk.closes(parent).await;
+    desk.departs(colleague).await;
+    // The one that tells the colleague that the ticket is closed.
+    let seen = desk.preview(colleague).await;
+    assert_eq!(seen["concerns"]["not_sent"], 1);
+    let confirmed = confirming(&seen, seen["name"].as_str().unwrap());
+    desk.marco
+        .does("POST", &path(colleague), confirmed, DONE)
+        .await;
+    let sent = desk.sends_what_is_due().await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0.to()[0].to_string(), BO);
+    assert!(sent[0].1.contains("The printers are down."), "{sent:?}");
+}
+
+/// Two agents confirm it at once: one does it, with one entry, and the other is told that it is done.
+#[sqlx::test]
+async fn confirmed_twice_at_once_it_is_done_once(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    history(&desk).await;
+    let marta = agent_with(
+        &db,
+        "marta@northgate.test",
+        &[Permission::ManagePersonalData],
+        &CustomerAccess::All,
+    )
+    .await;
+    let confirmed = Some(confirming(&desk.preview(desk.ada).await, NAME));
+    let ada = path(desk.ada);
+    let one = desk.marco.call("POST", &ada, confirmed.clone());
+    let other = marta.call("POST", &ada, confirmed);
+    let hold = (HOLD_CUSTOMER, desk.brightfield);
+    let ((status, answer), other) = crossed(&db, hold, true, one, other).await;
+    assert_eq!(status, DONE, "{answer}");
+    refused_as_done(other);
+    assert_eq!(desk.recorded().await.len(), 1);
+}
+
+/// Who is merged into another, or comes back, as it is confirmed is not anonymised.
+#[sqlx::test]
+async fn who_changes_meanwhile_is_not_anonymised(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let number = desk.adas_ticket("one").await;
+    desk.closes(number).await;
+    let back = format!("/api/requesters/{}/bring-back", desk.ada);
+    let merge = format!("/api/requesters/{}/merge", desk.bo);
+    let into_bo = json!({"requester_id": desk.ada});
+    for (change, body, status, why) in [
+        (
+            back,
+            None,
+            CONFLICT,
+            "The requester has not departed: mark them as departed from their customer first.",
+        ),
+        (
+            merge,
+            Some(into_bo),
+            StatusCode::NOT_FOUND,
+            "Requester not found.",
+        ),
+    ] {
+        desk.departs(desk.ada).await;
+        let ada = path(desk.ada);
+        let confirmed = Some(confirming(&desk.preview(desk.ada).await, NAME));
+        let changes = desk.marco.call("POST", &change, body);
+        let confirms = desk.marco.call("POST", &ada, confirmed);
+        let hold = (HOLD_CUSTOMER, desk.brightfield);
+        let (changed, refused) = crossed(&db, hold, true, changes, confirms).await;
+        assert!(changed.0.is_success(), "{}", changed.1);
+        assert_eq!((refused.0, &refused.1["error"]), (status, &json!(why)));
+        let ticket = desk.marco.get(&format!("/api/tickets/{number}")).await;
+        assert_eq!(ticket["title"], "Printer one");
+        assert_eq!(desk.recorded().await, Vec::<Value>::new());
+    }
+}
+
+/// An e-mail that is being sent as it is confirmed is waited for. It has left, which is not what was confirmed:
+/// it is shown again, and nothing was changed.
+#[sqlx::test]
+async fn an_e_mail_that_leaves_meanwhile_is_confirmed_again(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let number = desk.adas_ticket("one").await;
+    // Which tells her so.
+    desk.closes(number).await;
+    desk.departs(desk.ada).await;
+    let seen = desk.preview(desk.ada).await;
+    assert_eq!(seen["concerns"]["not_sent"], 1);
+    let ada = path(desk.ada);
+    let server = Slow::new();
+    let clock = Clock::shifted();
+    let sends = crate::outbound::deliver_due(&db, &server, &clock, None);
+    let confirms = async {
+        server.taken.notified().await;
+        let lets_go = async {
+            assert!(testing::some_statement_waits_for_a_lock(&db).await);
+            server.answers.notify_one();
+        };
+        let confirmed = Some(confirming(&seen, NAME));
+        tokio::join!(desk.marco.call("POST", &ada, confirmed), lets_go).0
+    };
+    let (sent, (status, answer)) = tokio::join!(sends, confirms);
+    assert_eq!(sent.unwrap(), 1);
+    assert_eq!(status, CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "anonymising_changed");
+    let ticket = desk.marco.get(&format!("/api/tickets/{number}")).await;
+    assert_eq!(ticket["title"], "Printer one");
+    assert_eq!(desk.recorded().await, Vec::<Value>::new());
+
+    let seen = desk.preview(desk.ada).await;
+    assert_eq!(seen["concerns"]["not_sent"], 0);
+    desk.marco
+        .does("POST", &ada, confirming(&seen, NAME), DONE)
+        .await;
+}
+
+/// Who may do it is asked again once what it waited for has ended: an agent deactivated, signed out, limited to
+/// some customers or without the permission by then changes nothing.
+#[sqlx::test]
+async fn an_agent_who_may_no_longer_is_refused(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    history(&desk).await;
+    let confirmed = confirming(&desk.preview(desk.ada).await, NAME);
+    let signed_out = (StatusCode::UNAUTHORIZED, None);
+    let refused = |why| (StatusCode::FORBIDDEN, Some(why));
+    for (change, (status, why)) in [
+        (
+            "UPDATE agents SET deactivated_at = now() WHERE id = $1",
+            signed_out,
+        ),
+        ("DELETE FROM agent_sessions WHERE agent_id = $1", signed_out),
+        (
+            "UPDATE agents SET all_customers = false WHERE id = $1",
+            refused("Only an agent with access to all customers can anonymise requesters."),
+        ),
+        (
+            "UPDATE roles SET permissions = '{}'
+             WHERE id = (SELECT role_id FROM agents WHERE id = $1)",
+            refused("Your role does not allow managing personal data."),
+        ),
+    ] {
+        let email = format!("{}@northgate.test", Uuid::new_v4());
+        let it = [Permission::ManagePersonalData];
+        let marta = agent_with(&db, &email, &it, &CustomerAccess::All).await;
+        let mut holder = db.begin().await.unwrap();
+        sqlx::query(HOLD_CUSTOMER)
+            .bind(desk.brightfield)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let changes = async {
+            assert!(testing::some_statement_waits_for_a_lock(&db).await);
+            sqlx::query(change)
+                .bind(marta.agent)
+                .execute(&db)
+                .await
+                .unwrap();
+            let before = desk.everything().await;
+            holder.commit().await.unwrap();
+            before
+        };
+        let ada = path(desk.ada);
+        let confirms = marta.call("POST", &ada, Some(confirmed.clone()));
+        let (answered, before) = tokio::join!(confirms, changes);
+        assert_eq!(answered.0, status, "{change}: {}", answered.1);
+        if let Some(why) = why {
+            assert_eq!(answered.1["error"], why, "{change}");
+        }
+        assert_eq!(desk.everything().await, before, "{change}");
+    }
 }

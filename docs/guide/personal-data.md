@@ -18,7 +18,7 @@ for a customer, and what else you have to keep, are questions for your own data 
    requesters of one customer can be [merged](customers-and-assets.md#requesters) first.
 3. **Write down what you still need** of their tickets, such as how a problem was solved, without naming anybody.
    Nobody can read it there afterwards.
-4. **Close their tickets**, and **mark them as departed** on their page.
+4. Close their tickets, then choose **Mark as departed** on their page.
 5. **[Anonymise them](#anonymising-a-requester).**
 6. **Check the tickets of others** that the page lists, and [remove the
    passages](tickets.md#removing-a-passage) that say who the person is.
@@ -46,7 +46,8 @@ departed, or some of their tickets, which it lists, are not closed. Otherwise:
 3. Type their name as it is shown, and choose **Anonymise for good**.
 
 If something changed while you were reading, such as a message that has just arrived, nothing is done: you see
-what it concerns now and confirm again.
+what it concerns now and confirm again. If it was done already, by somebody else or because the answer did not
+reach you the first time, the page says so, and keeps the list of what you were shown.
 
 Their page then says **Requester anonymised on** and the day, and lists what you still have to check. The list
 stays there until you close the browser tab, and only for you. Nobody can have it again later, since nothing

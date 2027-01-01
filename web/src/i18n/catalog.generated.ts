@@ -16,6 +16,7 @@ export interface Messages {
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
   "error.passageRemoved": { plural: false; placeholders: never; tags: never }
   "error.passageChanged": { plural: false; placeholders: never; tags: never }
+  "error.alreadyAnonymised": { plural: false; placeholders: never; tags: never }
   "error.anonymisingChanged": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
   "error.solutionMissing": { plural: false; placeholders: never; tags: never }
@@ -575,6 +576,7 @@ export interface Messages {
   "anonymising.confirm": { plural: false; placeholders: never; tags: never }
   "anonymising.done": { plural: false; placeholders: never; tags: never }
   "anonymising.gone": { plural: false; placeholders: never; tags: never }
+  "anonymising.already": { plural: false; placeholders: never; tags: never }
   "anonymising.nothingToCheck": { plural: false; placeholders: never; tags: never }
   "anonymising.checkTitle": { plural: false; placeholders: never; tags: never }
   "anonymising.toCheck": { plural: false; placeholders: never; tags: never }
