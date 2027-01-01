@@ -7333,6 +7333,135 @@
         }
       }
     },
+    "/api/requesters/{id}/anonymise": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Anonymises a requester who departed, with all their tickets, which have to be closed: who they were and\nevery text of their tickets go for good, which cannot be undone. Refused, with nothing changed, when the\nname is not theirs and, with the `code` `anonymising_changed`, when what it concerns is no longer what was\nconfirmed: the preview then says what it is. Done again, it changes nothing. It needs the permission to\nmanage personal data and access to all customers.",
+        "operationId": "anonymise",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmedAnonymising"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requesters/{id}/anonymising-preview": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "What anonymising the requester would do now: what goes for good, and on which tickets what stays may say\nwho they are. It says too what it is refused for, if they have not departed or have tickets that are not\nclosed. Once they are anonymised it concerns nothing any more, and says since when they are. It needs the\npermission to manage personal data and access to all customers.",
+        "operationId": "preview_anonymising",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The requester",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymisingPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/requesters/{id}/bring-back": {
       "post": {
         "tags": [
@@ -13806,6 +13935,119 @@
           }
         }
       },
+      "AnonymisingConcerns": {
+        "type": "object",
+        "description": "What goes for good when someone is anonymised, and what stays and may say who they are. Tickets are given by\nnumber, in order.",
+        "required": [
+          "tickets",
+          "messages",
+          "notes",
+          "on_tickets_of_others",
+          "waiting_in_the_inbox",
+          "not_sent",
+          "titles_that_stay",
+          "unclear_on",
+          "unclear_elsewhere"
+        ],
+        "properties": {
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many messages are emptied: those on their tickets, whoever wrote them, and those they wrote\nelsewhere, on tickets of others or on none."
+          },
+          "not_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The e-mails to them, or on their tickets, that have not left yet and never will."
+          },
+          "notes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many internal notes are emptied, all on their tickets."
+          },
+          "on_tickets_of_others": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The tickets of others that have messages of theirs: what others wrote there stays."
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many tickets of theirs lose their title and every text."
+          },
+          "titles_that_stay": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The tickets of others whose title stays and may be of theirs: opened from an address of theirs, also\nwhen it is not known whose it was, or following a ticket of theirs, whose title it may have."
+          },
+          "unclear_elsewhere": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of these messages are on no ticket."
+          },
+          "unclear_on": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The tickets of others with messages that stay, from or to an address of theirs, of when it is not known\nwhose it was."
+          },
+          "waiting_in_the_inbox": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Their messages that wait in the inbox, and are discarded."
+          }
+        }
+      },
+      "AnonymisingPreview": {
+        "type": "object",
+        "description": "What anonymising a requester concerns, to be read before it is done.",
+        "required": [
+          "name",
+          "not_closed",
+          "concerns"
+        ],
+        "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when they are anonymised already, and nothing is left to do."
+          },
+          "concerns": {
+            "$ref": "#/components/schemas/AnonymisingConcerns"
+          },
+          "departed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they departed from their customer; null while they have not, and it is refused."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name to type to confirm it, on one line and without the characters that do not show: theirs or,\nwithout one, their first address and, with neither, their identifier."
+          },
+          "not_closed": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Their tickets that are not closed, for which it is refused, by number."
+          }
+        }
+      },
       "Asset": {
         "type": "object",
         "required": [
@@ -14651,6 +14893,24 @@
           "service",
           "import"
         ]
+      },
+      "ConfirmedAnonymising": {
+        "type": "object",
+        "description": "What confirms that someone is anonymised.",
+        "required": [
+          "name",
+          "concerns"
+        ],
+        "properties": {
+          "concerns": {
+            "$ref": "#/components/schemas/AnonymisingConcerns",
+            "description": "What the preview said that it concerns, as it gave it."
+          },
+          "name": {
+            "type": "string",
+            "description": "Their name, typed by whoever confirms it, as the preview gives it."
+          }
+        }
       },
       "Conflict": {
         "type": "object",
@@ -18436,6 +18696,7 @@
           "unencrypted_not_acknowledged",
           "passage_removed",
           "passage_changed",
+          "anonymising_changed",
           "not_from_own_pages",
           "local_sign_in_off",
           "sign_in_links_unavailable",

@@ -566,6 +566,15 @@ fn ways_to_change_a_requester(
             "/api/requesters/{id}/addresses",
             json!({"address": "eve@brightfield.test"}),
         ),
+        (
+            "POST",
+            "/api/requesters/{id}/anonymise",
+            json!({"name": "Eve", "concerns": {
+                "tickets": 0, "messages": 0, "notes": 0, "on_tickets_of_others": [],
+                "waiting_in_the_inbox": 0, "not_sent": 0, "titles_that_stay": [], "unclear_on": [],
+                "unclear_elsewhere": 0,
+            }}),
+        ),
         ("POST", "/api/requesters/{id}/bring-back", Value::Null),
         ("POST", "/api/requesters/{id}/depart", Value::Null),
         (
@@ -624,7 +633,7 @@ async fn an_anonymised_requester_never_changes(db: PgPool) {
         let body = (!body.is_null()).then_some(body);
         let (status, answer) = desk.marco.call(method, &path, body).await;
         let refused = [StatusCode::CONFLICT, StatusCode::NOT_FOUND].contains(&status);
-        // What is so already is no change: they departed, and are no key requester.
+        // What is so already is no change: they departed, are anonymised and are no key requester.
         assert!(refused || status == DONE, "{method} {path}: {answer}");
         assert_eq!(kept(&desk).await, before, "{method} {path}: {answer}");
         if path.ends_with("bring-back") || method == "PUT" {

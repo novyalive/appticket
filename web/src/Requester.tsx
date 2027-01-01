@@ -16,6 +16,7 @@ import {
   type Moved,
   type RequesterDetail,
 } from './api/client'
+import { AnonymiseRequester } from './AnonymiseRequester'
 import { HeldAssets } from './Assets'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
@@ -23,7 +24,7 @@ import { breakAfterAt, requesterLabel } from './people'
 import { PageHead } from './PageHead'
 import { Problem } from './Problem'
 import { customerHref, customersHref } from './route'
-import { useSession } from './session'
+import { canInstallationWide, useSession } from './session'
 import { Tag } from './Tag'
 import { TicketTable } from './Tickets'
 import { RequesterMoveWarnings } from './MoveWarnings'
@@ -46,7 +47,8 @@ interface PageProps {
 export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
   const i18n = useI18n()
   const { t, formatTime, formatDate } = i18n
-  const { can } = useSession()
+  const session = useSession()
+  const { can } = session
   const load = useCallback(() => getRequester(id), [id])
   const requester = useLoad(load, onSignedOut)
   const loadTickets = useCallback(() => listTickets({ requester: id }), [id])
@@ -111,6 +113,10 @@ export function RequesterPage({ id, onChanged, onSignedOut }: PageProps) {
           <MoveRequester requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />
         )}
       </div>
+      {canInstallationWide(session, 'personal_data.manage') && (
+        // Another once they depart or come back, which changes what is missing.
+        <AnonymiseRequester key={r.departed_at} requester={r} onChanged={changedWithTickets} onSignedOut={onSignedOut} />
+      )}
       {/* Last: there can be many, and they come after the rest, which they would push down. */}
       <Card title={t('requester.tickets')}>
         <Problem error={tickets.error} />

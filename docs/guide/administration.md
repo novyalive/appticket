@@ -53,9 +53,10 @@ catalog needs none. A help desk starts with four, and makes others as it needs:
 - **Supervisor** has what **Agent** starts with, and the permission to see the figures of other agents.
   It is changed, renamed or removed as any other.
 - **Privacy and security** has the permissions **Manage personal data**, to
-  [remove passages from messages and notes](tickets.md#removing-a-passage), and to read the
-  [activity record](#activity-record), for who looks after personal data without working tickets. It is
-  changed, renamed or removed as any other. To remove passages, the agent also needs access to all customers.
+  [remove passages from messages and notes](tickets.md#removing-a-passage) and to
+  [anonymise requesters](personal-data.md), and to read the [activity record](#activity-record), for who
+  looks after personal data without working tickets. It is changed, renamed or removed as any other. For
+  **Manage personal data** the agent also needs access to all customers.
 
 The default role, and one that some agent has, cannot be removed.
 
@@ -186,10 +187,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   export without it. A page printed with the browser's own command has no entry.
 - **Passage removed**: an agent [removed a passage](tickets.md#removing-a-passage) from a message or a note.
   The entry says on which ticket, and on which others its copies were. It never says what was removed.
-- **Requester anonymised**: whoever runs the help desk
-  [anonymised a requester](../deploy.md#anonymising-a-requester) with their tickets, from the command line. The
-  entry has the requester's identifier and never who they were. Older entries about them name them as
-  anonymised too.
+- **Requester anonymised**: an agent [anonymised a requester](personal-data.md#anonymising-a-requester) with
+  their tickets, or whoever runs the help desk did [from the command
+  line](../deploy.md#anonymising-a-requester). The entry has the requester's identifier and never who they
+  were. Older entries about them name them as anonymised too.
 - **Attempts refused**: there were too many failed sign-ins for an account, from an address or both, and
   the help desk began to refuse them. The attempts refused after the first are not listed, until the
   refusals end.

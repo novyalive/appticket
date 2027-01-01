@@ -24,6 +24,7 @@ mod addresses_in_the_log;
 mod agreed_dates;
 mod anonymised;
 mod anonymising;
+mod anonymising_from_the_page;
 mod anonymising_meanwhile;
 mod anonymising_whose;
 mod asset_kind_icons;

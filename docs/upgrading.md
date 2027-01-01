@@ -97,8 +97,10 @@ the one before may not run on the database they leave: going back then means res
   Administrator role allows it, as it allows every other.
 - It makes the role `Privacy and security`, with that permission and the one to read the activity record,
   unless a role of that name, in whatever case, exists already, which stays as it is. It is given to nobody.
-- Whoever runs the help desk can [anonymise a requester](deploy.md#anonymising-a-requester) who departed, with
-  all their closed tickets, with `hd requester anonymise`. It cannot be undone. The upgrade itself anonymises
+- Who has the same permission and access to all customers can [anonymise a
+  requester](guide/personal-data.md#anonymising-a-requester) who departed, with all their closed tickets, from
+  their page, and whoever runs the help desk with
+  [`hd requester anonymise`](deploy.md#anonymising-a-requester). It cannot be undone. The upgrade itself anonymises
   nobody. From then on the database keeps who had each e-mail address and when, also once it is removed from a
   requester, to tell whose a message is when they are anonymised. Of the time before, it knows
   [only a part](deploy.md#anonymising-a-requester).
@@ -148,6 +150,10 @@ the one before may not run on the database they leave: going back then means res
   `[anonymised]` and `(anonymised)`, the last where an address was: a script that writes to the addresses it
   reads leaves those out. In the CSV file of the statistics the title says it and since which day, in the
   file's language.
+- `GET /api/requesters/{id}/anonymising-preview` says what anonymising a requester concerns, and
+  `POST /api/requesters/{id}/anonymise` does it, given their name and what the preview said. When that is no
+  longer so it is refused (409) with the `code` `anonymising_changed`. Both need the permission
+  `personal_data.manage` and access to all customers.
 - A note, a message, a draft or a proposal on an anonymised ticket, and a change to an anonymised requester, are
   refused (409).
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.

@@ -11,6 +11,7 @@
   "error.unencryptedNotAcknowledged": "Senza cifratura le voci si possono leggere lungo il percorso: conferma di saperlo.",
   "error.passageRemoved": "Da questo ticket è stato rimosso un passaggio dopo che hai iniziato a scrivere. Controlla che il tuo testo non lo contenga prima di inviarlo.",
   "error.passageChanged": "Nel frattempo il testo o la conversazione sono cambiati, perciò non è stato rimosso nulla. Chiudi questo pannello e seleziona di nuovo il passaggio.",
+  "error.anonymisingChanged": "Non è cambiato nulla: nel frattempo è cambiato qualcosa di ciò che riguarda. Leggi che cosa riguarda ora e conferma di nuovo.",
   "error.ticketNotWaiting": "Il ticket non è più in attesa: il motivo dell'attesa non è stato cambiato.",
   "error.solutionMissing": "Un ticket si risolve con la sua soluzione: scrivila in una risposta al richiedente o, se non c'è nessuno a cui rispondere o se l'help desk non invia posta, in una nota interna.",
   "error.mailNotConfigured": "L'help desk non invia posta: chi lo installa imposta HD_MAIL_FROM e HD_SMTP_URL. Fino ad allora un ticket si risolve con una nota interna.",
@@ -316,7 +317,7 @@
   "permission.security_record.view": "Leggere il registro delle attività",
   "permissionHint.security_record.view": "Leggere ed esportare il registro di chi è entrato nell'help desk o ci ha provato, di chi ha modificato operatori, ruoli, accesso ai clienti, add-on, come si accede, se ci sono le statistiche per operatore, per quanto si conserva il registro stesso o dove viene inviato, di chi ha esportato dati o rimosso un passaggio da un messaggio o da una nota, di chi ha modificato le altre impostazioni, come SLA, argomenti e tipi di asset, e, finché viene registrato, di che cosa fa ogni operatore sui ticket. Richiede l'accesso a tutti i clienti.",
   "permission.personal_data.manage": "Gestire i dati personali",
-  "permissionHint.personal_data.manage": "Rimuovere definitivamente un passaggio dai messaggi e dalle note di qualunque ticket, anche chiuso, con tutte le copie che l'help desk conserva. Richiede l'accesso a tutti i clienti.",
+  "permissionHint.personal_data.manage": "Rimuovere definitivamente un passaggio dai messaggi e dalle note di qualunque ticket, anche chiuso, con tutte le copie che l'help desk conserva. Anonimizzare un richiedente uscito, con tutti i suoi ticket chiusi. Richiede l'accesso a tutti i clienti.",
   "customer.helpDesk": "{name} (help desk)",
   "customer.choose": "Scegliere un cliente…",
   "customer.loading": "Caricamento dei clienti…",
@@ -584,6 +585,77 @@
   "entry.retrying": "Non ancora inviato, verrà ritentato: {error}",
   "entry.remoteSession": "Sessione remota",
   "entry.remoteSessionBody": "{view} di <link>{asset}</link> tramite {addon}.",
+  "anonymising.card": "Anonimizza",
+  "anonymising.requesterHint": "Quando una persona chiede di rimuovere i suoi dati, o non servono più: chi è e tutti i testi dei suoi ticket vengono rimossi definitivamente, e le statistiche restano come sono.",
+  "anonymising.open": "Vedi che cosa riguarda",
+  "anonymising.missing": "Non si può ancora fare:",
+  "anonymising.requesterNotDeparted": "Non è uscito dal cliente: prima va segnato come uscito.",
+  "anonymising.notClosed": {
+    "one": "{count} suo ticket non è chiuso, e deve esserlo:",
+    "many": "{count} suoi ticket non sono chiusi, e devono esserlo:",
+    "other": "{count} suoi ticket non sono chiusi, e devono esserlo:"
+  },
+  "anonymising.title": "Anonimizzare {name}?",
+  "anonymising.goes": "Che cosa viene rimosso definitivamente",
+  "anonymising.requesterWho": "Chi è: nome, indirizzi e dettagli, e come accede al portale",
+  "anonymising.tickets": {
+    "one": "Il titolo e tutti i testi di {count} suo ticket",
+    "many": "I titoli e tutti i testi di {count} suoi ticket",
+    "other": "I titoli e tutti i testi di {count} suoi ticket"
+  },
+  "anonymising.messages": {
+    "one": "{count} messaggio, sui suoi ticket o scritto da questa persona altrove",
+    "many": "{count} messaggi: quelli sui suoi ticket, chiunque li abbia scritti, e quelli che ha scritto altrove",
+    "other": "{count} messaggi: quelli sui suoi ticket, chiunque li abbia scritti, e quelli che ha scritto altrove"
+  },
+  "anonymising.notes": {
+    "one": "{count} nota interna sui suoi ticket",
+    "many": "{count} note interne sui suoi ticket",
+    "other": "{count} note interne sui suoi ticket"
+  },
+  "anonymising.waiting": {
+    "one": "{count} di quei messaggi attende nella posta in arrivo, e viene scartato",
+    "many": "{count} di quei messaggi attendono nella posta in arrivo, e vengono scartati",
+    "other": "{count} di quei messaggi attendono nella posta in arrivo, e vengono scartati"
+  },
+  "anonymising.notSent": {
+    "one": "{count} e-mail non è ancora partita, e non partirà più",
+    "many": "{count} e-mail non sono ancora partite, e non partiranno più",
+    "other": "{count} e-mail non sono ancora partite, e non partiranno più"
+  },
+  "anonymising.stays": "Che cosa resta, e può dire chi è",
+  "anonymising.onOthers": {
+    "one": "Ha scritto su {count} ticket di altri. Quanto vi hanno scritto altre persone resta. Aprilo e controlla:",
+    "many": "Ha scritto su {count} ticket di altri. Quanto vi hanno scritto altre persone resta. Apri ciascuno e controlla:",
+    "other": "Ha scritto su {count} ticket di altri. Quanto vi hanno scritto altre persone resta. Apri ciascuno e controlla:"
+  },
+  "anonymising.titles": {
+    "one": "Il titolo di {count} ticket di altri, aperto da un suo indirizzo o che segue un suo ticket:",
+    "many": "I titoli di {count} ticket di altri, aperti da un suo indirizzo o che seguono un suo ticket:",
+    "other": "I titoli di {count} ticket di altri, aperti da un suo indirizzo o che seguono un suo ticket:"
+  },
+  "anonymising.unclear": {
+    "one": "Messaggi da o verso un indirizzo che ha avuto, che possono essere di qualcun altro, su {count} ticket di altri:",
+    "many": "Messaggi da o verso un indirizzo che ha avuto, che possono essere di qualcun altro, su {count} ticket di altri:",
+    "other": "Messaggi da o verso un indirizzo che ha avuto, che possono essere di qualcun altro, su {count} ticket di altri:"
+  },
+  "anonymising.unclearElsewhere": {
+    "one": "{count} messaggio da o verso un indirizzo che ha avuto, che può essere di qualcun altro, non è su alcun ticket: attende nella posta in arrivo o ne è stato scartato",
+    "many": "{count} messaggi da o verso un indirizzo che ha avuto, che possono essere di qualcun altro, non sono su alcun ticket: attendono nella posta in arrivo o ne sono stati scartati",
+    "other": "{count} messaggi da o verso un indirizzo che ha avuto, che possono essere di qualcun altro, non sono su alcun ticket: attendono nella posta in arrivo o ne sono stati scartati"
+  },
+  "anonymising.forGood": "Non si può annullare.",
+  "anonymising.nobody": "Nessuno potrà più sapere chi era, nemmeno tu.",
+  "anonymising.elsewhere": "La casella di posta che l'help desk legge, le e-mail già inviate, quanto gli add-on hanno già ricevuto e i backup non cambiano.",
+  "anonymising.type": "Per continuare, scrivi il suo nome: <name>{shown}</name>",
+  "anonymising.wrongName": "Non è il nome mostrato, maiuscole comprese: non è cambiato nulla.",
+  "anonymising.confirm": "Anonimizza definitivamente",
+  "anonymising.done": "Anonimizzato",
+  "anonymising.gone": "Chi era e tutti i testi dei suoi ticket sono stati rimossi definitivamente.",
+  "anonymising.nothingToCheck": "Non resta nulla da controllare sui ticket di altri.",
+  "anonymising.checkTitle": "Da controllare ora",
+  "anonymising.toCheck": "Questo resta, e può dire chi era. Puoi rimuovere un passaggio da un messaggio o da una nota; un titolo non si può cambiare.",
+  "anonymising.keptHere": "Questo elenco resta sulla pagina del richiedente finché non chiudi questa scheda del browser. Dopo nessuno può più averlo, perché nulla dice più dove ha scritto.",
   "removedPassage.mark": "[rimosso]",
   "removedPassage.what": "Qui è stato rimosso un passaggio",
   "removedPassage.offer": "Rimuovi un passaggio",

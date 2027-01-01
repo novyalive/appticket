@@ -844,8 +844,13 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 
 Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md).
 
-- Whoever runs the help desk anonymises a requester from the command line (`hd requester anonymise`), which
-  shows first whom and what it concerns and wants their name typed. It cannot be undone.
+- An agent who manages personal data and has access to all customers anonymises a requester from the
+  requester's page, and whoever runs the help desk from the command line (`hd requester anonymise`). Both show
+  first whom and what it concerns and want their name typed. It cannot be undone.
+- An agent confirms what they saw: when it concerns something else by then, nothing changes, and they see what
+  it is now and confirm again.
+- Once it is done nothing tells on which tickets of others they wrote: the core does not keep the list, which
+  would lead back to the person. Only the browser tab of the agent who did it has it, until it is closed.
 - It is for a requester who departed, with every ticket of theirs closed; otherwise it is refused, with the
   reason, and nothing changes. It is done all at once or not at all, and done again it changes nothing more.
 - An anonymised ticket loses its title, its messages, whoever wrote them, with their subjects, senders,

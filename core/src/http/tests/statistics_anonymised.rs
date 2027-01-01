@@ -253,7 +253,7 @@ async fn the_figures_of_a_past_period_stay_the_same(db: PgPool) {
 
     let recording = Recording::command_line();
     let name = anonymising::extent(&db, ada).await.unwrap().name;
-    anonymising::requester(&db, recording, ada, &name)
+    anonymising::requester(&db, recording, ada, &name, None)
         .await
         .unwrap();
     let stay = "SELECT count(*) FROM messages WHERE from_address = $1 AND anonymised_at IS NULL";

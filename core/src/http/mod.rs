@@ -22,6 +22,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::actor::Actor;
+use crate::anonymising::Concerns;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
@@ -687,6 +688,8 @@ pub enum ApiError {
     PassageRemoved,
     /// A passage to remove that the text does not have there any more.
     PassageChanged,
+    /// Anonymising confirmed for something else than what it concerns now.
+    AnonymisingChanged(Concerns),
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -811,6 +814,13 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::CONFLICT,
                     crate::error::Error::PassageChanged.to_string(),
+                )
+            }
+            ApiError::AnonymisingChanged(now) => {
+                code = Some(ProblemCode::AnonymisingChanged);
+                (
+                    StatusCode::CONFLICT,
+                    crate::error::Error::AnonymisingChanged(now).to_string(),
                 )
             }
             ApiError::NotFromOwnPages => {
@@ -1150,6 +1160,9 @@ pub enum ProblemCode {
     /// A passage to remove that the text does not have there any more, or in a conversation that changed
     /// just then: nothing was removed.
     PassageChanged,
+    /// Anonymising confirmed for something else than what it concerns now, which `error` says in short:
+    /// nothing was changed.
+    AnonymisingChanged,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.
     NotFromOwnPages,
@@ -1689,6 +1702,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::PassageRemoved => ApiError::PassageRemoved,
             crate::error::Error::PassageChanged => ApiError::PassageChanged,
+            crate::error::Error::AnonymisingChanged(now) => ApiError::AnonymisingChanged(now),
             crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
         }

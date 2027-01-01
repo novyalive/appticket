@@ -2341,6 +2341,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requesters/{id}/anonymise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Anonymises a requester who departed, with all their tickets, which have to be closed: who they were and
+         *     every text of their tickets go for good, which cannot be undone. Refused, with nothing changed, when the
+         *     name is not theirs and, with the `code` `anonymising_changed`, when what it concerns is no longer what was
+         *     confirmed: the preview then says what it is. Done again, it changes nothing. It needs the permission to
+         *     manage personal data and access to all customers.
+         */
+        post: operations["anonymise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requesters/{id}/anonymising-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What anonymising the requester would do now: what goes for good, and on which tickets what stays may say
+         *     who they are. It says too what it is refused for, if they have not departed or have tickets that are not
+         *     closed. Once they are anonymised it concerns nothing any more, and says since when they are. It needs the
+         *     permission to manage personal data and access to all customers.
+         */
+        get: operations["preview_anonymising"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/requesters/{id}/bring-back": {
         parameters: {
             query?: never;
@@ -4414,6 +4459,76 @@ export interface components {
              */
             sent_at?: string | null;
         };
+        /**
+         * @description What goes for good when someone is anonymised, and what stays and may say who they are. Tickets are given by
+         *     number, in order.
+         */
+        AnonymisingConcerns: {
+            /**
+             * Format: int64
+             * @description How many messages are emptied: those on their tickets, whoever wrote them, and those they wrote
+             *     elsewhere, on tickets of others or on none.
+             */
+            messages: number;
+            /**
+             * Format: int64
+             * @description The e-mails to them, or on their tickets, that have not left yet and never will.
+             */
+            not_sent: number;
+            /**
+             * Format: int64
+             * @description How many internal notes are emptied, all on their tickets.
+             */
+            notes: number;
+            /** @description The tickets of others that have messages of theirs: what others wrote there stays. */
+            on_tickets_of_others: number[];
+            /**
+             * Format: int64
+             * @description How many tickets of theirs lose their title and every text.
+             */
+            tickets: number;
+            /**
+             * @description The tickets of others whose title stays and may be of theirs: opened from an address of theirs, also
+             *     when it is not known whose it was, or following a ticket of theirs, whose title it may have.
+             */
+            titles_that_stay: number[];
+            /**
+             * Format: int64
+             * @description How many of these messages are on no ticket.
+             */
+            unclear_elsewhere: number;
+            /**
+             * @description The tickets of others with messages that stay, from or to an address of theirs, of when it is not known
+             *     whose it was.
+             */
+            unclear_on: number[];
+            /**
+             * Format: int64
+             * @description Their messages that wait in the inbox, and are discarded.
+             */
+            waiting_in_the_inbox: number;
+        };
+        /** @description What anonymising a requester concerns, to be read before it is done. */
+        AnonymisingPreview: {
+            /**
+             * Format: date-time
+             * @description Since when they are anonymised already, and nothing is left to do.
+             */
+            anonymised_at?: string | null;
+            concerns: components["schemas"]["AnonymisingConcerns"];
+            /**
+             * Format: date-time
+             * @description When they departed from their customer; null while they have not, and it is refused.
+             */
+            departed_at?: string | null;
+            /**
+             * @description The name to type to confirm it, on one line and without the characters that do not show: theirs or,
+             *     without one, their first address and, with neither, their identifier.
+             */
+            name: string;
+            /** @description Their tickets that are not closed, for which it is refused, by number. */
+            not_closed: number[];
+        };
         Asset: {
             /**
              * Format: int64
@@ -4729,6 +4844,13 @@ export interface components {
          * @enum {string}
          */
         Concerns: "agent" | "unknown_account" | "role" | "new_agents" | "addon" | "local_sign_in" | "portal_email_link" | "figures_per_agent" | "ticket_work_recording" | "security_record" | "statistics" | "syslog_server" | "sla" | "sla_settings" | "inbox_time_limit" | "topic" | "asset_kind" | "live_details_order" | "core" | "database" | "mail_reading" | "mail_sending" | "setting" | "ticket" | "customer" | "requester" | "site" | "asset" | "service" | "import";
+        /** @description What confirms that someone is anonymised. */
+        ConfirmedAnonymising: {
+            /** @description What the preview said that it concerns, as it gave it. */
+            concerns: components["schemas"]["AnonymisingConcerns"];
+            /** @description Their name, typed by whoever confirms it, as the preview gives it. */
+            name: string;
+        };
         /** @description A conflict an add-on reports. */
         Conflict: {
             /** @description What is not imported and why, in each language the add-on wrote it in. */
@@ -6181,7 +6303,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "anonymising_changed" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -14266,6 +14388,108 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    anonymise: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmedAnonymising"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    preview_anonymising: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The requester */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnonymisingPreview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

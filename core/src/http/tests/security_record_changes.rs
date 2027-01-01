@@ -205,6 +205,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/portal/topics",
             "GET /api/requesters",
             "GET /api/requesters/{id}",
+            "GET /api/requesters/{id}/anonymising-preview",
             "GET /api/requesters/{id}/move-preview",
             "GET /api/services",
             "GET /api/services/{id}",
@@ -407,6 +408,11 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let mail = made("/api/topics", names("Mail")).await;
     let account = made("/api/topics", names("Account")).await;
     let topic = |what: &str| format!("/api/topics/{mail}/{what}");
+    let departed = testing::requester(&db, brightfield, "iris@brightfield.test").await;
+    let departed = format!("/api/requesters/{departed}");
+    let (status, _) = api.call("POST", &format!("{departed}/depart"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let seen = api.get(&format!("{departed}/anonymising-preview")).await;
     let laptop = json!({"name": "Laptop", "moves_with_holder": true});
     let laptop = made("/api/asset-kinds", laptop).await;
     let ticket = json!({"customer_id": brightfield, "title": "Printer jams"});
@@ -702,6 +708,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             Some(json!({"note_id": note, "start": 11, "passage": "1234"})),
             &["ticket.passage_removed"],
         )),
+        change(
+            "POST /api/requesters/{id}/anonymise",
+            format!("{departed}/anonymise"),
+            Some(json!({"name": seen["name"], "concerns": seen["concerns"]})),
+            &["requester.anonymised"],
+        ),
         once(change(
             "GET /api/admin/security-record/export",
             "/api/admin/security-record/export".to_owned(),

@@ -1366,6 +1366,18 @@ button.link.danger { color: var(--danger); }
 .remove-passage .warning { display: grid; gap: 0.4rem; }
 .remove-passage h2:focus { outline: none; }
 
+/* The panel that anonymises someone (AnonymisePanel.tsx), and what its card says of what is missing or left to
+   check: lists of what goes and of what stays. */
+.anonymise-panel h2 { overflow-wrap: anywhere; }
+.anonymise-panel h2:focus { outline: none; }
+.anonymise-panel h3 { margin: 0 0 0.3rem; font-size: 1rem; }
+:is(.anonymise-panel, .anonymising) ul { display: grid; gap: 0.3rem; margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
+.anonymise-panel .warning { display: grid; gap: 0.4rem; }
+.anonymise-panel label strong { color: var(--text); overflow-wrap: anywhere; }
+.anonymising { display: grid; gap: 0.6rem; }
+:is(.anonymise-panel, .anonymising) p { margin: 0; }
+.anonymising .danger-row { justify-content: flex-end; }
+
 /* What a move will unlink, and other consequences said before the agent acts, not after: in the
    warning colours, with a bar on the left in the warning's ink, so that the shape marks it too. */
 .warning {

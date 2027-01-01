@@ -12,6 +12,7 @@
   "error.unencryptedNotAcknowledged": "Without encryption the entries can be read on the way: confirm that you know it.",
   "error.passageRemoved": "A passage was removed from this ticket after you began to write. Check that your text does not have it before you send it.",
   "error.passageChanged": "The text or the conversation changed meanwhile, so nothing was removed. Close this panel and select the passage again.",
+  "error.anonymisingChanged": "Nothing was changed: meanwhile something of what it concerns has changed. Read what it is now, and confirm again.",
   "error.ticketNotWaiting": "The ticket is no longer waiting, so its waiting reason was not changed.",
   "error.solutionMissing": "A ticket is resolved with its solution: write it in a reply to the requester or, with nobody to reply to or where the help desk sends no mail, in an internal note.",
   "error.mailNotConfigured": "The help desk sends no mail: whoever installs it sets HD_MAIL_FROM and HD_SMTP_URL. Until then a ticket is resolved with an internal note.",
@@ -314,7 +315,7 @@
   "permission.security_record.view": "Read the activity record",
   "permissionHint.security_record.view": "Read and export the record of who signed in to the help desk or tried to, who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, how long the record is kept or where it is sent, who exported data or removed a passage from a message or a note, who changed the other settings, such as SLAs, topics and asset kinds, and, while it is recorded, what each agent does on tickets. Needs access to all customers.",
   "permission.personal_data.manage": "Manage personal data",
-  "permissionHint.personal_data.manage": "Remove a passage for good from the messages and the notes of any ticket, also a closed one, with all the copies the help desk keeps. Needs access to all customers.",
+  "permissionHint.personal_data.manage": "Remove a passage for good from the messages and the notes of any ticket, also a closed one, with all the copies the help desk keeps. Anonymise a requester who departed, with all their closed tickets. Needs access to all customers.",
   "customer.helpDesk": "{name} (help desk)",
   "customer.choose": "Choose a customer…",
   "customer.loading": "Loading customers…",
@@ -576,6 +577,67 @@
   "entry.retrying": "Not sent yet, will try again: {error}",
   "entry.remoteSession": "Remote session",
   "entry.remoteSessionBody": "{view} of <link>{asset}</link> through {addon}.",
+  "anonymising.card": "Anonymise",
+  "anonymising.requesterHint": "When a person asks for their data to be removed, or it is no longer needed: who they are and every text of their tickets go for good, and the statistics stay as they are.",
+  "anonymising.open": "See what it concerns",
+  "anonymising.missing": "It cannot be done yet:",
+  "anonymising.requesterNotDeparted": "They have not departed from their customer: mark them as departed first.",
+  "anonymising.notClosed": {
+    "one": "{count} ticket of theirs is not closed, and has to be:",
+    "other": "{count} tickets of theirs are not closed, and have to be:"
+  },
+  "anonymising.title": "Anonymise {name}?",
+  "anonymising.goes": "What goes for good",
+  "anonymising.requesterWho": "Who they are: their name, addresses and details, and how they sign in to the portal",
+  "anonymising.tickets": {
+    "one": "The title and every text of {count} ticket of theirs",
+    "other": "The titles and every text of {count} tickets of theirs"
+  },
+  "anonymising.messages": {
+    "one": "{count} message, on their tickets or written by them elsewhere",
+    "other": "{count} messages: those on their tickets, whoever wrote them, and those they wrote elsewhere"
+  },
+  "anonymising.notes": {
+    "one": "{count} internal note on their tickets",
+    "other": "{count} internal notes on their tickets"
+  },
+  "anonymising.waiting": {
+    "one": "{count} of those messages waits in the inbox, and is discarded",
+    "other": "{count} of those messages wait in the inbox, and are discarded"
+  },
+  "anonymising.notSent": {
+    "one": "{count} e-mail has not been sent yet, and never will be",
+    "other": "{count} e-mails have not been sent yet, and never will be"
+  },
+  "anonymising.stays": "What stays, and may say who they are",
+  "anonymising.onOthers": {
+    "one": "They wrote on {count} ticket of others. What other people wrote there stays. Open it and check:",
+    "other": "They wrote on {count} tickets of others. What other people wrote there stays. Open each and check:"
+  },
+  "anonymising.titles": {
+    "one": "The title of {count} ticket of others, opened from an address of theirs or following a ticket of theirs:",
+    "other": "The titles of {count} tickets of others, opened from an address of theirs or following a ticket of theirs:"
+  },
+  "anonymising.unclear": {
+    "one": "Messages from or to an address they had, which may be somebody else's, on {count} ticket of others:",
+    "other": "Messages from or to an address they had, which may be somebody else's, on {count} tickets of others:"
+  },
+  "anonymising.unclearElsewhere": {
+    "one": "{count} message from or to an address they had, which may be somebody else's, is on no ticket: it waits in the inbox or was discarded from it",
+    "other": "{count} messages from or to an address they had, which may be somebody else's, are on no ticket: they wait in the inbox or were discarded from it"
+  },
+  "anonymising.forGood": "This cannot be undone.",
+  "anonymising.nobody": "Nobody will be able to tell who they were any more, you included.",
+  "anonymising.elsewhere": "The mailbox the help desk reads, e-mails already sent, what add-ons already received and the backups do not change.",
+  "anonymising.type": "To go on, type their name: <name>{shown}</name>",
+  "anonymising.wrongName": "That is not the name shown, capitals included: nothing was changed.",
+  "anonymising.confirm": "Anonymise for good",
+  "anonymising.done": "Anonymised",
+  "anonymising.gone": "Who they were and every text of their tickets are gone for good.",
+  "anonymising.nothingToCheck": "Nothing is left to check on the tickets of others.",
+  "anonymising.checkTitle": "To check now",
+  "anonymising.toCheck": "This stays, and may say who they were. You can remove a passage from a message or a note; a title cannot be changed.",
+  "anonymising.keptHere": "This list stays on the requester's page until you close this browser tab. After that nobody can have it again, as nothing says any more where they wrote.",
   "removedPassage.mark": "[removed]",
   "removedPassage.what": "A passage was removed here",
   "removedPassage.offer": "Remove a passage",

@@ -16,6 +16,7 @@ export interface Messages {
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
   "error.passageRemoved": { plural: false; placeholders: never; tags: never }
   "error.passageChanged": { plural: false; placeholders: never; tags: never }
+  "error.anonymisingChanged": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
   "error.solutionMissing": { plural: false; placeholders: never; tags: never }
   "error.mailNotConfigured": { plural: false; placeholders: never; tags: never }
@@ -547,6 +548,37 @@ export interface Messages {
   "entry.retrying": { plural: false; placeholders: "error"; tags: never }
   "entry.remoteSession": { plural: false; placeholders: never; tags: never }
   "entry.remoteSessionBody": { plural: false; placeholders: "addon" | "asset" | "view"; tags: "link" }
+  "anonymising.card": { plural: false; placeholders: never; tags: never }
+  "anonymising.requesterHint": { plural: false; placeholders: never; tags: never }
+  "anonymising.open": { plural: false; placeholders: never; tags: never }
+  "anonymising.missing": { plural: false; placeholders: never; tags: never }
+  "anonymising.requesterNotDeparted": { plural: false; placeholders: never; tags: never }
+  "anonymising.notClosed": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.title": { plural: false; placeholders: "name"; tags: never }
+  "anonymising.goes": { plural: false; placeholders: never; tags: never }
+  "anonymising.requesterWho": { plural: false; placeholders: never; tags: never }
+  "anonymising.tickets": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.messages": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.notes": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.waiting": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.notSent": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.stays": { plural: false; placeholders: never; tags: never }
+  "anonymising.onOthers": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.titles": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.unclear": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.unclearElsewhere": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.forGood": { plural: false; placeholders: never; tags: never }
+  "anonymising.nobody": { plural: false; placeholders: never; tags: never }
+  "anonymising.elsewhere": { plural: false; placeholders: never; tags: never }
+  "anonymising.type": { plural: false; placeholders: "shown"; tags: "name" }
+  "anonymising.wrongName": { plural: false; placeholders: never; tags: never }
+  "anonymising.confirm": { plural: false; placeholders: never; tags: never }
+  "anonymising.done": { plural: false; placeholders: never; tags: never }
+  "anonymising.gone": { plural: false; placeholders: never; tags: never }
+  "anonymising.nothingToCheck": { plural: false; placeholders: never; tags: never }
+  "anonymising.checkTitle": { plural: false; placeholders: never; tags: never }
+  "anonymising.toCheck": { plural: false; placeholders: never; tags: never }
+  "anonymising.keptHere": { plural: false; placeholders: never; tags: never }
   "removedPassage.mark": { plural: false; placeholders: never; tags: never }
   "removedPassage.what": { plural: false; placeholders: never; tags: never }
   "removedPassage.offer": { plural: false; placeholders: never; tags: never }

@@ -15,15 +15,15 @@ use crate::clock::Clock;
 use crate::testing;
 
 /// An address at no mail domain of a customer: what comes from it waits in the inbox until somebody has it.
-const HOME: &str = "casey@home.test";
+pub(super) const HOME: &str = "casey@home.test";
 
 /// Messages by the name a test gives them.
-type Messages = Vec<(&'static str, Uuid)>;
+pub(super) type Messages = Vec<(&'static str, Uuid)>;
 
 impl Desk {
     /// The e-mail `id` arrives from `address`, answering the message `answered` when there is one; the number
     /// of the ticket it is on, if any.
-    async fn writes(
+    pub(super) async fn writes(
         &self,
         messages: &mut Messages,
         (address, id): (&str, &'static str),
@@ -41,20 +41,20 @@ impl Desk {
         number
     }
 
-    async fn attaches(&self, messages: &Messages, id: &str, number: i64) {
+    pub(super) async fn attaches(&self, messages: &Messages, id: &str, number: i64) {
         let (_, message) = messages.iter().find(|(name, _)| *name == id).unwrap();
         let path = format!("/api/inbox/{message}/attach");
         let to = json!({"ticket_number": number});
         self.marco.does("POST", &path, to, DONE).await;
     }
 
-    async fn gives(&self, requester: Uuid, address: &str) {
+    pub(super) async fn gives(&self, requester: Uuid, address: &str) {
         let path = format!("/api/requesters/{requester}/addresses");
         let address = json!({"address": address});
         self.marco.does("POST", &path, address, DONE).await;
     }
 
-    async fn removes(&self, requester: Uuid, address: &str) {
+    pub(super) async fn removes(&self, requester: Uuid, address: &str) {
         let path = format!("/api/requesters/{requester}/addresses/{address}");
         let (status, answer) = self.marco.call("DELETE", &path, None).await;
         assert_eq!(status, DONE, "{answer}");
@@ -82,7 +82,7 @@ impl Desk {
     }
 
     /// What the command says of `requester` before it asks for the name.
-    async fn is_told(&self, requester: Uuid) -> String {
+    pub(super) async fn is_told(&self, requester: Uuid) -> String {
         self.command(&requester.to_string(), "\n").await.1
     }
 }
