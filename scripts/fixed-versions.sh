@@ -9,6 +9,8 @@
 #   with its tag (name:tag@sha256:...). The digest is that of the image for every platform, which
 #   this cannot tell: docs/development.md (Updates) says how to read it. So is an image named as
 #   docker-image://, wherever a workflow has it;
+# - each file a Dockerfile downloads (ADD of an address), to a checksum (--checksum=sha256:...), since what
+#   an address gives can change;
 # - the tools that three of the actions used here fetch, by what the step gives the action: the
 #   emulator of docker/setup-qemu-action (image) and the builder of docker/setup-buildx-action
 #   (driver-opts) to a digest, the Helm of azure/setup-helm (version) to a version;
@@ -192,7 +194,7 @@ dockerfile_problems() {
       if (tolower(name) in stage || (name ~ /^[0-9]+$/ && name + 0 < stages - 1)) return ""
       return image_problem(name)
     }
-    function instruction(text, line,   words, word, i, option, name) {
+    function instruction(text, line,   words, word, i, option, name, checksum) {
       if (text ~ /(^|[^<])<<[^<]/)
         found(line, "has a here-document, which this check does not read: copy a file instead")
       words = split(text, word, /[ \t]+/)
@@ -206,14 +208,25 @@ dockerfile_problems() {
         if (toupper(word[i + 1]) == "AS") stage[tolower(word[i + 2])] = 1
         return
       }
+      checksum = 0
       for (; i <= words && word[i] ~ /^--/; i++) {
         option = word[i]
+        if (option ~ /^--checksum=sha256:/ && is_hex(substr(option, 19), 64)) checksum = 1
         if (option ~ /^--from=/) found(line, source_problem(substr(option, 8)))
         else if (option ~ /^--mount=/) {
           gsub(/["\047]/, "", option)
           if (match(tolower(option), /[=,]from=[^,]*/))
             found(line, source_problem(substr(option, RSTART + 6, RLENGTH - 6)))
         }
+      }
+      if (name != "ADD") return
+      # The last is where the files go.
+      for (; i < words; i++) {
+        option = word[i]
+        gsub(/[]["\047,]/, "", option)
+        if (option ~ /\$/) found(line, option " goes through a variable: write what it adds itself")
+        else if (option ~ /(:\/\/|^git@)/ && !checksum)
+          found(line, option " is not fixed to its checksum: write ADD --checksum=sha256:...")
       }
     }
     { sub(/\r$/, "") }

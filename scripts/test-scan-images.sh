@@ -240,6 +240,7 @@ of() {
 start stopped "$work/vulnerable.tar"
 start one-platform --show "$work/one-platform.tar"
 start unread --show "$work/unread.tar"
+start no-crates --show --crates "$work/vulnerable.tar"
 GRYPE_DB_UPDATE_URL=http://127.0.0.1:9 start no-database --show "$work/vulnerable.tar"
 EXCEPTIONS="$work/excepted.json"
 exception GHSA-xvch-5gv4-984h minimist 2000-12-31
@@ -307,6 +308,12 @@ ends 0 "with an exception it goes on"
 of unread
 says "no package of the system was found in" "not every image has been scanned"
 ends 1 "an image in which no package of the system is found fails"
+of no-crates
+says "no crate was found in the binary of $work/vulnerable.tar" "not every image has been scanned"
+ends 1 "an image built here in whose binary no crate is found fails"
+of stopped
+says "with 1 packages of the system, 0 crates and 1 npm packages"
+ends 1 "the scan says how many packages of each kind it has found"
 of one-platform
 says "for linux/arm64" "not every image can be read: nothing has been scanned"
 ends 1 "an image without one of the platforms fails"

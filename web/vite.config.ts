@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { bundledPackages } from './scripts/bundled-packages.ts'
 import { fontLicences } from './scripts/font-licences.ts'
 
 // Where the core listens; the dev server forwards /api there.
@@ -13,7 +14,7 @@ if (!/^https?:$/.test(docs.protocol)) throw new Error(`HD_DOCS_URL is no http or
 
 export default defineConfig({
   define: { 'import.meta.env.HD_DOCS_URL': JSON.stringify(docs.href.replace(/\/*$/, '/')) },
-  plugins: [react(), fontLicences()],
+  plugins: [react(), fontLicences(), bundledPackages(resolve(import.meta.dirname, 'dist-packages'))],
   build: {
     // Every font and image stays a file: Vite would write the small ones into the stylesheet as
     // data: addresses, which the core's policy for the pages does not load.
