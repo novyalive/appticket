@@ -14,6 +14,7 @@ use super::anonymising::{ADA, BO, DONE, Desk, NAME, TELLING, e_mail, uri};
 use super::anonymising_customers::{ITS, its_history};
 use super::removed_passages::columns_with;
 use super::security_record::{all_entries, refuse_entries, told};
+use super::security_record_commands::run;
 use super::slas::{make, office_hours};
 use super::syslog_server::receiver::{Authority, Behaviour, Receiver};
 use super::syslog_server::{HERE, a_core, server, set};
@@ -124,6 +125,10 @@ async fn nothing_is_left_of_who_a_restored_dump_brings_back(db: PgPool) {
     let hers = desk.receives(&raw).await.expect("a ticket");
     desk.closes(hers).await;
     desk.departs(zoe).await;
+    // The entry of a copy of her data is in the backup too.
+    let zoes = zoe.to_string();
+    let export = ["requester", "export", &zoes, "--output", "-"];
+    run(&db, &export).await.unwrap();
 
     let options = (*db.connect_options()).clone();
     let (user, database) = (options.get_username(), options.get_database().unwrap());
@@ -200,6 +205,14 @@ async fn nothing_is_left_of_who_a_restored_dump_brings_back(db: PgPool) {
         assert!(said.contains(&line), "{line}\n{said}");
     }
     assert_eq!(columns_with(&db, ZOE).await, []);
+    let why = run(&db, &export).await.unwrap_err().to_string();
+    assert!(why.starts_with("the requester is anonymised"), "{why}");
+    let exported = all_entries(&desk.marco).await;
+    let exported = exported
+        .iter()
+        .filter(|entry| entry["kind"] == "requester.exported");
+    let whose: Vec<&Value> = exported.map(|entry| &entry["concerns_id"]).collect();
+    assert_eq!(whose, [&json!(zoe)]);
     assert_ne!(columns_with(&db, ITS).await, []);
 
     let (ended, said) = of_the_list(&db, &list, &[ENDING]).await;
