@@ -54,7 +54,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
 /// The command that goes on running and the one that reads files, with the tests that look at their entries.
 const TESTED_APART: &[(&str, &str)] = &[
     (
-        "personal-data anonymise-again --requester --customer --file --close-and-depart",
+        "personal-data anonymise-again --requester --customer --file --end-first",
         "the tests of anonymising_again.rs",
     ),
     (

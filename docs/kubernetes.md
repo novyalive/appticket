@@ -872,7 +872,9 @@ restore replaces all of it, and that dump is the way back. For the chart's own P
                claimName: hd-dumps
    ```
 
-2. Stop the core, run the Job and read its log, delete it, and start the core again:
+2. If anybody was anonymised by hand after the dump was taken, first [make the list of
+   them](deploy.md#the-list-of-whom-to-anonymise-again): the core's log goes with its pod. Then stop the core, run the
+   Job, read its log and delete it:
 
    ```sh
    kubectl -n helpdesk scale deploy/hd-core --replicas=0
@@ -880,19 +882,20 @@ restore replaces all of it, and that dump is the way back. For the chart's own P
    kubectl -n helpdesk wait --for=condition=complete job/hd-restore --timeout=600s
    kubectl -n helpdesk logs job/hd-restore
    kubectl -n helpdesk delete job hd-restore
+   ```
+
+   The log ends with `restored hd-….dump`.
+
+3. If a requester or a customer was anonymised by hand after the dump was taken, the restore has brought them back:
+   [anonymise them again](#anonymising-again-before-the-core-starts) now, before the core starts.
+
+4. Start the core again:
+
+   ```sh
    kubectl -n helpdesk scale deploy/hd-core --replicas=1
    ```
 
-**Then anonymise again**, as soon as the core runs, the requesters and the customers that were anonymised by hand after
-the backup was made, as the restore has brought them back.
-[After a backup is restored](deploy.md#after-a-backup-is-restored) says how to make the list `again.txt`, best before
-the restore, while the core's log and the old record are still there:
-
-```sh
-kubectl -n helpdesk exec -i deploy/hd-core -- hd personal-data anonymise-again --file - < again.txt
-```
-
-The log ends with `restored hd-….dump`. In one transaction, the Job empties the database and
+In one transaction, the Job empties the database and
 restores the dump, and `psql` commits only once `pg_restore` has read the whole dump: a restore
 that fails, a dump that is broken or cut short included, changes nothing, the Job fails without
 trying again, `kubectl wait` runs into its timeout, and the log says why. Emptying the database
@@ -1024,8 +1027,42 @@ pod mounts no volume, so it needs no affinity. For another database, give the po
 the Job gets for it: those of [To a database of your own](#to-a-database-of-your-own), with the
 authority's volume, or the cluster's URL of
 [To a CloudNativePG cluster](#to-a-cloudnativepg-cluster) in `DATABASE_URL`, with
-`--dbname="$DATABASE_URL"`. Only the chart's own PostgreSQL has been restored into this way. Once the
-core runs, [anonymise again](deploy.md#after-a-backup-is-restored) as after the Job.
+`--dbname="$DATABASE_URL"`. Only the chart's own PostgreSQL has been restored into this way.
+[Anonymise again](#anonymising-again-before-the-core-starts) as after the Job, before you start the core.
+
+#### Anonymising again before the core starts
+
+Who was anonymised by hand after the backup was made is back with it
+([After a backup is restored](deploy.md#after-a-backup-is-restored) says how to make the list `again.txt`, and what to
+check before you use it). Anonymise them again while the core is still stopped (`--replicas=0`): as it starts, the core
+sends the e-mails and the events for add-ons that were on their way when the backup was made.
+
+This starts a copy of the core's Deployment, with the image, the environment and the Secrets that the core has, which
+waits instead of serving, and runs the command in it:
+
+```sh
+kubectl -n helpdesk get deploy/hd-core -o json \
+  | kubectl patch --local -f - -o json -p '{
+      "metadata": {"name": "hd-core-again", "uid": null, "resourceVersion": null},
+      "spec": {"replicas": 1, "template": {"spec": {
+        "terminationGracePeriodSeconds": 1,
+        "containers": [{"name": "core", "command": ["sleep", "infinity"], "args": null,
+          "startupProbe": null, "readinessProbe": null, "livenessProbe": null}]}}}}' \
+  | kubectl -n helpdesk create -f -
+kubectl -n helpdesk rollout status deploy/hd-core-again --timeout=300s
+kubectl -n helpdesk exec -i deploy/hd-core-again -c core -- \
+  hd personal-data anonymise-again --file - < again.txt
+```
+
+When it leaves somebody, and says why, run the last command again, with `--end-first` if that is what you want
+([Anonymising again](deploy.md#anonymising-again)). Then remove the copy, and wait until it is gone, before you start
+the core:
+
+```sh
+kubectl -n helpdesk delete deploy/hd-core-again --cascade=foreground
+```
+
+With another release name, or `nameOverride`, the core's Deployment has another name.
 
 ### CloudNativePG backups
 
@@ -1050,9 +1087,9 @@ Restoring means creating a new cluster that bootstraps from the backup (CloudNat
 `core.database.ca.existingSecret` (`<cluster>-ca`). The chart refuses `external` while the
 release's own cluster `<name>-db` exists ([The upgrade guard](#the-upgrade-guard)): once the
 restored cluster holds what you need, delete that one (`kubectl -n helpdesk delete cluster
-hd-db`), then upgrade. Once the core runs on the restored cluster,
-[anonymise again](deploy.md#after-a-backup-is-restored) who was anonymised by hand after the instant it was
-restored to.
+hd-db`), then upgrade. If anybody was anonymised by hand after the instant it was restored to, upgrade with
+`--set core.replicas=0`, [anonymise them again](#anonymising-again-before-the-core-starts), and upgrade again without
+it: the core then starts on a database where they are anonymised. Make the list before you stop the old core.
 
 ## Moving to another database mode
 
@@ -1400,8 +1437,10 @@ described here. Within one major version:
    ```
 
 The previous version then runs on the database as the dump has it, with nothing of the newer
-version's schema. Whoever was anonymised by hand since that dump is there again:
-[anonymise them again](deploy.md#after-a-backup-is-restored), with a version that has the command.
+version's schema. Whoever was anonymised by hand since that dump is there again. Before step 3,
+[anonymise them again](#anonymising-again-before-the-core-starts) with the previous version, which the copy of the
+Deployment then runs: a newer one would apply its migrations, and the previous core would not start. If the previous
+version does not have the command, [keep the list for the next upgrade](deploy.md#anonymising-again).
 
 ### A new major version of PostgreSQL
 

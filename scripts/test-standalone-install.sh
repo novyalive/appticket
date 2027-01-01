@@ -22,8 +22,8 @@
 #      database a dump was taken of, and changed after it, the restore Job of a file that is no dump
 #      and of the dump cut inside its data, and the restore from elsewhere of the cut dump on standard
 #      input, each fail and change nothing; the guide's restore of the dump, with the Job and from
-#      elsewhere, leaves nothing added after it, and its command after the Job anonymises again a customer
-#      that the dump has as active, only once it is told to;
+#      elsewhere, leaves nothing added after it, and the commands between the Job and the start of the core
+#      anonymise again a customer that the dump has as active, only once they are told to;
 #   2. an upgrade to a later version of the chart, after the guide's dump before upgrading: the
 #      generated password and the installation's key are the same, the volume is the same, the new
 #      core reaches the database, and a row written before is there; the guide's way back, after a
@@ -608,30 +608,38 @@ grep -F 'pg_restore: error:' "$work/restore.txt" > /dev/null \
   || fail "the restore from elsewhere of the cut dump did not fail on pg_restore: $(cat "$work/restore.txt")"
 expect_unchanged "the guide's restore from elsewhere of the cut dump ($(tr '\n' ' ' < "$work/restore.txt"))"
 
-# The guide's restore, its commands as they are: the core stopped, the Job, the core started.
+# The guide's restore, its commands as they are: the core stopped, the Job, and the core started below.
 restore_job "$dump"
 guide_commands "$(guide_block "#### Restoring a dump" sh)" > "$work/restore.txt" 2>&1 \
   || fail "the guide's restore of $dump failed: $(cat "$work/restore.txt")"
 grep -Fx "restored $dump" "$work/restore.txt" > /dev/null \
   || fail "the guide's restore of $dump did not say restored: $(cat "$work/restore.txt")"
-ready
-expect_restored "the guide's restore Job of $dump"
-health
 
-# What the guide has after it: the second block of the section. The customer is active in the dump,
-# which takes the option that docs/deploy.md adds.
+# Before the core starts, as the guide has it, in a copy of its Deployment. The customer is active in
+# the dump, which takes the option that docs/deploy.md adds.
 echo "customer $former" > "$work/guide/again.txt"
-again=$(guide_block "#### Restoring a dump" sh 2)
-if guide_commands "$again" > "$work/again.txt" 2>&1; then
+before_start="#### Anonymising again before the core starts"
+if guide_commands "$(guide_block "$before_start" sh)" > "$work/again.txt" 2>&1; then
   fail "an active customer was anonymised again without being told to: $(cat "$work/again.txt")"
 fi
-grep "^customer $former: not anonymised: it is active" "$work/again.txt" > /dev/null \
+grep "^customer $former: not anonymised: it is active; with it would go 0 requesters and 0 tickets" \
+  "$work/again.txt" > /dev/null \
   || fail "the guide's command to anonymise again said: $(cat "$work/again.txt")"
-guide_commands "${again/--file/--close-and-depart --file}" > "$work/again.txt" 2>&1 \
+[ "$(k get deploy hd-core -o jsonpath='{.status.replicas}')" = "" ] \
+  || fail "the core runs while the customers are anonymised again"
+guide_block "$before_start" sh | sed -n '/^kubectl .* exec -i/,$p' > "$work/again.sh"
+guide_commands "$(sed 's/--file/--end-first --file/' "$work/again.sh")" > "$work/again.txt" 2>&1 \
   || fail "anonymising again failed: $(cat "$work/again.txt")"
 [ "$(sql "select name from customers where id = '$former'")" = "Anonymised customer 1" ] \
   || fail "the customer is not anonymised again: $(cat "$work/again.txt")"
-ok "the guide's command anonymised again a customer that the dump had brought back"
+guide_commands "$(guide_block "$before_start" sh 2)" > /dev/null
+[ -z "$(k get pods -l app.kubernetes.io/component=core -o name)" ] \
+  || fail "a pod of the core is left: $(k get pods)"
+ok "the guide's commands anonymised again, with the core stopped, a customer that the dump had brought back"
+guide_commands "$(guide_block "#### Restoring a dump" sh 2)"
+ready
+expect_restored "the guide's restore Job of $dump"
+health
 
 # And from elsewhere, the whole dump.
 change_after_dump

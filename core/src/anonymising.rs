@@ -331,6 +331,13 @@ fn by_number(numbers: &[i64]) -> String {
     numbers.join(", ")
 }
 
+/// How many tickets of others `numbers` are, and which.
+fn of_others(numbers: &[i64]) -> String {
+    let many = numbers.len() as i64;
+    let tickets = counted(many, "ticket of others", "tickets of others");
+    format!("{tickets}: {}", by_number(numbers))
+}
+
 /// As the command line shows it before it is done.
 impl std::fmt::Display for Extent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -353,13 +360,8 @@ impl std::fmt::Display for Extent {
 impl Concerns {
     /// The lines of what goes beside the tickets, and of what stays and may say who they are.
     fn and_elsewhere(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let on = |numbers: &[i64]| {
-            let many = numbers.len() as i64;
-            let tickets = counted(many, "ticket of others", "tickets of others");
-            format!("{tickets}: {}", by_number(numbers))
-        };
         if !self.on_tickets_of_others.is_empty() {
-            let tickets = on(&self.on_tickets_of_others);
+            let tickets = of_others(&self.on_tickets_of_others);
             write!(f, "\n- what they wrote on {tickets}")?;
         }
         if self.waiting_in_the_inbox > 0 {
@@ -370,40 +372,45 @@ impl Concerns {
             let emails = counted(self.not_sent, "e-mail", "e-mails");
             write!(f, "\n- {emails} not sent yet, which will not be")?;
         }
-        let titles = &self.titles_that_stay;
-        let unclear = !self.unclear_on.is_empty() || self.unclear_elsewhere > 0;
-        let with_others = !self.on_tickets_of_others.is_empty();
-        if with_others || !titles.is_empty() || unclear {
+        let stays = self.stays("those tickets: read them first");
+        if !stays.is_empty() {
             write!(f, "\nWhat stays, and may say who they are:")?;
         }
-        if with_others {
-            write!(f, "\n- what others wrote on those tickets: read them first")?;
+        for line in stays {
+            write!(f, "\n- {line}")?;
         }
-        if !titles.is_empty() {
-            let many = titles.len() as i64;
+        Ok(())
+    }
+
+    /// What stays and may say who they are, a line each; `those` are the tickets of others they wrote on, and
+    /// what to do with them.
+    fn stays(&self, those: &str) -> Vec<String> {
+        let mut stays = Vec::new();
+        if !self.on_tickets_of_others.is_empty() {
+            stays.push(format!("what others wrote on {those}"));
+        }
+        if !self.titles_that_stay.is_empty() {
+            let many = self.titles_that_stay.len() as i64;
             let tickets = counted(many, "ticket of others", "tickets of others");
-            let numbers = by_number(titles);
-            write!(
-                f,
-                "\n- the title of {tickets}, opened from an address of theirs or following a ticket of theirs: \
-                 {numbers}"
-            )?;
+            let numbers = by_number(&self.titles_that_stay);
+            stays.push(format!(
+                "the title of {tickets}, opened from an address of theirs or following a ticket of theirs: {numbers}"
+            ));
         }
-        if unclear {
+        if !self.unclear_on.is_empty() || self.unclear_elsewhere > 0 {
             let mut where_they_are = Vec::new();
             if !self.unclear_on.is_empty() {
-                where_they_are.push(format!("on {}", on(&self.unclear_on)));
+                where_they_are.push(format!("on {}", of_others(&self.unclear_on)));
             }
             if self.unclear_elsewhere > 0 {
                 where_they_are.push(format!("{} on no ticket", self.unclear_elsewhere));
             }
             let where_they_are = where_they_are.join(", and ");
-            write!(
-                f,
-                "\n- messages from or to an address they had, which may be somebody else's: {where_they_are}"
-            )?;
+            stays.push(format!(
+                "messages from or to an address they had, which may be somebody else's: {where_they_are}"
+            ));
         }
-        Ok(())
+        stays
     }
 }
 
@@ -428,24 +435,62 @@ impl Extent {
         self.departed_at.is_some()
     }
 
+    /// What keeps them from being anonymised as they are now, in the order it is said.
+    fn missing(&self) -> Vec<Missing<'_>> {
+        let departed = (!self.departed()).then_some(Missing::NotDeparted);
+        departed
+            .into_iter()
+            .chain(Missing::not_closed(&self.not_closed))
+            .collect()
+    }
+
     /// Fails with why the requester is not anonymised as they are now, if they are not.
     pub fn require_ready(&self) -> Result<()> {
-        require_departed(self.departed_at.is_some())?;
-        require_closed(&self.not_closed)
+        refuse_the_first(&self.missing())
     }
 }
 
-fn require_departed(departed: bool) -> Result<()> {
-    if departed {
-        return Ok(());
+/// What keeps someone, or a customer, from being anonymised as they are now. Who adds one says also whether a restored
+/// backup can have it still to end ([`repeated`]).
+enum Missing<'a> {
+    IsTheHelpDesk,
+    NotDeparted,
+    Active,
+    /// These tickets, by number, are not closed.
+    NotClosed(&'a [i64]),
+    /// An add-on lists this external reference nested in a name of an active customer.
+    Nested(&'a str),
+}
+
+impl<'a> Missing<'a> {
+    fn not_closed(tickets: &'a [i64]) -> Option<Missing<'a>> {
+        (!tickets.is_empty()).then_some(Missing::NotClosed(tickets))
     }
-    rule("the requester has not departed: mark them as departed from their customer first")
+}
+
+/// Fails with the first of `missing`, if there is any.
+fn refuse_the_first(missing: &[Missing<'_>]) -> Result<()> {
+    match missing.first() {
+        None => Ok(()),
+        Some(Missing::IsTheHelpDesk) => {
+            rule("the help desk's own organization cannot be anonymised")
+        }
+        Some(Missing::NotDeparted) => {
+            rule("the requester has not departed: mark them as departed from their customer first")
+        }
+        Some(Missing::Active) => rule("the customer is active: offboard it first"),
+        Some(Missing::NotClosed(tickets)) => refuse_open(tickets),
+        Some(Missing::Nested(reference)) => rule(format!(
+            "an add-on lists the external reference {reference:?} of this customer nested in a name of an active \
+             customer: once this one is anonymised, it would import what is in it for that one; take it out of there in \
+             the add-on's system first, and wait until the add-on has sent its names again"
+        )),
+    }
 }
 
 /// Refuses the tickets `not_closed`, by number.
-fn require_closed(not_closed: &[i64]) -> Result<()> {
+fn refuse_open(not_closed: &[i64]) -> Result<()> {
     let how_many = match not_closed.len() {
-        0 => return Ok(()),
         1 => "1 is".to_owned(),
         many => format!("{many} are"),
     };
@@ -474,7 +519,7 @@ pub enum Confirmed<'a> {
     ByName(&'a str),
     /// It was done before, and the backup that was restored is older: whoever asks for it has the identifier from
     /// the activity record ([`repeated`]), whose entry says that it was done again.
-    Before,
+    Repeated,
 }
 
 impl Confirmed<'_> {
@@ -482,12 +527,12 @@ impl Confirmed<'_> {
     fn require(self, name: &str, whom: &str) -> Result<()> {
         match self {
             Confirmed::ByName(typed) => require_name(typed, name, whom),
-            Confirmed::Before => Ok(()),
+            Confirmed::Repeated => Ok(()),
         }
     }
 
     fn repeats(self) -> bool {
-        matches!(self, Confirmed::Before)
+        matches!(self, Confirmed::Repeated)
     }
 }
 
@@ -1046,7 +1091,9 @@ async fn lock_requesters(
     .bind(requesters)
     .fetch_all(&mut **tx)
     .await?;
-    require_departed(held.iter().all(|&(_, _, departed)| departed))?;
+    if !held.iter().all(|&(_, _, departed)| departed) {
+        refuse_the_first(&[Missing::NotDeparted])?;
+    }
     if held
         .iter()
         .any(|(_, customer, _)| !customers.contains(customer))
@@ -1115,7 +1162,9 @@ async fn lock_tickets(
     .into_iter()
     .filter_map(|(number, not_closed): (i64, bool)| not_closed.then_some(number))
     .collect();
-    require_closed(&not_closed)?;
+    if let Some(open) = Missing::not_closed(&not_closed) {
+        refuse_the_first(&[open])?;
+    }
     Ok(of_others)
 }
 

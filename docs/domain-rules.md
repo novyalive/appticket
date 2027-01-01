@@ -795,7 +795,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the bench, from when it began among the last changed.
 - The core keeps the history of every ticket: each change of its state, of its priority and of its
   assignee, and each move to another customer, with its time and who or what made it (an agent, a
-  received message or an add-on), and, for a change to Waiting, the reason and its date.
+  received message or an add-on), and, for a change to Waiting, the reason and its date. Two changes can have no
+  maker, both from the command line: an assignee lost as the agent was deactivated, and a ticket closed to anonymise
+  somebody again after a restore.
   Another reason or date while the ticket waits is a change of its own there, with both the old and
   the new; add-ons are told of none, as the ticket's state is the same. The history lasts
   as long as the ticket, and nobody changes or deletes it. It is apart from the events stored for
@@ -993,14 +995,21 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   desk reads, a backup. After a backup is restored, anonymising is done again.
 - Whoever runs the help desk repeats, from the command line (`hd personal-data anonymise-again`), what was
   anonymised by hand after the backup was made: requesters and customers, by the identifiers that the security
-  record gave, which the core's log and a syslog server have too. What is anonymised by itself is done again by
-  itself. An identifier nobody has is said and passed over, as is somebody anonymised already; a list with a line
+  record gave. A syslog server has them all; the core's log has those of agents, and not those of the command line,
+  nor any while it leaves out the level `info`. What is anonymised by itself is done again by itself, by the switches
+  and the times that the backup has. An identifier nobody has is said and passed over, as is somebody anonymised already; a list with a line
   that is no identifier changes nothing.
 - Who is still there in the backup, a customer active in it, and their tickets not closed are left as they are, and
   the command says why, unless it is told to end that too. Then the requester departs or the customer is offboarded,
   each with its own entry, and their tickets are closed from whatever state they are in, without a solution: no
-  e-mail leaves, no add-on is told, the statistics count none as resolved for it, and the ticket's history says when
-  it was closed and that who did it is not known. A customer that cannot be anonymised in any case stays as it was.
+  e-mail leaves, no add-on is told, and the ticket's history says when it was closed and that who did it is not known.
+  A customer that cannot be anonymised in any case stays as it was.
+- In the statistics such a ticket is as one closed without being resolved: it does not count as resolved by that, and
+  its deadlines that had not ended end as it is closed. One past its due instant by then is missed, though the ticket
+  may have been solved in time after the backup was made; one not missed counts neither as met nor as missed.
+- A customer goes with the requesters and the tickets that the backup has at it, also one moved to another customer
+  since: the command says how many they are before it ends anything, and whoever runs the help desk makes that move
+  again first. It says too what stays and may say who it was, and never the name of whom it anonymises.
 - The entries of what was repeated say so, and that it was the command line.
 
 ### A customer
@@ -1971,8 +1980,8 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   ticket of one add-on, and another add-on's ticket references are its own. Only the add-on that
   gave it reads it, on the ticket and in the changes of its state it is told of; agents and other
   add-ons do not.
-- Add-ons registered for `ticket.state_changed` are told of every change of a ticket's state,
-  once, with the state it left, the state it reached and who changed it: an agent, a received
+- Add-ons registered for `ticket.state_changed` are told of every change of a ticket's state, but for a closing
+  to anonymise somebody again after a restore (see "Anonymising"), once, with the state it left, the state it reached and who changed it: an agent, a received
   message that reopened it, or the add-on that resolved a ticket it opened. With a change to Waiting
   they are told the waiting reason and the date of an agreed intervention. A move to the state the
   ticket is already in is no change.

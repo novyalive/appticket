@@ -760,24 +760,7 @@ pub async fn depart(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<(
 /// offboarded customer, which the requester had departed from before or since.
 pub(crate) async fn depart_again(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
-    let customer: Uuid = sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(Error::NotFound("requester"))?;
-    sqlx::query("SELECT 1 FROM customers WHERE id = $1 FOR UPDATE")
-        .bind(customer)
-        .execute(&mut *tx)
-        .await?;
-    let (now, anonymised) = lock_alone(&mut tx, id)
-        .await?
-        .ok_or(Error::NotFound("requester"))?;
-    if anonymised {
-        return crate::anonymising::nothing_is_changed();
-    }
-    if now != customer {
-        return rule("the requester has just moved to another customer: try again");
-    }
+    lock_with(&mut tx, id, AlsoOffboarded(true)).await?;
     departs(tx, recording, id).await
 }
 
@@ -1310,12 +1293,31 @@ pub(crate) async fn lock_with_customer(
     tx: &mut Transaction<'_, Postgres>,
     requester: Uuid,
 ) -> Result<Uuid> {
+    lock_with(tx, requester, AlsoOffboarded(false)).await
+}
+
+/// Whether the customer may be offboarded.
+struct AlsoOffboarded(bool);
+
+/// [`lock_with_customer`], but for which customers it takes.
+async fn lock_with(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+    AlsoOffboarded(also): AlsoOffboarded,
+) -> Result<Uuid> {
     let customer: Uuid = sqlx::query_scalar("SELECT customer_id FROM requesters WHERE id = $1")
         .bind(requester)
         .fetch_optional(&mut **tx)
         .await?
         .ok_or(Error::NotFound("requester"))?;
-    crate::customers::lock_active(tx, customer).await?;
+    if also {
+        sqlx::query("SELECT 1 FROM customers WHERE id = $1 FOR UPDATE")
+            .bind(customer)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        crate::customers::lock_active(tx, customer).await?;
+    }
     // A requester can be moved to another customer in between: check under the lock.
     // It can also have been merged into another requester, and be gone.
     let (now, anonymised) = lock_alone(tx, requester)

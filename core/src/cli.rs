@@ -223,7 +223,7 @@ pub struct AnonymiseAgainArgs {
     /// and close their tickets, sending no e-mail, and then anonymise them. Without it they are left as they are,
     /// and listed with why.
     #[arg(long)]
-    close_and_depart: bool,
+    end_first: bool,
 }
 
 impl AnonymiseAgainArgs {
@@ -274,22 +274,23 @@ async fn anonymise_again(
     let mut not_ready = false;
     for &whom in &all {
         let recording = Recording::command_line();
-        let outcome = repeated::anonymise(db, recording, whom, args.close_and_depart)
+        let outcome = repeated::anonymise(db, recording, whom, args.end_first)
             .await
             .map_err(|e| {
                 anyhow::anyhow!(
-                    "stopped at {whom}, and nothing was done for those after it: run the command again. {e}"
+                    "stopped at {whom}, and nothing was done for those after it: run the command again. {}",
+                    repeated::told(&e)
                 )
             })?;
         writeln!(out, "{whom}: {outcome}")?;
         out.flush()?;
         match &outcome {
-            Outcome::Anonymised => done += 1,
+            Outcome::Anonymised(_) => done += 1,
             Outcome::Already => already += 1,
             Outcome::Unknown => unknown += 1,
             outcome => {
                 left += 1;
-                not_ready |= matches!(outcome, Outcome::NotReady(_));
+                not_ready |= matches!(outcome, Outcome::NotReady { .. });
             }
         }
     }
@@ -301,7 +302,7 @@ async fn anonymise_again(
         return Ok(());
     }
     let how = if not_ready {
-        "; those that are not ready are of when the backup was made: with --close-and-depart their tickets are closed, \
+        "; those that are not ready are of when the backup was made: with --end-first their tickets are closed, \
          and they depart or are offboarded, with no e-mail to anybody"
     } else {
         ""

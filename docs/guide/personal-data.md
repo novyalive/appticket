@@ -279,12 +279,15 @@ somebody asks, and go through the list each time you anonymise somebody.
     identifiers that the activity record has: whoever runs the help desk [does it with a
     command](../deploy.md#after-a-backup-is-restored). Keep a copy of the record outside the help desk for as long as
     you keep the backups, best of all [on a syslog server](administration.md#a-copy-on-a-syslog-server), as a restored
-    record does not have the latest. What was anonymised by itself needs nothing: the help desk goes on by the switch
-    and the time that the backup has, and anonymises again what is past it.
+    record does not have the latest. Without one, have an export of the record made each time. What was anonymised by
+    itself is done again by itself, by the switches and the times that the backup has: after a restore look at
+    [Personal data](#anonymising-by-itself) in Administration, and turn on again, or set again, what was changed since,
+    the guided step included.
 - **What an [add-on](administration.md#add-ons) already received**, and the system it reads: what a monitoring or
   a remote access tool says of a person or of a customer is removed there.
 - **The service behind the [Assistant](../../addons/assistant/README.md#providers)'s model**, which gets the messages
-  the Assistant reads, with names and addresses. The help desk cannot ask it to forget anything.
+  the Assistant reads, with names and addresses ([what it is sent](../../addons/assistant/README.md#privacy)). The help
+  desk cannot ask it to forget anything.
   - With a service on the internet, set there that requests and answers are not kept, or for how long, and that they
     train no model. Where there is no such setting, see what the contract says, and keep that with your other
     agreements on personal data.

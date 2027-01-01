@@ -33,7 +33,9 @@ time or figure needs it: agents do, to read who had a ticket and since when, and
 cannot be recovered later. A ticket can lose its assignee because of a change made elsewhere: an agent
 is deactivated or loses the customer from their access, or the ticket moves to a customer they have no
 access to. The history then says why, and names whoever made that change if an agent did. It
-is the one change that can have no maker, as agents are deactivated from the command line too.
+is one of the two changes that can have no maker, as agents are deactivated from the command line too. The other is a
+ticket closed from there so that somebody is anonymised again after a backup is restored
+([ADR 0022](0022-personal-data-is-anonymised-not-deleted-and-the-texts-go-with-it.md)).
 
 The core also records on each ticket its origin: mail, the portal, an add-on, or an agent who
 opened it by hand. A ticket an agent opens from a message in the inbox comes from mail. An SLA

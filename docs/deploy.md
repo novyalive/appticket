@@ -1018,7 +1018,8 @@ kubectl -n helpdesk exec deploy/hd-core -- hd personal-data retention
 ```
 
 After a backup is restored the core goes on by the switches and the times that the backup has, and anonymises again
-by itself what is past its time. When only the data of another help desk is loaded into a new installation, which
+by itself what is past its time. Check them then: what was turned on, shortened or confirmed after the backup was made
+is not so any more. When only the data of another help desk is loaded into a new installation, which
 has the switches on by default, nothing is anonymised until whoever manages personal data confirms it in
 Administration: the command and the log say that it waits. With originals of e-mails among that data, they do the
 guided step.
@@ -1033,9 +1034,20 @@ has its number or identifier and the code of PostgreSQL's error. The others go o
 ### After a backup is restored
 
 A backup holds whoever was anonymised after it was made. Once it is restored, anonymise them again with their
-internal identifiers, which the [activity record](guide/administration.md#activity-record) gave when it was done.
-This is only for the requesters and the customers anonymised by hand, from their page or from the command line: what
-is [anonymised by itself](#anonymising-by-itself) is done again by itself.
+internal identifiers, which the [activity record](guide/administration.md#activity-record) gave when it was done. In
+this order:
+
+1. [Make the list](#the-list-of-whom-to-anonymise-again), before the restore: the core's log goes with its container.
+2. [Take off it the customers that somebody had left](#who-had-left-a-customer) before they were anonymised.
+3. Restore, and [anonymise again](#anonymising-again) before the core starts.
+4. [Look for what else came back](#what-else-came-back).
+
+This is only for the requesters and the customers anonymised by hand, from their page or from the command line. What is
+[anonymised by itself](#anonymising-by-itself) is done again by itself, but by the switches and the times that the
+backup has: if they were turned on, or the guided step after an upgrade was done, after the backup was made, nothing
+goes until that is done again. Look at **Personal data** in Administration once the core runs.
+
+#### The list of whom to anonymise again
 
 The restored record does not have those entries, as they are newer than the backup. Take them from a copy outside the
 database:
@@ -1046,11 +1058,13 @@ database:
   the severity [warning](guide/syslog.md#the-severities).
 - **The core's own log**: `docker compose logs --no-log-prefix core > hd.log`, or
   `kubectl -n helpdesk logs deploy/hd-core > hd.log`, before the container is removed, as its log goes with it
-  (`docker compose down` removes it, and so does an upgrade): a platform that collects the logs keeps them. What was
-  anonymised from the command line is not in it: the `hd` command wrote that line where it was run, on standard
-  error.
-- **An export** of the record that somebody made [as CSV](guide/administration.md#export-it) before the database was
-  lost. If the old database still answers, make one now.
+  (`docker compose down` removes it, and so does an upgrade): a platform that collects the logs keeps them. Two things
+  are not in it: what was anonymised **from the command line**, as the `hd` command wrote that line where it was run,
+  on standard error; and anything at all while `HD_LOG` leaves out the level `info`, as `warn` does. If either is so,
+  use the syslog server or an export.
+- **An export** of the record, [as CSV](guide/administration.md#export-it). If the old database still answers, make one
+  now; otherwise one that somebody made before. Without a syslog server, make one each time you anonymise somebody by
+  hand, and keep it outside the help desk.
 
 Entries of three kinds have the identifiers, as the value of `concerns_id`:
 
@@ -1060,10 +1074,14 @@ Entries of three kinds have the identifiers, as the value of `concerns_id`:
 | `customer.anonymising_began` | The customer's, when somebody confirmed it. Its requesters have no entry of their own: they go with it. |
 | `customer.anonymised` | The same customer's, when it was finished |
 
-This makes the list from the log, or from the file of the syslog server, in place of `hd.log`:
+This makes the list from the log, or from the file of the syslog server, in place of `hd.log`. It takes only whole
+lines that the core wrote, never what a text in another line says:
 
 ```sh
-sed -nE 's/^[^"]*(security record entry=|hd-security-record@[0-9]+ id=)"?[0-9a-f-]{36}"? .*category="security" kind="(requester|customer)\.anonymis(ed|ing_began)" .* concerns_id="?([0-9a-f-]{36}).*$/\2 \4/p' hd.log > again.txt
+sed -nE \
+  -e 's/^([^ ]+ +\| )?([0-9TZ:.-]+ +)+INFO hd::security_record: security record entry=[0-9a-f-]{36} at=[0-9 :.+-]+ category="security" kind="(requester|customer)\.anonymis(ed|ing_began)" .* concerns="(requester|customer)" concerns_id=([0-9a-f-]{36})( .*)?$/\5 \6/p' \
+  -e 's/^(<[0-9]+>1 )?[^ ]+ [^ ]+ hd-core [^ ]+ security_record \[hd-security-record@[0-9]+ id="[0-9a-f-]{36}" category="security" kind="(requester|customer)\.anonymis(ed|ing_began)" .* concerns="(requester|customer)" concerns_id="([0-9a-f-]{36})".*$/\4 \5/p' \
+  hd.log > again.txt
 ```
 
 And this from an export, in place of `security-record.csv`:
@@ -1077,54 +1095,103 @@ awk '{ row = row $0 " " }
 ```
 
 The list has one of them a line, and you can write it by hand too. Empty lines and those that begin with `#` are
-passed over:
+passed over. Keep those of before the backup too: whoever is anonymised already is left as they are.
 
 ```text
 requester 0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11
 customer 5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20
 ```
 
-Give the whole list, whenever each was anonymised. With Compose do it once the backup is restored and **before the
-core starts**, as the core sends at once the e-mails that the backup has on their way:
+#### Who had left a customer
+
+Anonymising a customer takes its requesters and its tickets **as the backup has them**. A requester, or a ticket, that
+was moved to another customer after the backup and before the anonymising is back at the customer, and would go with it
+for good, though nobody asked for that. So look for the moves before you anonymise a customer again:
+
+- **Requesters**: this shows the entries of a move that name a customer on the list. One that has it in `before` is of a
+  requester (`concerns_id`) who left it, and `after` has where they went.
+
+  ```sh
+  sed -n 's/^customer //p' again.txt | sort -u > customers.txt
+  grep -F -f customers.txt hd.log | grep '"requester\.moved"'
+  ```
+
+  In an export look for the kind `requester.moved`: there `before` and `after` have the customers' names, and an
+  anonymised one is called as in the entry of its anonymising.
+- **Single tickets**: a move has an entry, `ticket.customer_changed`, only while [the work on
+  tickets](guide/administration.md#the-work-on-tickets) is recorded. It is never in the core's log, only in an export
+  and, if it is sent that category, on the syslog server. If yours was not recorded, ask the agents who followed that
+  customer; while the old database answers, the history of a ticket has the move too.
+
+If somebody or something had left a customer after the backup:
+
+1. Take that customer off `again.txt`, and go on with the others. What was on its way to its people when the backup was
+   made leaves as the core starts.
+2. Once the core runs, make the move again: of the requester from their page, of the ticket from its own.
+3. Then anonymise the customer again, by itself: `hd personal-data anonymise-again --customer IDENTIFIER`.
+
+Without `--end-first` the command says of a customer that was active in the backup, or had tickets open, how many
+requesters and tickets would go with it. **If they are more than you expect, look for a move before you go on.**
+
+#### Anonymising again
+
+Do it once the backup is restored and **before the core starts**: as it starts, the core sends the e-mails and the
+events for add-ons that were on their way when the backup was made. With Compose:
 
 ```sh
 docker compose run --rm -T core personal-data anonymise-again --file - < again.txt
 docker compose up -d
 ```
 
-On Kubernetes, as soon as the core runs again:
-
-```sh
-kubectl -n helpdesk exec -i deploy/hd-core -- hd personal-data anonymise-again --file - < again.txt
-```
+On Kubernetes, with the core stopped, in a pod of its own
+([Anonymising again before the core starts](kubernetes.md#anonymising-again-before-the-core-starts)).
 
 It says what came of each, by identifier, and the record has who was anonymised again, with `repeated` and by the
 command line:
 
 ```text
-customer 5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20: anonymised
-requester 0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11: not anonymised: they have not departed, and 1 ticket is not closed (#1042); nothing was changed
+customer 5d1f3c6e-2a94-4a0b-8f57-3f0f7d1f9b20: not anonymised: it is active, and 1 ticket is not closed (#1042); with it would go 2 requesters and 9 tickets; nothing was changed
+  What stays, and may say who it was:
+  - the name of its SLA, to change if it does: Brightfield Gold
+requester 0f6c1a52-7b0e-4b51-9c39-6a5d0f7e2c11: anonymised
 1 anonymised, 0 already, 0 skipped, 1 left
 ```
 
 - **Who was still there when the backup was made** is left as they are, and the command says why: a requester who had
-  not departed, a customer that was active, tickets not closed. Run it again with `--close-and-depart` to close those
-  tickets, mark the requesters as departed and offboard the customers, and then anonymise them. Nobody gets an e-mail
-  about it, and no add-on is told. The history of those tickets says that they were closed, and not by whom.
-  **It cannot be undone,** and the command asks for no name: check that the list is the one you made.
+  not departed, a customer that was active, tickets not closed. Run it again with `--end-first` to end that first: it
+  marks the requesters as departed, offboards the customers and closes those tickets, and then anonymises them. Nobody
+  gets an e-mail about it, and no add-on is told. The history of those tickets says that they were closed, and not by
+  whom.
+- **It cannot be undone,** and the command asks for no name: check that the list is the one you made, and that [nobody
+  had left those customers](#who-had-left-a-customer).
+- **What stays** is said for each, as by `hd requester anonymise` and `hd customer anonymise`: the tickets of others to
+  read, and the names of the help desk's that may say which customer it was. They are the names of when the backup was
+  made.
 - An identifier that the database does not have, as of somebody added after the backup, is skipped. One anonymised
   already is left as it is. Neither stops the others nor makes the command fail, so that you can run it again at any
   time, also when it was interrupted.
 - It fails, with exit code 1, when somebody on the list is left to anonymise, and says who. A list with a line that
-  is not as above, or with no identifier, changes nothing at all: the command says which lines, by number.
+  is not as above, or with no identifier, changes nothing at all: the command says which lines, by number. It stops at
+  once when the database does not answer or has no room.
 - A few can be given without a list: `--requester IDENTIFIER` and `--customer IDENTIFIER`, as often as you need.
 
-What else came back with the backup is not in the list, and you look for it in the same copies:
+**When you go back to an older version** with a backup from before an upgrade, run the command with that version only,
+the one the core will run: every `hd` command first applies the migrations of its own version, and the older core would
+then refuse to start. If that version does not have the command, they stay as the backup has them until the next
+upgrade. Keep the list until then, tell your data protection adviser that their data is back meanwhile, and repeat it
+as soon as the new version runs. Those who had departed already, and the customers offboarded already, can be
+anonymised at once by hand, where that version can.
+
+#### What else came back
+
+It is not in the list, and you look for it in the same copies:
 
 - **Duplicates merged after the backup** (`requester.merged`) are two requesters again. If the one that was kept was
   anonymised later, add the other's identifier to the list too: the entry has it as `merged_requester_id`.
 - **A requester moved after the backup to a customer anonymised later** (`requester.moved`) is again at the customer
   they were at before. Add their identifier, the entry's `concerns_id`.
+- **The names of SLAs and services changed after the backup** (`sla.renamed`, `service.edited`) are the old ones
+  again, and one may say which customer it was of: change it again.
 - **Passages removed after the backup** (`ticket.passage_removed`, with the ticket's number) are back: an agent
   [removes them again](guide/tickets.md#removing-a-passage).
 - **The e-mails still in the mailbox** the help desk reads, from when the backup was made, are read again, and one

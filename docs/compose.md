@@ -658,8 +658,9 @@ The restore runs only once the volume is removed, never into the database as the
 left it. It starts the database alone, which creates it anew with the password of
 `secrets/db_password`, and ends with `restored`
 ([Restoring into a fresh install](../deploy/compose/dumps.md#restoring-into-a-fresh-install)).
-Whoever was anonymised by hand since that dump is to be [anonymised again](#restore) before the last command, by a
-version that has the command.
+Whoever was anonymised by hand since that dump is to be [anonymised again](#restore) before the last command, in the
+old directory and so with the old version: a newer one would apply its migrations, and the old core would not start. If
+the old version does not have the command, [keep the list for the next upgrade](deploy.md#anonymising-again).
 
 With [an existing database](#with-an-existing-database) there is no volume to remove, and the
 restore goes into the database that `.env` names, which is to be emptied first: restored into

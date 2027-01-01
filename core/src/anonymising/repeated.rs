@@ -12,9 +12,11 @@ use std::fmt;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::by_time::Refusal;
+pub use super::by_time::told;
 use super::customers::{self, Begun};
-use super::{Confirmed, Done, Extent, by_number, counted};
-use crate::error::{Error, Result};
+use super::{Confirmed, Done, Extent, Missing, by_number, counted, of_others};
+use crate::error::{Error, Result, crossed_another_change};
 use crate::security_record::Recording;
 
 /// Whom an identifier is of. They are told apart by who gives them, never guessed: what one is given for that is the
@@ -64,18 +66,26 @@ pub fn listed(text: &str) -> std::result::Result<Vec<Whom>, Vec<usize>> {
     }
 }
 
-/// What came of one of them.
+/// What came of one of them. None has the name of whom it was, or the words of the database: what stays has those of an
+/// SLA and of services, as whoever anonymises has to see them to change them.
 #[derive(Debug)]
 pub enum Outcome {
-    Anonymised,
+    /// With what stays and may say who it was, a line each.
+    Anonymised(Vec<String>),
     /// They were already, and nothing changed.
     Already,
     /// The database has nobody with the identifier, as a backup made before them.
     Unknown,
     /// The identifier is the other's: that of a customer given for a requester, or the other way round.
     OfTheOther,
-    /// Nothing changed, as they are not ready: what there is still to end, which whoever asks did not say to end.
-    NotReady(Vec<String>),
+    /// Nothing changed, as they are not ready.
+    NotReady {
+        /// What there is still to end, which whoever asks did not say to end.
+        why: Vec<String>,
+        /// Of a customer, what goes with it.
+        with_it: Option<String>,
+        stays: Vec<String>,
+    },
     /// It is refused, or failed, for this. What was ended before stays so, and it can be asked for again.
     Refused(String),
     /// A customer's anonymising began, and something of it is left, as the log says.
@@ -84,31 +94,52 @@ pub enum Outcome {
 
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut staying: &[String] = &[];
         match self {
-            Outcome::Anonymised => f.write_str("anonymised"),
-            Outcome::Already => f.write_str("already anonymised: nothing was changed"),
+            Outcome::Anonymised(stays) => {
+                f.write_str("anonymised")?;
+                staying = stays;
+            }
+            Outcome::Already => f.write_str("already anonymised: nothing was changed")?,
             Outcome::Unknown => f.write_str(
                 "skipped: nobody has this identifier in the database, as in a backup made before they were added",
-            ),
+            )?,
             Outcome::OfTheOther => f.write_str(
                 "not anonymised, as the identifier is not of that: a requester was given for a customer, or a customer \
                  for a requester; nothing was changed",
-            ),
-            Outcome::NotReady(why) => {
-                write!(f, "not anonymised: {}; nothing was changed", why.join(", and "))
+            )?,
+            Outcome::NotReady {
+                why,
+                with_it,
+                stays,
+            } => {
+                write!(f, "not anonymised: {}", why.join(", and "))?;
+                if let Some(with_it) = with_it {
+                    write!(f, "; with it would go {with_it}")?;
+                }
+                f.write_str("; nothing was changed")?;
+                staying = stays;
             }
-            Outcome::Refused(why) => write!(f, "not anonymised: {why}"),
+            Outcome::Refused(why) => write!(f, "not anonymised: {why}")?,
             Outcome::UnderWay => f.write_str(
                 "under way: something of it is left, as the log says; the core goes on by itself, and so does this \
                  command when it is run again",
-            ),
+            )?,
         }
+        if !staying.is_empty() {
+            f.write_str("\n  What stays, and may say who it was:")?;
+        }
+        for line in staying {
+            write!(f, "\n  - {line}")?;
+        }
+        Ok(())
     }
 }
 
 /// Anonymises `whom` again, as [`super::requester`] and [`customers::begin`] do. With `ends` it first ends what the
 /// backup shows still there: marks the requester as departed, or offboards the customer, and closes their tickets,
-/// with no e-mail to anybody and no event to the add-ons. Fails only when the database cannot be asked.
+/// with no e-mail to anybody and no event to the add-ons. Fails when it is no fault of this one, as with a database
+/// that does not answer or has no room: the others would go the same way.
 pub async fn anonymise(
     db: &PgPool,
     recording: Recording<'_>,
@@ -125,16 +156,28 @@ pub async fn anonymise(
         } else {
             Outcome::Unknown
         }),
-        // One the database refuses does not stop the others; one it does not answer would stop them all.
-        Err(Error::Internal(error)) if !is_refused(&error) => Err(Error::Internal(error)),
-        Err(error) => Ok(Outcome::Refused(error.to_string())),
+        Err(error) => refused(error).map(Outcome::Refused),
         done => done,
     }
 }
 
-fn is_refused(error: &anyhow::Error) -> bool {
-    let database = error.downcast_ref::<sqlx::Error>();
-    database.is_some_and(|error| error.as_database_error().is_some())
+/// Why this one was refused, without what it or the database calls anything; `error` when it is not about this one.
+fn refused(error: Error) -> Result<String> {
+    if let Some(refusal) = Refusal::of(&error) {
+        return Ok(format!("the database refused it ({refusal})"));
+    }
+    let crossed = match &error {
+        Error::Internal(error) => error
+            .downcast_ref::<sqlx::Error>()
+            .and_then(sqlx::Error::as_database_error)
+            .is_some_and(crossed_another_change),
+        // What is missing was said before: something of it is another way since.
+        _ => true,
+    };
+    if crossed {
+        return Ok("something of it changed meanwhile: run the command again".to_owned());
+    }
+    Err(error)
 }
 
 async fn is_of_the_other(db: &PgPool, whom: Whom) -> Result<bool> {
@@ -145,15 +188,32 @@ async fn is_of_the_other(db: &PgPool, whom: Whom) -> Result<bool> {
     Ok(sqlx::query_scalar(query).bind(id).fetch_one(db).await?)
 }
 
-/// What there is still to end: whether they are `there`, in those words, and their tickets `not_closed`.
-fn to_end(there: Option<&str>, not_closed: &[i64]) -> Vec<String> {
-    let mut why: Vec<String> = there.map(str::to_owned).into_iter().collect();
-    if !not_closed.is_empty() {
-        let many = not_closed.len() as i64;
-        let tickets = counted(many, "ticket is not closed", "tickets are not closed");
-        why.push(format!("{tickets} ({})", by_number(not_closed)));
+/// What is `missing`, in words: first what keeps them from being anonymised in any case, then what there is still to
+/// end, which this can do.
+fn in_words(missing: &[Missing<'_>]) -> (Vec<String>, Vec<String>) {
+    let (mut in_any_case, mut to_end) = (Vec::new(), Vec::new());
+    for one in missing {
+        match one {
+            Missing::IsTheHelpDesk => {
+                in_any_case.push("the help desk's own organization cannot be anonymised".to_owned());
+            }
+            // Not which: it is a name of the customer.
+            Missing::Nested(_) => in_any_case.push(
+                "an add-on lists an external reference of it nested in a name of an active customer, for which it \
+                 would import what is in it: `hd customer anonymise` says which; take it out of there in the add-on's \
+                 system first, and wait until the add-on has sent its names again"
+                    .to_owned(),
+            ),
+            Missing::NotDeparted => to_end.push("they have not departed".to_owned()),
+            Missing::Active => to_end.push("it is active".to_owned()),
+            Missing::NotClosed(tickets) => {
+                let many = tickets.len() as i64;
+                let not_closed = counted(many, "ticket is not closed", "tickets are not closed");
+                to_end.push(format!("{not_closed} ({})", by_number(tickets)));
+            }
+        }
     }
-    why
+    (in_any_case, to_end)
 }
 
 async fn requester(db: &PgPool, recording: Recording<'_>, id: Uuid, ends: bool) -> Result<Outcome> {
@@ -161,17 +221,26 @@ async fn requester(db: &PgPool, recording: Recording<'_>, id: Uuid, ends: bool) 
     if now.anonymised_at.is_some() {
         return Ok(Outcome::Already);
     }
-    let there = (!now.departed()).then_some("they have not departed");
-    let why = to_end(there, &now.not_closed);
+    let stays = now
+        .concerns
+        .stays(&of_others(&now.concerns.on_tickets_of_others));
+    let (in_any_case, why) = in_words(&now.missing());
+    if !in_any_case.is_empty() {
+        return Ok(Outcome::Refused(in_any_case.join(", and ")));
+    }
     if !why.is_empty() {
         if !ends {
-            return Ok(Outcome::NotReady(why));
+            return Ok(Outcome::NotReady {
+                why,
+                with_it: None,
+                stays,
+            });
         }
         end_requester(db, recording, id, now).await?;
     }
     Ok(
-        match super::requester(db, recording, id, Confirmed::Before, None).await? {
-            Done::Anonymised => Outcome::Anonymised,
+        match super::requester(db, recording, id, Confirmed::Repeated, None).await? {
+            Done::Anonymised => Outcome::Anonymised(stays),
             Done::Already => Outcome::Already,
         },
     )
@@ -199,28 +268,35 @@ async fn customer(db: &PgPool, recording: Recording<'_>, id: Uuid, ends: bool) -
     if now.anonymised_at.is_some() {
         return Ok(Outcome::Already);
     }
+    let of = &now.concerns.of_requesters;
+    let mut stays = of.stays(&of_others(&of.on_tickets_of_others));
+    stays.extend(now.stays("to change"));
     // One under way as the backup was made only goes on.
     if now.anonymising_since.is_none() {
+        let (in_any_case, why) = in_words(&now.missing());
         // Before anything of it is ended, which would be for nothing.
-        now.require_possible()?;
-        let why = to_end(
-            (!now.offboarded()).then_some("it is active"),
-            now.not_closed(),
-        );
+        if !in_any_case.is_empty() {
+            return Ok(Outcome::Refused(in_any_case.join(", and ")));
+        }
         if !why.is_empty() {
             if !ends {
-                return Ok(Outcome::NotReady(why));
+                let with_it = Some(now.with_it());
+                return Ok(Outcome::NotReady {
+                    why,
+                    with_it,
+                    stays,
+                });
             }
             end_customer(db, recording, id, now).await?;
         }
-        match customers::begin(db, recording, id, Confirmed::Before, None).await? {
+        match customers::begin(db, recording, id, Confirmed::Repeated, None).await? {
             Begun::Now | Begun::UnderWay => {}
             Begun::Already => return Ok(Outcome::Already),
         }
     }
     let done = customers::finish_or_tell(db, recording.clock, id, &mut Default::default()).await;
     Ok(if done {
-        Outcome::Anonymised
+        Outcome::Anonymised(stays)
     } else {
         Outcome::UnderWay
     })
