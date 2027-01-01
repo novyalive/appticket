@@ -7,6 +7,7 @@
 import {
   useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject,
 } from 'react'
+import { nameShown } from './anonymised'
 import {
   getAssetLiveDetails,
   getCustomer,
@@ -449,7 +450,7 @@ function AssetRow({ asset: a, offboarded, namesCustomer, live, remote }: {
           {/* Left out for screen readers: the kind is in words under the name. */}
           <span aria-hidden="true"><KindIcon icon={a.kind_icon} name={a.kind} /></span>
           <span>
-            <a href={assetHref(a.id)}>{a.name}</a>
+            <a href={assetHref(a.id)}>{nameShown(t, a.name)}</a>
             <span className="asset-kind">{a.kind}</span>
           </span>
         </div>
@@ -459,7 +460,7 @@ function AssetRow({ asset: a, offboarded, namesCustomer, live, remote }: {
       <td>
         {namesCustomer ? (
           <>
-            <a href={customerHref(a.customer_id)}>{a.customer_name}</a>
+            <a href={customerHref(a.customer_id)}>{nameShown(t, a.customer_name)}</a>
             <span className="asset-site"><WhereItIs asset={a} /></span>
           </>
         ) : <WhereItIs asset={a} />}

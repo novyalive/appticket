@@ -2,7 +2,7 @@
 // it, so that an agent answers one ticket after another without leaving the page (.bench in
 // index.css).
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { avatarName, requesterCalled, ticketTitle } from './anonymised'
+import { avatarName, nameShown, requesterCalled, ticketTitle } from './anonymised'
 import { countMyOpenTickets, countTicketsAtRisk, Refused, type AtRiskCount, type InboxCount, type OwnRefresh, type TicketState, type TicketSummary } from './api/client'
 import { addonName } from './addon'
 import { Avatar } from './Avatar'
@@ -489,7 +489,7 @@ function QueueRow({ row, open, withAssignee, now }: {
         {rowWhen(row, now, locale, t)}
       </time>
       <span className="bench-row-title">{ticketTitle(i18n, row)}</span>
-      <span className="bench-row-about">#{row.number}, {row.customer_name}</span>
+      <span className="bench-row-about">#{row.number}, {nameShown(t, row.customer_name)}</span>
       <span className="bench-row-tags">
         {(row.priority === 'high' || row.priority === 'urgent') && <PriorityTag priority={row.priority} />}
         {row.asset_problem && <Tag tone="danger">{t('bench.row.assetProblem')}</Tag>}

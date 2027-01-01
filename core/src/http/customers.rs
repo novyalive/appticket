@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem};
-use crate::anonymising;
+use crate::anonymising::{self, customers::Begun};
 use crate::auth::SignedIn;
 use crate::customers::{
     self, ChosenSla, CustomerDetail, CustomerDetails, CustomerSlaValues, CustomerSummary,
@@ -51,6 +51,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(move_requester))
         .routes(routes!(preview_anonymising))
         .routes(routes!(anonymise))
+        .routes(routes!(preview_anonymising_customer))
+        .routes(routes!(anonymise_customer))
         .routes(routes!(mark_key_requester, unmark_key_requester))
         .routes(routes!(add_address))
         .routes(routes!(remove_address))
@@ -582,7 +584,84 @@ async fn anonymise(
     });
     match done.await?? {
         anonymising::Done::Anonymised => Ok(StatusCode::NO_CONTENT),
-        anonymising::Done::Already => Err(ApiError::AlreadyAnonymised),
+        anonymising::Done::Already => Err(ApiError::AlreadyAnonymised(
+            "the requester is anonymised already: nothing was changed",
+        )),
+    }
+}
+
+/// Fails unless the agent can anonymise the customer `id`.
+fn require_to_anonymise_customer(agent: &SignedIn, id: Uuid) -> Result<(), ApiError> {
+    agent.customer_access.require_customer(id, "customer")?;
+    agent
+        .customer_access
+        .require_all(anonymising::customers::ANONYMISE)?;
+    agent.grant.require(Permission::ManagePersonalData)?;
+    Ok(())
+}
+
+/// What anonymising the customer would do now, with all its requesters and tickets: what goes for good, and on which
+/// tickets of other customers what stays may say who its requesters are. It says too what it is refused for: it is
+/// the help desk's own organization, it is active, it has tickets that are not closed, or an add-on lists one of its
+/// names nested in an active customer's. From when it is under way it concerns nothing any more, and says since when
+/// that is. It needs the permission to manage personal data and access to all customers.
+#[utoipa::path(get, path = "/api/customers/{id}/anonymising-preview", tag = "customers",
+    params(("id" = Uuid, Path, description = "The customer")),
+    responses((status = OK, body = anonymising::customers::Extent), (status = NOT_FOUND, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn preview_anonymising_customer(
+    State(state): State<AppState>,
+    agent: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<Json<anonymising::customers::Extent>, ApiError> {
+    require_to_anonymise_customer(&agent, id)?;
+    Ok(Json(anonymising::customers::extent(&state.db, id).await?))
+}
+
+/// What confirms that a customer is anonymised.
+#[derive(Deserialize, ToSchema)]
+pub struct ConfirmedCustomerAnonymising {
+    /// Its name, typed by whoever confirms it, as the preview gives it.
+    name: String,
+    /// What the preview said that it concerns, as it gave it.
+    concerns: anonymising::customers::CustomerConcerns,
+}
+
+/// Begins to anonymise an offboarded customer, with all its requesters and its tickets, which have to be closed: what
+/// it is called, its details, mail domains, external references, sites and assets, who its requesters were and every
+/// text of its tickets go for good, which cannot be undone. The core goes on by itself, a part at a time, also after a
+/// restart: the customer has `anonymising_since` from now on, and nothing can be added to it nor brings it back, and
+/// `anonymised_at` once nothing is left. Refused, with nothing changed, when the name is not its own and, with the
+/// `code` `anonymising_changed`, when what it concerns is no longer what was confirmed: the preview then says what it
+/// is. Refused with the `code` `already_anonymised` when it is under way or done already, as by another agent
+/// meanwhile. It needs the permission to manage personal data and access to all customers, also once it has waited for
+/// other changes to end.
+#[utoipa::path(post, path = "/api/customers/{id}/anonymise", tag = "customers",
+    params(("id" = Uuid, Path, description = "The customer")), request_body = ConfirmedCustomerAnonymising,
+    responses((status = ACCEPTED, description = "It began, and the core goes on by itself"),
+        (status = NOT_FOUND, body = Problem), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn anonymise_customer(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Path(id): Path<Uuid>,
+    Json(confirmed): Json<ConfirmedCustomerAnonymising>,
+) -> Result<StatusCode, ApiError> {
+    require_to_anonymise_customer(&agent, id)?;
+    let core = state.clone();
+    let begun = state.to_its_end(async move {
+        let ConfirmedCustomerAnonymising { name, concerns } = confirmed;
+        let recording = core.recording(&actor);
+        anonymising::customers::begin(&core.db, recording, id, &name, Some(&concerns)).await
+    });
+    match begun.await?? {
+        Begun::Now => Ok(StatusCode::ACCEPTED),
+        Begun::UnderWay => Err(ApiError::AlreadyAnonymised(
+            "the customer is being anonymised already: nothing was changed",
+        )),
+        Begun::Already => Err(ApiError::AlreadyAnonymised(
+            "the customer is anonymised already: nothing was changed",
+        )),
     }
 }
 

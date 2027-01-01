@@ -2,7 +2,7 @@
 // they are, and what else they are waiting for (.requester-who and
 // .requester-tickets in index.css).
 import { useCallback, useState } from 'react'
-import { avatarName, requesterCalled, ticketTitle } from './anonymised'
+import { avatarName, nameShown, requesterCalled, ticketTitle } from './anonymised'
 import { getRequester, type OwnRefresh, type TicketDetail } from './api/client'
 import { Avatar } from './Avatar'
 import { Card } from './Card'
@@ -61,7 +61,7 @@ export function RequesterCard({ ticket, requester, onSignedOut }: {
             <p key={address}>{breakAfterAt(address)}</p>
           ))}
           <p className="muted">
-            <a href={customerHref(customer.id)}>{customer.name}</a>
+            <a href={customerHref(customer.id)}>{nameShown(t, customer.name)}</a>
             {site.data && <>, <a href={customerHref(customer.id, 'sites-and-requesters')}>{site.data.name}</a></>}
           </p>
         </div>

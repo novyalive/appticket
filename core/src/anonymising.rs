@@ -1,6 +1,7 @@
 //! Anonymising requesters and tickets (docs/domain-rules.md, "Anonymising"; ADR 0022): for good, what tells
 //! who a person was and every text of their tickets goes from everywhere the core keeps it, and the rows stay
-//! for what the statistics count. [`empty`] is the one way to do it, for a ticket as for many requesters.
+//! for what the statistics count. [`empty`] is the one way to do it, for a ticket as for many requesters; a
+//! customer goes with all of its own, a few at a time ([`customers`]).
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -14,6 +15,7 @@ use crate::roles::Permission;
 use crate::security_record::{self, Concerned, Recording, What};
 use crate::triage::attributed_customer;
 
+pub mod customers;
 pub mod retention;
 
 /// What an anonymised requester is called, for whoever reads no `anonymised_at`. The database refuses any
@@ -70,6 +72,26 @@ macro_rules! from_or_to_them {
             " = ANY($1) AND had_address(",
             their_address!(),
             ", m.created_at) = ANY($2))"
+        )
+    };
+}
+
+/// The SQL condition that the message `m` is from, or was sent to, one of the mail domains `$domains`, by nobody
+/// who was ever a requester of another customer than `$customer`. Expands to a literal, to put into `concat!`.
+macro_rules! at_their_domains {
+    ($customer:literal, $domains:literal) => {
+        concat!(
+            "(substring(",
+            their_address!(),
+            " FROM '@([^@]+)$') = ANY(",
+            $domains,
+            ") AND NOT EXISTS (SELECT 1 FROM requester_address_periods had
+                               JOIN requesters who ON who.id = had.requester_id
+                               WHERE had.address = ",
+            their_address!(),
+            " AND who.customer_id <> ",
+            $customer,
+            "))"
         )
     };
 }
@@ -152,7 +174,7 @@ fn shown(text: &str) -> String {
     seen.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The name to type for the requester `id`, kept as `name`: their identifier when nothing of it shows.
+/// The name to type for the requester or the customer `id`, kept as `name`: the identifier when nothing of it shows.
 fn to_type(name: &str, id: Uuid) -> String {
     let name = shown(name);
     if name.is_empty() {
@@ -187,20 +209,32 @@ async fn extent_in(tx: &mut Transaction<'_, Postgres>, requester: Uuid) -> Resul
     }
     let theirs = Theirs::of(tx, &[requester]).await?;
     let own = tickets_of(tx, &[requester], &[]).await?;
-    let emptied = messages_to_empty(tx, &theirs, &own).await?;
+    extent.concerns = concerns_of(tx, &theirs, &own).await?;
+    Ok(extent)
+}
+
+/// What goes of `theirs` with their tickets `own`, and what stays and may say who they are.
+async fn concerns_of(
+    tx: &mut Transaction<'_, Postgres>,
+    theirs: &Theirs,
+    own: &[Uuid],
+) -> Result<Concerns> {
+    let emptied = messages_to_empty(tx, theirs, own).await?;
     let notes: i64 = sqlx::query_scalar("SELECT count(*) FROM notes WHERE ticket_id = ANY($1)")
-        .bind(&own)
+        .bind(own)
         .fetch_one(&mut **tx)
         .await?;
     // Such a ticket may have been opened with the title of the one it follows.
     let follow_theirs: Vec<i64> = sqlx::query_scalar(
         "SELECT t.number FROM tickets t JOIN tickets f ON f.id = t.follows_id
-         WHERE f.requester_id = $1 AND t.requester_id IS DISTINCT FROM $1 AND t.anonymised_at IS NULL",
+         WHERE (f.requester_id = ANY($1) OR f.customer_id = $2) AND t.anonymised_at IS NULL
+           AND (t.requester_id = ANY($1) OR t.customer_id = $2) IS NOT TRUE",
     )
-    .bind(requester)
+    .bind(&theirs.requesters)
+    .bind(theirs.customer)
     .fetch_all(&mut **tx)
     .await?;
-    extent.concerns = sqlx::query_as(concat!(
+    let mut concerns: Concerns = sqlx::query_as(concat!(
         "SELECT coalesce(array_agg(DISTINCT number ORDER BY number) FILTER (
                     WHERE theirs AND inbound AND on_one_of_others), '{}') AS on_tickets_of_others,
                 count(*) FILTER (WHERE theirs AND inbound AND ticket_id IS NULL
@@ -208,45 +242,55 @@ async fn extent_in(tx: &mut Transaction<'_, Postgres>, requester: Uuid) -> Resul
                 count(*) FILTER (WHERE NOT inbound AND (theirs OR on_their_own) AND sent_at IS NULL
                                        AND sent_with IS NULL) AS not_sent,
                 ARRAY(SELECT DISTINCT title FROM unnest(
-                          $4 || coalesce(array_agg(number) FILTER (
+                          $3 || coalesce(array_agg(number) FILTER (
                                     WHERE (theirs OR unclear) AND on_one_of_others AND opened), '{}'))
                           AS titles (title)
                       ORDER BY title) AS titles_that_stay,
                 coalesce(array_agg(DISTINCT number ORDER BY number) FILTER (
-                    WHERE unclear AND on_one_of_others), '{}') AS unclear_on,
-                count(*) FILTER (WHERE unclear AND ticket_id IS NULL) AS unclear_elsewhere
+                    WHERE unclear AND NOT theirs AND on_one_of_others), '{}') AS unclear_on,
+                count(*) FILTER (WHERE unclear AND NOT theirs AND ticket_id IS NULL) AS unclear_elsewhere
          FROM (SELECT m.ticket_id, m.discarded_at, m.sent_at, m.sent_with, m.direction = 'inbound' AS inbound,
-                      t.number, t.requester_id IS NOT DISTINCT FROM $3 AND m.announcement_id IS NULL AS on_their_own,
-                      t.id IS NOT NULL AND t.requester_id IS DISTINCT FROM $3 AS on_one_of_others,
+                      t.number, own.ticket AND m.announcement_id IS NULL AS on_their_own,
+                      t.id IS NOT NULL AND NOT own.ticket AS on_one_of_others,
                       coalesce(",
         opened_the_ticket!(),
         ", false) AS opened,
                       coalesce(",
         from_or_to_them!(),
-        ", false) AS theirs,
-                      ",
+        ", false) OR m.id = ANY($6) AS theirs,
+                      m.id <> ALL($6) AND m.announcement_id IS NULL
+                      AND ((",
         their_address!(),
-        " = ANY($1) AND m.announcement_id IS NULL
-                      AND had_address(",
+        " = ANY($1) AND had_address(",
         their_address!(),
-        ", m.created_at) IS NULL AS unclear
+        ", m.created_at) IS NULL)
+                           OR coalesce(m.anonymised_customer_id = $4, false)
+                           OR (t.id IS NOT NULL AND ",
+        at_their_domains!("$4", "$5"),
+        ")) AS unclear
                FROM messages m LEFT JOIN tickets t ON t.id = m.ticket_id
+               CROSS JOIN LATERAL (SELECT coalesce(t.requester_id = ANY($2), false)
+                                          OR coalesce(t.customer_id = $4, false)) own (ticket)
                WHERE ",
         nothing_anonymised!("m"),
-        " AND (t.requester_id = $3 OR ",
+        " AND (own.ticket OR ",
         their_address!(),
-        " = ANY($1))) told"
+        " = ANY($1) OR m.anonymised_customer_id = $4 OR ",
+        at_their_domains!("$4", "$5"),
+        ")) told"
     ))
     .bind(&theirs.addresses)
     .bind(&theirs.requesters)
-    .bind(requester)
     .bind(follow_theirs)
+    .bind(theirs.customer)
+    .bind(&theirs.domains)
+    .bind(on_no_ticket_from_their_domains(tx, theirs).await?)
     .fetch_one(&mut **tx)
     .await?;
-    extent.concerns.tickets = own.len() as i64;
-    extent.concerns.messages = emptied.len() as i64;
-    extent.concerns.notes = notes;
-    Ok(extent)
+    concerns.tickets = own.len() as i64;
+    concerns.messages = emptied.len() as i64;
+    concerns.notes = notes;
+    Ok(concerns)
 }
 
 fn counted(count: i64, one: &str, many: &str) -> String {
@@ -274,26 +318,33 @@ impl std::fmt::Display for Extent {
             "- the title, the messages and the notes of {}",
             counted(concerns.tickets, "ticket of theirs", "tickets of theirs")
         )?;
+        concerns.and_elsewhere(f)
+    }
+}
+
+impl Concerns {
+    /// The lines of what goes beside the tickets, and of what stays and may say who they are.
+    fn and_elsewhere(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let on = |numbers: &[i64]| {
             let many = numbers.len() as i64;
             let tickets = counted(many, "ticket of others", "tickets of others");
             format!("{tickets}: {}", by_number(numbers))
         };
-        if !concerns.on_tickets_of_others.is_empty() {
-            let tickets = on(&concerns.on_tickets_of_others);
+        if !self.on_tickets_of_others.is_empty() {
+            let tickets = on(&self.on_tickets_of_others);
             write!(f, "\n- what they wrote on {tickets}")?;
         }
-        if concerns.waiting_in_the_inbox > 0 {
-            let waiting = counted(concerns.waiting_in_the_inbox, "message", "messages");
+        if self.waiting_in_the_inbox > 0 {
+            let waiting = counted(self.waiting_in_the_inbox, "message", "messages");
             write!(f, "\n- {waiting} of theirs waiting in the inbox, discarded")?;
         }
-        if concerns.not_sent > 0 {
-            let emails = counted(concerns.not_sent, "e-mail", "e-mails");
+        if self.not_sent > 0 {
+            let emails = counted(self.not_sent, "e-mail", "e-mails");
             write!(f, "\n- {emails} not sent yet, which will not be")?;
         }
-        let titles = &concerns.titles_that_stay;
-        let unclear = !concerns.unclear_on.is_empty() || concerns.unclear_elsewhere > 0;
-        let with_others = !concerns.on_tickets_of_others.is_empty();
+        let titles = &self.titles_that_stay;
+        let unclear = !self.unclear_on.is_empty() || self.unclear_elsewhere > 0;
+        let with_others = !self.on_tickets_of_others.is_empty();
         if with_others || !titles.is_empty() || unclear {
             write!(f, "\nWhat stays, and may say who they are:")?;
         }
@@ -312,11 +363,11 @@ impl std::fmt::Display for Extent {
         }
         if unclear {
             let mut where_they_are = Vec::new();
-            if !concerns.unclear_on.is_empty() {
-                where_they_are.push(format!("on {}", on(&concerns.unclear_on)));
+            if !self.unclear_on.is_empty() {
+                where_they_are.push(format!("on {}", on(&self.unclear_on)));
             }
-            if concerns.unclear_elsewhere > 0 {
-                where_they_are.push(format!("{} on no ticket", concerns.unclear_elsewhere));
+            if self.unclear_elsewhere > 0 {
+                where_they_are.push(format!("{} on no ticket", self.unclear_elsewhere));
             }
             let where_they_are = where_they_are.join(", and ");
             write!(
@@ -373,12 +424,14 @@ fn require_closed(not_closed: &[i64]) -> Result<()> {
     ))
 }
 
-/// Fails unless `typed` is `name`, the one to type.
-fn require_name(typed: &str, name: &str) -> Result<()> {
+/// Fails unless `typed` is `name`, the one to type of `whom`.
+fn require_name(typed: &str, name: &str, whom: &str) -> Result<()> {
     if shown(typed) == name {
         return Ok(());
     }
-    rule("that is not the requester's name, which is to be typed as shown: nothing was changed")
+    rule(format!(
+        "that is not the {whom}'s name, which is to be typed as shown: nothing was changed"
+    ))
 }
 
 /// Whether [`requester`] did anything.
@@ -410,7 +463,7 @@ pub async fn requester(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(theirs) = theirs {
-        require_name(name, &to_type(&theirs, id))?;
+        require_name(name, &to_type(&theirs, id), "requester")?;
     }
     let held = hold_and_end_sign_ins(&mut tx, recording.by, &[id], &[]).await?;
     // Not found when merged into another meanwhile, where all that was theirs is now.
@@ -418,9 +471,9 @@ pub async fn requester(
     let Some(held) = held else {
         return Ok(Done::Already);
     };
-    require_name(name, &now.name)?;
+    require_name(name, &now.name, "requester")?;
     if seen.is_some_and(|seen| now.concerns != *seen) {
-        return Err(Error::AnonymisingChanged(now.concerns));
+        return Err(Error::AnonymisingChanged(now.concerns.to_string()));
     }
     empty(&mut tx, recording.clock.now(), held).await?;
     let what = What::RequesterAnonymised;
@@ -429,10 +482,14 @@ pub async fn requester(
 }
 
 /// Some requesters, with the addresses they have or had: together, whose a message is ([`from_or_to_them`]).
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Theirs {
     addresses: Vec<String>,
     requesters: Vec<Uuid>,
+    /// The customer that is anonymised with them, if one is, and the mail domains it has until then: what waits in
+    /// the inbox from there is of the customer, whoever wrote it.
+    customer: Option<Uuid>,
+    domains: Vec<String>,
 }
 
 impl Theirs {
@@ -446,6 +503,7 @@ impl Theirs {
         Ok(Theirs {
             addresses,
             requesters: requesters.to_vec(),
+            ..Theirs::default()
         })
     }
 
@@ -620,14 +678,14 @@ async fn tickets_of(
     .await?)
 }
 
-/// The messages to empty: those on the tickets `own`, and those received from `theirs` wherever they are. An
-/// announcement stays as it was sent.
+/// The messages to empty: those on the tickets `own`, and those received from `theirs` wherever they are, or on no
+/// ticket from their domains. An announcement stays as it was sent.
 async fn messages_to_empty(
     tx: &mut Transaction<'_, Postgres>,
     theirs: &Theirs,
     own: &[Uuid],
 ) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar(concat!(
+    let mut messages: Vec<Uuid> = sqlx::query_scalar(concat!(
         "SELECT m.id FROM messages m
          WHERE m.anonymised_at IS NULL
            AND ((m.ticket_id = ANY($3) AND m.announcement_id IS NULL)
@@ -638,6 +696,29 @@ async fn messages_to_empty(
     .bind(&theirs.addresses)
     .bind(&theirs.requesters)
     .bind(own)
+    .fetch_all(&mut **tx)
+    .await?;
+    messages.extend(on_no_ticket_from_their_domains(tx, theirs).await?);
+    messages.sort_unstable();
+    messages.dedup();
+    Ok(messages)
+}
+
+/// The messages received from the domains of `theirs` that are on no ticket, not anonymised yet.
+async fn on_no_ticket_from_their_domains(
+    tx: &mut Transaction<'_, Postgres>,
+    theirs: &Theirs,
+) -> Result<Vec<Uuid>> {
+    if theirs.domains.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT m.id FROM messages m
+         WHERE m.anonymised_at IS NULL AND m.direction = 'inbound' AND m.ticket_id IS NULL AND ",
+        at_their_domains!("$1", "$2")
+    ))
+    .bind(theirs.customer)
+    .bind(&theirs.domains)
     .fetch_all(&mut **tx)
     .await?)
 }

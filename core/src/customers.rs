@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::anonymising::customers::{is_of_an_anonymised, nothing_changes};
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
 use crate::security_record::{Concerned, Recording, What, differing, record_and_commit};
@@ -19,6 +20,14 @@ pub struct CustomerSummary {
     pub is_help_desk: bool,
     #[serde(with = "time::serde::rfc3339::option")]
     pub offboarded_at: Option<OffsetDateTime>,
+    /// Since when it is being anonymised, a step at a time: nothing can be added to it from then on. Null while it
+    /// is not.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymising_since: Option<OffsetDateTime>,
+    /// Since when it is anonymised: its name says so, with a number. Null while it is not, also while it is being
+    /// anonymised.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub anonymised_at: Option<OffsetDateTime>,
     pub domains: Vec<String>,
     pub requesters: i64,
     /// Tickets that are not closed.
@@ -144,7 +153,7 @@ pub(crate) use sla_version_taken;
 /// Customer summaries: all of them (offboarded ones last), or only `$1` when it is not null; of
 /// those, only the ones within the narrowing `$2` of a customer access when it is not null.
 const SUMMARIES: &str = concat!(
-    "SELECT c.id, c.name, c.is_help_desk, c.offboarded_at,
+    "SELECT c.id, c.name, c.is_help_desk, c.offboarded_at, c.anonymising_since, c.anonymised_at,
         coalesce((SELECT array_agg(d.domain ORDER BY d.domain) FROM customer_domains d
                   WHERE d.customer_id = c.id), '{}') AS domains,
         (SELECT count(*) FROM requesters r WHERE r.customer_id = c.id) AS requesters,
@@ -351,10 +360,13 @@ pub async fn set_sla_values(
     record_and_commit(tx, recording, edited, &Concerned::Customer(id)).await
 }
 
-fn clean_name(name: &str) -> Result<&str> {
+pub(crate) fn clean_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() {
         return rule("a customer needs a name");
+    }
+    if is_of_an_anonymised(name) {
+        return rule("the name reads as that of an anonymised customer: give another one");
     }
     Ok(name)
 }
@@ -404,16 +416,18 @@ async fn add_domain_in(
 
 /// A customer that exists and is not offboarded, locked.
 pub(crate) async fn lock_active(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<bool> {
-    let row: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT offboarded_at IS NOT NULL, is_help_desk FROM customers WHERE id = $1 FOR UPDATE",
+    let row: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT offboarded_at IS NOT NULL, anonymising_since IS NOT NULL, is_help_desk
+         FROM customers WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
     match row {
         None => Err(Error::NotFound("customer")),
-        Some((true, _)) => rule("the customer is offboarded"),
-        Some((false, help_desk)) => Ok(help_desk),
+        Some((_, true, _)) => nothing_changes(),
+        Some((true, false, _)) => rule("the customer is offboarded"),
+        Some((false, false, help_desk)) => Ok(help_desk),
     }
 }
 
@@ -725,6 +739,11 @@ pub async fn remove_domain(
     domain: &str,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
+    // Also of an offboarded customer, but not while it is being anonymised, which takes them all.
+    sqlx::query("SELECT 1 FROM customers WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let removed =
         sqlx::query("DELETE FROM customer_domains WHERE customer_id = $1 AND domain = $2")
             .bind(id)
@@ -781,26 +800,28 @@ pub async fn offboard(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result
 }
 
 /// Brings an offboarded customer back, with its history, requesters and assets: from then on mail
-/// from its requesters and domains opens tickets again, and it is offered for new tickets.
+/// from its requesters and domains opens tickets again, and it is offered for new tickets. Never one that is
+/// anonymised or being anonymised.
 pub async fn bring_back(db: &PgPool, recording: Recording<'_>, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let brought_back = sqlx::query(
-        "UPDATE customers SET offboarded_at = NULL WHERE id = $1 AND offboarded_at IS NOT NULL",
+        "UPDATE customers SET offboarded_at = NULL
+         WHERE id = $1 AND offboarded_at IS NOT NULL AND anonymising_since IS NULL",
     )
     .bind(id)
     .execute(&mut *tx)
     .await?
     .rows_affected();
     if brought_back == 0 {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM customers WHERE id = $1)")
+        let anonymising: Option<bool> =
+            sqlx::query_scalar("SELECT anonymising_since IS NOT NULL FROM customers WHERE id = $1")
                 .bind(id)
-                .fetch_one(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await?;
-        return if exists {
-            rule("the customer is not offboarded")
-        } else {
-            Err(Error::NotFound("customer"))
+        return match anonymising {
+            Some(true) => nothing_changes(),
+            Some(false) => rule("the customer is not offboarded"),
+            None => Err(Error::NotFound("customer")),
         };
     }
     let brought_back = What::CustomerBroughtBack;

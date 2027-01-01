@@ -4,7 +4,7 @@
 // narrowed there to the agent's customer access.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
-import { avatarName, requesterCalled, ticketTitle } from './anonymised'
+import { avatarName, nameShown, requesterCalled, ticketTitle } from './anonymised'
 import {
   findRequesters, getTicket, isNotFound, listAssets, listTickets,
   type AssetWithState, type FoundRequester, type TicketState,
@@ -246,7 +246,7 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
         id: `${id}-ticket-${ticket.number}`,
         mark: '#',
         title: ticketTitle(i18n, ticket),
-        about: <>#{[ticket.number, whoOf(ticket), ticket.customer].filter((part) => part !== null).join(', ')} <TicketStateMark state={ticket.state} /></>,
+        about: <>#{[ticket.number, whoOf(ticket), nameShown(t, ticket.customer)].filter((part) => part !== null).join(', ')} <TicketStateMark state={ticket.state} /></>,
         run: () => onOpen(ticketHref(ticket.number), ticketName(ticket.number, ticketTitle(i18n, ticket))),
       })),
     },
@@ -257,15 +257,15 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
       options: ((current && assets.data) || []).map((asset) => ({
         id: `${id}-asset-${asset.id}`,
         mark: <KindIcon icon={asset.kind_icon} name={asset.kind} />,
-        title: asset.name,
+        title: nameShown(t, asset.name),
         about: (
           <>
-            {[asset.kind, asset.customer_name].join(', ')}
+            {[asset.kind, nameShown(t, asset.customer_name)].join(', ')}
             {asset.holder && <>, {t('find.heldBy', { holder: requesterLabel(t, asset.holder.name, asset.holder.address) })}</>}
             {asset.state && <> <AssetStateMark state={asset.state}>{t(`assetState.${asset.state}`)}</AssetStateMark></>}
           </>
         ),
-        run: () => onOpen(assetHref(asset.id), asset.name),
+        run: () => onOpen(assetHref(asset.id), nameShown(t, asset.name)),
       })),
     },
     {
@@ -278,7 +278,7 @@ function Panel({ sections, onAction, onOpen, onClose, onSignedOut }: {
         title: requesterCalled(i18n, requester, requester.address),
         about: (
           <>
-            {[requester.name && !requester.anonymised_at ? requester.address : null, requester.customer_name].filter(Boolean).join(', ')}
+            {[requester.name && !requester.anonymised_at ? requester.address : null, nameShown(t, requester.customer_name)].filter(Boolean).join(', ')}
             {requester.departed && <DepartedMarker />}
             {requester.customer_offboarded && <> <Tag tone="ended">{t('marker.offboarded')}</Tag></>}
           </>

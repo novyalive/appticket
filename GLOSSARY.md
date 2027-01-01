@@ -29,7 +29,7 @@ _Avoid_: Client, account, tenant
 
 **Offboarded**:
 Said of a customer the help desk no longer serves; its history stays, but it gets no new tickets.
-An offboarded customer can come back.
+An offboarded customer can come back, unless it is anonymised.
 _Avoid_: Dismissed, deleted, archived, inactive
 
 **Site**:

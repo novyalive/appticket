@@ -13,7 +13,7 @@
   "error.unencryptedNotAcknowledged": "Without encryption the entries can be read on the way: confirm that you know it.",
   "error.passageRemoved": "A passage was removed from this ticket after you began to write. Check that your text does not have it before you send it.",
   "error.passageChanged": "The text or the conversation changed meanwhile, so nothing was removed. Close this panel and select the passage again.",
-  "error.alreadyAnonymised": "The requester is anonymised already: nothing was changed.",
+  "error.alreadyAnonymised": "Nothing was changed: it was anonymised already, or anonymising it has begun already.",
   "error.anonymisingChanged": "Nothing was anonymised: the data it concerns has changed meanwhile. Read it again, and confirm again.",
   "error.ticketNotWaiting": "The ticket is no longer waiting, so its waiting reason was not changed.",
   "error.solutionMissing": "A ticket is resolved with its solution: write it in a reply to the requester or, with nobody to reply to or where the help desk sends no mail, in an internal note.",
@@ -263,6 +263,9 @@
   "marker.departedFrom": "Departed from {customer}",
   "anonymised.ticket": "Ticket anonymised on {date}",
   "anonymised.requester": "Requester anonymised on {date}",
+  "anonymised.customer": "Anonymised customer {number}",
+  "anonymised.site": "Anonymised site {number}",
+  "anonymised.asset": "Anonymised asset {number}",
   "anonymised.someone": "Anonymised",
   "anonymised.address": "an anonymised address",
   "anonymised.text": "Text anonymised on {date}.",
@@ -644,6 +647,76 @@
   "anonymising.checkTitle": "To check now",
   "anonymising.toCheck": "This stays, and may say who they were. You can remove a passage from a message or a note; a title cannot be changed.",
   "anonymising.keptHere": "This list stays on the requester's page until you close this browser tab. After that nobody can have it again, as nothing says any more where they wrote.",
+  "anonymising.customerHint": "When nothing of a former customer is needed any longer: what it is called, who its requesters are and every text of its tickets go for good, and the statistics stay as they are.",
+  "anonymising.customerActive": "It is active: offboard it first.",
+  "anonymising.customerNotClosed": {
+    "one": "{count} ticket of its own is not closed, and has to be:",
+    "other": "{count} tickets of its own are not closed, and have to be:"
+  },
+  "anonymising.customerNested": {
+    "one": "An add-on lists its external reference {names} nested in a name of an active customer, for which it would import what is in it. Take it out of there in the add-on's system first, and wait until the add-on has sent its names again.",
+    "other": "An add-on lists its external references {names} nested in a name of an active customer, for which it would import what is in them. Take them out of there in the add-on's system first, and wait until the add-on has sent its names again."
+  },
+  "anonymising.customerWho": "Its name, details and notes",
+  "anonymising.customerDomains": {
+    "one": "{count} mail domain: messages from there are then from an unknown domain",
+    "other": "{count} mail domains: messages from there are then from an unknown domain"
+  },
+  "anonymising.customerReferences": {
+    "one": "{count} external reference, which no add-on and no import finds any more",
+    "other": "{count} external references, which no add-on and no import finds any more"
+  },
+  "anonymising.customerRequesters": {
+    "one": "Who {count} requester is: name, addresses and details, and how they sign in to the portal",
+    "other": "Who {count} requesters are: names, addresses and details, and how they sign in to the portal"
+  },
+  "anonymising.customerNotDeparted": {
+    "one": "{count} of those requesters has not departed, and is marked as departed",
+    "other": "{count} of those requesters have not departed, and are marked as departed"
+  },
+  "anonymising.customerSites": {
+    "one": "The name and the address of {count} site",
+    "other": "The names and the addresses of {count} sites"
+  },
+  "anonymising.customerAssets": {
+    "one": "The name, the serial number and the identifiers of {count} asset, and the add-ons it comes from",
+    "other": "The names, the serial numbers and the identifiers of {count} assets, and the add-ons they come from"
+  },
+  "anonymising.customerTickets": {
+    "one": "The title and every text of {count} ticket of its own",
+    "other": "The titles and every text of {count} tickets of its own"
+  },
+  "anonymising.customerMessages": {
+    "one": "{count} message, on its tickets, written by its requesters elsewhere or from its domains on no ticket",
+    "other": "{count} messages: those on its tickets, whoever wrote them, those its requesters wrote elsewhere and those from its domains on no ticket"
+  },
+  "anonymising.customerNotes": {
+    "one": "{count} internal note on its tickets",
+    "other": "{count} internal notes on its tickets"
+  },
+  "anonymising.customerStays": "What stays, and may say who its requesters are",
+  "anonymising.customerOnOthers": {
+    "one": "Its requesters wrote on {count} ticket of others. What other people wrote there stays. Open it and check:",
+    "other": "Its requesters wrote on {count} tickets of others. What other people wrote there stays. Open each and check:"
+  },
+  "anonymising.customerTitles": {
+    "one": "The title of {count} ticket of others, opened from an address of its requesters or following a ticket of its own:",
+    "other": "The titles of {count} tickets of others, opened from an address of its requesters or following a ticket of its own:"
+  },
+  "anonymising.customerUnclear": {
+    "one": "Messages from or to an address its requesters had, which may be somebody else's, on {count} ticket of others:",
+    "other": "Messages from or to an address its requesters had, which may be somebody else's, on {count} tickets of others:"
+  },
+  "anonymising.customerUnclearElsewhere": {
+    "one": "{count} message from or to an address its requesters had, which may be somebody else's, is on no ticket: it waits in the inbox or was discarded from it",
+    "other": "{count} messages from or to an address its requesters had, which may be somebody else's, are on no ticket: they wait in the inbox or were discarded from it"
+  },
+  "anonymising.customerNobody": "Nobody will be able to tell which customer it was any more, nor who its requesters were, you included.",
+  "anonymising.customerType": "To go on, type its name: <name>{shown}</name>",
+  "anonymising.customerBegun": "Anonymising has begun",
+  "anonymising.customerGoesOn": "Nothing can be added to the customer any more, and nothing stops it. With many tickets it takes a while: the customer's page says when it is finished.",
+  "anonymising.customerToCheck": "This stays, and may say who its requesters were. You can remove a passage from a message or a note; a title cannot be changed.",
+  "anonymising.customerKeptHere": "This list stays on the customer's page until you close this browser tab. After that nobody can have it again, as nothing says any more where they wrote.",
   "removedPassage.mark": "[removed]",
   "removedPassage.what": "A passage was removed here",
   "removedPassage.offer": "Remove a passage",
@@ -1043,6 +1116,8 @@
   "customer.notesHint": "Only agents see the notes; they are never sent to the customer.",
   "customer.edit": "Edit details",
   "customer.offboardedNotice": "Offboarded on {date}. Its history stays, but it gets no new tickets: every message from its requesters and domains waits in the inbox.",
+  "customer.anonymisingNotice": "Being anonymised since {date}: it goes on by itself, also after a restart. Nothing can be added to the customer or changed, and it cannot be brought back.",
+  "customer.anonymisedNotice": "This customer was anonymised on {date}: what it was called and who its requesters were are gone for good, and it cannot be brought back. Its tickets stay, without their texts, and count in the statistics as before.",
   "customer.activeTicketCount": {
     "one": "{count} ticket not closed",
     "other": "{count} tickets not closed"
@@ -2100,7 +2175,7 @@
   "remoteSessions.endedAtLinkEnd": "Ended {time}, at the end of its link",
   "remoteSessions.limit": "Only the {count} most recent are listed: narrow the filters to see older ones.",
   "securityRecord.title": "Activity record",
-  "securityRecord.hint": "What happened in the help desk, the most recent first. Of security: who signed in and who tried to, who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded here, how long this record is kept or where it is sent, who exported it or the statistics, who removed a passage from a message or a note, who anonymised a requester, and what is anonymised by itself. Of configuration: who changed the other settings, such as SLAs, topics and asset kinds, and customers, requesters, sites, assets and services, with the names of the fields and never what they hold. Of tickets, only while their recording is on: who did what on which ticket. Of operation: when the core started and stopped, and what stopped working and for how long. Nobody changes an entry, and each is removed only once its retention time has passed. Names are those of that moment; customers, requesters, sites, assets and services are shown by their current name.",
+  "securityRecord.hint": "What happened in the help desk, the most recent first. Of security: who signed in and who tried to, who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded here, how long this record is kept or where it is sent, who exported it or the statistics, who removed a passage from a message or a note, who anonymised a requester or a customer, and what is anonymised by itself. Of configuration: who changed the other settings, such as SLAs, topics and asset kinds, and customers, requesters, sites, assets and services, with the names of the fields and never what they hold. Of tickets, only while their recording is on: who did what on which ticket. Of operation: when the core started and stopped, and what stopped working and for how long. Nobody changes an entry, and each is removed only once its retention time has passed. Names are those of that moment; customers, requesters, sites, assets and services are shown by their current name.",
   "securityRecord.loading": "Loading the activity record…",
   "securityRecord.empty": "Nothing recorded yet: the next sign-in of an agent, the next change to agents, roles, add-ons, the other settings or customers, or the next export is the first entry.",
   "securityRecord.noMatch": "No entry matches the filters. Change them, or press {reset}.",
@@ -2205,6 +2280,8 @@
   "securityRecord.kind.customer.reference_removed": "External reference removed from the customer",
   "securityRecord.kind.customer.offboarded": "Customer offboarded",
   "securityRecord.kind.customer.brought_back": "Customer brought back",
+  "securityRecord.kind.customer.anonymising_began": "Customer: anonymising began",
+  "securityRecord.kind.customer.anonymised": "Customer anonymised",
   "securityRecord.kind.requester.created": "Requester added",
   "securityRecord.kind.requester.edited": "Requester edited",
   "securityRecord.kind.requester.address_added": "E-mail address added to the requester",

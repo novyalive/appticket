@@ -2,6 +2,7 @@
 //! row for each, under the same rules as the page it comes from. Each time and each outcome is what the
 //! page counts of the ticket.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -515,11 +516,11 @@ impl File {
             ticket.number.to_string(),
             title,
             instant(Some(ticket.created_at))?,
-            as_text(&ticket.customer),
+            as_text(&named(self.language, &ticket.customer)),
             as_text(topic.map_or("", String::as_str)),
             word_of(ticket.priority).to_owned(),
             ticket.origin,
-            as_text(ticket.asset.as_deref().unwrap_or("")),
+            as_text(&named(self.language, ticket.asset.as_deref().unwrap_or(""))),
             ticket.state,
             instant(ticket.replied_at)?,
             time(wait),
@@ -562,6 +563,22 @@ fn anonymised_on(language: Language, day: time::Date) -> String {
         Language::En => format!("Anonymised on {day}"),
         Language::It => format!("Anonimizzato il {day}"),
     }
+}
+
+/// The name of a customer or of an asset, in the language of whoever reads the file when it was anonymised: the
+/// database then has it in English, with a number.
+fn named(language: Language, name: &str) -> Cow<'_, str> {
+    let told = |english: &str, italian: &str| {
+        let number = name.strip_prefix(english)?;
+        let is_number = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
+        is_number.then(|| Cow::Owned(format!("{italian}{number}")))
+    };
+    match language {
+        Language::En => None,
+        Language::It => told("Anonymised customer ", "Cliente anonimizzato ")
+            .or_else(|| told("Anonymised asset ", "Asset anonimizzato ")),
+    }
+    .unwrap_or(Cow::Borrowed(name))
 }
 
 /// The API's word for `priority`.

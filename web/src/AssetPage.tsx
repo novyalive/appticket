@@ -7,6 +7,7 @@
 // asked about it, it offers no remote access, and no ticket can link it; neither is an offboarded
 // customer's asset changed or given tickets.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { nameShown } from './anonymised'
 import {
   getAsset,
   getAssetLiveDetails,
@@ -200,8 +201,8 @@ export function AssetPage({ id, onOpenTicket, cameBack, onSignedOut }: {
   return (
     <>
       <PageHead
-        back={[{ href: assetsHref(), label: t('desk.assets') }, { href: customerHref(a.customer_id, 'assets'), label: a.customer_name }]}
-        title={<>{kindIcon}{a.name}</>}
+        back={[{ href: assetsHref(), label: t('desk.assets') }, { href: customerHref(a.customer_id, 'assets'), label: nameShown(t, a.customer_name) }]}
+        title={<>{kindIcon}{nameShown(t, a.name)}</>}
         line={a.kind}
         actions={<>
           {offers.length > 0 && <HeadRemoteAccess assetId={a.id} offers={offers} opener={headOpener} />}
@@ -504,7 +505,7 @@ function AssetData({ asset: a, editWith, onChanged, onEditing, onSignedOut }: {
     )}>
       <dl className="label-values asset-data">
         <div><dt>{t('assets.kind')}</dt><dd>{a.kind}</dd></div>
-        <div><dt>{t('asset.customer')}</dt><dd><a href={customerHref(a.customer_id)}>{a.customer_name}</a></dd></div>
+        <div><dt>{t('asset.customer')}</dt><dd><a href={customerHref(a.customer_id)}>{nameShown(t, a.customer_name)}</a></dd></div>
         <div><dt>{t('assets.whereItIs')}</dt><dd><WhereItIs asset={a} /></dd></div>
         <div>
           <dt>{t('assets.holder')}</dt>

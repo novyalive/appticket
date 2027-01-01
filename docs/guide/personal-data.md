@@ -1,8 +1,8 @@
 # Personal data
 
-What you can do when a person asks for what the help desk keeps of them to be removed, and how what you no
-longer need goes by itself, once a time you choose has passed. Both take the permission **Manage personal data**
-and access to all customers ([Roles](administration.md#roles)): the role **Privacy and security** is made for it.
+What you can do when a person asks for what the help desk keeps of them to be removed, or when you no longer need
+what it keeps of a former customer, and how the rest goes by itself, once a time you choose has passed. All of it
+takes the permission **Manage personal data** and access to all customers ([Roles](administration.md#roles)): the role **Privacy and security** is made for it.
 
 ## When a person asks for their data to be removed
 
@@ -56,6 +56,36 @@ says any more where the person wrote: finish with those tickets first.
 The [activity record](administration.md#of-security) says who did it, when and the identifier of the requester,
 never who they were. Whoever runs the help desk can do the same [from the command
 line](../deploy.md#anonymising-a-requester).
+
+## Anonymising a customer
+
+For a customer the help desk no longer serves, when nothing of it is needed any longer. It takes away for good what the
+customer, its sites and its assets were called, who its requesters were, and every text of its tickets. The tickets
+stay, as those of an anonymised requester do, and the statistics change only in the name
+([what goes and what stays](../domain-rules.md#a-customer)). **It cannot be undone,** and once it has begun it cannot be
+stopped.
+
+Before you do it:
+
+- [Offboard the customer](customers-and-assets.md#customers), and close its tickets.
+- Take the customer out of the systems the [add-ons](administration.md#add-ons) read, such as a monitoring tool. What is still there is
+  listed again as a name of nobody you know: the help desk does not remember which names were of the customer.
+- Write elsewhere, without personal data, what is worth keeping of how its problems were solved, and export the
+  [report for the customer](statistics.md#the-report-for-a-customer) if you need one with its name.
+
+On the customer's page, under **Details**, the card **Anonymise** says what is missing, if it cannot be done yet.
+Otherwise choose **See what it concerns**, read what goes and the tickets of others to check, as for a
+[requester](#anonymising-a-requester), type the customer's name and choose **Anonymise for good**.
+
+It goes on by itself, a few tickets at a time, also after a restart of the help desk. Until it is finished the page says
+**Being anonymised since** and when, with the name the customer still has, and nothing can be added to it or changed.
+Then the customer is called **Anonymised customer** with a number, on every page. If it does not finish, the log of the
+core says why.
+
+From then on a message from one of its mail domains is from an unknown domain, and waits in the inbox. An import that
+names the customer makes a new one.
+
+Whoever runs the help desk can do the same [from the command line](../deploy.md#anonymising-a-customer).
 
 ## Anonymising by itself
 

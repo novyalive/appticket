@@ -195,6 +195,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   their tickets, or whoever runs the help desk did [from the command
   line](../deploy.md#anonymising-a-requester). The entry has the requester's identifier and never who they
   were. Older entries about them name them as anonymised too.
+- **Customer: anonymising began**: an agent, or whoever runs the help desk [from the command
+  line](../deploy.md#anonymising-a-customer), began to [anonymise a
+  customer](personal-data.md#anonymising-a-customer) with its requesters and tickets. **Customer anonymised** is the
+  core's own entry for when nothing is left to do. Both have the customer's identifier and never its name.
 - **Anonymising by itself changed**: an agent turned [anonymising by
   itself](personal-data.md#anonymising-by-itself) on or off, or changed the retention time, with the values before
   and after.

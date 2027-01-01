@@ -98,7 +98,9 @@ fn commands(command: &clap::Command, path: &str) -> Vec<String> {
 pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
     let args = [&["hd"], args].concat();
     match crate::tests::parse(&args)?.command {
-        Command::Customer(command) => cli::customer(db, command).await,
+        Command::Customer(command) => {
+            cli::customer(db, command, &mut std::io::empty(), &mut std::io::sink()).await
+        }
         Command::Requester(command) => {
             cli::requester(db, command, &mut std::io::empty(), &mut Vec::new()).await
         }
@@ -177,6 +179,14 @@ const WALKED: &[Change] = &[
         "customer add NAME --domain --help-desk",
         &["Brightfield", "--domain", "brightfield.test"],
         &[("customer.created", "customer")],
+    )),
+    once(change(
+        "customer anonymise CUSTOMER --name",
+        &["Harbor Lane", "--name", "Harbor Lane"],
+        &[
+            ("customer.anonymising_began", "customer"),
+            ("customer.anonymised", "customer"),
+        ],
     )),
     once(change(
         "requester anonymise REQUESTER --name",
@@ -327,6 +337,12 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         .execute(&db)
         .await
         .unwrap();
+    let harbor = testing::customer(&db, "Harbor Lane").await;
+    sqlx::query("UPDATE customers SET offboarded_at = now() WHERE id = $1")
+        .bind(harbor)
+        .execute(&db)
+        .await
+        .unwrap();
     for change in WALKED {
         // Without what it takes, which `args` gives.
         let command: Vec<&str> = change
@@ -353,7 +369,15 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         let expected: Vec<(&str, &str, &str)> = change
             .leaves
             .iter()
-            .map(|(kind, concerned)| (*kind, "command_line", *concerned))
+            // That nothing is left of a customer is the core's to say, whoever asked for it.
+            .map(|(kind, concerned)| {
+                let core = *kind == "customer.anonymised";
+                (
+                    *kind,
+                    if core { "core" } else { "command_line" },
+                    *concerned,
+                )
+            })
             .collect();
         assert_eq!(told(&entries), expected, "{args:?}");
         for entry in &entries {

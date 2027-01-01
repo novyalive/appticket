@@ -39,6 +39,10 @@ person's. So the database keeps who had each address and when, also after it is 
 one more thing kept of them, which goes when they are anonymised. What may be somebody else's stays, and whoever
 anonymises is told where.
 
+A customer can have more tickets than one transaction should hold, so it takes several steps. What lets something
+new reach the customer goes in the first, with whether it may be done at all; from then on nobody stops it and
+nothing is added to it, as half of it is gone for good. What it is called goes in the last.
+
 ## Considered options
 
 - **Deleting tickets with their requester.** Simple to explain, but past statistics would change
@@ -58,6 +62,9 @@ anonymises is told where.
   while it was being numbered anew. It is a list to keep for good, as long as the mailbox, for a rare case.
 - **Remembering the addresses of who was anonymised**, to recognise them when they write again. It
   would keep the very data that was to go; they are a new requester.
+
+- **Remembering the names of a customer that was anonymised**, so that an add-on or an import that sends them
+  again is ignored. It would keep what was to go; the system that still has them is where to remove them.
 
 ## Consequences
 

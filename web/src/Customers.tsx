@@ -1,5 +1,6 @@
 import { useCallback, useId, useMemo, useRef, useState, type FormEvent } from 'react'
-import { requesterCalled } from './anonymised'
+import { AnonymiseCustomer } from './AnonymiseCustomer'
+import { nameShown, requesterCalled } from './anonymised'
 import {
   addDomain,
   addExternalReference,
@@ -106,7 +107,7 @@ export function Customers({ onSignedOut }: { onSignedOut: () => void }) {
                   // The name is the link; the rest of the row is a larger target for the mouse.
                   <tr key={c.id} className={c.offboarded_at ? 'offboarded' : ''} onClick={() => go(customerHref(c.id))}>
                     <td>
-                      <a href={customerHref(c.id)}>{c.name}</a>
+                      <a href={customerHref(c.id)}>{nameShown(t, c.name)}</a>
                       {c.is_help_desk && <> <Tag>{t('marker.helpDesk')}</Tag></>}
                       {c.offboarded_at && <> <Tag tone="ended">{t('marker.offboarded')}</Tag></>}
                     </td>
@@ -184,7 +185,7 @@ const tabLabel = {
 } as const satisfies Record<CustomerTab, Key>
 
 export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PageProps) {
-  const { t, rich, formatTime } = useI18n()
+  const { t, rich, formatDate, formatTime } = useI18n()
   const session = useSession()
   const { can } = session
   const load = useCallback(() => getCustomer(id), [id])
@@ -194,6 +195,9 @@ export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PagePro
     await reload()
     onChanged()
   }, [reload, onChanged])
+  // While it is being anonymised the page follows it to the end.
+  const underWay = Boolean(customer.data?.anonymising_since && !customer.data.anonymised_at)
+  usePoll((ownRefresh) => { if (underWay) void reload(ownRefresh) })
 
   const c = customer.data
   if (!c) {
@@ -204,6 +208,7 @@ export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PagePro
       </div>
     )
   }
+  const name = nameShown(t, c.name)
   // An offboarded customer's history stays as it was: nothing on this page changes it, until those
   // who manage customers bring it back. Otherwise the customer itself is changed by those who
   // manage customers, its assets and the services it uses by those who manage the catalog.
@@ -217,7 +222,7 @@ export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PagePro
   const partProps = { customer: c, readOnly, onChanged: changed, onSignedOut }
   return (
     <div className="page customer-page">
-      <PageHead back={{ href: customersHref, label: t('customer.back') }} title={c.name}
+      <PageHead back={{ href: customersHref, label: t('customer.back') }} title={name}
         line={<>
           {c.is_help_desk && <Tag>{t('marker.helpDesk')}</Tag>}
           {c.offboarded_at && <Tag tone="ended">{t('marker.offboarded')}</Tag>}
@@ -232,13 +237,13 @@ export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PagePro
         </>} />
       <Problem error={customer.error} />
       {/* What is said of the customer as a whole stays above the tabs, whichever is shown. */}
-      {c.offboarded_at && (
-        <p className="notice">{t('customer.offboardedNotice', { date: formatTime(c.offboarded_at) })}</p>
-      )}
-      {offboarded && offboards && (
+      {c.anonymised_at ? <p className="notice">{t('customer.anonymisedNotice', { date: formatDate(c.anonymised_at) })}</p>
+        : c.anonymising_since ? <p className="notice" role="status">{t('customer.anonymisingNotice', { date: formatTime(c.anonymising_since) })}</p>
+          : c.offboarded_at && <p className="notice">{t('customer.offboardedNotice', { date: formatTime(c.offboarded_at) })}</p>}
+      {offboarded && !c.anonymising_since && offboards && (
         <BringBack customer={c} onChanged={changed} onSignedOut={onSignedOut} />
       )}
-      <Tabs label={c.name}
+      <Tabs label={name}
         tabs={customerTabs.map((tab) => ({ href: customerHref(c.id, tab), label: t(tabLabel[tab]), current: tab === shown }))} />
       {/* Every part stays while the page is open, as when they were one under the other: what is
           typed in a form, or the details being edited, is still there after a look at another
@@ -248,6 +253,11 @@ export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PagePro
           <div>
             <CustomerDetails {...partProps} />
             {!offboarded && offboards && <Offboard customer={c} onChanged={changed} onSignedOut={onSignedOut} />}
+            {/* Never the help desk's own. */}
+            {!c.is_help_desk && canInstallationWide(session, 'personal_data.manage') && (
+              // Another once it is offboarded or brought back, which changes what is missing.
+              <AnonymiseCustomer key={c.offboarded_at} customer={c} onChanged={changed} onSignedOut={onSignedOut} />
+            )}
           </div>
           <div>
             <Domains {...partProps} />
@@ -786,12 +796,12 @@ function Sites({ customer: c, readOnly, onChanged, onSignedOut }: PartProps) {
             ) : (
               <tr key={s.id} className={s.retired_at ? 'retired' : ''}>
                 <td>
-                  {s.name}
+                  {nameShown(t, s.name)}
                   {s.retired_at && (
                     <> <Tag tone="ended">{t('sites.retired', { date: formatTime(s.retired_at) })}</Tag></>
                   )}
                 </td>
-                <td>{s.address}</td>
+                <td>{c.anonymised_at ? none : s.address}</td>
                 <td className="row-actions">
                   {!readOnly && (
                     <>

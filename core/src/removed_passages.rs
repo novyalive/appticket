@@ -47,10 +47,11 @@ impl<'a> From<&'a str> for Text<'a> {
 impl Text<'_> {
     /// Holds the ticket, so that a removal under way ends before, and refuses the text when it was begun
     /// before a passage was removed there: it may have the passage still, and would bring it back. Nothing
-    /// is written on an anonymised ticket.
+    /// is written on an anonymised ticket, nor on one of a customer that is being anonymised.
     pub async fn hold_for(&self, tx: &mut Transaction<'_, Postgres>, ticket: Uuid) -> Result<()> {
         let (now, anonymised): (i32, bool) = sqlx::query_as(
-            "SELECT removals, anonymised_at IS NOT NULL FROM tickets WHERE id = $1 FOR KEY SHARE",
+            "SELECT t.removals, coalesce(t.anonymised_at, c.anonymising_since) IS NOT NULL
+             FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.id = $1 FOR KEY SHARE OF t",
         )
         .bind(ticket)
         .fetch_optional(&mut **tx)

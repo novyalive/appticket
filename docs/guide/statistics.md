@@ -45,7 +45,8 @@ page, with what became of the ticket since.
 - An apostrophe stands before each `=`, `+`, `-` or `@` that would start a cell in a title or a name,
   so that a spreadsheet reads a text and not a formula.
 - Where the title of an [anonymised ticket](tickets.md#anonymised-tickets) was, it says that the ticket is
-  anonymised and since which day, in your language.
+  anonymised and since which day, in your language. An anonymised customer and its assets have a
+  name with a number there, in your language too.
 
 **No file has a ticket's assignee beside its times.** Made without the filter on an agent, it has the
 times and no column for the assignee, whoever makes it and whether figures per agent are on or off.

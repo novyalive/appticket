@@ -8,6 +8,7 @@
 // read of the ticket's; an asset with its details open asks for its other tickets besides. Under
 // them an agent whose role allows it links another, and each card unlinks its own.
 import { useCallback, useId, useRef, useState, type FormEvent } from 'react'
+import { nameShown } from './anonymised'
 import {
   getTicketAssetLiveDetails,
   linkTicketAsset,
@@ -249,7 +250,7 @@ function TicketAsset({ linked, asset: a, live, now, ticketNumber, unlinking, onU
     ...opener,
     open: (assetId, addon, view) => opener.open(assetId, addon, view, ticketNumber).finally(() => void onAttempted()),
   }
-  const name = a?.name ?? linked.name
+  const name = nameShown(t, a?.name ?? linked.name)
 
   return (
     <Card label={name} className="context-asset">
@@ -261,7 +262,7 @@ function TicketAsset({ linked, asset: a, live, now, ticketNumber, unlinking, onU
         <p>
           {[
             a?.kind ?? linked.kind,
-            a?.at_site?.name,
+            a?.at_site && nameShown(t, a.at_site.name),
             a?.holder && t('ticketAssets.heldBy', { holder: requesterLabel(t, a.holder.name, a.holder.address) }),
           ].filter(Boolean).join(', ')}
         </p>

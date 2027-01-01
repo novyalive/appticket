@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { afterFailure, bothToCheck, canBeAnonymised, forgetToCheck, isTheName, keepToCheck, keptToCheck, nothingToCheck, surelyNotDone } from './anonymising'
-import { Refused, Unauthorized, type AnonymisingConcerns, type AnonymisingPreview } from './api/client'
+import { afterFailure, bothToCheck, canBeAnonymised, customerCanBeAnonymised, doneSince, forgetToCheck, isTheName, keepToCheck, keptToCheck, nothingToCheck, surelyNotDone } from './anonymising'
+import { Refused, Unauthorized, type AnonymisingConcerns, type AnonymisingPreview, type CustomerAnonymisingPreview } from './api/client'
 
 const concerns: AnonymisingConcerns = {
   tickets: 2, messages: 9, notes: 1, on_tickets_of_others: [], waiting_in_the_inbox: 1, not_sent: 0,
@@ -26,6 +26,28 @@ describe('a requester', () => {
 
   it('is not anonymised twice', () => {
     expect(canBeAnonymised({ ...preview, anonymised_at: '2027-01-02T10:00:00Z' })).toBe(false)
+  })
+})
+
+describe('a customer', () => {
+  const customer: CustomerAnonymisingPreview = {
+    name: 'Brightfield', is_help_desk: false, offboarded_at: '2027-01-02T09:00:00Z', anonymising_since: null, anonymised_at: null,
+    not_closed: [], nested_in_others: [],
+    concerns: { ...concerns, requesters: 3, not_departed: 1, sites: 2, assets: 4, domains: 1, external_references: 1 },
+  }
+
+  it('is anonymised once offboarded, with every ticket closed and no name of it in those of another', () => {
+    expect(customerCanBeAnonymised(customer)).toBe(true)
+    for (const missing of [{ offboarded_at: null }, { not_closed: [7] }, { nested_in_others: ['Brightfield HQ'] }, { is_help_desk: true }]) {
+      expect(customerCanBeAnonymised({ ...customer, ...missing }), JSON.stringify(missing)).toBe(false)
+    }
+  })
+
+  it('cannot be stopped nor asked for again from when it begins', () => {
+    const begun = { ...customer, anonymising_since: '2027-01-02T10:00:00Z' }
+    expect(doneSince(customer)).toBeNull()
+    expect(doneSince(begun)).toBe('2027-01-02T10:00:00Z')
+    expect(customerCanBeAnonymised(begun)).toBe(false)
   })
 })
 

@@ -126,6 +126,10 @@ the one before may not run on the database they leave: going back then means res
   nobody. From then on the database keeps who had each e-mail address and when, also once it is removed from a
   requester, to tell whose a message is when they are anonymised. Of the time before, it knows
   [only a part](deploy.md#anonymising-a-requester).
+- They can also [anonymise an offboarded customer](guide/personal-data.md#anonymising-a-customer) with its requesters,
+  tickets, sites and assets, from its page or with [`hd customer anonymise`](deploy.md#anonymising-a-customer). It cannot
+  be undone. From the upgrade on, no customer can be given by hand, or by an import, a name such as
+  `Anonymised customer 1`.
 - **Closed tickets and departed requesters can be anonymised by themselves** once a retention time has passed,
   12 months unless changed. **It is off after the upgrade, and nothing is anonymised until somebody turns it
   on:** who has the permission to manage personal data and access to all customers, in Administration,
@@ -188,8 +192,14 @@ the one before may not run on the database they leave: going back then means res
   `POST /api/requesters/{id}/anonymise` does it, given their name and what the preview said. When that is no
   longer so it is refused (409) with the `code` `anonymising_changed`, and with `already_anonymised` when they
   are anonymised already. Both need the permission `personal_data.manage` and access to all customers.
+- `GET /api/customers/{id}/anonymising-preview` says what anonymising a customer concerns, and
+  `POST /api/customers/{id}/anonymise` begins it, given its name and what the preview said: it answers 202, as the core
+  goes on by itself, and is refused as that of a requester. A customer, also in lists, has `anonymising_since` from when
+  it begins and `anonymised_at` from when nothing is left. It is then named `Anonymised customer` with a number, its
+  sites `Anonymised site` and its assets `Anonymised asset`, in English; the CSV file of the statistics has them in
+  its language.
 - A note, a message, a draft or a proposal on an anonymised ticket, and a change to an anonymised requester, are
-  refused (409).
+  refused (409). So is any change to a customer from when its anonymising begins.
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.
 - `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
   name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission

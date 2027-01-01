@@ -1,5 +1,6 @@
 // What the statistics page says in words: its period, the filters in force, how a figure changed
 // against the period before, the days, weeks or months a chart goes by, and why a period cannot be asked for.
+import { nameShown } from './anonymised'
 import type {
   StatisticsFigure, StatisticsOpenOfAge, StatisticsOverview, StatisticsShare, StatisticsInboxMessages, StatisticsInboxMessagesFigure,
   StatisticsTicketsInBucket, StatisticsTicketsOverTime,
@@ -28,7 +29,7 @@ export interface FilterNames {
 /** The filters in force, as they go on from the period: "customer Brightfield, priority High". */
 export function filterWords(filters: StatisticsFilters, names: FilterNames, { t }: Pick<I18n, 't'>): string {
   const words = [
-    filters.customer && t('statistics.withCustomer', { name: names.customer ?? '…' }),
+    filters.customer && t('statistics.withCustomer', { name: names.customer === null ? '…' : nameShown(t, names.customer) }),
     filters.topic && t('statistics.withTopic', { name: names.topic ?? '…' }),
     filters.priority && t('statistics.withPriority', { name: t(`priority.${filters.priority}`) }),
     filters.origin && t('statistics.withOrigin', { name: t(`statistics.origin.${filters.origin}`) }),

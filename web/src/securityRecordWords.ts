@@ -2,6 +2,7 @@
 // recordedSettingWords.ts, what happened to customers, requesters, sites, assets and services in
 // recordedChangeWords.ts, what was done on a ticket in ticketWorkWords.ts, and how the product runs in
 // operationWords.ts. The API and this code go on calling the whole record by its first category, security.
+import { nameShown } from './anonymised'
 import type { RecordCategory, SecurityRecordEntry, SyslogSeverity } from './api/client'
 import type { I18n } from './i18n/translate'
 import type { components } from './api/schema'
@@ -84,6 +85,8 @@ const subjects = {
   'customer.reference_removed': 'customers',
   'customer.offboarded': 'customers',
   'customer.brought_back': 'customers',
+  'customer.anonymising_began': 'personalData',
+  'customer.anonymised': 'personalData',
   'requester.created': 'requesters',
   'requester.edited': 'requesters',
   'requester.address_added': 'requesters',
@@ -427,7 +430,7 @@ function accessWords(t: T, access: Values['customer_access'], customers: Securit
 
 /** The customers `ids` by the names they have now, those no longer there by how many they are. */
 export function customerWords(t: T, ids: string[], customers: SecurityRecordEntry['customers']): string {
-  const names = customers.filter((customer) => ids.includes(customer.id)).map((customer) => customer.name)
+  const names = customers.filter((customer) => ids.includes(customer.id)).map((customer) => nameShown(t, customer.name))
   const gone = ids.length - names.length
   if (gone > 0) names.push(t('securityRecord.customersGone', { count: gone }))
   return names.length ? names.join(', ') : t('securityRecord.noCustomer')

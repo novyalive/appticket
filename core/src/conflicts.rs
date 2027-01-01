@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
@@ -122,6 +122,26 @@ pub async fn replace(db: &PgPool, addon: &str, conflicts: Vec<ReportedConflict>)
         Err(e) => return Err(e.into()),
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Removes the conflicts whose sentence has one of `words`, in any language and ignoring case: the add-on reports
+/// again those there still are.
+pub(crate) async fn forget_those_with(
+    tx: &mut Transaction<'_, Postgres>,
+    words: &[String],
+) -> Result<()> {
+    sqlx::query("SELECT 1 FROM conflict_lists ORDER BY addon FOR UPDATE")
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "DELETE FROM reported_conflicts c
+         WHERE EXISTS (SELECT 1 FROM jsonb_each_text(c.sentence) AS said (language, text)
+                       JOIN unnest($1::text[]) AS word ON strpos(lower(said.text), lower(word)) > 0)",
+    )
+    .bind(words)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

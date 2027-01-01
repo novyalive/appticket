@@ -1,7 +1,7 @@
 // How an entry of the record tells of a change to a customer, a requester, a site, an asset or a service, of an
 // import and of what an add-on changed of its assets. The core keeps identifiers and the names of the fields
 // only, never what they hold, and gives with each entry what they are called now.
-import { requesterCalled } from './anonymised'
+import { nameShown, requesterCalled } from './anonymised'
 import type { SecurityRecordEntry } from './api/client'
 import type { I18n } from './i18n/translate'
 import { customerWords, valueWords } from './securityRecordWords'
@@ -37,6 +37,10 @@ interface Values extends Counts {
 
 const told = new Set<SecurityRecordEntry['concerns']>(['customer', 'requester', 'site', 'asset', 'service', 'import'])
 
+/** What it is called now; null for a requester without a name. Only those give `anonymised_at`. */
+const nameNow = (words: Pick<I18n, 't' | 'formatDate'>, it: Mentioned) =>
+  (it.anonymised_at ? requesterCalled(words, it) : it.name ? nameShown(words.t, it.name) : null)
+
 /** What stands under such an entry, a line each; nothing for the others. */
 export function changeWords(words: Pick<I18n, 't' | 'formatTime' | 'formatDate'>, entry: SecurityRecordEntry): string[] {
   const { t, formatTime } = words
@@ -47,7 +51,7 @@ export function changeWords(words: Pick<I18n, 't' | 'formatTime' | 'formatDate'>
   const lines: string[] = []
   const value = (what: string, is: string | undefined) => lines.push(...valueWords(t, what, undefined, is))
   /** By the name of now, with what became of it since. */
-  const called = (it: Mentioned) => [it.anonymised_at ? requesterCalled(words, it) : it.name, it.became && t(`securityRecord.changed.since.${it.became}`)].filter(Boolean).join(', ')
+  const called = (it: Mentioned) => [nameNow(words, it), it.became && t(`securityRecord.changed.since.${it.became}`)].filter(Boolean).join(', ')
   const find = (id: string) => mentioned.find((one) => one.id === id)
 
   if (now.fields) {
@@ -97,7 +101,7 @@ export function concernedNowWords(
   if (!concerns_id || !told.has(concerns)) return { name: null, about: [] }
   const it = mentioned.find(({ id }) => id === concerns_id)
   if (!it) return { name: null, about: [t('securityRecord.changed.gone')] }
-  const about = it.customer_name ? [t('securityRecord.changed.of', { customer: it.customer_name })] : []
+  const about = it.customer_name ? [t('securityRecord.changed.of', { customer: nameShown(t, it.customer_name) })] : []
   switch (it.became) {
     case 'offboarded': about.push(t('marker.offboarded')); break
     case 'departed': about.push(t('marker.departed')); break
@@ -105,5 +109,5 @@ export function concernedNowWords(
     // In a language with genders a site is of another than an asset or a service.
     case 'retired': about.push(t(concerns === 'site' ? 'securityRecord.changed.siteRetired' : 'marker.retired')); break
   }
-  return { name: it.anonymised_at ? requesterCalled(words, it) : it.name ?? null, about }
+  return { name: nameNow(words, it), about }
 }

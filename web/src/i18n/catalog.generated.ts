@@ -258,6 +258,9 @@ export interface Messages {
   "marker.departedFrom": { plural: false; placeholders: "customer"; tags: never }
   "anonymised.ticket": { plural: false; placeholders: "date"; tags: never }
   "anonymised.requester": { plural: false; placeholders: "date"; tags: never }
+  "anonymised.customer": { plural: false; placeholders: "number"; tags: never }
+  "anonymised.site": { plural: false; placeholders: "number"; tags: never }
+  "anonymised.asset": { plural: false; placeholders: "number"; tags: never }
   "anonymised.someone": { plural: false; placeholders: never; tags: never }
   "anonymised.address": { plural: false; placeholders: never; tags: never }
   "anonymised.text": { plural: false; placeholders: "date"; tags: never }
@@ -585,6 +588,31 @@ export interface Messages {
   "anonymising.checkTitle": { plural: false; placeholders: never; tags: never }
   "anonymising.toCheck": { plural: false; placeholders: never; tags: never }
   "anonymising.keptHere": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerHint": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerActive": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerNotClosed": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerNested": { plural: true; placeholders: "count" | "names"; tags: never }
+  "anonymising.customerWho": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerDomains": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerReferences": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerRequesters": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerNotDeparted": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerSites": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerAssets": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerTickets": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerMessages": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerNotes": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerStays": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerOnOthers": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerTitles": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerUnclear": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerUnclearElsewhere": { plural: true; placeholders: "count"; tags: never }
+  "anonymising.customerNobody": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerType": { plural: false; placeholders: "shown"; tags: "name" }
+  "anonymising.customerBegun": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerGoesOn": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerToCheck": { plural: false; placeholders: never; tags: never }
+  "anonymising.customerKeptHere": { plural: false; placeholders: never; tags: never }
   "removedPassage.mark": { plural: false; placeholders: never; tags: never }
   "removedPassage.what": { plural: false; placeholders: never; tags: never }
   "removedPassage.offer": { plural: false; placeholders: never; tags: never }
@@ -894,6 +922,8 @@ export interface Messages {
   "customer.notesHint": { plural: false; placeholders: never; tags: never }
   "customer.edit": { plural: false; placeholders: never; tags: never }
   "customer.offboardedNotice": { plural: false; placeholders: "date"; tags: never }
+  "customer.anonymisingNotice": { plural: false; placeholders: "date"; tags: never }
+  "customer.anonymisedNotice": { plural: false; placeholders: "date"; tags: never }
   "customer.activeTicketCount": { plural: true; placeholders: "count"; tags: never }
   "customer.requesterCount": { plural: true; placeholders: "count"; tags: never }
   "customer.countLine": { plural: false; placeholders: "requesters" | "tickets"; tags: "link" }
@@ -1963,6 +1993,8 @@ export interface Messages {
   "securityRecord.kind.customer.reference_removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.customer.offboarded": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.customer.brought_back": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.anonymising_began": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.customer.anonymised": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.created": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.edited": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.requester.address_added": { plural: false; placeholders: never; tags: never }

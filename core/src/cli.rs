@@ -31,20 +31,40 @@ pub enum CustomerCommand {
     },
     /// List customers.
     List,
+    /// Anonymise an offboarded customer with all its requesters and its tickets, which have to be closed: what it
+    /// is called, its details, sites and assets, who its requesters were and every text of its tickets go for good.
+    /// It shows first what goes and what stays, and asks for the name. Should it be interrupted once it began, the
+    /// core goes on, and so does this command.
+    Anonymise {
+        /// The customer's name, or its identifier.
+        customer: String,
+        /// Its name, to confirm it without being asked.
+        #[arg(long)]
+        name: Option<String>,
+    },
 }
 
-pub async fn customer(db: &PgPool, command: CustomerCommand) -> anyhow::Result<()> {
+pub async fn customer(
+    db: &PgPool,
+    command: CustomerCommand,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
     match command {
+        CustomerCommand::Anonymise { customer, name } => {
+            anonymise_customer(db, &customer, name, input, out).await
+        }
         CustomerCommand::Add {
             name,
             domains,
             help_desk,
         } => {
+            let name = crate::customers::clean_name(&name).map_err(|e| anyhow::anyhow!("{e}"))?;
             let mut tx = db.begin().await?;
             let id = Uuid::new_v4();
             sqlx::query("INSERT INTO customers (id, name, is_help_desk) VALUES ($1, $2, $3)")
                 .bind(id)
-                .bind(name.trim())
+                .bind(name)
                 .bind(help_desk)
                 .execute(&mut *tx)
                 .await
@@ -165,6 +185,69 @@ pub async fn personal_data(
 }
 
 /// `hd requester`, which reads the name that confirms it from `input`.
+async fn anonymise_customer(
+    db: &PgPool,
+    named: &str,
+    name: Option<String>,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    use crate::anonymising::customers;
+    let fail = |e: crate::error::Error| match e {
+        crate::error::Error::NotFound(_) => {
+            anyhow::anyhow!("customer not found: give its name or its identifier")
+        }
+        e => anyhow::anyhow!("{e}"),
+    };
+    let id = customers::named(db, named).await.map_err(fail)?;
+    let extent = customers::extent(db, id).await.map_err(fail)?;
+    if let Some(since) = extent.anonymised_at {
+        let since = since.date();
+        writeln!(out, "already anonymised, on {since}: nothing was changed")?;
+        return Ok(());
+    }
+    if extent.anonymising_since.is_none() {
+        extent.require_ready().map_err(fail)?;
+        writeln!(out, "{extent}")?;
+        let name = match name {
+            Some(name) => name,
+            None => typed_name(input, out, "its")?,
+        };
+        customers::begin(db, Recording::command_line(), id, &name, None)
+            .await
+            .map_err(fail)?;
+    }
+    writeln!(out, "under way: nothing can be added to it any more")?;
+    out.flush()?;
+    let (clock, mut rounds) = (crate::clock::Clock::system(), Default::default());
+    if !customers::finish_or_tell(db, &clock, id, &mut rounds).await {
+        anyhow::bail!(
+            "something of it is left, as the log says: the core goes on by itself, and so does this command when \
+             it is run again"
+        );
+    }
+    writeln!(out, "anonymised")?;
+    Ok(())
+}
+
+/// Asks for the name that confirms what cannot be undone, and reads it.
+fn typed_name(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    whose: &str,
+) -> anyhow::Result<String> {
+    write!(out, "This cannot be undone. To go on, type {whose} name: ")?;
+    out.flush()?;
+    let mut typed = String::new();
+    if input.read_line(&mut typed).context("reading the name")? == 0 {
+        anyhow::bail!(
+            "nobody can type the name here: run the command in a terminal, or give the name with \
+             --name; nothing was changed"
+        );
+    }
+    Ok(typed)
+}
+
 pub async fn requester(
     db: &PgPool,
     command: RequesterCommand,
@@ -194,18 +277,7 @@ pub async fn requester(
     writeln!(out, "{extent}")?;
     let name = match name {
         Some(name) => name,
-        None => {
-            write!(out, "This cannot be undone. To go on, type their name: ")?;
-            out.flush()?;
-            let mut typed = String::new();
-            if input.read_line(&mut typed).context("reading the name")? == 0 {
-                anyhow::bail!(
-                    "nobody can type the name here: run the command in a terminal, or give the name with \
-                     --name; nothing was changed"
-                );
-            }
-            typed
-        }
+        None => typed_name(input, out, "their")?,
     };
     let done = crate::anonymising::requester(db, Recording::command_line(), id, &name, None)
         .await

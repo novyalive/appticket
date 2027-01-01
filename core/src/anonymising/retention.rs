@@ -10,6 +10,9 @@
 //!
 //! What the database refuses to empty holds up nothing else: a batch it refuses is tried again in smaller parts,
 //! down to the one that is left aside.
+//!
+//! The tickets and the requesters of a customer being anonymised ([`super::customers`]) go by the same batches,
+//! whatever the switch and the time say.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -22,7 +25,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::actor::Actor;
-use crate::advisory_locks::{ANONYMISING_BY_TIME, try_the_turn};
+use crate::advisory_locks::{ANONYMISING_BY_TIME, take_the_turn, try_the_turn};
 use crate::clock::Clock;
 use crate::error::{Error, Result, crossed_another_change, rule};
 use crate::roles::Permission;
@@ -408,6 +411,34 @@ pub struct AnonymisedByTime {
     pub requesters: i64,
 }
 
+/// Whose tickets and requesters a run anonymises.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Whose {
+    /// Those whose retention time has passed, while it is switched on.
+    PastTheirTime,
+    /// All of a customer that is being anonymised.
+    Customer(Uuid),
+}
+
+impl Whose {
+    fn customer(self) -> Option<Uuid> {
+        match self {
+            Whose::PastTheirTime => None,
+            Whose::Customer(id) => Some(id),
+        }
+    }
+}
+
+/// As the log has it, after "tickets and requesters".
+impl fmt::Display for Whose {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Whose::PastTheirTime => "past their retention time",
+            Whose::Customer(_) => "of a customer being anonymised",
+        })
+    }
+}
+
 /// What a batch is to anonymise: tickets or, once none is left, requesters.
 #[derive(Debug)]
 struct Due {
@@ -474,22 +505,38 @@ fn of_the_database(error: &Error) -> Option<&dyn sqlx::error::DatabaseError> {
     }
 }
 
-/// Anonymises the closed tickets and the departed requesters whose retention time has passed, a batch at a
-/// time, while it is switched on: what was done stays so when a later batch fails or the core stops, and the
-/// next call goes on from there. A failure is only logged. One core does this at a time: one that comes upon
-/// another's batch leaves the rest to it, and the entry of the record too.
+/// Anonymises the closed tickets and the departed requesters whose retention time has passed, while it is switched
+/// on ([`anonymise_all`]), and writes the entry of how many they were. One core does this at a time: one that comes
+/// upon another's batch leaves the rest to it, and the entry too.
+pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
+    if !anonymise_all(db, clock, rounds, Whose::PastTheirTime).await {
+        return;
+    }
+    if let Err(error) = tell_of_the_anonymised(db, clock).await {
+        tracing::warn!(%error, "recording how many tickets and requesters were anonymised failed: trying again later");
+    }
+}
+
+/// Anonymises the tickets and the requesters of `whose`, a batch at a time: what was done stays so when a later batch
+/// fails or the core stops, and the next call goes on from there. A failure is only logged. Whether it had its turn.
 ///
 /// Of a batch that the database refuses the first half is tried, and so on, which finds the first that it refuses:
 /// that one is left aside, and the others go on. When it refuses them all, the tickets do not keep the requesters
 /// from their turn, and the next round is not a minute later but after a [`PAUSE`].
-pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
+pub(super) async fn anonymise_all(
+    db: &PgPool,
+    clock: &Clock,
+    rounds: &mut Rounds,
+    whose: Whose,
+) -> bool {
     let now = clock.now();
+    let customer = whose.customer().map(tracing::field::display);
     // Not when the clock was put back since.
     if rounds
         .paused_at
         .is_some_and(|since| (since..since + PAUSE).contains(&now))
     {
-        return;
+        return false;
     }
     rounds.paused_at = None;
     rounds
@@ -502,7 +549,7 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
     let ended = loop {
         let at_most = among.map_or(i64::MAX, |among| (among / 2).max(1));
         let with_tickets = tickets_aside < LEFT_ASIDE_AT_ONCE;
-        let batch = anonymise_batch(db, clock, rounds, with_tickets, at_most).await;
+        let batch = anonymise_batch(db, clock, rounds, whose, with_tickets, at_most).await;
         changed = if matches!(batch, Ok(Batch::Changed)) {
             changed + 1
         } else {
@@ -526,7 +573,7 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
                         .chain(&due.requesters)
                         .map(|id| (*id, now)),
                 );
-                tell_of_the_refused(db, &due, &refusal).await;
+                tell_of_the_refused(db, whose, &due, &refusal).await;
                 tickets_aside += due.tickets.len();
                 requesters_aside += due.requesters.len();
                 if requesters_aside == LEFT_ASIDE_AT_ONCE {
@@ -538,9 +585,10 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
     };
     if done != AnonymisedByTime::default() {
         tracing::info!(
+            customer,
             tickets = done.tickets,
             requesters = done.requesters,
-            "anonymised tickets and requesters past their retention time"
+            "anonymised tickets and requesters {whose}"
         );
     }
     if (tickets_aside == LEFT_ASIDE_AT_ONCE && done.tickets == 0)
@@ -548,6 +596,7 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
     {
         rounds.paused_at = Some(now);
         tracing::warn!(
+            customer,
             "every ticket or every requester that was to be anonymised was refused by the database: trying again in an hour"
         );
     }
@@ -557,8 +606,9 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
         rounds.held += 1;
         if rounds.held == HELD_ROUNDS {
             tracing::warn!(
-                "nothing past its retention time was anonymised in the last {HELD_ROUNDS} rounds, as a ticket or a \
-                 requester is held by something else, such as a message being sent: trying again every minute"
+                customer,
+                "no tickets and requesters {whose} were anonymised in the last {HELD_ROUNDS} rounds, as a ticket or a \
+                 requester is held by something else, such as a message being sent: trying again at every round"
             );
         }
     }
@@ -570,7 +620,7 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
         );
     }
     match ended {
-        Ok(Batch::AnothersTurn) => return,
+        Ok(Batch::AnothersTurn) => return false,
         Ok(ended) => {
             rounds.told_it_waits = waits;
             if !matches!(ended, Batch::Held) {
@@ -578,16 +628,19 @@ pub async fn anonymise_past(db: &PgPool, clock: &Clock, rounds: &mut Rounds) {
             }
         }
         Err(error) => {
-            tracing::warn!(%error, "anonymising tickets and requesters past their retention time failed: trying again later");
+            tracing::warn!(customer, %error, "anonymising tickets and requesters {whose} failed: trying again later");
         }
     }
-    if let Err(error) = tell_of_the_anonymised(db, clock).await {
-        tracing::warn!(%error, "recording how many tickets and requesters were anonymised failed: trying again later");
-    }
+    true
 }
 
 /// Says in the log which ticket or requester, the only one of `due`, is left aside for now.
-async fn tell_of_the_refused(db: &PgPool, due: &Due, Refusal { code, constraint }: &Refusal) {
+async fn tell_of_the_refused(
+    db: &PgPool,
+    whose: Whose,
+    due: &Due,
+    Refusal { code, constraint }: &Refusal,
+) {
     let ticket: Option<i64> = sqlx::query_scalar("SELECT number FROM tickets WHERE id = ANY($1)")
         .bind(&due.tickets)
         .fetch_optional(db)
@@ -600,80 +653,35 @@ async fn tell_of_the_refused(db: &PgPool, due: &Due, Refusal { code, constraint 
         requester,
         code,
         constraint,
-        "the database refused to anonymise a ticket or a requester past their retention time: going on with the \
-         others, and trying it again in a day"
+        "the database refused to anonymise one of the tickets and requesters {whose}: going on with the others, and \
+         trying it again in a day"
     );
 }
 
-/// Anonymises the closed tickets that are first to have passed their time or, once none is left or not
+/// Anonymises the closed tickets of `whose` that were closed first or, once none is left or not
 /// `with_tickets`, the requesters, `at_most` so many, with their count in the same transaction. Those that `rounds`
 /// leaves aside are left out, and so are the requesters of tickets that are still to go.
 async fn anonymise_batch(
     db: &PgPool,
     clock: &Clock,
     rounds: &Rounds,
+    whose: Whose,
     with_tickets: bool,
     at_most: i64,
 ) -> Result<Batch> {
     let mut tx = db.begin().await?;
-    if !try_the_turn(&mut tx, ANONYMISING_BY_TIME).await? {
-        return Ok(Batch::AnothersTurn);
-    }
-    let (on, months): (bool, i32) =
-        sqlx::query_as("SELECT anonymises, months FROM personal_data_retention FOR UPDATE")
-            .fetch_one(&mut *tx)
-            .await?;
-    if !on {
-        return Ok(Batch::NothingLeft);
-    }
-    let now = clock.now();
-    let left_aside: Vec<Uuid> = rounds.left_aside.keys().copied().collect();
-    let mut first = async |query: &'static str, at_once: i64| -> sqlx::Result<Vec<Uuid>> {
-        sqlx::query_scalar(query)
-            .bind(months)
-            .bind(now)
-            .bind(at_once.min(at_most))
-            .bind(&left_aside)
-            .persistent(false)
-            .fetch_all(&mut *tx)
-            .await
+    let found = match whose {
+        Whose::PastTheirTime => {
+            past_their_time(&mut tx, clock, rounds, with_tickets, at_most).await?
+        }
+        Whose::Customer(id) => of_a_customer(&mut tx, id, rounds, with_tickets, at_most).await?,
     };
-    let tickets = if with_tickets {
-        let tickets = concat!(
-            "SELECT t.id FROM tickets t WHERE ",
-            due_ticket!(),
-            " AND t.id <> ALL($4) ORDER BY t.turn_since LIMIT $3"
-        );
-        first(tickets, TICKETS_AT_ONCE).await?
-    } else {
-        Vec::new()
+    let (due, still_due) = match found {
+        Ok(found) => found,
+        Err(ended) => return Ok(ended),
     };
-    let requesters = if tickets.is_empty() {
-        let requesters = concat!(
-            "SELECT r.id FROM requesters r WHERE ",
-            due_requester!(),
-            " AND r.id <> ALL($4)
-              AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.requester_id = r.id AND t.anonymised_at IS NULL)
-              ORDER BY r.departed_at LIMIT $3"
-        );
-        first(requesters, REQUESTERS_AT_ONCE).await?
-    } else {
-        Vec::new()
-    };
-    let due = Due {
-        tickets,
-        requesters,
-    };
-    if due.count() == 0 {
-        return Ok(Batch::NothingLeft);
-    }
-    // Only now: it may read every ticket, and most rounds have nothing to do.
-    let waits = concat!("SELECT ", waits!(), " FROM personal_data_retention");
-    if sqlx::query_scalar(waits).fetch_one(&mut *tx).await? {
-        return Ok(Batch::Waits);
-    }
     sqlx::query(WAIT_FOR_OTHERS).execute(&mut *tx).await?;
-    let done = match anonymise_due(&mut tx, &due, months, now).await {
+    let done = match anonymise_due(&mut tx, &due, still_due, clock.now()).await {
         Ok(Some(batch)) => tx.commit().await.map(|()| Some(batch)).map_err(Error::from),
         nothing => {
             // Waited for, as it ends the turn: the next batch would take it for another core's.
@@ -703,12 +711,140 @@ async fn anonymise_batch(
     }
 }
 
+/// What a batch looks at again once it holds what it anonymises.
+#[derive(Debug, Clone, Copy)]
+enum StillDue {
+    /// That their retention time, in months, has passed.
+    AfterMonths(i32),
+    /// That they are of the customer being anonymised.
+    OfCustomer(Uuid),
+}
+
+/// The next batch of those past their retention time, or why there is none. It takes the turn, and holds the switch
+/// and the time.
+async fn past_their_time(
+    tx: &mut Transaction<'_, Postgres>,
+    clock: &Clock,
+    rounds: &Rounds,
+    with_tickets: bool,
+    at_most: i64,
+) -> Result<std::result::Result<(Due, StillDue), Batch>> {
+    if !try_the_turn(&mut *tx, ANONYMISING_BY_TIME).await? {
+        return Ok(Err(Batch::AnothersTurn));
+    }
+    let (on, months): (bool, i32) =
+        sqlx::query_as("SELECT anonymises, months FROM personal_data_retention FOR UPDATE")
+            .fetch_one(&mut **tx)
+            .await?;
+    if !on {
+        return Ok(Err(Batch::NothingLeft));
+    }
+    let now = clock.now();
+    let left_aside: Vec<Uuid> = rounds.left_aside.keys().copied().collect();
+    let mut first = async |query: &'static str, at_once: i64| -> sqlx::Result<Vec<Uuid>> {
+        sqlx::query_scalar(query)
+            .bind(months)
+            .bind(now)
+            .bind(at_once.min(at_most))
+            .bind(&left_aside)
+            .persistent(false)
+            .fetch_all(&mut **tx)
+            .await
+    };
+    let tickets = if with_tickets {
+        let tickets = concat!(
+            "SELECT t.id FROM tickets t WHERE ",
+            due_ticket!(),
+            " AND t.id <> ALL($4) ORDER BY t.turn_since LIMIT $3"
+        );
+        first(tickets, TICKETS_AT_ONCE).await?
+    } else {
+        Vec::new()
+    };
+    let requesters = if tickets.is_empty() {
+        let requesters = concat!(
+            "SELECT r.id FROM requesters r WHERE ",
+            due_requester!(),
+            " AND r.id <> ALL($4)
+              AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.requester_id = r.id AND t.anonymised_at IS NULL)
+              ORDER BY r.departed_at LIMIT $3"
+        );
+        first(requesters, REQUESTERS_AT_ONCE).await?
+    } else {
+        Vec::new()
+    };
+    let due = Due {
+        tickets,
+        requesters,
+    };
+    if due.count() == 0 {
+        return Ok(Err(Batch::NothingLeft));
+    }
+    // Only now: it may read every ticket, and most rounds have nothing to do.
+    let waits = concat!("SELECT ", waits!(), " FROM personal_data_retention");
+    if sqlx::query_scalar(waits).fetch_one(&mut **tx).await? {
+        return Ok(Err(Batch::Waits));
+    }
+    Ok(Ok((due, StillDue::AfterMonths(months))))
+}
+
+/// The next batch of the tickets, and then of the requesters, of the customer `id`, which is being anonymised, or why
+/// there is none. It waits for the turn, and no batch holds it for long.
+async fn of_a_customer(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    rounds: &Rounds,
+    with_tickets: bool,
+    at_most: i64,
+) -> Result<std::result::Result<(Due, StillDue), Batch>> {
+    take_the_turn(&mut *tx, ANONYMISING_BY_TIME).await?;
+    let left_aside: Vec<Uuid> = rounds.left_aside.keys().copied().collect();
+    let mut first = async |query: &'static str, at_once: i64| -> sqlx::Result<Vec<Uuid>> {
+        sqlx::query_scalar(query)
+            .bind(id)
+            .bind(at_once.min(at_most))
+            .bind(&left_aside)
+            .fetch_all(&mut **tx)
+            .await
+    };
+    let tickets = if with_tickets {
+        first(
+            "SELECT id FROM tickets WHERE customer_id = $1 AND anonymised_at IS NULL AND id <> ALL($3)
+             ORDER BY turn_since LIMIT $2",
+            TICKETS_AT_ONCE,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let requesters = if tickets.is_empty() {
+        first(
+            "SELECT r.id FROM requesters r
+             WHERE r.customer_id = $1 AND r.anonymised_at IS NULL AND r.id <> ALL($3)
+               AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.requester_id = r.id AND t.anonymised_at IS NULL)
+             ORDER BY r.created_at LIMIT $2",
+            REQUESTERS_AT_ONCE,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let due = Due {
+        tickets,
+        requesters,
+    };
+    if due.count() == 0 {
+        return Ok(Err(Batch::NothingLeft));
+    }
+    Ok(Ok((due, StillDue::OfCustomer(id))))
+}
+
 /// Anonymises `due`, which the caller commits; none when one of them is not to be anonymised any more: a requester
 /// who came back, or wrote, or got a ticket, between being found and being held.
 async fn anonymise_due(
     tx: &mut Transaction<'_, Postgres>,
     due: &Due,
-    months: i32,
+    still_due: StillDue,
     now: OffsetDateTime,
 ) -> Result<Option<AnonymisedByTime>> {
     let held =
@@ -716,7 +852,9 @@ async fn anonymise_due(
     let Some(held) = held else {
         return Ok(None);
     };
-    let all_due: bool = sqlx::query_scalar(concat!(
+    let all_due: bool = match still_due {
+        StillDue::AfterMonths(months) => {
+            sqlx::query_scalar(concat!(
         "SELECT NOT EXISTS (SELECT 1 FROM tickets t WHERE t.id = ANY($3) AND NOT ",
         due_ticket!(),
         ") AND NOT EXISTS (SELECT 1 FROM requesters r WHERE r.id = ANY($4) AND NOT ",
@@ -729,7 +867,22 @@ async fn anonymise_due(
     .bind(&held.theirs.requesters)
     .persistent(false)
     .fetch_one(&mut **tx)
-    .await?;
+    .await?
+        }
+        // It stays so from when it begins, and so does whose they are; the database holds both.
+        StillDue::OfCustomer(id) => {
+            sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM tickets WHERE id = ANY($2) AND customer_id <> $1)
+                    AND NOT EXISTS (SELECT 1 FROM requesters WHERE id = ANY($3) AND customer_id <> $1)
+                    AND EXISTS (SELECT 1 FROM customers WHERE id = $1 AND anonymising_since IS NOT NULL)",
+            )
+            .bind(id)
+            .bind(&held.own)
+            .bind(&held.theirs.requesters)
+            .fetch_one(&mut **tx)
+            .await?
+        }
+    };
     if !all_due {
         return Ok(None);
     }
@@ -738,6 +891,10 @@ async fn anonymise_due(
         requesters: count(&held.theirs.requesters),
     };
     super::empty(tx, now, held).await?;
+    // Of a customer it is told that it was anonymised, and not how many they were.
+    if let StillDue::OfCustomer(_) = still_due {
+        return Ok(Some(batch));
+    }
     sqlx::query(
         "UPDATE personal_data_retention
          SET tickets_untold = tickets_untold + $1, requesters_untold = requesters_untold + $2",

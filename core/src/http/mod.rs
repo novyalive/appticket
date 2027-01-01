@@ -22,7 +22,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::actor::Actor;
-use crate::anonymising::Concerns;
 use crate::anonymising::retention::AnonymisingNotConfirmed;
 use crate::auth::{self, Activity, SESSION_COOKIE, SessionLimits, SignedIn};
 use crate::installation_key::InstallationKey;
@@ -701,9 +700,9 @@ pub enum ApiError {
     /// A passage to remove that the text does not have there any more.
     PassageChanged,
     /// Anonymising confirmed for something else than what it concerns now.
-    AnonymisingChanged(Concerns),
-    /// Anonymising confirmed for who is anonymised already.
-    AlreadyAnonymised,
+    AnonymisingChanged(String),
+    /// Anonymising confirmed for who, or what, is anonymised already: the sentence that says so.
+    AlreadyAnonymised(&'static str),
     /// A change with a session that the browser says another site started.
     NotFromOwnPages,
     /// Too many failed sign-ins: attempts are refused for `retry_after`.
@@ -841,12 +840,9 @@ impl IntoResponse for ApiError {
                     crate::error::Error::AnonymisingChanged(now).to_string(),
                 )
             }
-            ApiError::AlreadyAnonymised => {
+            ApiError::AlreadyAnonymised(why) => {
                 code = Some(ProblemCode::AlreadyAnonymised);
-                (
-                    StatusCode::CONFLICT,
-                    "the requester is anonymised already: nothing was changed".to_owned(),
-                )
+                (StatusCode::CONFLICT, why.to_owned())
             }
             ApiError::NotFromOwnPages => {
                 code = Some(ProblemCode::NotFromOwnPages);
@@ -1191,7 +1187,8 @@ pub enum ProblemCode {
     /// Anonymising confirmed for something else than what it concerns now, which `error` says in short:
     /// nothing was changed.
     AnonymisingChanged,
-    /// Anonymising confirmed for a requester who is anonymised already: nothing was changed.
+    /// Anonymising confirmed for a requester who is anonymised already, or for a customer that is or is being:
+    /// nothing was changed.
     AlreadyAnonymised,
     /// A change with a session that, as the browser says, does not come from the installation's
     /// own pages; on any route.

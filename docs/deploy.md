@@ -947,6 +947,29 @@ This cannot be undone. To go on, type their name:
   not changed.** Remove the person's e-mails from the mailbox yourself. Keep the identifiers of those you
   anonymise for as long as you keep your backups: a restored one brings them back, and you anonymise them again.
 
+### Anonymising a customer
+
+An offboarded customer whose tickets are all closed is anonymised with its requesters, its tickets, its sites and its
+assets ([Personal data](guide/personal-data.md#anonymising-a-customer) says what to do before). An agent who manages
+personal data does it from the customer's page, or you do from the command line, with its name or its identifier:
+
+```sh
+kubectl -n helpdesk exec -it deploy/hd-core -- hd customer anonymise Brightfield
+```
+
+It shows what it concerns and goes on once you type the name, or with `--name "Brightfield"` in a script. What is said
+above of [a requester](#anonymising-a-requester) holds here too, but for this:
+
+- It takes several steps. From when the name is accepted nothing can be added to the customer, and it cannot be brought
+  back. If the command is interrupted the core goes on by itself, within seconds, also after a restart; you can run the
+  command again too, to see it finish.
+- A ticket or a requester that the database refuses to anonymise keeps the customer under way: the log has its number or
+  identifier and the code of PostgreSQL's error, and it is tried again a day later, or at once by the command.
+- Keep the identifier of the customer, as those of the requesters, for as long as you keep your backups: a restored
+  backup brings the customer back, and you anonymise it again.
+
+### Anonymising by itself
+
 Closed tickets and departed requesters can also be anonymised by themselves, once a retention time has passed.
 Whoever manages personal data chooses it in Administration ([the
 guide](guide/personal-data.md#anonymising-by-itself)): it is on from the start in a new installation, with 12

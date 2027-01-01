@@ -1,6 +1,7 @@
 // The card of the ticket's own details, in its context: how it came to be, and its customer, from
 // which it is moved to the right one.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { nameShown } from './anonymised'
 import {
   listCustomers,
   listCustomerServices,
@@ -91,7 +92,7 @@ export function TicketDetails({ ticket, busy, onChange, keepKeyboard, onSignedOu
         <div>
           <dt>{t('ticket.customer')}</dt>
           <dd>
-            {ticket.customer.name}{' '}
+            {nameShown(t, ticket.customer.name)}{' '}
             {movable && (
               <button type="button" className="link" ref={changeButton} disabled={busy}
                 aria-expanded={moving} aria-controls={moving ? formId : undefined}

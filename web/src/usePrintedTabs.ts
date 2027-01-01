@@ -2,6 +2,7 @@
 // its paper is in the document (PrintedTabs.tsx), and why nothing was printed.
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { nameShown } from './anonymised'
 import { getCustomer, listAllCustomers, listSlas, listTopics, recordStatisticsPdf, statisticsAgents } from './api/client'
 import { reportTabs, slaOf } from './customerReport'
 import { ChangedWhileRead, GivenUp, readEveryTab, TabNotRead, whileWanted } from './everyTab'
@@ -56,7 +57,7 @@ export function usePrintedTabs({ asked, filters, onPage, onSignedOut }: {
     const customer = await whileWanted(wanted, () => getCustomer(filters.customer))
     const slas = await whileWanted(wanted, () => listSlas())
     const sections = await readEveryTab(reportTabs(statisticsTabs), statisticsQuery(filters), wanted)
-    return { sections, lists, report: { customer: customer.name, sla: slaOf(customer, slas) } }
+    return { sections, lists, report: { customer: nameShown(i18n.t, customer.name), sla: slaOf(customer, slas) } }
   })
   useEffect(() => {
     const before = () => { if (!sheet) flushSync(() => setSheet({ printed: onPage })) }

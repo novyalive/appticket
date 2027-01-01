@@ -2963,6 +2963,8 @@
                 "requester.departed",
                 "requester.brought_back",
                 "requester.anonymised",
+                "customer.anonymising_began",
+                "customer.anonymised",
                 "personal_data.retention_changed",
                 "personal_data.anonymised",
                 "site.created",
@@ -3281,6 +3283,8 @@
                 "requester.departed",
                 "requester.brought_back",
                 "requester.anonymised",
+                "customer.anonymising_began",
+                "customer.anonymised",
                 "personal_data.retention_changed",
                 "personal_data.anonymised",
                 "site.created",
@@ -4876,6 +4880,137 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/anonymise": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Begins to anonymise an offboarded customer, with all its requesters and its tickets, which have to be closed: what\nit is called, its details, mail domains, external references, sites and assets, who its requesters were and every\ntext of its tickets go for good, which cannot be undone. The core goes on by itself, a part at a time, also after a\nrestart: the customer has `anonymising_since` from now on, and nothing can be added to it nor brings it back, and\n`anonymised_at` once nothing is left. Refused, with nothing changed, when the name is not its own and, with the\n`code` `anonymising_changed`, when what it concerns is no longer what was confirmed: the preview then says what it\nis. Refused with the `code` `already_anonymised` when it is under way or done already, as by another agent\nmeanwhile. It needs the permission to manage personal data and access to all customers, also once it has waited for\nother changes to end.",
+        "operationId": "anonymise_customer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmedCustomerAnonymising"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "It began, and the core goes on by itself"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/anonymising-preview": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "What anonymising the customer would do now, with all its requesters and tickets: what goes for good, and on which\ntickets of other customers what stays may say who its requesters are. It says too what it is refused for: it is\nthe help desk's own organization, it is active, it has tickets that are not closed, or an add-on lists one of its\nnames nested in an active customer's. From when it is under way it concerns nothing any more, and says since when\nthat is. It needs the permission to manage personal data and access to all customers.",
+        "operationId": "preview_anonymising_customer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The customer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerAnonymisingPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -15155,6 +15290,24 @@
           }
         }
       },
+      "ConfirmedCustomerAnonymising": {
+        "type": "object",
+        "description": "What confirms that a customer is anonymised.",
+        "required": [
+          "name",
+          "concerns"
+        ],
+        "properties": {
+          "concerns": {
+            "$ref": "#/components/schemas/CustomerAnonymisingConcerns",
+            "description": "What the preview said that it concerns, as it gave it."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, typed by whoever confirms it, as the preview gives it."
+          }
+        }
+      },
       "Conflict": {
         "type": "object",
         "description": "A conflict an add-on reports.",
@@ -15508,6 +15661,121 @@
         ],
         "description": "A customer access as the API shows it: all customers, or the list with the customers' names."
       },
+      "CustomerAnonymisingConcerns": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AnonymisingConcerns",
+            "description": "Of its tickets and its requesters, as of one requester. The messages on no ticket from its domains, which the\ninbox attributes to it, are theirs."
+          },
+          {
+            "type": "object",
+            "required": [
+              "requesters",
+              "not_departed",
+              "sites",
+              "assets",
+              "domains",
+              "external_references"
+            ],
+            "properties": {
+              "assets": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many assets lose their name, serial number, identifiers and sources."
+              },
+              "domains": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many mail domains it loses: what comes from there is then from a domain nobody knows."
+              },
+              "external_references": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many external references."
+              },
+              "not_departed": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many of these have not departed, and are marked as departed."
+              },
+              "requesters": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many requesters of its own lose all that tells who they are."
+              },
+              "sites": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many sites lose their name and address."
+              }
+            }
+          }
+        ],
+        "description": "What goes for good when a customer is anonymised, and what stays and may say who its requesters are."
+      },
+      "CustomerAnonymisingPreview": {
+        "type": "object",
+        "description": "What anonymising a customer concerns, to be read before it is done.",
+        "required": [
+          "name",
+          "is_help_desk",
+          "not_closed",
+          "nested_in_others",
+          "concerns"
+        ],
+        "properties": {
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is anonymised already, and nothing is left to do."
+          },
+          "anonymising_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is under way or, with `anonymised_at`, when it began: it concerns nothing more then."
+          },
+          "concerns": {
+            "$ref": "#/components/schemas/CustomerAnonymisingConcerns"
+          },
+          "is_help_desk": {
+            "type": "boolean",
+            "description": "Whether it is the help desk's own organization, for which it is refused."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name to type to confirm it, on one line and without the characters that do not show."
+          },
+          "nested_in_others": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its external references that an add-on lists nested in a name of an active customer, for which it is refused:\nwithout them, the add-on would import what is in them for that customer."
+          },
+          "not_closed": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Its tickets that are not closed, for which it is refused, by number."
+          },
+          "offboarded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was offboarded; null while it is active, and it is refused."
+          }
+        }
+      },
       "CustomerChange": {
         "type": "object",
         "required": [
@@ -15804,6 +16072,22 @@
             "type": "integer",
             "format": "int64",
             "description": "Tickets that are not closed."
+          },
+          "anonymised_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is anonymised: its name says so, with a number. Null while it is not, also while it is being\nanonymised."
+          },
+          "anonymising_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is being anonymised, a step at a time: nothing can be added to it from then on. Null while it\nis not."
           },
           "domains": {
             "type": "array",
@@ -17072,6 +17356,8 @@
           "requester.departed",
           "requester.brought_back",
           "requester.anonymised",
+          "customer.anonymising_began",
+          "customer.anonymised",
           "personal_data.retention_changed",
           "personal_data.anonymised",
           "site.created",

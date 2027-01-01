@@ -3,6 +3,7 @@
 // and period. The add-on's identifier matches a session to its system's own log.
 import { useCallback, useState } from 'react'
 import { addonName } from './addon'
+import { nameShown } from './anonymised'
 import {
   listAgents,
   listAllCustomers,
@@ -111,7 +112,7 @@ export function AdminRemoteSessions({ onSignedOut }: { onSignedOut: () => void }
         {filters.customer && (
           <CompactSelect label={t('remoteSessions.asset')} value={filters.asset} onChange={(asset) => change({ asset })}>
             <option value="">{t('remoteSessions.anyAsset')}</option>
-            {assets.data?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {assets.data?.map((a) => <option key={a.id} value={a.id}>{nameShown(t, a.name)}</option>)}
           </CompactSelect>
         )}
         <CompactDate label={t('remoteSessions.from')} value={filters.from} max={filters.to || undefined}
@@ -158,7 +159,7 @@ function Row({ session: s }: { session: RemoteSession }) {
       <td><time dateTime={s.started_at}>{formatTime(s.started_at)}</time></td>
       <td className="name">{s.agent_name}</td>
       <td className="asset">
-        <a href={assetHref(s.asset_id)}>{s.asset_name}</a> <span className="muted">{s.customer_name}</span>
+        <a href={assetHref(s.asset_id)}>{nameShown(t, s.asset_name)}</a> <span className="muted">{nameShown(t, s.customer_name)}</span>
       </td>
       <td>
         {t(`remoteAccess.${s.view}`)}
