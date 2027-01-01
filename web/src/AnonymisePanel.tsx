@@ -9,7 +9,7 @@ import { Dialog } from './Dialog'
 import { useI18n } from './i18n/context'
 import { ticketHref } from './route'
 
-export function AnonymisePanel<P extends Preview>({ whose, preview, ready, confirmed, toCheck, goes, missing, onConfirm, onRead, fallback, onClosed, onSignedOut }: {
+export function AnonymisePanel<P extends Preview>({ whose, preview, ready, confirmed, toCheck, goes, namesThatStay, missing, onConfirm, onRead, fallback, onClosed, onSignedOut }: {
   whose: Whose
   /** What it concerns, as last read; once it is done or under way, whoever did it, the panel says so. */
   preview: P
@@ -21,6 +21,8 @@ export function AnonymisePanel<P extends Preview>({ whose, preview, ready, confi
   toCheck: ToCheck | null
   /** What goes of who they are, as items of a list. */
   goes: ReactNode
+  /** What stays with a name that may say whose it was, as items of a list; nothing when there is none. */
+  namesThatStay?: ReactNode
   /** Why it cannot be done as they are now. */
   missing: ReactNode
   /** Asks the core to do it, for what the agent saw. */
@@ -103,10 +105,10 @@ export function AnonymisePanel<P extends Preview>({ whose, preview, ready, confi
           <div className="fields">
             {ready ? <>
               <Goes whose={whose} who={goes} concerns={concerns} />
-              {!nothingToCheck(concerns) && (
+              {(namesThatStay || !nothingToCheck(concerns)) && (
                 <section aria-labelledby={`${id}-stays`}>
                   <h3 id={`${id}-stays`}>{t(words.stays)}</h3>
-                  <Stays whose={whose} check={concerns} />
+                  <Stays whose={whose} check={concerns} namesThatStay={namesThatStay} />
                 </section>
               )}
               <div className="warning" id={`${id}-warning`}>
@@ -154,12 +156,14 @@ function Goes({ whose, who, concerns }: { whose: Whose; who: ReactNode; concerns
 }
 
 /** What stays and may say who they are, with the tickets where it is. */
-function Stays({ whose, check }: { whose: Whose; check: ToCheck }) {
+function Stays({ whose, check, namesThatStay }: { whose: Whose; check: ToCheck; namesThatStay?: ReactNode }) {
   const { t } = useI18n()
   const words = anonymisingWords[whose]
-  const { on_tickets_of_others: others, titles_that_stay: titles, unclear_on: unclear, unclear_elsewhere: elsewhere } = check
+  const { on_tickets_of_others: others, titles_that_stay: titles, unclear_on: unclear, unclear_elsewhere: elsewhere, moved_to_others: moved = [] } = check
   return (
     <ul>
+      {namesThatStay}
+      {moved.length > 0 && <li>{t('anonymising.customerMoved', { count: moved.length })} <TicketNumbers numbers={moved} /></li>}
       {others.length > 0 && <li>{t(words.onOthers, { count: others.length })} <TicketNumbers numbers={others} /></li>}
       {titles.length > 0 && <li>{t(words.titles, { count: titles.length })} <TicketNumbers numbers={titles} /></li>}
       {unclear.length > 0 && <li>{t(words.unclear, { count: unclear.length })} <TicketNumbers numbers={unclear} /></li>}

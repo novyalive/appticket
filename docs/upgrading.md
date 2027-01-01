@@ -199,7 +199,8 @@ the one before may not run on the database they leave: going back then means res
   sites `Anonymised site` and its assets `Anonymised asset`, in English; the CSV file of the statistics has them in
   its language.
 - A note, a message, a draft or a proposal on an anonymised ticket, and a change to an anonymised requester, are
-  refused (409). So is any change to a customer from when its anonymising begins.
+  refused (409). So is any change to a customer from when its anonymising begins, the services it uses and those that
+  run on its assets included: `GET /api/services/{id}` lists such customers of it in `unchangeable_customers`.
 - `GET /api/admin/mail` also gives `reading_failing_since` and `sending_failing_since`, null while each works.
 - `GET /api/admin/security-record` reads the activity record, whose first category gives the routes their
   name, 50 entries at a time. Each has its `category` and its `severity`. It needs the permission

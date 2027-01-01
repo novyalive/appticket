@@ -76,22 +76,46 @@ macro_rules! from_or_to_them {
     };
 }
 
+/// The SQL condition that the message `m` is from, or was sent to, one of the mail domains `$domains`. Expands to a
+/// literal, to put into `concat!`.
+macro_rules! at_the_domains {
+    ($domains:literal) => {
+        concat!(
+            "substring(",
+            their_address!(),
+            " FROM '@([^@]+)$') = ANY(",
+            $domains,
+            ")"
+        )
+    };
+}
+
+/// The SQL condition that nobody the message `m` is from, or was sent to, was ever a requester of another customer than
+/// `$customer`. Expands to a literal, to put into `concat!`.
+macro_rules! of_no_other_customer {
+    ($customer:literal) => {
+        concat!(
+            "NOT EXISTS (SELECT 1 FROM requester_address_periods had
+                         JOIN requesters who ON who.id = had.requester_id
+                         WHERE had.address = ",
+            their_address!(),
+            " AND who.customer_id <> ",
+            $customer,
+            ")"
+        )
+    };
+}
+
 /// The SQL condition that the message `m` is from, or was sent to, one of the mail domains `$domains`, by nobody
 /// who was ever a requester of another customer than `$customer`. Expands to a literal, to put into `concat!`.
 macro_rules! at_their_domains {
     ($customer:literal, $domains:literal) => {
         concat!(
-            "(substring(",
-            their_address!(),
-            " FROM '@([^@]+)$') = ANY(",
-            $domains,
-            ") AND NOT EXISTS (SELECT 1 FROM requester_address_periods had
-                               JOIN requesters who ON who.id = had.requester_id
-                               WHERE had.address = ",
-            their_address!(),
-            " AND who.customer_id <> ",
-            $customer,
-            "))"
+            "(",
+            at_the_domains!($domains),
+            " AND ",
+            of_no_other_customer!($customer),
+            ")"
         )
     };
 }
@@ -265,7 +289,8 @@ async fn concerns_of(
         their_address!(),
         ", m.created_at) IS NULL)
                            OR coalesce(m.anonymised_customer_id = $4, false)
-                           OR (t.id IS NOT NULL AND ",
+                           OR ((t.id IS NOT NULL OR (m.sorted_at IS NOT NULL AND m.sorted_for_customer_id IS NULL))
+                               AND ",
         at_their_domains!("$4", "$5"),
         ")) AS unclear
                FROM messages m LEFT JOIN tickets t ON t.id = m.ticket_id
@@ -284,7 +309,7 @@ async fn concerns_of(
     .bind(follow_theirs)
     .bind(theirs.customer)
     .bind(&theirs.domains)
-    .bind(on_no_ticket_from_their_domains(tx, theirs).await?)
+    .bind(&theirs.on_no_ticket)
     .fetch_one(&mut **tx)
     .await?;
     concerns.tickets = own.len() as i64;
@@ -486,10 +511,12 @@ pub async fn requester(
 struct Theirs {
     addresses: Vec<String>,
     requesters: Vec<Uuid>,
-    /// The customer that is anonymised with them, if one is, and the mail domains it has until then: what waits in
-    /// the inbox from there is of the customer, whoever wrote it.
+    /// The customer that is anonymised with them, if one is, and the mail domains it has until then.
     customer: Option<Uuid>,
     domains: Vec<String>,
+    /// The messages on no ticket that are of that customer ([`on_no_ticket_of`]). Found once, so that one received
+    /// after that is not among those that go.
+    on_no_ticket: Vec<Uuid>,
 }
 
 impl Theirs {
@@ -542,17 +569,21 @@ macro_rules! emptied {
 }
 
 /// The SQL expression for the customer that whoever has the address of the message `m` is of now, which the
-/// message or its requester loses: for one on no ticket, only as the inbox attributes it. What limited agents and key requesters are shown, and the
-/// statistics count for them, goes by it from then on. Expands to a literal, to put into `concat!`.
+/// message or its requester loses: for one on no ticket, only as the inbox attributes it. Where a customer was kept as
+/// the address was lost ([`end_addresses`]) it is that one, whoever has the address since. What limited agents and key
+/// requesters are shown, and the statistics count for them, goes by it from then on. Expands to a literal, to put into
+/// `concat!`.
 macro_rules! customer_of_the_address {
     () => {
         concat!(
             "CASE WHEN m.ticket_id IS NULL THEN ",
             attributed_customer!(),
-            " ELSE (SELECT owner.customer_id FROM requester_addresses owned
-                    JOIN requesters owner ON owner.id = owned.requester_id
-                    WHERE owned.address = CASE m.direction WHEN 'inbound' THEN m.from_address
-                                                           ELSE m.to_address END) END"
+            " ELSE coalesce(m.anonymised_customer_id,
+                            (SELECT owner.customer_id FROM requester_addresses owned
+                             JOIN requesters owner ON owner.id = owned.requester_id
+                             WHERE owned.address = ",
+            their_address!(),
+            ")) END"
         )
     };
 }
@@ -653,7 +684,14 @@ async fn empty(tx: &mut Transaction<'_, Postgres>, at: OffsetDateTime, held: Hel
     .bind(at)
     .execute(&mut **tx)
     .await?;
-    empty_proposals(tx, at, &own, &emptied).await?;
+    let proposals: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM proposals WHERE ticket_id = ANY($1) OR message_id = ANY($2)",
+    )
+    .bind(&own)
+    .bind(&emptied)
+    .fetch_all(&mut **tx)
+    .await?;
+    empty_proposals(tx, at, &proposals).await?;
     sqlx::query("DELETE FROM drafts WHERE ticket_id = ANY($1)")
         .bind(&own)
         .execute(&mut **tx)
@@ -678,17 +716,18 @@ async fn tickets_of(
     .await?)
 }
 
-/// The messages to empty: those on the tickets `own`, and those received from `theirs` wherever they are, or on no
-/// ticket from their domains. An announcement stays as it was sent.
+/// The messages to empty: those on the tickets `own`, those received from `theirs` wherever they are, and those on no
+/// ticket of their customer. An announcement stays as it was sent.
 async fn messages_to_empty(
     tx: &mut Transaction<'_, Postgres>,
     theirs: &Theirs,
     own: &[Uuid],
 ) -> Result<Vec<Uuid>> {
-    let mut messages: Vec<Uuid> = sqlx::query_scalar(concat!(
+    Ok(sqlx::query_scalar(concat!(
         "SELECT m.id FROM messages m
          WHERE m.anonymised_at IS NULL
            AND ((m.ticket_id = ANY($3) AND m.announcement_id IS NULL)
+                OR (m.ticket_id IS NULL AND m.id = ANY($4))
                 OR (m.direction = 'inbound' AND ",
         from_or_to_them!(),
         "))"
@@ -696,31 +735,155 @@ async fn messages_to_empty(
     .bind(&theirs.addresses)
     .bind(&theirs.requesters)
     .bind(own)
-    .fetch_all(&mut **tx)
-    .await?;
-    messages.extend(on_no_ticket_from_their_domains(tx, theirs).await?);
-    messages.sort_unstable();
-    messages.dedup();
-    Ok(messages)
-}
-
-/// The messages received from the domains of `theirs` that are on no ticket, not anonymised yet.
-async fn on_no_ticket_from_their_domains(
-    tx: &mut Transaction<'_, Postgres>,
-    theirs: &Theirs,
-) -> Result<Vec<Uuid>> {
-    if theirs.domains.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(sqlx::query_scalar(concat!(
-        "SELECT m.id FROM messages m
-         WHERE m.anonymised_at IS NULL AND m.direction = 'inbound' AND m.ticket_id IS NULL AND ",
-        at_their_domains!("$1", "$2")
-    ))
-    .bind(theirs.customer)
-    .bind(&theirs.domains)
+    .bind(&theirs.on_no_ticket)
     .fetch_all(&mut **tx)
     .await?)
+}
+
+/// The messages received that are on no ticket, not anonymised yet, and are of `customer`, whose mail domains are
+/// `domains`: those of its requesters, and those of nobody who was ever a requester of another customer that the
+/// inbox attributed to it. Of one that was sorted, such as one discarded, that is the customer kept as it was: when
+/// none was, nobody can tell whose it is, and it stays. Of one that waits, it is the one that has the domain now.
+async fn on_no_ticket_of(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+    domains: &[String],
+) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT m.id FROM messages m
+         WHERE m.anonymised_at IS NULL AND m.direction = 'inbound' AND m.ticket_id IS NULL
+           AND ((",
+        their_address!(),
+        " IN (SELECT had.address FROM requester_address_periods had
+              JOIN requesters who ON who.id = had.requester_id WHERE who.customer_id = $1)
+                 AND EXISTS (SELECT 1 FROM requesters who
+                             WHERE who.customer_id = $1 AND who.id = had_address(",
+        their_address!(),
+        ", m.created_at)))
+                OR (coalesce(m.sorted_for_customer_id, m.anonymised_customer_id, $1) = $1
+                    AND (m.sorted_for_customer_id IS NOT NULL OR (m.sorted_at IS NULL AND ",
+        at_the_domains!("$2"),
+        ")) AND ",
+        of_no_other_customer!("$1"),
+        "))"
+    ))
+    .bind(customer)
+    .bind(domains)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// Keeps `customer` on the messages on no ticket that the inbox attributes to it by one of its mail `domains` and that
+/// stay: once the domain is gone nothing else would say whom to count them for, with what was proposed on them.
+async fn keep_attributed(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+    domains: &[String],
+) -> Result<()> {
+    sqlx::query(concat!(
+        "UPDATE messages m SET anonymised_customer_id = $1
+         WHERE m.anonymised_at IS NULL AND m.direction = 'inbound' AND m.ticket_id IS NULL
+           AND m.anonymised_customer_id IS NULL AND ",
+        at_the_domains!("$2"),
+        " AND ",
+        attributed_customer!(),
+        " = $1"
+    ))
+    .bind(customer)
+    .bind(domains)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Addresses, each with the instant of the last message from or to it, in the same place.
+struct LastMessages {
+    addresses: Vec<String>,
+    at: Vec<OffsetDateTime>,
+}
+
+/// The last message of each address that a requester of `customer` has and that has any.
+async fn last_messages(tx: &mut Transaction<'_, Postgres>, customer: Uuid) -> Result<LastMessages> {
+    let last: Vec<(String, OffsetDateTime)> = sqlx::query_as(concat!(
+        "SELECT a.address, max(m.created_at)
+         FROM requester_addresses a JOIN requesters r ON r.id = a.requester_id
+         JOIN messages m ON a.address = ",
+        their_address!(),
+        " WHERE r.customer_id = $1 GROUP BY a.address"
+    ))
+    .bind(customer)
+    .fetch_all(&mut **tx)
+    .await?;
+    let (addresses, at) = last.into_iter().unzip();
+    Ok(LastMessages { addresses, at })
+}
+
+/// Takes their addresses from the requesters of `customer`, as of the `last` message of each ([`last_messages`]), which
+/// no clock but the one that dated the messages decides: who writes from one later is somebody new, and what they
+/// wrote until then is still known to be theirs. Until the messages lose the addresses too they are shown to
+/// whom they were: those on the customer's own tickets, which everybody sees or nobody, need nothing for that unless
+/// the ticket is a parent.
+async fn end_addresses(
+    tx: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+    last: LastMessages,
+) -> Result<()> {
+    sqlx::query(concat!(
+        "UPDATE messages m SET anonymised_customer_id = ",
+        customer_of_the_address!(),
+        " WHERE m.announcement_id IS NULL AND ",
+        nothing_anonymised!("m"),
+        " AND ",
+        their_address!(),
+        " IN (SELECT a.address FROM requester_addresses a JOIN requesters r ON r.id = a.requester_id
+              WHERE r.customer_id = $1)
+            AND NOT EXISTS (SELECT 1 FROM tickets t
+                            WHERE t.id = m.ticket_id AND t.customer_id = $1
+                              AND NOT EXISTS (SELECT 1 FROM tickets child WHERE child.parent_id = t.id))"
+    ))
+    .bind(customer)
+    .execute(&mut **tx)
+    .await?;
+    // What they wrote before they had an address, or between two times they had it, is theirs as long as nobody else
+    // had it (`had_address`), and somebody else can from now on: each time began with the first message since the
+    // one before.
+    sqlx::query(concat!(
+        "UPDATE requester_address_periods had SET since = first.at
+         FROM (SELECT one.address, one.since, min(m.created_at) AS at
+               FROM requester_address_periods one
+               JOIN requesters r ON r.id = one.requester_id AND r.customer_id = $1
+               JOIN messages m ON ",
+        their_address!(),
+        " = one.address AND m.created_at < one.since
+               WHERE NOT EXISTS (SELECT 1 FROM requester_address_periods earlier
+                                 WHERE earlier.address = one.address AND earlier.since < one.since
+                                   AND earlier.until > m.created_at)
+                 AND had_address(one.address, m.created_at) = r.id
+               GROUP BY one.address, one.since) first
+         WHERE had.address = first.address AND had.since = first.since"
+    ))
+    .bind(customer)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE requester_address_periods had
+         SET until = greatest(had.since, (SELECT last.at FROM unnest($2::text[], $3::timestamptz[]) AS last (address, at)
+                                          WHERE last.address = had.address)) + interval '1 microsecond'
+         WHERE until IS NULL AND requester_id IN (SELECT id FROM requesters WHERE customer_id = $1)",
+    )
+    .bind(customer)
+    .bind(last.addresses)
+    .bind(last.at)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM requester_addresses
+         WHERE requester_id IN (SELECT id FROM requesters WHERE customer_id = $1)",
+    )
+    .bind(customer)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// The Message-IDs that go: of `messages`, and of the announcements sent from the tickets `own`, to which an
@@ -993,14 +1156,13 @@ async fn empty_messages(
     Ok(messages)
 }
 
-/// Takes the texts from what add-ons proposed on the tickets `own` and on `messages`. What the statistics count, and
-/// by which they tell whom to count it for, stays: whether and when it was decided, and the identifiers of what
-/// was proposed. One still open is closed, as nobody can decide on it.
+/// Takes the texts from `proposals`. What the statistics count, and by which they tell whom to count it for, stays:
+/// whether and when it was decided, and the identifiers of what was proposed. One still open is closed, as nobody
+/// can decide on it.
 async fn empty_proposals(
     tx: &mut Transaction<'_, Postgres>,
     at: OffsetDateTime,
-    own: &[Uuid],
-    messages: &[Uuid],
+    proposals: &[Uuid],
 ) -> Result<()> {
     sqlx::query(
         "UPDATE proposals SET rationale = '{}', removed_passages = '{}',
@@ -1010,11 +1172,10 @@ async fn empty_proposals(
                                            asset_ids, service_ids, topic_id}'))
                        || CASE kind WHEN 'reply' THEN '{\"body\": \"\"}'::jsonb ELSE '{}' END,
              state = CASE state WHEN 'open' THEN 'superseded' ELSE state END,
-             decided_at = CASE state WHEN 'open' THEN $3 ELSE decided_at END
-         WHERE ticket_id = ANY($1) OR message_id = ANY($2)",
+             decided_at = CASE state WHEN 'open' THEN $2 ELSE decided_at END
+         WHERE id = ANY($1)",
     )
-    .bind(own)
-    .bind(messages)
+    .bind(proposals)
     .bind(at)
     .execute(&mut **tx)
     .await?;

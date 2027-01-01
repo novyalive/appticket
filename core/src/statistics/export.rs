@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::times::{Change, Counters, Hours, TicketRow, counting_in, to_solution};
 use super::{Asked, CountedFrom, Filters, Period, Reader, begin_read};
+use crate::anonymising::customers::Numbered;
 use crate::customer_access::CustomerAccess;
 use crate::error::Result;
 use crate::long_reads::{limit_each_query, next_row};
@@ -565,20 +566,20 @@ fn anonymised_on(language: Language, day: time::Date) -> String {
     }
 }
 
-/// The name of a customer or of an asset, in the language of whoever reads the file when it was anonymised: the
+/// The name of a customer, a site or an asset, in the language of whoever reads the file when it was anonymised: the
 /// database then has it in English, with a number.
 fn named(language: Language, name: &str) -> Cow<'_, str> {
-    let told = |english: &str, italian: &str| {
-        let number = name.strip_prefix(english)?;
-        let is_number = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
-        is_number.then(|| Cow::Owned(format!("{italian}{number}")))
-    };
-    match language {
-        Language::En => None,
-        Language::It => told("Anonymised customer ", "Cliente anonimizzato ")
-            .or_else(|| told("Anonymised asset ", "Asset anonimizzato ")),
+    match (language, Numbered::of(name)) {
+        (Language::En, _) | (_, None) => Cow::Borrowed(name),
+        (Language::It, Some((what, number))) => {
+            let called = match what {
+                Numbered::Customer => "Cliente anonimizzato",
+                Numbered::Site => "Sede anonimizzata",
+                Numbered::Asset => "Asset anonimizzato",
+            };
+            Cow::Owned(format!("{called} {number}"))
+        }
     }
-    .unwrap_or(Cow::Borrowed(name))
 }
 
 /// The API's word for `priority`.

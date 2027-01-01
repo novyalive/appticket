@@ -276,8 +276,8 @@ function UsedBy({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
             <li key={c.id}>
               <a href={customerHref(c.id, 'services')}>{nameShown(t, c.name)}</a>
               {c.is_help_desk && <> <Tag>{t('marker.helpDesk')}</Tag></>}
-              {/* The help desk's own organization uses every service, always. */}
-              {!readOnly && !c.is_help_desk && (
+              {/* The help desk's own organization uses every service, always; and nothing changes of one from when its anonymising begins. */}
+              {!readOnly && !c.is_help_desk && !s.unchangeable_customers.includes(c.id) && (
                 <button type="button" className="link danger" disabled={action.busy}
                   aria-label={t('service.removeCustomer', { name: nameShown(t, c.name) })} onClick={() => remove(c.id)}>
                   {t('action.remove')}
@@ -366,7 +366,7 @@ function RunsOn({ service: s, readOnly, onChanged, onSignedOut }: PartProps) {
                 </td>
                 <td><a href={customerHref(a.customer_id)}>{nameShown(t, a.customer_name)}</a></td>
                 <td className="row-actions">
-                  {!readOnly && (
+                  {!readOnly && !s.unchangeable_customers.includes(a.customer_id) && (
                     <button type="button" className="link danger" disabled={action.busy}
                       aria-label={t('links.unlinkNamed', { name: nameShown(t, a.name) })} onClick={() => unlink(a.id)}>
                       {t('action.unlink')}

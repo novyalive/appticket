@@ -184,7 +184,7 @@ pub async fn personal_data(
     Ok(())
 }
 
-/// `hd requester`, which reads the name that confirms it from `input`.
+/// `hd customer anonymise`, which reads the name that confirms it from `input`.
 async fn anonymise_customer(
     db: &PgPool,
     named: &str,
@@ -248,6 +248,7 @@ fn typed_name(
     Ok(typed)
 }
 
+/// `hd requester`, which reads the name that confirms it from `input`.
 pub async fn requester(
     db: &PgPool,
     command: RequesterCommand,

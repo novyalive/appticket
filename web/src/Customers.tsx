@@ -237,9 +237,14 @@ export function CustomerPage({ id, tab: named, onChanged, onSignedOut }: PagePro
         </>} />
       <Problem error={customer.error} />
       {/* What is said of the customer as a whole stays above the tabs, whichever is shown. */}
-      {c.anonymised_at ? <p className="notice">{t('customer.anonymisedNotice', { date: formatDate(c.anonymised_at) })}</p>
-        : c.anonymising_since ? <p className="notice" role="status">{t('customer.anonymisingNotice', { date: formatTime(c.anonymising_since) })}</p>
-          : c.offboarded_at && <p className="notice">{t('customer.offboardedNotice', { date: formatTime(c.offboarded_at) })}</p>}
+      {/* One element whose words change, so that a screen reader is told when anonymising has begun and has ended. */}
+      {c.offboarded_at && (
+        <p className="notice" role="status">
+          {c.anonymised_at ? t('customer.anonymisedNotice', { date: formatDate(c.anonymised_at) })
+            : c.anonymising_since ? t('customer.anonymisingNotice', { date: formatTime(c.anonymising_since) })
+              : t('customer.offboardedNotice', { date: formatTime(c.offboarded_at) })}
+        </p>
+      )}
       {offboarded && !c.anonymising_since && offboards && (
         <BringBack customer={c} onChanged={changed} onSignedOut={onSignedOut} />
       )}

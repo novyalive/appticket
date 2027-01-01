@@ -11,7 +11,7 @@ import { Problem } from './Problem'
 import { useSession } from './session'
 import { useLoad } from './useAction'
 
-export function AnonymiseCard<P extends Preview>({ id, whose, done, read, ask, ready, goes, missing, onChanged, onSignedOut }: {
+export function AnonymiseCard<P extends Preview>({ id, whose, done, read, ask, ready, goes, namesThatStay, missing, onChanged, onSignedOut }: {
   id: string
   whose: Whose
   /** It is anonymised, or under way, as the page shows it. */
@@ -24,6 +24,8 @@ export function AnonymiseCard<P extends Preview>({ id, whose, done, read, ask, r
   ready: (preview: P) => boolean
   /** What goes of who they are, as items of a list. */
   goes: (concerns: P['concerns']) => ReactNode
+  /** What stays with a name that may say whose it was, and can be given another first, as items of a list. */
+  namesThatStay?: (preview: P) => ReactNode
   /** Why it cannot be done as they are now. */
   missing: (preview: P) => ReactNode
   /** It is done, or has begun: reads the page again. */
@@ -89,7 +91,7 @@ export function AnonymiseCard<P extends Preview>({ id, whose, done, read, ask, r
       )}
       {open && shown && (
         <AnonymisePanel whose={whose} preview={shown} ready={ready(shown)} confirmed={confirmed} toCheck={toCheck}
-          goes={goes(shown.concerns)} missing={missing(shown)}
+          goes={goes(shown.concerns)} namesThatStay={namesThatStay?.(shown)} missing={missing(shown)}
           onConfirm={confirm} onRead={async () => { await preview.reload(); return lastRead.current ?? shown }}
           fallback={card} onClosed={() => setOpen(false)} onSignedOut={onSignedOut} />
       )}

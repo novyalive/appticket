@@ -12,12 +12,15 @@ use super::anonymising::{
     ADA, BO, DONE, Desk, TELLING, TELLS, TELLS_OF_A_CUSTOMER, answering, e_mail, history, listed,
     uri,
 };
+use super::anonymising_by_time::many_closed;
 use super::anonymising_meanwhile::HOLD_CUSTOMER;
 use super::removed_passages::columns_with;
 use super::security_record::refuse_entries;
 use super::security_record_commands::run;
-use super::{agent_with, crossed};
+use super::slas::{make, office_hours};
+use super::{Client, agent_with, crossed};
 use crate::anonymising::customers::{self, Begun, UnderWay};
+use crate::anonymising::retention::TICKETS_AT_ONCE as BATCH;
 use crate::cli::{self, CustomerCommand};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
@@ -107,11 +110,89 @@ impl Desk {
     }
 }
 
+impl Desk {
+    /// Somebody of no registered domain writes the message `id`, which waits in the inbox; its identifier.
+    async fn waits(&self, from: &str, id: &str) -> Uuid {
+        let raw = e_mail(from, id, "", "Hello.\r\n");
+        assert_eq!(self.receives(&raw).await, None, "{from}");
+        sqlx::query_scalar("SELECT id FROM messages WHERE raw = $1")
+            .bind(raw.as_bytes())
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
+    async fn discards(&self, message: Uuid) {
+        let path = format!("/api/inbox/{message}/discard");
+        let (status, answer) = self.marco.call("POST", &path, None).await;
+        assert_eq!(status, DONE, "{answer}");
+    }
+
+    /// The subjects of the messages received that are not anonymised, in order.
+    async fn subjects_left(&self) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT subject FROM messages
+             WHERE direction = 'inbound' AND anonymised_at IS NULL ORDER BY subject",
+        )
+        .fetch_all(&self.db)
+        .await
+        .unwrap()
+    }
+}
+
+/// What an add-on proposed about Brightfield where nothing of it is, each with [`ITS`] as the reason: to open a ticket
+/// of it for the message of somebody unknown, still open; to attach another to one of its tickets; and one of its
+/// assets on a ticket of Bo's that was then moved to another customer. It gives the number of that ticket.
+async fn proposed_about_it(desk: &Desk, asset: Uuid) -> i64 {
+    let assistant = super::addon(&desk.db, &desk.marco, "sorter", &["proposals:write"]).await;
+    let attached_to = desk.bos_ticket("ten").await;
+    let moved = desk.bos_ticket("eleven").await;
+    let unknown = "someone@elsewhere.test";
+    for (target, content) in [
+        (
+            json!({"message_id": desk.waits(unknown, "twelve").await}),
+            json!({"kind": "triage", "action": "open_ticket", "customer_id": desk.brightfield}),
+        ),
+        (
+            json!({"message_id": desk.waits(unknown, "thirteen").await}),
+            json!({"kind": "triage", "action": "attach", "ticket_number": attached_to}),
+        ),
+        (
+            json!({"ticket_number": moved}),
+            json!({"kind": "assets", "asset_ids": [asset]}),
+        ),
+    ] {
+        let mut proposal = json!({"content": content,
+            "rationale": {"en": format!("It says {ITS}"), "it": format!("Dice {ITS}")}});
+        for (field, value) in target.as_object().unwrap() {
+            proposal[field] = value.clone();
+        }
+        let path = "/api/addon/proposals";
+        assistant.does("POST", path, proposal, CREATED).await;
+    }
+    sqlx::query("UPDATE proposals SET state = 'discarded', decided_at = now() WHERE content ->> 'action' = 'attach'")
+        .execute(&desk.db)
+        .await
+        .unwrap();
+    let harbor = testing::customer(&desk.db, "Harbor Lane").await;
+    let to = json!({"customer_id": harbor, "requester": "remove"});
+    let (status, answer) = desk
+        .marco
+        .call("PUT", &uri(moved, "customer"), Some(to))
+        .await;
+    assert!(status.is_success(), "{answer}");
+    for number in [attached_to, moved] {
+        desk.closes(number).await;
+    }
+    moved
+}
+
 /// Ada's history ([`history`]), and with [`ITS`] in it all that Brightfield has: details, domain, external
-/// reference, a site, an asset of an add-on's that another is linked to, a link proposal still open, the names and a
-/// conflict that the add-on lists, links asked for from its domain, and a message from there in the inbox. It is
-/// offboarded in the end, with every ticket closed. Gives its site, its asset and the last message's sender.
-async fn its_history(desk: &Desk) -> (Uuid, Uuid, String) {
+/// reference, a site, an asset of an add-on's that another is linked to and one linked into another by hand, a link
+/// proposal still open, the names and a conflict that the add-on lists, links asked for from its domain, a message
+/// from there in the inbox, and what was proposed about it elsewhere ([`proposed_about_it`]). It is offboarded in the
+/// end, with every ticket closed. Gives its site and its asset.
+async fn its_history(desk: &Desk) -> (Uuid, Uuid) {
     let Desk {
         db,
         marco,
@@ -182,6 +263,27 @@ async fn its_history(desk: &Desk) -> (Uuid, Uuid, String) {
     .await
     .unwrap();
 
+    // One that an agent links into another by hand.
+    let found = testing::asset(db, *brightfield, "Server", &format!("NAS {ITS}")).await;
+    let double = testing::supplied_asset(
+        db,
+        *brightfield,
+        &format!("double {ITS}"),
+        "stockroom",
+        &format!("double {ITS}"),
+    )
+    .await;
+    let into = json!({"asset_id": found});
+    marco
+        .does(
+            "POST",
+            &format!("/api/assets/{double}/link-into"),
+            into,
+            DONE,
+        )
+        .await;
+    proposed_about_it(desk, asset).await;
+
     // What an add-on says of its system.
     let names = [
         crate::name_lists::named(ITS, None),
@@ -219,12 +321,10 @@ async fn its_history(desk: &Desk) -> (Uuid, Uuid, String) {
         let raw = e_mail(&stranger, id, "", &format!("It is {ITS}.\r\n"));
         assert_eq!(desk.receives(&raw).await, None);
     }
-    desk.sql(
-        "UPDATE messages SET discarded_at = now(), sorted_at = now(), sorted_as = 'discarded'
-              WHERE subject = 'Printer was-discarded'",
-    )
-    .await;
-    (site, asset, stranger)
+    let discarded = "SELECT id FROM messages WHERE subject = 'Printer was-discarded'";
+    let discarded: Uuid = sqlx::query_scalar(discarded).fetch_one(db).await.unwrap();
+    desk.discards(discarded).await;
+    (site, asset)
 }
 
 /// Everything that tells which customer it was, who its requesters were, and every text of its tickets goes from
@@ -234,7 +334,7 @@ async fn its_history(desk: &Desk) -> (Uuid, Uuid, String) {
 async fn nothing_is_left_of_a_customer(db: PgPool) {
     let desk = Desk::new(&db).await;
     let brightfield = desk.brightfield;
-    let (site, asset, _) = its_history(&desk).await;
+    let (site, asset) = its_history(&desk).await;
     let mut tells = listed(TELLS.iter().chain(TELLS_OF_A_CUSTOMER));
     // Offboarding it ended the sessions in the portal.
     tells.retain(|(table, _)| *table != "requester_sessions");
@@ -247,15 +347,15 @@ async fn nothing_is_left_of_a_customer(db: PgPool) {
         filled, tells,
         "the test fills every column of TELLS and TELLS_OF_A_CUSTOMER, and no other has it"
     );
-    let hardware =
-        "SELECT count(hardware_uuid) + count(source_addon) + count(linked_into) FROM assets";
-    assert!(
-        sqlx::query_scalar::<_, i64>(hardware)
-            .fetch_one(&db)
-            .await
-            .unwrap()
-            > 1
-    );
+    let of_no_text = async || -> (i64, i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT count(hardware_uuid), count(source_addon), count(linked_into), count(linked_by) FROM assets",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    };
+    assert_eq!(of_no_text().await, (1, 2, 1, 1));
 
     desk.confirms(brightfield).await;
     desk.goes_on().await;
@@ -270,13 +370,7 @@ async fn nothing_is_left_of_a_customer(db: PgPool) {
         columns_with(&db, "brightfield.test").await,
         [("messages".to_owned(), "from_address".to_owned())]
     );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(hardware)
-            .fetch_one(&db)
-            .await
-            .unwrap(),
-        0
-    );
+    assert_eq!(of_no_text().await, (0, 0, 0, 0));
     let kept: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM listed_names UNION SELECT sentence ->> 'en' FROM reported_conflicts
          UNION SELECT domain FROM portal_links_by_domain ORDER BY 1",
@@ -312,7 +406,12 @@ async fn nothing_is_left_of_a_customer(db: PgPool) {
     }
     let asset = desk.marco.get(&format!("/api/assets/{asset}")).await;
     assert_eq!(asset["name"], "Anonymised asset 1");
-    assert_eq!(desk.marco.get("/api/inbox").await, json!([]));
+    // Who wrote these is nobody's; what was proposed for them is closed.
+    let inbox = desk.marco.get("/api/inbox").await;
+    assert_eq!(inbox.as_array().unwrap().len(), 2, "{inbox}");
+    let open = "SELECT count(*) FROM proposals WHERE state = 'open'";
+    let open: i64 = sqlx::query_scalar(open).fetch_one(&db).await.unwrap();
+    assert_eq!(open, 0);
     assert_eq!(desk.sends_what_is_due().await, []);
 
     // The record says who asked for it and that the core ended it, by the identifier alone, once each.
@@ -389,7 +488,7 @@ async fn what_it_concerns_is_shown_and_no_more_goes(db: PgPool) {
         shown["concerns"],
         json!({
             "requesters": 2, "not_departed": 2, "sites": 1, "assets": 1, "domains": 1, "external_references": 0,
-            "tickets": 1, "messages": 4, "notes": 0, "on_tickets_of_others": [ottos], "waiting_in_the_inbox": 1,
+            "moved_to_others": [], "tickets": 1, "messages": 4, "notes": 0, "on_tickets_of_others": [ottos], "waiting_in_the_inbox": 1,
             "not_sent": 1, "titles_that_stay": [], "unclear_on": [ottos], "unclear_elsewhere": 0,
         })
     );
@@ -425,9 +524,217 @@ impl Desk {
     }
 }
 
+/// What stays and may say which customer it was is told by name, in the page and by the command: its SLA and the
+/// services it uses, which are the help desk's to rename, and the tickets that were moved to another customer.
+#[sqlx::test]
+async fn the_names_and_the_tickets_that_stay_are_told(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let shown = desk.shown(desk.brightfield).await;
+    assert_eq!(
+        (&shown["sla"], &shown["services"]),
+        (&Value::Null, &json!([]))
+    );
+    assert_eq!(shown["concerns"]["moved_to_others"], json!([]));
+
+    let sla = make(&desk.marco, "Brightfield Gold", office_hours()).await;
+    let named = json!({"choice": "named", "sla_id": sla});
+    desk.marco
+        .does("PUT", &of(desk.brightfield, "sla"), named, DONE)
+        .await;
+    for name in ["Mail", "Brightfield ERP", "Backup"] {
+        let service = json!({"name": name, "description": ""});
+        let made = desk.marco.does("POST", "/api/services", service, CREATED);
+        let id = made.await["id"].as_str().unwrap().to_owned();
+        if name != "Backup" {
+            let uses = format!("/api/services/{id}/customers/{}", desk.brightfield);
+            let (status, answer) = desk.marco.call("PUT", &uses, None).await;
+            assert_eq!(status, DONE, "{answer}");
+        }
+    }
+    let harbor = testing::customer(&db, "Harbor Lane").await;
+    let moved = desk.bos_ticket("one").await;
+    let back = desk.bos_ticket("two").await;
+    for (number, customer) in [(moved, harbor), (back, harbor), (back, desk.brightfield)] {
+        let to = json!({"customer_id": customer, "requester": "remove"});
+        let (status, answer) = desk
+            .marco
+            .call("PUT", &uri(number, "customer"), Some(to))
+            .await;
+        assert!(status.is_success(), "{answer}");
+    }
+    desk.closes(back).await;
+    desk.offboards(desk.brightfield).await;
+
+    let shown = desk.shown(desk.brightfield).await;
+    assert_eq!(shown["sla"], "Brightfield Gold");
+    assert_eq!(shown["services"], json!(["Brightfield ERP", "Mail"]));
+    assert_eq!(shown["concerns"]["moved_to_others"], json!([moved]));
+    let (_, said) = desk.commands("Brightfield", "").await;
+    let told = format!(
+        "\nWhat stays, and may say which customer it was:\n\
+         - all of 1 ticket moved to another customer: #{moved}\n\
+         - the name of its SLA, to change first if it does: Brightfield Gold\n\
+         - the names of the services it uses, to change first if they do: Brightfield ERP, Mail\n"
+    );
+    assert!(said.contains(&told), "{said}");
+}
+
+/// A message that was sorted is of the customer the inbox showed it for then, whatever became of the mail domain
+/// since, and stays when that was nobody; one that waits is of the customer that has the domain. What the preview counts
+/// is what goes, and it tells how many were nobody's.
+#[sqlx::test]
+async fn a_message_sorted_is_of_whom_it_was_sorted_for(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    // The domain is nobody's yet, and so is this one, which stays.
+    let nobodys = desk.waits("one@shared.test", "of-nobody").await;
+    desk.discards(nobodys).await;
+    let shared = json!({"domain": "shared.test"});
+    desk.marco
+        .does("POST", &of(oakmont, "domains"), shared.clone(), DONE)
+        .await;
+    desk.offboards(oakmont).await;
+    let oakmonts = desk.waits("one@shared.test", "of-oakmont").await;
+    desk.discards(oakmonts).await;
+    desk.waits("two@shared.test", "waits").await;
+    let passes = async |from: Uuid| {
+        let path = of(from, "domains/shared.test");
+        let (status, answer) = desk.marco.call("DELETE", &path, None).await;
+        assert_eq!(status, DONE, "{answer}");
+    };
+    passes(oakmont).await;
+    desk.marco
+        .does("POST", &of(desk.brightfield, "domains"), shared, DONE)
+        .await;
+    desk.offboards(desk.brightfield).await;
+    let its = desk.waits("three@brightfield.test", "of-brightfield").await;
+    desk.discards(its).await;
+    let path = of(desk.brightfield, "domains/brightfield.test");
+    let (status, answer) = desk.marco.call("DELETE", &path, None).await;
+    assert_eq!(status, DONE, "{answer}");
+
+    let shown = desk.shown(desk.brightfield).await;
+    assert_eq!(
+        (
+            &shown["concerns"]["messages"],
+            &shown["concerns"]["waiting_in_the_inbox"],
+            &shown["concerns"]["unclear_elsewhere"],
+        ),
+        (&json!(2), &json!(1), &json!(1)),
+        "{shown}"
+    );
+    desk.confirms(desk.brightfield).await;
+    desk.goes_on().await;
+    assert_eq!(
+        desk.subjects_left().await,
+        ["Printer of-nobody", "Printer of-oakmont"]
+    );
+}
+
+/// From when it is confirmed an e-mail of its requesters, or of anybody at its domain, is of somebody unknown, however
+/// long the rest takes, as when the database refuses a ticket: nothing of it goes, and it can be sorted for somebody
+/// else. What they wrote before still goes, also where somebody else has their address since.
+#[sqlx::test]
+async fn what_comes_once_it_has_begun_stays(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    let only = CustomerAccess::Only(vec![desk.brightfield]);
+    let works = [Permission::WorkTickets];
+    let lena = agent_with(&db, "lena@northgate.test", &works, &only).await;
+    let number = desk.adas_ticket("one").await;
+    desk.closes(number).await;
+    // On a ticket of Otto's: what Ada wrote, also from an address that became hers only after.
+    let home = "ada@home.test";
+    let oakmont = testing::customer(&db, "Oakmont").await;
+    testing::requester(&db, oakmont, "otto@oakmont.test").await;
+    let ottos = testing::ticket(&db, oakmont, None, "otto@oakmont.test").await;
+    sqlx::query("UPDATE tickets SET requester_id = (SELECT requester_id FROM requester_addresses
+                                                    WHERE address = 'otto@oakmont.test') WHERE number = $1")
+        .bind(ottos)
+        .execute(&db)
+        .await
+        .unwrap();
+    for from in [home, ADA] {
+        testing::message_from(&db, ottos, from).await;
+    }
+    let address = json!({"address": home});
+    let path = format!("/api/requesters/{}/addresses", desk.ada);
+    desk.marco.does("POST", &path, address, DONE).await;
+    // And one she had twice, where she wrote in between.
+    let twice = "ada@twice.test";
+    for again in [false, true] {
+        if again {
+            let (status, answer) = desk
+                .marco
+                .call("DELETE", &format!("{path}/{twice}"), None)
+                .await;
+            assert_eq!(status, DONE, "{answer}");
+            testing::message_from(&db, ottos, twice).await;
+        }
+        let address = json!({"address": twice});
+        desk.marco.does("POST", &path, address, DONE).await;
+    }
+    desk.offboards(desk.brightfield).await;
+    for (from, id) in [(ADA, "before-1"), (home, "before-2")] {
+        desk.waits(from, id).await;
+    }
+    let otto = Client::requester(&db, "otto@oakmont.test").await;
+    let read_by_otto = async || otto.get(&format!("/api/portal/tickets/{ottos}")).await;
+    let before = read_by_otto().await;
+
+    desk.sql(&format!(
+        "CREATE FUNCTION held_back() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'held back' USING ERRCODE = '23514'; END $$;
+         CREATE TRIGGER held_back BEFORE UPDATE OF anonymised_at ON tickets FOR EACH ROW
+         WHEN (OLD.number = {number}) EXECUTE FUNCTION held_back()"
+    ))
+    .await;
+    desk.confirms(desk.brightfield).await;
+    // What waited went with the confirmation; and who reads what Ada wrote on his ticket does not change.
+    assert_eq!(desk.marco.get("/api/inbox").await, json!([]));
+    assert_eq!(read_by_otto().await, before);
+
+    for (from, id) in [
+        (ADA, "after-1"),
+        (home, "after-2"),
+        ("new@brightfield.test", "after-3"),
+    ] {
+        desk.waits(from, id).await;
+    }
+    assert_eq!(lena.get("/api/inbox").await, json!([]));
+    let sorted = desk.waits(ADA, "after-4").await;
+    desk.discards(sorted).await;
+    let sorted = desk.waits(ADA, "after-5").await;
+    let opened = json!({"customer_id": oakmont});
+    let path = format!("/api/inbox/{sorted}/ticket");
+    let (status, answer) = desk.marco.call("POST", &path, Some(opened)).await;
+    assert!(status.is_success(), "{answer}");
+    for address in [home, twice] {
+        testing::requester(&db, oakmont, address).await;
+    }
+    desk.goes_on().await;
+    let page = desk.page(desk.brightfield).await;
+    assert_eq!(page["anonymised_at"], Value::Null, "{page}");
+
+    desk.sql("DROP TRIGGER held_back ON tickets").await;
+    desk.goes_on().await;
+    let page = desk.page(desk.brightfield).await;
+    assert!(page["anonymised_at"].is_string(), "{page}");
+    assert_eq!(read_by_otto().await, before);
+    // With what somebody unknown at its domain wrote on Otto's ticket, which is another customer's.
+    let after = (1..=5).map(|n| format!("Printer after-{n}"));
+    let stay: Vec<String> = after.chain(["Printer jams".to_owned()]).collect();
+    assert_eq!(desk.subjects_left().await, stay);
+    assert_eq!(
+        desk.marco.get("/api/inbox").await.as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(lena.get("/api/inbox").await, json!([]));
+}
+
 /// A customer that is active, has a ticket not closed or is the help desk's own is refused with the reason, and so is
 /// one whose name an add-on lists inside that of an active customer, for which it would import what is in there.
-/// Nothing changes, and the command line says it before it asks for the name.
+/// Nothing changes, and the command line says it before it asks for the name. (The page of the help desk's own
+/// organization offers nothing of this, so only the API and the command give that reason.)
 #[sqlx::test]
 async fn what_it_is_refused_for_is_told(db: PgPool) {
     let desk = Desk::new(&db).await;
@@ -598,8 +905,15 @@ async fn who_may_confirms_what_was_shown(db: PgPool) {
     assert_eq!(shown["concerns"]["sites"], 0);
 }
 
-/// Everything an agent, a requester, an add-on, an import or an e-mail could add to the customer, or change of it.
-async fn nothing_can_be_added(desk: &Desk, number: i64, site: Uuid, asset: Uuid) {
+/// Everything an agent, a requester, an add-on, an import or an e-mail could add to the customer, or change of it. The
+/// first of `services` is used by it and runs on `asset`, and the other does not.
+async fn nothing_can_be_added(
+    desk: &Desk,
+    number: i64,
+    site: Uuid,
+    asset: Uuid,
+    services: [&str; 2],
+) {
     let Desk {
         db, brightfield, ..
     } = desk;
@@ -657,9 +971,29 @@ async fn nothing_can_be_added(desk: &Desk, number: i64, site: Uuid, asset: Uuid)
             format!("/api/requesters/{}", desk.ada),
             json!({"name": "Ada"}),
         ),
+        ("POST", format!("/api/assets/{asset}/retire"), Value::Null),
+        (
+            "DELETE",
+            format!("/api/services/{}/customers/{brightfield}", services[0]),
+            Value::Null,
+        ),
+        (
+            "DELETE",
+            format!("/api/services/{}/assets/{asset}", services[0]),
+            Value::Null,
+        ),
+        (
+            "PUT",
+            format!("/api/services/{}/assets/{asset}", services[1]),
+            Value::Null,
+        ),
     ] {
         let body = (!body.is_null()).then_some(body);
         desk.is_refused(method, &path, body, REFUSED).await;
+    }
+    for (service, its) in services.into_iter().zip([json!([brightfield]), json!([])]) {
+        let shown = desk.marco.get(&format!("/api/services/{service}")).await;
+        assert_eq!(shown["unchangeable_customers"], its);
     }
     let note = json!({"body": "She called."});
     let why = "The ticket is anonymised: nothing can be added to it.";
@@ -713,34 +1047,58 @@ async fn nothing_can_be_added(desk: &Desk, number: i64, site: Uuid, asset: Uuid)
     assert_eq!(desk.everything().await, before);
 }
 
-/// Stopped between any two of its steps, a core that starts goes on from there. Until it ends the page says that it
-/// is under way, under the name it had, and nothing can be added to it, nor after.
+/// Stopped between two batches of its tickets, or between any two of its steps, a core that starts goes on from there.
+/// Until it ends the page says that it is under way, under the name it had, and nothing can be added to it or changed,
+/// nor after.
 #[sqlx::test]
 async fn it_goes_on_after_a_restart_with_nothing_added(db: PgPool) {
     let desk = Desk::new(&db).await;
     let number = desk.adas_ticket("one").await;
     desk.closes(number).await;
+    many_closed(&desk, BATCH).await;
     let site = testing::site(&db, desk.brightfield, "Tower").await;
     let asset = testing::asset(&db, desk.brightfield, "Server", "SRV-1").await;
+    let mut services = Vec::new();
+    for name in ["Mail", "Backup"] {
+        let service = json!({"name": name, "description": ""});
+        let made = desk.marco.does("POST", "/api/services", service, CREATED);
+        services.push(made.await["id"].as_str().unwrap().to_owned());
+    }
+    for what in [
+        format!("customers/{}", desk.brightfield),
+        format!("assets/{asset}"),
+    ] {
+        let path = format!("/api/services/{}/{what}", services[0]);
+        let (status, answer) = desk.marco.call("PUT", &path, None).await;
+        assert_eq!(status, DONE, "{answer}");
+    }
+    let services = [services[0].as_str(), services[1].as_str()];
     // Somebody else's, which could move there.
     let oakmont = testing::customer(&db, "Oakmont").await;
     let otto = testing::requester(&db, oakmont, "otto@oakmont.test").await;
     testing::ticket(&db, oakmont, Some(otto), "two@oakmont.test").await;
     desk.offboards(desk.brightfield).await;
     desk.confirms(desk.brightfield).await;
-    nothing_can_be_added(&desk, number, site, asset).await;
+    nothing_can_be_added(&desk, number, site, asset, services).await;
 
-    // Each step fails until what stops it is taken away, as a core that stops there leaves it.
-    desk.sql(
+    // Each step fails until what stops it is taken away, as a core that stops there leaves it: of the tickets, the
+    // last one, which is of the second batch.
+    let last = "SELECT number FROM tickets WHERE customer_id = $1 ORDER BY turn_since DESC LIMIT 1";
+    let last: i64 = sqlx::query_scalar(last)
+        .bind(desk.brightfield)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    desk.sql(&format!(
         "CREATE FUNCTION stops_here() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN RAISE EXCEPTION 'stopped' USING ERRCODE = '57014'; END; $$;
          CREATE TRIGGER stops_here BEFORE UPDATE OF anonymised_at ON tickets
-             FOR EACH ROW EXECUTE FUNCTION stops_here();
+             FOR EACH ROW WHEN (OLD.number = {last}) EXECUTE FUNCTION stops_here();
          CREATE TRIGGER stops_here BEFORE UPDATE OF anonymised_at ON requesters
              FOR EACH ROW EXECUTE FUNCTION stops_here();
          CREATE TRIGGER stops_here BEFORE UPDATE OF anonymised_at ON customers
              FOR EACH ROW EXECUTE FUNCTION stops_here();",
-    )
+    ))
     .await;
     let left = async || -> (i64, i64) {
         sqlx::query_as(
@@ -752,6 +1110,7 @@ async fn it_goes_on_after_a_restart_with_nothing_added(db: PgPool) {
         .await
         .unwrap()
     };
+    assert_eq!(left().await, (BATCH + 1, 2));
     for (stopped_at, expected) in [
         ("tickets", (1, 2)),
         ("requesters", (0, 2)),
@@ -772,7 +1131,7 @@ async fn it_goes_on_after_a_restart_with_nothing_added(db: PgPool) {
     let page = desk.page(desk.brightfield).await;
     assert!(page["anonymised_at"].is_string(), "{page}");
     assert_eq!(desk.entries("customer.anonymised").await.len(), 1);
-    nothing_can_be_added(&desk, number, site, asset).await;
+    nothing_can_be_added(&desk, number, site, asset, services).await;
     for statement in [
         format!("UPDATE sites SET name = 'Tower' WHERE id = '{site}'"),
         format!("UPDATE assets SET name = 'SRV-1' WHERE id = '{asset}'"),
@@ -786,8 +1145,6 @@ async fn it_goes_on_after_a_restart_with_nothing_added(db: PgPool) {
             .await;
         assert!(refused.unwrap_err().to_string().contains("stays so"));
     }
-    let retire = format!("/api/assets/{asset}/retire");
-    desk.is_refused("POST", &retire, None, REFUSED).await;
 }
 
 /// What is added as it begins comes before all of it, and is then shown to be confirmed again, or after it, and is
@@ -847,8 +1204,10 @@ async fn what_is_added_as_it_begins_is_seen_or_refused(db: PgPool) {
     );
 }
 
-/// An add-on that sends the same assets, names and conflicts again brings nothing back, neither for the customer nor
-/// for another.
+/// An add-on that sends the same assets again is refused, and adds them neither to the customer nor to another one. The
+/// names and the conflicts it sends again are those of its own system: they are listed, as of nobody the help desk
+/// knows, and lead to no customer. What it reported before the end goes with the rest, also when it names only a
+/// reference that went as it began.
 #[sqlx::test]
 async fn an_addon_brings_nothing_back(db: PgPool) {
     let desk = Desk::new(&db).await;
@@ -865,12 +1224,22 @@ async fn an_addon_brings_nothing_back(db: PgPool) {
     )
     .await;
     testing::asset_kind(&db, "Server").await;
-    let names =
-        json!({"system": "Netscan", "names": [{"name": "Brightfield"}, {"name": "Oakmont"}]});
+    let names = json!({"system": "Netscan", "names": [{"name": "site-7730"}, {"name": "Oakmont"}]});
     netscan
         .does("PUT", "/api/addon/names", names.clone(), DONE)
         .await;
-    let reference = json!({"system": "Netscan", "name": "Brightfield"});
+    let conflicts = json!({"conflicts": [{"sentence": "The host db-03 is in site-7730 and in Shared."},
+                                         {"sentence": "The host web-07 is in no group."}]});
+    let listed = async || -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT name COLLATE \"C\" FROM listed_names UNION SELECT sentence ->> 'en' FROM reported_conflicts
+             ORDER BY 1",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+    };
+    let reference = json!({"system": "Netscan", "name": "site-7730"});
     let path = of(desk.brightfield, "external-references");
     desk.marco.does("POST", &path, reference, CREATED).await;
     let asset = json!({"customer_id": desk.brightfield, "reference": "host-1", "kind": "Server", "name": "SRV-1",
@@ -881,6 +1250,8 @@ async fn an_addon_brings_nothing_back(db: PgPool) {
     let id = supplied["id"].as_str().unwrap().to_owned();
     desk.offboards(desk.brightfield).await;
     desk.confirms(desk.brightfield).await;
+    let uri = "/api/addon/conflicts";
+    netscan.does("PUT", uri, conflicts.clone(), DONE).await;
 
     let update = json!({"kind": "Server", "name": "SRV-1", "serial_number": "SN-2"});
     for done in [false, true] {
@@ -905,7 +1276,21 @@ async fn an_addon_brings_nothing_back(db: PgPool) {
             |rows: Vec<String>| -> Vec<String> { rows.into_iter().filter(unrelated).collect() };
         assert_eq!(kept(desk.everything().await), kept(before));
     }
+    assert_eq!(
+        listed().await,
+        ["Oakmont", "The host web-07 is in no group."]
+    );
     netscan.does("PUT", "/api/addon/names", names, DONE).await;
+    netscan.does("PUT", uri, conflicts, DONE).await;
+    assert_eq!(
+        listed().await,
+        [
+            "Oakmont",
+            "The host db-03 is in site-7730 and in Shared.",
+            "The host web-07 is in no group.",
+            "site-7730"
+        ]
+    );
     let page = desk.page(desk.brightfield).await;
     assert_eq!(page["external_references"], json!([]));
     assert_eq!(page["name"], "Anonymised customer 1");

@@ -15665,7 +15665,7 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/AnonymisingConcerns",
-            "description": "Of its tickets and its requesters, as of one requester. The messages on no ticket from its domains, which the\ninbox attributes to it, are theirs."
+            "description": "Of its tickets and its requesters, as of one requester. The messages on no ticket that the inbox attributes to\nit, or did when they were sorted, are theirs."
           },
           {
             "type": "object",
@@ -15675,7 +15675,8 @@
               "sites",
               "assets",
               "domains",
-              "external_references"
+              "external_references",
+              "moved_to_others"
             ],
             "properties": {
               "assets": {
@@ -15692,6 +15693,14 @@
                 "type": "integer",
                 "format": "int64",
                 "description": "How many external references."
+              },
+              "moved_to_others": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "The tickets that were its own once and were moved to another customer, by number: nothing of them goes, and\nwhat is written there may say which customer this was."
               },
               "not_departed": {
                 "type": "integer",
@@ -15721,6 +15730,7 @@
           "is_help_desk",
           "not_closed",
           "nested_in_others",
+          "services",
           "concerns"
         ],
         "properties": {
@@ -15773,6 +15783,20 @@
             ],
             "format": "date-time",
             "description": "When it was offboarded; null while it is active, and it is refused."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the services it uses, which stay as they are for the same reason."
+          },
+          "sla": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of its SLA, which stays as it is, being the help desk's: whoever anonymises renames it first if it\nsays which customer this was. Null when it has none."
           }
         }
       },
@@ -20720,7 +20744,8 @@
             "type": "object",
             "required": [
               "used_by",
-              "runs_on"
+              "runs_on",
+              "unchangeable_customers"
             ],
             "properties": {
               "runs_on": {
@@ -20729,6 +20754,14 @@
                   "$ref": "#/components/schemas/Asset"
                 },
                 "description": "The assets the service runs on, those of customers within the agent's customer access."
+              },
+              "unchangeable_customers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Of the customers of both, those whose use of it does not change any more, nor which of their assets it runs on:\nthey are anonymised, or are being anonymised."
               },
               "used_by": {
                 "type": "array",

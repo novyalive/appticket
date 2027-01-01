@@ -891,7 +891,7 @@ async fn the_resolved_tickets_never_closed_are_counted_and_listed(db: PgPool) {
 
 /// `count` tickets of Bo's with a message each, closed one second after the other from now on, written without
 /// passing by the core. They are the numbers from the first one on.
-async fn many_closed(desk: &Desk, count: i64) {
+pub(super) async fn many_closed(desk: &Desk, count: i64) {
     sqlx::query(
         "WITH made AS (
              INSERT INTO tickets (id, origin, customer_id, requester_id, title, created_at, state, turn_since)

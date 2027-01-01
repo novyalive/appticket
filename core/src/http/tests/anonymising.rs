@@ -353,6 +353,10 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
         ],
     ),
     (
+        "the external references and mail domains of a customer being anonymised, null once it is anonymised",
+        &[("customers", &["anonymising_words"])],
+    ),
+    (
         "add-ons, and how they refer to assets, customers and the tickets they opened",
         &[
             (

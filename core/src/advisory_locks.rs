@@ -33,8 +33,8 @@
 //!    requesters.
 //! 6. An asset link proposal being decided; sites and assets. A change to several of them holds their
 //!    customer `FOR UPDATE`, under which their order among themselves is free; one to an asset alone,
-//!    such as retiring it by hand, takes only that asset, and one that only refers to an asset takes
-//!    it here, before any ticket.
+//!    such as retiring it by hand, takes only that asset after sharing its customer `FOR KEY SHARE`, and one
+//!    that only refers to an asset takes it here, before any ticket.
 //! 7. The Administrator role, for a change that takes an agent and roles, or several roles
 //!    (`roles::lock_administrator_role`); then agents, by id, after [`FIRST_SIGN_INS`] when one signs in through
 //!    an identity provider for the first time; then their roles, sign-ins under way, sessions and
@@ -83,12 +83,15 @@
 //! Whoever changes that row is taken first, and nothing after it but the entry; whoever tells of how many were
 //! anonymised takes it with nothing else but the entry.
 //!
-//! A customer whose anonymising begins is taken after the messages of the inbox from its mail domains, and then its
-//! external references and domains, its requesters, those of its assets that have a holder and the agent who asks
-//! for it, before the add-ons' lists of names and of conflicts that have a name of it. What is left is anonymised
-//! in turn with those past their retention time: its tickets and requesters as above, with that turn waited for and
-//! without the row of the time, and last the customer alone, with its sites and assets. Whatever adds something to a
-//! customer holds it at least `FOR KEY SHARE` while it looks whether it is being anonymised.
+//! A customer whose anonymising begins is taken after its messages of the inbox, and then its external references and
+//! domains, its requesters with their addresses, those of its assets that have a holder and the agent who asks for
+//! it, before the add-ons' lists of names and of conflicts that have a name of it, the proposals about it and the
+//! messages that stay and say whom they were of: from or to its requesters, or on no ticket from its domains. These
+//! are not locked in an order of theirs, so that they can cross with who changes several of them: PostgreSQL then
+//! stops one of the two, which changes nothing and is told to try again. What is left is anonymised in turn with
+//! those past their retention time: its tickets and requesters as above, with that turn waited for and without the
+//! row of the time, and last the customer alone, with its sites and assets. Whatever adds something to a customer, or
+//! changes something of it, holds it at least `FOR KEY SHARE` while it looks whether it is being anonymised.
 //!
 //! A ticket being opened takes no lock on the SLAs, and nor does one that moves to another customer or
 //! changes priority: it reads its customer's, or its own, in the statement that writes the ticket

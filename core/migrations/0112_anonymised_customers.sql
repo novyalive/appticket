@@ -4,6 +4,9 @@
 ALTER TABLE customers
     ADD COLUMN anonymising_since timestamptz,
     ADD COLUMN anonymised_at timestamptz,
+    -- While it is under way, the external references and mail domains it had: they go as it begins, and an add-on
+    -- may still report a conflict that names one before it ends.
+    ADD COLUMN anonymising_words text[],
     -- What tells one anonymised customer from another, in its name too: nothing else of it does.
     ADD COLUMN anonymised_number integer,
     ADD CONSTRAINT customers_anonymised_number UNIQUE (anonymised_number),
@@ -11,6 +14,7 @@ ALTER TABLE customers
         OR (offboarded_at IS NOT NULL AND NOT is_help_desk)),
     ADD CONSTRAINT customers_anonymised_say_nothing CHECK (
         (anonymised_at IS NULL) = (anonymised_number IS NULL)
+        AND (anonymising_words IS NULL) = (anonymising_since IS NULL OR anonymised_at IS NOT NULL)
         AND (anonymised_at IS NULL
              OR (anonymising_since IS NOT NULL
                  AND name = 'Anonymised customer ' || anonymised_number

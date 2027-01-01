@@ -70,20 +70,28 @@ Before you do it:
 - [Offboard the customer](customers-and-assets.md#customers), and close its tickets.
 - Take the customer out of the systems the [add-ons](administration.md#add-ons) read, such as a monitoring tool. What is still there is
   listed again as a name of nobody you know: the help desk does not remember which names were of the customer.
+- If the name of its [SLA](slas.md) or of a [service](customers-and-assets.md#services) it uses says which customer it
+  is, such as "Brightfield Gold", give it another name. They are the help desk's and stay as they are. So do the
+  [topics](administration.md#topics) and the announcements already sent, where nobody looks for its name for you.
+  The [activity record](administration.md#activity-record) keeps the name an SLA had before, until its own retention
+  time has passed, and so does a syslog server that gets it.
 - Write elsewhere, without personal data, what is worth keeping of how its problems were solved, and export the
   [report for the customer](statistics.md#the-report-for-a-customer) if you need one with its name.
 
 On the customer's page, under **Details**, the card **Anonymise** says what is missing, if it cannot be done yet.
-Otherwise choose **See what it concerns**, read what goes and the tickets of others to check, as for a
-[requester](#anonymising-a-requester), type the customer's name and choose **Anonymise for good**.
+Otherwise choose **See what it concerns**, read what goes and what stays: the names of its SLA and services, the tickets
+that were moved to another customer, and the tickets of others to check, as for a
+[requester](#anonymising-a-requester). It also counts the messages at its mail domains that were discarded from the
+inbox while they were nobody's: they stay, as they may be somebody else's. Then type the customer's name and choose
+**Anonymise for good**.
 
 It goes on by itself, a few tickets at a time, also after a restart of the help desk. Until it is finished the page says
 **Being anonymised since** and when, with the name the customer still has, and nothing can be added to it or changed.
 Then the customer is called **Anonymised customer** with a number, on every page. If it does not finish, the log of the
 core says why.
 
-From then on a message from one of its mail domains is from an unknown domain, and waits in the inbox. An import that
-names the customer makes a new one.
+From when you confirm it, a message from one of its requesters or mail domains is from somebody unknown, and waits in
+the inbox. Once it is finished, an import that names the customer makes a new one.
 
 Whoever runs the help desk can do the same [from the command line](../deploy.md#anonymising-a-customer).
 

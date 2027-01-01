@@ -963,21 +963,31 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
 - The customer loses its name, details, notes, mail domains and external references. Its sites lose their name and
   address, and its assets their name, serial number, hardware UUID, source, the add-ons they are linked to and the
   link proposals. The customer's names go from the add-ons' latest name lists, and a conflict that has one of its
-  names, or one of an asset of its own, goes too: an add-on reports it again if it is still there. What counts in
-  the statistics stays: its SLA, the services it uses, the kind and the site of each asset, and when each site and
-  asset was retired.
-- A message on no ticket from one of its mail domains is the customer's, unless its sender is or was a requester of
-  another customer: it is emptied, and leaves the inbox discarded.
+  names, or one of an asset of its own, goes too: an add-on reports it again if it is still there. What an add-on
+  proposed anywhere about the customer, one of its tickets or one of its assets loses its reason, and is closed if it
+  was open. What counts in the statistics stays: its SLA, the services it uses, the kind and the site of each asset,
+  and when each site and asset was retired.
+- The names of its SLA and of those services stay too, as they are the help desk's, and so does all of a ticket that
+  was moved to another customer. They may say which customer it was: whoever anonymises is told the names, to change
+  them first, and on which tickets to look.
+- A message on no ticket is the customer's when one of its requesters wrote it, or when the inbox attributed it to the
+  customer and its sender neither is nor was a requester of another one. For one that waits that is the customer that
+  has the sender's mail domain; for one that was sorted, such as one discarded, the customer kept as it was. It is
+  emptied, and leaves the inbox discarded. One sorted when it was nobody's, as before the customer had the domain,
+  stays whole, since it may be somebody else's: whoever anonymises is told how many there are. What stays is counted
+  in the statistics for the customer it was attributed to.
 - It is called "Anonymised customer" with a number of its own, and so are its sites and assets, numbered within
   it: everyone reads that in their language, also in the files of the statistics, in the record of remote
   sessions, which does not change otherwise, and in older entries of the activity record. Nobody gives a customer
   such a name by hand.
 - It takes several steps, since a customer can have many tickets. When it is confirmed, all at once, its
-  requesters depart, its mail domains, external references and names in the lists go, and from then on nothing stops
-  it: nothing is added to the customer or changed, by agents, requesters, add-ons, imports or e-mails, it does not
-  come back, and no e-mail on its tickets leaves, but for an announcement. Then its tickets go, and its requesters,
-  in the batches of what is anonymised by itself (see below), and what a batch leaves aside is tried again as
-  there. Last, all at once, the customer, its sites and its assets lose what they are called.
+  requesters depart and lose their addresses, its mail domains, external references, names in the lists and messages
+  on no ticket go, and from then on nothing stops it: nothing is added to the customer or changed, by agents,
+  requesters, add-ons, imports or e-mails, nor the services it uses and those that run on its assets, it does not
+  come back, and no e-mail on its tickets leaves, but for an announcement. An e-mail received from then on is from
+  somebody unknown, whoever wrote it: nothing of it goes, however long the rest takes. Then its tickets go, and its
+  requesters, in the batches of what is anonymised by itself (see below), and what a batch leaves aside is tried
+  again as there. Last, all at once, the customer, its sites and its assets lose what they are called.
 - Only then it counts as anonymised. Until then its page says that it is under way, with the name it still has. The
   core looks about every ten seconds for customers under way, and goes on from where it was, also after a restart.
 - Nobody can tell afterwards which customer it was, and nothing recognises it: a later e-mail from one of its

@@ -534,7 +534,10 @@ from the names the add-on lists in a system it lists them for (see
 customers are not listed, and neither are their references there;
 `GET /api/addon/external-references/offboarded` gives those references alone, as `system` and
 `name`, without saying whose they are, since a name an offboarded customer has stays covered and
-nothing of it is imported (see below).
+nothing of it is imported (see below). From when the anonymising of an offboarded customer begins its
+references are gone from there too, and nothing is added to it: a call that would is refused (409). Once it is
+anonymised the customer, its sites and its assets are called `Anonymised customer 1`, `Anonymised site 1` and
+`Anonymised asset 1`, each with its number.
 
 The full request and response shapes are in the core's OpenAPI specification
 (`hd openapi`, or `/api/openapi.json` on a running core), which also describes the body of
@@ -811,7 +814,9 @@ manage customers pick a customer's external references from them rather than typ
   state, where those who manage add-ons see them, lists the names of its latest list that no
   external reference covers, so that agents give them a customer. A name an offboarded customer
   has is covered, and so are the names nested in it, even inside an active customer's name:
-  import nothing of them for either customer. The add-on reads those names with
+  import nothing of them for either customer. From when the anonymising of that customer begins the core no
+  longer knows the name, which is then covered only by what it is nested in, or by nobody: to have it listed no
+  more, take it out of the add-on's system. The add-on reads those names with
   `GET /api/addon/external-references/offboarded`, and finds who covers each of its names as the
   core does: its own external reference, else that of the nearest name it is nested in. The Rust
   SDK does this in its `coverage` module ([`rust/README.md`](rust/README.md)).

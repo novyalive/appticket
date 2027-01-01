@@ -32,8 +32,8 @@ describe('a requester', () => {
 describe('a customer', () => {
   const customer: CustomerAnonymisingPreview = {
     name: 'Brightfield', is_help_desk: false, offboarded_at: '2027-01-02T09:00:00Z', anonymising_since: null, anonymised_at: null,
-    not_closed: [], nested_in_others: [],
-    concerns: { ...concerns, requesters: 3, not_departed: 1, sites: 2, assets: 4, domains: 1, external_references: 1 },
+    not_closed: [], nested_in_others: [], sla: null, services: [],
+    concerns: { ...concerns, requesters: 3, not_departed: 1, sites: 2, assets: 4, domains: 1, external_references: 1, moved_to_others: [] },
   }
 
   it('is anonymised once offboarded, with every ticket closed and no name of it in those of another', () => {
@@ -94,15 +94,15 @@ describe('what is left to check', () => {
 
   it('is whatever stays and may say who they are', () => {
     expect(nothingToCheck(concerns)).toBe(true)
-    for (const one of [{ on_tickets_of_others: [3] }, { titles_that_stay: [3] }, { unclear_on: [3] }, { unclear_elsewhere: 1 }]) {
+    for (const one of [{ on_tickets_of_others: [3] }, { titles_that_stay: [3] }, { unclear_on: [3] }, { unclear_elsewhere: 1 }, { moved_to_others: [3] }]) {
       expect(nothingToCheck({ ...concerns, ...one }), JSON.stringify(one)).toBe(false)
     }
   })
 
   it('joins two lists, without losing or repeating a ticket', () => {
-    const one = { on_tickets_of_others: [3, 12], titles_that_stay: [], unclear_on: [9], unclear_elsewhere: 2 }
+    const one = { on_tickets_of_others: [3, 12], titles_that_stay: [], unclear_on: [9], unclear_elsewhere: 2, moved_to_others: [5] }
     const other = { on_tickets_of_others: [4, 12], titles_that_stay: [7], unclear_on: [], unclear_elsewhere: 1 }
-    const both = { on_tickets_of_others: [3, 4, 12], titles_that_stay: [7], unclear_on: [9], unclear_elsewhere: 2 }
+    const both = { on_tickets_of_others: [3, 4, 12], titles_that_stay: [7], unclear_on: [9], unclear_elsewhere: 2, moved_to_others: [5] }
     expect(bothToCheck(one, other)).toEqual(both)
     expect(bothToCheck(other, one)).toEqual(both)
   })
@@ -119,7 +119,7 @@ describe('what is left to check', () => {
   it('is never replaced by less, and is forgotten when they were not anonymised', () => {
     storage()
     const first = { ...concerns, on_tickets_of_others: [3, 12], unclear_elsewhere: 1 }
-    const all = { on_tickets_of_others: [3, 12], titles_that_stay: [], unclear_on: [], unclear_elsewhere: 1, known: false }
+    const all = { on_tickets_of_others: [3, 12], titles_that_stay: [], unclear_on: [], unclear_elsewhere: 1, moved_to_others: [], known: false }
     expect(keepToCheck('marta', 'ada', first)).toEqual(all)
     expect(keepToCheck('marta', 'ada', concerns)).toEqual(all)
     expect(keptToCheck('marta', 'ada')).toEqual(all)
@@ -141,7 +141,7 @@ describe('what is left to check', () => {
   it('is kept in the tab for the agent who anonymised them, and nothing else of it', () => {
     storage()
     keepToCheck('marta', 'ada', { ...concerns, on_tickets_of_others: [3, 12] })
-    expect(keptToCheck('marta', 'ada')).toEqual({ on_tickets_of_others: [3, 12], titles_that_stay: [], unclear_on: [], unclear_elsewhere: 0, known: false })
+    expect(keptToCheck('marta', 'ada')).toEqual({ on_tickets_of_others: [3, 12], titles_that_stay: [], unclear_on: [], unclear_elsewhere: 0, moved_to_others: [], known: false })
     expect(keptToCheck('marco', 'ada')).toBeNull()
     expect(keptToCheck('marta', 'bo')).toBeNull()
   })

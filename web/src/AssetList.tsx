@@ -635,10 +635,10 @@ function AssetFilterBar({ filters, pageCustomer, listed, customers, onFilters, o
       {(pageCustomer || filters.customer || filters.site) && (
         <CompactSelect label={t('filters.site')} value={filters.site} onChange={(site) => onFilters({ site })}>
           <option value="">{t('assetList.allSites')}</option>
-          {activeSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          {activeSites.map((s) => <option key={s.id} value={s.id}>{nameShown(t, s.name)}</option>)}
           {retiredSites.length > 0 && (
             <optgroup label={t('filters.retiredSites')}>
-              {retiredSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {retiredSites.map((s) => <option key={s.id} value={s.id}>{nameShown(t, s.name)}</option>)}
             </optgroup>
           )}
           {!knownSite && sites && <option value={filters.site}>{filters.site}</option>}

@@ -5119,6 +5119,11 @@ export interface components {
              */
             external_references: number;
             /**
+             * @description The tickets that were its own once and were moved to another customer, by number: nothing of them goes, and
+             *     what is written there may say which customer this was.
+             */
+            moved_to_others: number[];
+            /**
              * Format: int64
              * @description How many of these have not departed, and are marked as departed.
              */
@@ -5163,6 +5168,13 @@ export interface components {
              * @description When it was offboarded; null while it is active, and it is refused.
              */
             offboarded_at?: string | null;
+            /** @description The names of the services it uses, which stay as they are for the same reason. */
+            services: string[];
+            /**
+             * @description The name of its SLA, which stays as it is, being the help desk's: whoever anonymises renames it first if it
+             *     says which customer this was. Null when it has none.
+             */
+            sla?: string | null;
         };
         CustomerChange: {
             /** Format: uuid */
@@ -7200,6 +7212,11 @@ export interface components {
         ServiceDetail: components["schemas"]["Service"] & {
             /** @description The assets the service runs on, those of customers within the agent's customer access. */
             runs_on: components["schemas"]["Asset"][];
+            /**
+             * @description Of the customers of both, those whose use of it does not change any more, nor which of their assets it runs on:
+             *     they are anonymised, or are being anonymised.
+             */
+            unchangeable_customers: string[];
             /** @description The customers that use it, those within the agent's customer access. */
             used_by: components["schemas"]["CustomerRef"][];
         };
