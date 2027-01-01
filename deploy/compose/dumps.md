@@ -105,9 +105,9 @@ replaces what the dump holds and leaves the rest: restored into the database a n
 on, it would leave the tables and types of that version's migrations beside the dump's, which
 the next upgrade would trip on. The install needs the installation's key that was in use when the
 dump was taken, in `secrets/installation_key`
-([The installation's key](../../docs/compose.md#the-installations-key)). A database the DBA has just created is empty; one the help desk
-has run on is to be dropped and created again first, with the install stopped, since the core's
-and the dumps' connections keep it from being dropped:
+([The installation's key](../../docs/compose.md#the-installations-key)). A database the DBA has just
+created is empty; one the help desk has run on is to be dropped and created again first, with the
+install stopped, since the core's and the dumps' connections keep it from being dropped:
 
 ```sh
 docker compose down

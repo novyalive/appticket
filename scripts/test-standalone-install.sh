@@ -34,7 +34,8 @@
 #   4. installing again under the same name: the core reaches the same data, with the same key;
 #   5. the cluster refuses another key in the generated Secret, as a tool that renders the chart without
 #      reading the cluster would give it; without that Secret the core starts and says that the key is
-#      missing; and the guide's commands give the core another key in the place of the one that is lost.
+#      missing; the guide's commands give the core another key in the place of the one before; and then
+#      a rollback to the revision with that one is refused, while an upgrade in its place keeps the key.
 #
 # Usage:
 #   bash scripts/test-standalone-install.sh CORE_IMAGE
@@ -757,7 +758,7 @@ health
 expect_row
 
 # ---------------------------------------------------------------------------------------------
-step "5. The generated Secret of the installation's key does not change, and a key that is lost is replaced"
+step "5. The generated Secret of the installation's key does not change, and another key takes its place on purpose"
 helm template hd "$chart" "${values[@]}" --show-only templates/installation-key.yaml > "$work/another-key.yaml"
 if k apply -f "$work/another-key.yaml" > "$work/refused.txt" 2>&1; then
   fail "the cluster took another key in the generated Secret"
@@ -791,7 +792,20 @@ grep -F "the key given is the installation's from now on" "$work/replaced.txt" >
 expect_key
 health
 expect_row
-ok "the key the chart generated anew has taken the place of the one that was lost"
+ok "the key the chart generated anew has taken the place of the one before"
+
+key_now=$(key_fingerprint)
+if h rollback hd > "$work/refused.txt" 2>&1; then
+  fail "the rollback to the revision with the key before went through"
+fi
+grep -F 'field is immutable' "$work/refused.txt" > /dev/null \
+  || fail "the rollback was refused with another message: $(cat "$work/refused.txt")"
+h upgrade hd "$chart" "${values[@]}"
+ready
+[ "$(key_fingerprint)" = "$key_now" ] || fail "the upgrade in the place of the rollback changed the key"
+expect_key
+health
+ok "after that a rollback is refused, and an upgrade in its place keeps the key"
 
 echo
 echo "The standalone install passed: install, restores, upgrade, the way back, uninstall, install again and another key."

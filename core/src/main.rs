@@ -986,6 +986,10 @@ mod tests {
                 continue;
             };
             let variable = env.to_string_lossy().into_owned();
+            // The file of a secret that hides its path too.
+            if variable.ends_with("_FILE") {
+                continue;
+            }
             assert!(
                 variables.contains(&format!("{variable}_FILE")),
                 "`{path}` reads the secret {variable} but not {variable}_FILE"
@@ -1006,6 +1010,21 @@ mod tests {
     #[test]
     fn the_command_line_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    /// The help, which has what the environment gives, has neither the installation's key nor what is given as
+    /// the path of its file, in whose place somebody may have put the key.
+    #[test]
+    fn the_help_hides_the_installation_key_and_the_path_of_its_file() {
+        let mut command = Cli::command();
+        command.build();
+        for of in ["serve", "installation-key"] {
+            let of = command.find_subcommand(of).unwrap();
+            for name in ["HD_INSTALLATION_KEY", "HD_INSTALLATION_KEY_FILE"] {
+                let arg = of.get_arguments().find(|arg| arg.get_id() == name);
+                assert!(arg.unwrap().is_hide_env_values_set(), "{name}");
+            }
+        }
     }
 
     /// The key to put in the place of the one in use is the one given, before `replace` or after it.
