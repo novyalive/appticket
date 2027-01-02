@@ -8,7 +8,7 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
@@ -18,15 +18,18 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
+use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem};
 use crate::agents::{self, AgentAccount};
 use crate::anonymising::nothing_anonymised;
 use crate::auth::SignedIn;
 use crate::customer_access::{CustomerAccessChange, DefaultCustomerAccess};
 use crate::faults::{self, Attempted};
+use crate::known_browsers::Marks;
 use crate::mail_status::Activity;
 use crate::new_ticket_limit;
 use crate::roles::{self, Permission, Role};
+use crate::sign_in_limits::Checked;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -35,7 +38,11 @@ pub fn routes() -> OpenApiRouter<AppState> {
             default_customer_access,
             set_default_customer_access
         ))
-        .routes(routes!(edit_agent))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(edit_agent))
+                .layer(DefaultBodyLimit::max(super::PASSWORD_BODY_LIMIT)),
+        )
         .routes(routes!(set_role))
         .routes(routes!(set_customer_access))
         .routes(routes!(reset_password, remove_password))
@@ -170,29 +177,72 @@ async fn set_default_customer_access(
 pub struct AgentDetails {
     email: String,
     name: String,
+    /// That of the agent who asks, when they change their own `email` and have a local password; not looked at
+    /// otherwise.
+    current_password: Option<String>,
 }
 
 /// Changes an agent's e-mail and name; refused for an agent linked to the identity provider,
 /// which they come from.
+///
+/// An agent with a local password changes their own e-mail with `current_password`, as a link to choose another
+/// password goes there: without it the change is refused (409, `current_password_needed`). A wrong one (403) counts
+/// as a failed sign-in, as where the password is changed (`PUT /api/session/password`), and past the limits the
+/// change is refused for a while (429).
 #[utoipa::path(put, path = "/api/admin/agents/{id}", tag = "admin",
     params(("id" = Uuid, Path, description = "The agent")), request_body = AgentDetails,
     responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
         (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
-        (status = UNAUTHORIZED, body = Problem)))]
+        (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until attempts are accepted again")))))]
 async fn edit_agent(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     ActingAgent { agent, actor }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(details): Json<AgentDetails>,
 ) -> Result<StatusCode, ApiError> {
     agent.customer_access.require_all("manage agents")?;
+    agent.grant.require(Permission::ManageAgents)?;
+    let AgentDetails {
+        email,
+        name,
+        current_password,
+    } = details;
+    let asks = agent.id == id
+        && agent.has_local_password
+        && agents::normalized_email(&email) != agent.email;
     let core = state.clone();
+    let Some(current) = current_password.filter(|_| asks) else {
+        let edited = state.to_its_end(async move {
+            agents::edit(&core.db, core.recording(&actor), id, &email, &name).await
+        });
+        edited.await??;
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    // No browser is a known one here: what makes it known goes only to the requests about one's own sign-in.
+    let marks = Marks::default();
+    let attempt = state.attempt(&actor, &agent.email, &marks, address);
+    let (attempt, turn) = attempt.await?;
     let edited = state.to_its_end(async move {
         let recording = core.recording(&actor);
-        agents::edit(&core.db, recording, id, &details.email, &details.name).await
+        let check = async {
+            agents::edit_own(&core.db, turn, recording, &current, &email, &name)
+                .await
+                .map(|edited| edited.map_or(Checked::Wrong, Checked::CurrentPassword))
+                .map_err(anyhow::Error::msg)
+        };
+        (core.sign_in_limits)
+            .conclude(&core.db, recording, attempt, check)
+            .await
     });
-    edited.await??;
-    Ok(StatusCode::NO_CONTENT)
+    match edited.await? {
+        Ok(Some(())) => Ok(StatusCode::NO_CONTENT),
+        Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
+        // Refused for something else than the password, which is no failure.
+        Err(error) => Err(super::refused_or_internal(error)),
+    }
 }
 
 #[derive(Deserialize, ToSchema)]

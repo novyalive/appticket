@@ -295,13 +295,53 @@ fn email_and_name<'a>(email: &str, name: &'a str) -> Result<(String, &'a str)> {
 }
 
 /// Changes an agent's e-mail address and name. Those of an agent linked to an identity
-/// provider come from it and are not edited here.
+/// provider come from it and are not edited here. An agent with a local password changes their own address with
+/// [`edit_own`].
 pub async fn edit(
     db: &PgPool,
     recording: Recording<'_>,
     agent: Uuid,
     email: &str,
     name: &str,
+) -> Result<()> {
+    edit_with(db, recording, agent, email, name, None).await
+}
+
+/// Changes the e-mail address and the name of the agent who asks for it, as [`edit`] does, when `current` is their
+/// password. `None`, and nothing changes, when it is not.
+pub async fn edit_own(
+    db: &PgPool,
+    turn: Turn,
+    recording: Recording<'_>,
+    current: &str,
+    email: &str,
+    name: &str,
+) -> Result<Option<()>> {
+    let agent = recording.by.require_agent("change their own e-mail")?;
+    recording.by.grant().require(Permission::ManageAgents)?;
+    let proved: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1")
+            .bind(agent)
+            .fetch_optional(db)
+            .await?
+            .ok_or(Error::NotFound("agent"))?;
+    if !turn.matches(current, proved.as_deref()).await? {
+        return Ok(None);
+    }
+    drop(turn);
+    edit_with(db, recording, agent, email, name, proved.as_deref())
+        .await
+        .map(Some)
+}
+
+/// `proved` is the hash of the password that whoever asks has just given as theirs, if they were asked for it.
+async fn edit_with(
+    db: &PgPool,
+    recording: Recording<'_>,
+    agent: Uuid,
+    email: &str,
+    name: &str,
+    proved: Option<&str>,
 ) -> Result<()> {
     let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
@@ -314,16 +354,26 @@ pub async fn edit(
         "change the name and e-mail of this agent",
     )
     .await?;
-    let linked: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent_identities WHERE agent_id = $1)")
-            .bind(agent)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (linked, email_now, password_hash): (bool, String, Option<String>) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM agent_identities WHERE agent_id = $1), email, password_hash
+         FROM agents WHERE id = $1",
+    )
+    .bind(agent)
+    .fetch_one(&mut *tx)
+    .await?;
     if linked {
         return rule(
             "this agent signs in through the identity provider, which their name and e-mail \
              come from",
         );
+    }
+    // A link to choose another password goes to the address.
+    if by.is(agent)
+        && email != email_now
+        && password_hash.is_some()
+        && password_hash.as_deref() != proved
+    {
+        return Err(Error::CurrentPasswordNeeded);
     }
     if email_taken(&mut *tx, &email, Some(agent)).await? {
         return rule(format!(

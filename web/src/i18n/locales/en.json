@@ -120,6 +120,7 @@
   "forgottenPassword.choose.what": "You sign in with it from now on. Wherever you are signed in, you are signed out.",
   "forgottenPassword.choose.submit": "Save",
   "forgottenPassword.chosen": "Your new password is saved. Sign in with it.",
+  "forgottenPassword.saved": "The new password is saved. Use it at the next sign-in.",
   "forgottenPassword.ended.title": "This link does not work any more",
   "forgottenPassword.ended.text": "The password you typed was not saved. A link works once, within 30 minutes of asking for it, and ends when you ask for another.",
   "forgottenPassword.ended.askAgain": "Ask for a new link",

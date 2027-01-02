@@ -35,9 +35,9 @@ import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { Import } from './Import'
 import { Inbox } from './Inbox'
+import { dropFromAddress, tokenIn } from './linkToken'
 import { isNarrow } from './narrow'
 import { PageHeadSlot } from './pageHeadSlot'
-import { dropPasswordLinkFromAddress, passwordTokenIn } from './passwordLink'
 import {
   assetHref,
   defaultFilters,
@@ -61,6 +61,7 @@ import { Statistics } from './Statistics'
 import { chooseTheme, otherTheme } from './theme'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { Toasts } from './Toast'
+import { useToast } from './toastContext'
 import { RequesterPage } from './Requester'
 import { useLoad } from './useAction'
 import { useKeyboardPlace } from './useKeyboardPlace'
@@ -68,6 +69,9 @@ import { usePoll } from './usePoll'
 import { useSignOut } from './useSignOut'
 import { useUndo } from './useUndo'
 import { WaitingButton } from './WaitingButton'
+
+/** What the link to choose a new password opens. */
+const passwordLink = '#/new-password/'
 
 function App() {
   // undefined: still asking the core; null: nobody signed in.
@@ -79,18 +83,18 @@ function App() {
   const { ended, signedOut, left, began, noteDeadlines } = useSessionEnd(setAgent)
   // A link to choose a new password shows its page first, whoever is signed in. Read while the address still
   // has it: React may call this twice, which reads the same.
-  const [passwordToken, setPasswordToken] = useState(() => passwordTokenIn(window.location.hash))
-  // What that page led to the sign-in page for.
+  const [passwordToken, setPasswordToken] = useState(() => tokenIn(passwordLink, window.location.hash))
+  // What that page was left for.
   const [fromLink, setFromLink] = useState<FromPasswordLink | null>(null)
   const hash = useHash()
   // A link opened in a tab the help desk is already in changes only the part after the #.
   const [lastHash, setLastHash] = useState(hash)
   if (hash !== lastHash) {
     setLastHash(hash)
-    const opened = passwordTokenIn(hash)
+    const opened = tokenIn(passwordLink, hash)
     if (opened !== null) setPasswordToken(opened)
   }
-  useEffect(() => { dropPasswordLinkFromAddress() }, [hash])
+  useEffect(() => { dropFromAddress(passwordLink) }, [hash])
 
   // Whether someone is signed in, asked once, and not before a link's page is done with.
   const toAsk = passwordToken === null && agent === undefined
@@ -111,15 +115,22 @@ function App() {
     setAgent(again)
   }, [began])
 
+  const saidOfLink = useCallback(() => setFromLink(null), [])
+
   if (passwordToken !== null) {
-    const toSignIn = (why: FromPasswordLink) => {
+    const leave = (why: FromPasswordLink) => {
       setPasswordToken(null)
       setFromLink(why)
       left()
     }
     return (
-      <NewPasswordFromLink key={passwordToken} token={passwordToken} onChosen={() => toSignIn('chosen')}
-        onAskAgain={() => toSignIn('askAgain')} onBack={() => setPasswordToken(null)} />
+      <NewPasswordFromLink key={passwordToken} token={passwordToken}
+        // The sessions of whose password it is have ended; somebody else may be signed in here.
+        onChosen={() => {
+          leave('chosen')
+          setAgent(undefined)
+        }}
+        onAskAgain={() => leave('askAgain')} onBack={() => setPasswordToken(null)} />
     )
   }
   // In the sign-in page's panel, as every page before signing in.
@@ -143,9 +154,21 @@ function App() {
   // sign-in page, and whoever signs in next is not offered to undo what another did.
   return (
     <Toasts>
+      {fromLink === 'chosen' && <NewPasswordSaved onSaid={saidOfLink} />}
       <Desk agent={agent} onAgent={setAgent} onSignedOut={signedOut} onLeft={left} onDeadlines={noteDeadlines} />
     </Toasts>
   )
+}
+
+/** Says to an agent who is signed in that the password chosen with a link, another agent's, is saved. */
+function NewPasswordSaved({ onSaid }: { onSaid: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  useEffect(() => {
+    toast({ message: t('forgottenPassword.saved') })
+    onSaid()
+  }, [toast, t, onSaid])
+  return null
 }
 
 /**
@@ -363,6 +386,8 @@ function SignIn({ ended, fromLink, onSignedIn }: {
         // It may have been refused since the page asked: it now offers what is left.
         void askOptions()
         if (from) placeKeyboard(from, `${id}-email`, `${id}-provider`)
+        // The page of a link comes first whoever is signed in: they go back to their desk.
+        if (fromLink === 'askAgain') void enter().catch(() => undefined)
       }} />
     )
   }

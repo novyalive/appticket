@@ -31,7 +31,7 @@ use crate::pages::PageEnd;
 use crate::passwords::{PasswordRefused, Passwords, Turn};
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
-use crate::sign_in_limits::{Attempt, Checked, CountedAttempt, SignInLimits};
+use crate::sign_in_limits::{Attempt, Checked, CountedAttempt, SignInLimits, Tried};
 use crate::sign_in_under_way::{self, SignIn, SignInStep, Try};
 use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
@@ -400,7 +400,7 @@ pub struct AppState {
     /// Where requesters' sign-in links lead and who sends them, when the deployment says both.
     pub portal_links: Option<crate::portal::LinkSender>,
     /// The same for the links with which agents choose a new password, when the deployment says both.
-    pub password_links: Option<crate::password_links::PasswordLinks>,
+    pub password_links: Option<crate::password_links::PasswordLinkSender>,
     /// Work a request leaves running once it has answered, such as sending a sign-in link, so
     /// that how long the answer takes says nothing of it, or that goes on without whoever asked
     /// ([`AppState::to_its_end`]); tests wait for it here.
@@ -452,7 +452,8 @@ impl AppState {
         marks: &Marks,
         address: IpAddr,
     ) -> Result<(Attempt, Turn), ApiError> {
-        let attempt = self.count_attempt(actor, account, marks, address).await?;
+        let tried = Tried::Password(account.to_owned());
+        let attempt = self.count_attempt(actor, tried, marks, address).await?;
         Ok((attempt, self.passwords.turn().await?))
     }
 
@@ -460,15 +461,15 @@ impl AppState {
     async fn count_attempt(
         &self,
         actor: &Actor,
-        account: &str,
+        tried: Tried,
         marks: &Marks,
         address: IpAddr,
     ) -> Result<Attempt, ApiError> {
-        let (core, actor, account) = (self.clone(), actor.clone(), account.to_owned());
+        let (core, actor) = (self.clone(), actor.clone());
         let marks = marks.clone();
         let counted = self.to_its_end(async move {
             core.sign_in_limits
-                .count(&core.db, core.recording(&actor), &account, &marks, address)
+                .count(&core.db, core.recording(&actor), &tried, &marks, address)
                 .await
         });
         let attempt = match counted.await?? {
@@ -506,7 +507,7 @@ impl AppState {
                 "https://helpdesk.example.com",
                 crate::testing::sender(),
             )),
-            password_links: Some(crate::password_links::PasswordLinks::new(
+            password_links: Some(crate::password_links::PasswordLinkSender::new(
                 "https://helpdesk.example.com",
                 crate::testing::sender(),
                 None,
@@ -721,6 +722,7 @@ pub enum ApiError {
     Sla(SlaRefused),
     /// A password for an agent that the rule does not take.
     Password(PasswordRefused),
+    CurrentPasswordNeeded,
     /// Two-step sign-in not set up, or a code of it not taken.
     TwoStep(TwoStepRefused),
     /// A shorter retention time of the activity record that does not say how many entries it removes,
@@ -923,6 +925,13 @@ impl IntoResponse for ApiError {
                     "the sender must be a whole address, such as ada@example.com, or a whole \
                      domain, such as example.com"
                         .into(),
+                )
+            }
+            ApiError::CurrentPasswordNeeded => {
+                code = Some(ProblemCode::CurrentPasswordNeeded);
+                (
+                    StatusCode::CONFLICT,
+                    crate::error::Error::CurrentPasswordNeeded.to_string(),
                 )
             }
             ApiError::CountAgain => {
@@ -1357,6 +1366,8 @@ pub enum ProblemCode {
     AnonymisingNotConfirmed,
     /// Whether and when something is anonymised by itself, changed before the guided step after an upgrade is done.
     UpgradeStepDue,
+    /// An agent's change of their own e-mail address sent without `current_password`: nothing was changed.
+    CurrentPasswordNeeded,
     /// The guided step after an upgrade confirmed when it is not to be done, as when somebody else has just done it.
     UpgradeStepDone,
     /// A syslog server without encryption sent without `unencrypted_acknowledged`.
@@ -1623,7 +1634,7 @@ async fn change_password(
                 &change.new_password,
             )
             .await
-            .map(|changed| changed.map_or(Checked::Wrong, Checked::Completed))
+            .map(|changed| changed.map_or(Checked::Wrong, Checked::CurrentPassword))
             // Not `into_anyhow`, which keeps a refusal's text only: which refusal it is decides the
             // answer below.
             .map_err(anyhow::Error::msg)
@@ -1868,14 +1879,14 @@ async fn give_code(
     // A code is judged by when it came, also when it then waits.
     let now = state.session_limits.now();
     let step = SignInStep::GiveCode;
-    let (agent, account) = sign_in_under_way::require_next(&state.db, &token, step, now).await?;
+    let agent = sign_in_under_way::require_next(&state.db, &token, step, now).await?;
     let key = &state.installation_key;
     require_checkable(&state.db, key, agent, &code).await?;
     let actor = Actor::nobody(address);
     let marks = marks_of(&jar);
     // Before the try: one refused here takes none of the agent's, who may be giving theirs elsewhere.
     let attempt = state
-        .count_attempt(&actor, &account, &marks, address)
+        .count_attempt(&actor, Tried::Code(agent), &marks, address)
         .await?;
     let core = state.clone();
     let given = state.to_its_end(async move {
@@ -1985,7 +1996,7 @@ async fn choose_password(
         if let SignIn::Completed { .. } = chosen.sign_in
             && let Err(error) = core
                 .sign_in_limits
-                .clear_failures_in_unknown_browsers(&core.db, &chosen.account)
+                .clear_failures_in_unknown_browsers(&core.db, chosen.agent)
                 .await
         {
             // The agent is signed in and their password changed, which an error would not tell them.
@@ -2089,6 +2100,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::PassageRemoved => ApiError::PassageRemoved,
             crate::error::Error::PassageChanged => ApiError::PassageChanged,
+            crate::error::Error::CurrentPasswordNeeded => ApiError::CurrentPasswordNeeded,
             crate::error::Error::CountAgain => ApiError::CountAgain,
             crate::error::Error::AnonymisingChanged(now) => ApiError::AnonymisingChanged(now),
             crate::error::Error::SessionEnded => ApiError::Unauthorized,

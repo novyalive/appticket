@@ -118,6 +118,7 @@ export interface Messages {
   "forgottenPassword.choose.what": { plural: false; placeholders: never; tags: never }
   "forgottenPassword.choose.submit": { plural: false; placeholders: never; tags: never }
   "forgottenPassword.chosen": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.saved": { plural: false; placeholders: never; tags: never }
   "forgottenPassword.ended.title": { plural: false; placeholders: never; tags: never }
   "forgottenPassword.ended.text": { plural: false; placeholders: never; tags: never }
   "forgottenPassword.ended.askAgain": { plural: false; placeholders: never; tags: never }

@@ -1124,8 +1124,11 @@ async fn end_sign_ins(tx: &mut Transaction<'_, Postgres>, theirs: &Theirs) -> Re
     .bind(&addresses)
     .execute(&mut **tx)
     .await?;
+    let accounts: Vec<String> = (addresses.iter())
+        .flat_map(|address| crate::sign_in_limits::accounts_of(address))
+        .collect();
     sqlx::query("DELETE FROM sign_in_failures WHERE account = ANY($1)")
-        .bind(&addresses)
+        .bind(accounts)
         .execute(&mut **tx)
         .await?;
     for query in [

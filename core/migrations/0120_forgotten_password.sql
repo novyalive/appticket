@@ -62,14 +62,26 @@ CREATE TRIGGER local_sign_in_off_before_sessions_password_links
     FOR EACH ROW WHEN (NOT NEW.local_sign_in)
     EXECUTE FUNCTION local_sign_in_off_ends_password_links();
 
+-- The mailbox that mail to an address goes to: whatever its case, and without what follows a `+` before its `@`,
+-- as mail servers deliver helpdesk+ada@example.com where helpdesk@example.com goes.
+CREATE FUNCTION mailbox_of(address text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    RETURN regexp_replace(lower(address), '\+[^@]*@', '@');
+
+-- No link goes to an address the help desk ever wrote from: each request for an agent's looks there.
+CREATE INDEX messages_written_from ON messages (mailbox_of(from_address)) WHERE direction = 'outbound';
+
 -- Requests for these links are counted apart from those for the portal's and from failed sign-ins.
 ALTER TABLE sign_in_failures
     DROP CONSTRAINT sign_in_failures_counted_as_check,
     ADD CONSTRAINT sign_in_failures_counted_as_check
         CHECK (counted_as IN ('password', 'link_request', 'password_link_request')),
-    -- Whether a failed sign-in was a wrong code of two-step sign-in, given after the right password: a password
-    -- chosen with a link says nothing of the app, and leaves it counted.
-    ADD COLUMN wrong_code boolean NOT NULL DEFAULT false;
+    -- Whose code of two-step sign-in it was, given after the right password, in place of the account: it counts for
+    -- the agent whichever e-mail address they have, and a password chosen with a link, which says nothing of the
+    -- app, leaves it counted. The codes there at the upgrade stay with the address, for as long as they count. No
+    -- reference, as for the browser: whoever is counted waits for nobody who changes the agent.
+    ADD COLUMN agent_id uuid;
+CREATE INDEX sign_in_failures_agent ON sign_in_failures (agent_id, failed_at) WHERE agent_id IS NOT NULL;
 
 -- The entries of a link sent and of the password chosen with it are of security. As in 0099, the entries there
 -- are neither read nor written, and the check only widens the one before.

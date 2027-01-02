@@ -465,7 +465,8 @@ async fn proposals_about(tx: &mut Transaction<'_, Postgres>, customer: Uuid) -> 
 }
 
 /// Removes the sign-in links to addresses of `domains`, those counted for each domain and the failed sign-ins: whoever
-/// asked for one may have been no requester yet.
+/// asked for one may have been no requester yet. What was counted for the hash of an address of nobody, typed to have
+/// a link to choose an agent's password, does not tell its domain: it goes when its time has passed, as every count.
 async fn forget_sign_ins_at(tx: &mut Transaction<'_, Postgres>, domains: &[String]) -> Result<()> {
     for query in [
         "DELETE FROM portal_sign_in_links

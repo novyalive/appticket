@@ -1139,3 +1139,26 @@ async fn an_announcement_changes_in_no_other_way(db: PgPool) {
     assert!(of(&before, NAME).is_some() && of(&after, NAME).is_none());
     assert_eq!(after["recipients"].as_array().unwrap().len(), 2);
 }
+
+/// What was counted when somebody typed a requester's address on the agents' page goes with the rest, though only
+/// a hash of it was kept.
+#[sqlx::test]
+async fn a_link_asked_for_with_their_address_is_forgotten(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    for email in [ADA, BO] {
+        let asked = json!({"email": email, "language": "en"});
+        let accepted = StatusCode::ACCEPTED;
+        desk.marco
+            .does("POST", "/api/session/password-link", asked, accepted)
+            .await;
+    }
+    let counted = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM sign_in_failures WHERE account LIKE 'sha256:%'")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(counted().await, 2);
+    desk.anonymises_ada().await;
+    assert_eq!(counted().await, 1, "Bo's stays");
+}

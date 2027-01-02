@@ -174,6 +174,11 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 - Agents change their own password by giving the current one. An agent who manages agents resets
   another agent's password to a generated one, shown once. Either way the agent's other sessions
   end.
+- An agent who manages agents changes their own e-mail address by giving their current password, since a link to
+  choose another password goes there; a wrong one is a failed sign-in, and the right one clears the wrong passwords of
+  the same count. It counts as in a browser not known to them, whichever they use: what makes one known does not go
+  with this request. Nothing is asked for their name, for another agent's e-mail address, or of an agent without a
+  local password.
 - The UI's shortcuts that are a single key are on for every agent until they switch them off. Each
   agent chooses for themselves, with no permission, and nobody for another; the core keeps the
   choice, which holds in every browser they sign in from.
@@ -306,9 +311,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - One browser has either a session or a sign-in under way. One that gets under way where an agent is signed
   in signs that agent out, with its entry in the security record. Leaving it signs nobody out.
 - An agent's steps are tried at most 20 times within 10 minutes from the first try, over all the agent's
-  sign-ins under way; after those a step is refused until the 10 minutes have passed or the password
-  changes. Only whoever has the right password tries them, so that knowing the e-mail address holds
-  nobody back. A step that is not the next one is refused before it is counted, as a try or as a failure.
+  sign-ins under way; after those a step is refused until the 10 minutes have passed or the password changes,
+  unless it is chosen with a link: then the tries stay counted. Only whoever has the right password tries them,
+  so that knowing the e-mail address holds nobody back. A step that is not the next one is refused before it is
+  counted, as a try or as a failure.
 - A local password set by another agent or from the command line, that of the first agent included, is
   replaced at the first sign-in with it: the agent chooses another, by the rule below, that differs from the
   one given in at least one character. One that the agent changes in their account counts as chosen, and so
@@ -316,15 +322,21 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   agent who was given a local password. The new one ends the agent's other sessions, as any change of their
   own password does.
 - An agent who has forgotten their password asks for a link by e-mail on the sign-in page, and chooses a new one
-  with it. It goes only to the e-mail of an active agent with a local password. None goes to an address whose
-  mail the help desk reads, since every agent would find the link in the inbox: the one it sends from, the one
-  it signs in to the mailbox with, and any it has sent a message from before, whatever their case and with
-  anything after a `+`. The core's log says so, with the agent's identifier alone.
+  with it. It goes only to the e-mail of an active agent with a local password. None goes to an address that the
+  core knows to be read by the help desk, since every agent would find the link in the inbox: the one it sends
+  from, the one it signs in to the mailbox with, and any it has sent a message from before, whatever their case
+  and with anything after a `+`. The core's log says so, with the agent's identifier alone.
+- Another address whose mail reaches the help desk, an alias or a forwarded mailbox, is not known to the core. So
+  a link that is in an e-mail the help desk takes in, whichever part of it has the link, has ended before any
+  agent reads that e-mail. The e-mail comes first, and is taken in as any other: should the database not let the
+  core end the link at that moment, the link works until its time ends. Whoever reads the mailbox itself may find
+  it there before the core does. Of an e-mail too large to read the core does not see the text, nor do agents.
 - The answer is the same for every e-mail, and comes before the core looks it up: neither what it says nor how
   long it takes tells whether an agent has it. Requests are limited as those for a link of the portal are, for the
-  e-mail and for the network address, and counted apart from those, from failed sign-ins and from wrong codes.
-  One over the limits is answered in the same way, and no link is sent. The count keeps a hash of the e-mail typed,
-  never the e-mail.
+  e-mail and for the network address, and counted apart from those, from failed sign-ins and from wrong codes. One
+  over the limits is answered in the same way, and no link is sent. The count keeps a hash of the e-mail typed,
+  never the e-mail, until its time has passed; it goes with a requester who is anonymised and has that e-mail,
+  while that of an e-mail of nobody, at a mail domain of a customer that is, cannot be told and ends by itself.
 - The link works once, within 30 minutes. It ends when the agent asks for another, when their password or their
   e-mail changes, whoever changes it, when their local password is removed, when they are deactivated, when local
   sign-in is switched off, and after 20 passwords tried with it. This is looked at again as the password is kept,
@@ -333,9 +345,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   only when a password is chosen with it.
 - A password chosen with a link follows the rule below, and is not the one that someone else gave the agent. It
   takes the place of one that had to be replaced. It ends every session and sign-in under way of the agent and
-  the browsers known to them, as any change of password does, and clears the wrong passwords counted for
-  their account, but not the wrong codes of two-step sign-in. It signs nobody in, and leaves two-step sign-in and
-  the link with the identity provider as they are.
+  the browsers known to them, as any change of password does, and clears the wrong passwords counted for their
+  account. The wrong codes of two-step sign-in stay counted, and so do the tries at it: the link says nothing of
+  the app, and asking for another gives no more codes to try. It signs nobody in, and leaves two-step sign-in
+  and the link with the identity provider as they are.
 - The link leads to the installation's public address, never to the one the request came to, with its token after
   the `#`, which browsers send to no server; the page takes it out of the address as it opens. The database has
   only a hash of the token, but for the e-mail that waits to be sent, and no entry and no log has it. The e-mail is
@@ -378,9 +391,11 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - A wrong code, at a sign-in or to ask for a change of two-step sign-in, is a failed sign-in of the agent's account,
   in the count of the browser it comes from, and of the address, and is held back by the limits below as a password
   is: past them the right one is refused too, without being checked, and counts as none of the 20 tries, which are of
-  the sign-ins under way alone. A right one that removes it clears the account's failures of that count, as the
-  current password does when it is changed; one that only begins a change clears none. A wrong code of an app being
-  set up, or moved to, is none: the agent has its key already.
+  the sign-ins under way alone. A wrong code is counted for the agent from when it comes, whichever e-mail address
+  they have then or later and whoever changes it, while a wrong password stays with the address it was typed for. A
+  right code that removes two-step sign-in clears the account's failures of that count, wrong passwords and wrong
+  codes; one that only begins a change clears none. A wrong code of an app being set up, or moved to, is none: the
+  agent has its key already.
 - The app's key is encrypted with the installation's key, and a recovery code is kept only as a hash. While the core has
   not the key that the app's was encrypted with, the app's codes are refused, saying so, which is no failure and none
   of the 20 tries; a recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up, or
@@ -433,7 +448,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   count as signing in with it: a wrong one is a failed sign-in of the agent's account, failed
   sign-ins hold back the change too, and past the limit the change is refused, also with the right
   one, for as long as a sign-in is. The right one changes the password, clears the account's
-  failures of that count and ends the agent's other sessions. A change refused for another reason (no local
+  wrong passwords of that count and ends the agent's other sessions. The current password clears no wrong codes of
+  two-step sign-in, here or wherever else it is asked in a session: it says nothing of the app. Nor does another
+  e-mail address. A change refused for another reason (no local
   password, a new password the product does not accept, a session that has ended meanwhile) is no
   failure.
 - A password set for an agent from now on, by themselves, by another agent or from the command line, has 12
@@ -1058,8 +1075,9 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   requester, links, history and deadlines, that there was each message and note, when and by which agent, and
   the tickets it follows, that follow it, its parent and its children. When it was last updated does not change.
 - An anonymised requester loses their name, addresses, phone numbers, job title, notes, site, the identity at
-  the identity provider, the portal's sessions, links and language, the failed sign-ins counted for their
-  addresses and when they last signed in. The requesters merged into them before go with them.
+  the identity provider, the portal's sessions, links and language, the failed sign-ins and the requests for
+  links counted for their addresses and when they last signed in. The requesters merged into them before go with
+  them.
 - On the tickets of others only the messages the requester wrote are anonymised, and their address goes from the
   replies sent to them, whose text stays. What others wrote there may still name them, and so may the title of a
   ticket of somebody else that follows one of theirs, or that was opened from an address of theirs: whoever

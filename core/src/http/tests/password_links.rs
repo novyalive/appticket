@@ -8,6 +8,7 @@ use lettre::transport::stub::AsyncStubTransport;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::anonymising_meanwhile::Slow;
 use super::known_browser::{Browser, another_address};
 use super::own_password::{ADA, ADAS_PASSWORD, add_ada, another_session};
 use super::removed_passages::columns_with;
@@ -19,8 +20,9 @@ use super::two_step_sign_in::asked_for_a_code;
 use super::{Client, Logs, post_from, sign_in_from, with_identity_provider};
 use crate::http::AppState;
 use crate::outbound::Sender;
-use crate::password_links::PasswordLinks;
+use crate::password_links::PasswordLinkSender;
 use crate::security_record::Recording;
+use crate::sign_in_limits::SignInLimits;
 use crate::testing;
 
 const ASK: &str = "/api/session/password-link";
@@ -49,6 +51,7 @@ struct Sent {
     headers: String,
     subject: String,
     text: String,
+    raw: String,
 }
 
 /// Delivers the e-mails that wait to be sent.
@@ -67,6 +70,7 @@ async fn delivered(state: &AppState) -> Vec<Sent> {
                 headers: raw.split("\r\n\r\n").next().unwrap().to_owned(),
                 subject: message.subject().unwrap().to_owned(),
                 text: message.body_text(0).unwrap().replace("\r\n", "\n"),
+                raw: raw.clone(),
             }
         })
         .collect()
@@ -318,7 +322,7 @@ async fn no_link_goes_where_the_help_desk_reads_the_mail(db: PgPool) {
     agent(&db, "ada.desk@northgate.test").await;
     let links = |mailbox| {
         let sender = Sender::new("Desk@Northgate.test", "Help desk").unwrap();
-        Some(PasswordLinks::new(
+        Some(PasswordLinkSender::new(
             "https://helpdesk.example.com/",
             sender,
             Some(mailbox),
@@ -449,7 +453,7 @@ async fn a_link_ends_30_minutes_after_it_was_asked_for(db: PgPool) {
     ask_from(&state, &another_address(), ADA, "en").await;
     later(&state, 30 * 60);
     assert_eq!(delivered(&state).await.len(), 0, "its link has ended");
-    crate::password_links::forget_ended(&db, state.session_limits.now()).await;
+    crate::outbound::forget_ended_links(&db, state.session_limits.now()).await;
     let left: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM agent_password_links) + (SELECT count(*) FROM agent_password_mail)",
     )
@@ -923,4 +927,323 @@ async fn an_agent_linked_to_the_identity_provider_keeps_it(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(sign_in(&state, ADA, NEW).await, StatusCode::NO_CONTENT);
+}
+
+/// The tries at the code are not begun again by a password chosen with a link, whatever the limits on failed
+/// sign-ins are: twenty in ten minutes, those before the link included.
+#[sqlx::test]
+async fn a_link_gives_no_more_tries_at_the_code(db: PgPool) {
+    let mut api = Client::new(&db).await;
+    api.state.sign_in_limits = SignInLimits::for_tests(100, Duration::from_secs(15 * 60));
+    let state = &api.state;
+    let email = "dora@northgate.test";
+    let give = "/api/session/under-way/code";
+    let guess = json!({"code": "000000"});
+    let (_, before, recovery) = asked_for_a_code(&api, email).await;
+    for n in 0..15 {
+        let (status, _) = before.call("POST", give, Some(guess.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{n}");
+    }
+    let token = token_for(state, email).await;
+    let (status, _, _) = choose_with(state, &token, NEW).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let after = asked_for(state, "give_code", email, NEW).await;
+    for n in 15..20 {
+        let (status, _) = after.call("POST", give, Some(guess.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{n}");
+    }
+    let right = json!({"code": recovery});
+    let (status, _) = after.call("POST", give, Some(right.clone())).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    later(state, 10 * 60);
+    asked_for(state, "give_code", email, NEW)
+        .await
+        .does("POST", give, right, StatusCode::OK)
+        .await;
+}
+
+/// How many messages wait in the inbox or are on a ticket.
+async fn messages(db: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM messages")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// Takes `raw` in from the mailbox.
+async fn takes_in(db: &PgPool, raw: &str) {
+    let before = messages(db).await;
+    let mut tx = db.begin().await.unwrap();
+    crate::mail::store(&mut tx, &crate::clock::Clock::system(), 1, raw.as_bytes())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(messages(db).await, before + 1, "the message is there");
+}
+
+/// A link that reaches the help desk in an e-mail ends as that is taken in, before an agent can read it: the
+/// e-mail itself, as to an alias of the mailbox, or an answer or a report that has it, whatever the part, its
+/// encoding and where its lines are broken. The message is there as any other.
+#[sqlx::test]
+async fn a_link_ends_as_an_e_mail_with_it_is_taken_in(db: PgPool) {
+    use lettre::message::{Body, header::ContentTransferEncoding::Base64};
+    let state = core_with_ada(&db).await;
+    let base64 = |text: &str| {
+        let encoded = Body::new_with_encoding(text.to_owned(), Base64).unwrap();
+        String::from_utf8(encoded.into_vec()).unwrap()
+    };
+    let report = |subtype: &str, part: &str| {
+        format!(
+            "Content-Type: multipart/{subtype}; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nIt was not delivered.\r\n\
+             --b\r\n{part}\r\n--b--\r\n"
+        )
+    };
+    let quoted = |text: &str| text.trim_end().replace('\n', "\r\n> ");
+    type Form<'a> = (&'a str, Box<dyn Fn(&Sent, &str) -> String + 'a>);
+    let forms: [Form<'_>; 10] = [
+        (
+            "quoted in the text, broken across lines",
+            Box::new(|sent, token| {
+                let (start, end) = token.split_at(21);
+                let text = sent.text.replace(token, &format!("{start}\n{end}"));
+                format!(
+                    "Content-Type: text/plain\r\n\r\nI am away.\r\n\r\n> {}\r\n",
+                    quoted(&text)
+                )
+            }),
+        ),
+        (
+            "in quoted-printable",
+            Box::new(|_, token| {
+                let (start, end) = token.split_at(40);
+                format!(
+                    "Content-Type: text/plain; charset=utf-8\r\n\
+                     Content-Transfer-Encoding: quoted-printable\r\n\r\n\
+                     =C3=A8 qui: {PAGE}{start}=\r\n{end}\r\n"
+                )
+            }),
+        ),
+        (
+            "in HTML, in base64",
+            Box::new(|_, token| {
+                let html = format!("<p>Open <a href=\"{PAGE}{token}\">this</a></p>");
+                format!(
+                    "Content-Type: text/html; charset=utf-8\r\n\
+                     Content-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+                    base64(&html)
+                )
+            }),
+        ),
+        (
+            "in the words of HTML, with tags and entities in it",
+            Box::new(|_, token| {
+                let (start, end) = token.split_at(30);
+                let page = PAGE.replace('/', "&#x2F;");
+                format!("Content-Type: text/html\r\n\r\n<p>{page}{start}<br>{end}</p>\r\n")
+            }),
+        ),
+        (
+            "in an address that leads on to it",
+            Box::new(|_, token| {
+                let page = PAGE
+                    .replace(':', "%3A")
+                    .replace('/', "%2F")
+                    .replace('#', "%23");
+                format!(
+                    "Content-Type: text/html\r\n\r\n\
+                     <a href=\"https://links.example.net/?url={page}{token}&amp;x=1\">this</a>\r\n"
+                )
+            }),
+        ),
+        (
+            "attached as the e-mail it was",
+            Box::new(|sent, _| {
+                report(
+                    "report",
+                    &format!("Content-Type: message/rfc822\r\n\r\n{}", sent.raw),
+                )
+            }),
+        ),
+        (
+            "attached as a file, in base64",
+            Box::new(|sent, _| {
+                let file = format!(
+                    "Content-Type: application/octet-stream; name=\"original.eml\"\r\n\
+                     Content-Transfer-Encoding: base64\r\n\r\n{}",
+                    base64(&sent.raw)
+                );
+                report("mixed", &file)
+            }),
+        ),
+        (
+            "as its source, in the text",
+            Box::new(|sent, _| {
+                let source = sent.raw.replace("\r\n", "\r\n> ");
+                format!("Content-Type: text/plain\r\n\r\n> {source}\r\n")
+            }),
+        ),
+        ("as it was sent", Box::new(|sent, _| sent.raw.clone())),
+        (
+            "in the last of many parts one in the other, after many that look like it",
+            Box::new(|_, token| {
+                let others: String = (0..1000).map(|n| format!("{PAGE}{n:064x}\r\n")).collect();
+                let text = format!("Content-Type: text/plain\r\n\r\n{others}{PAGE}{token}\r\n");
+                (0..40).fold(text, |part, _| {
+                    format!("Content-Type: message/rfc822\r\n\r\n{part}")
+                })
+            }),
+        ),
+    ];
+    for (n, (form, written)) in forms.iter().enumerate() {
+        (state.sign_in_limits.clock()).advance(Duration::from_secs(15 * 60));
+        ask_from(&state, &another_address(), ADA, "it").await;
+        let sent = delivered(&state).await.remove(0);
+        let token = token_in(&sent.text);
+        let raw = written(&sent, &token);
+        let raw = match raw.starts_with("Content-Type") {
+            true => format!(
+                "From: post@mail.example.net\r\nMessage-ID: <{n}@mail.example.net>\r\n\
+                 Subject: Not delivered\r\nMIME-Version: 1.0\r\n{raw}"
+            ),
+            false => raw,
+        };
+        takes_in(&db, &raw).await;
+        assert_ended(&state, &token, form).await;
+    }
+
+    // One that cannot be routed waits in the inbox, and ends the link too.
+    (state.sign_in_limits.clock()).advance(Duration::from_secs(15 * 60));
+    let token = token_for(&state, ADA).await;
+    takes_in(&db, &format!("Subject: no sender\r\n\r\n{PAGE}{token}\r\n")).await;
+    assert_ended(&state, &token, "without a sender").await;
+}
+
+/// A link that is not in the e-mail goes on working, and one that somebody holds does not stop the e-mail.
+#[sqlx::test]
+async fn an_e_mail_is_taken_in_whatever_becomes_of_the_link(db: PgPool) {
+    let state = core_with_ada(&db).await;
+    let token = token_for(&state, ADA).await;
+    let with = |id: &str, token: &str| {
+        format!(
+            "From: eli@example.net\r\nMessage-ID: <{id}@example.net>\r\nSubject: Link\r\n\r\n\
+             {PAGE}{token}\r\n"
+        )
+    };
+    takes_in(&db, &with("other", &"0".repeat(64))).await;
+    takes_in(&db, &with("short", &token[..40])).await;
+
+    let mut held = db.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM agent_password_links FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    takes_in(&db, &with("held", &token)).await;
+    held.rollback().await.unwrap();
+
+    let (status, _, body) = choose_with(&state, &token, NEW).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// A mail server that does not answer holds up nothing of the agent's nor of the settings: another link is sent,
+/// the agent is deactivated and local sign-in switched off meanwhile. The e-mail it has is sent by nobody else.
+#[sqlx::test]
+async fn a_slow_mail_server_holds_up_nobody(db: PgPool) {
+    let state = Client::new(&db).await.state;
+    add_ada(&db).await;
+    agent(&db, "bo@northgate.test").await;
+    let quickly = Duration::from_secs(5);
+    let server = Slow::new();
+    let sends = crate::outbound::deliver_due(&db, &server, state.session_limits.clock(), None);
+    for email in [ADA, "bo@northgate.test"] {
+        ask_from(&state, &another_address(), email, "en").await;
+    }
+    let meanwhile = async {
+        server.taken.notified().await;
+        let others = async {
+            assert_eq!(delivered(&state).await.len(), 1, "Bo's alone");
+            ask_from(&state, OFFICE, ADA, "en").await;
+            run(&db, &["agent", "deactivate", ADA]).await.unwrap();
+            let limits = crate::auth::SessionLimits::for_tests();
+            let cli = Recording::command_line();
+            crate::local_sign_in::switch_off(&db, cli, &limits, true)
+                .await
+                .unwrap();
+        };
+        let done = tokio::time::timeout(quickly, others).await;
+        server.answers.notify_one();
+        done.expect("nobody waits for the mail server");
+    };
+    let (sent, ()) = tokio::join!(sends, meanwhile);
+    assert_eq!(sent.unwrap(), 1);
+    assert_eq!(delivered(&state).await.len(), 0);
+}
+
+/// An e-mail with a link that a core took and did not get to send, as when it stops, is sent a little later.
+#[sqlx::test]
+async fn an_e_mail_taken_and_not_sent_is_sent_later(db: PgPool) {
+    let state = core_with_ada(&db).await;
+    ask_from(&state, OFFICE, ADA, "en").await;
+    let server = Slow::new();
+    let sends = crate::outbound::deliver_due(&db, &server, state.session_limits.clock(), None);
+    let stops = server.taken.notified();
+    tokio::select! {
+        _ = sends => panic!("the server has not answered"),
+        () = stops => {}
+    }
+    later(&state, 3 * 60);
+    assert_eq!(delivered(&state).await.len(), 1);
+}
+
+/// A mail server that takes the connection and then says nothing is given up: the reason is kept with the
+/// e-mail, which is tried again later, and Administration tells the fault as it does any other.
+#[sqlx::test]
+async fn a_mail_server_that_goes_silent_is_given_up(db: PgPool) {
+    let api = Client::new(&db).await;
+    let state = &api.state;
+    add_ada(&db).await;
+    ask_from(state, OFFICE, ADA, "en").await;
+    let clock = state.session_limits.clock();
+    let silent = Slow {
+        answers_within: Duration::from_millis(50),
+        ..Slow::new()
+    };
+    // As many times as it takes to call it a fault.
+    for attempt in 1..=3 {
+        let sends = crate::outbound::deliver_due(&db, &silent, clock, None);
+        // Only a failing test waits for it.
+        let sent = tokio::time::timeout(Duration::from_secs(30), sends).await;
+        assert_eq!(sent.expect("it is given up").unwrap(), 0);
+        let kept: (i32, String) =
+            sqlx::query_as("SELECT send_attempts, last_error FROM agent_password_mail")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        let why = "the mail server did not answer in time";
+        assert_eq!(kept, (attempt, why.to_owned()));
+        later(state, 120);
+    }
+    let failing = api.get("/api/admin/mail").await["sending_failing_since"].clone();
+    assert_ne!(failing, Value::Null);
+    assert_eq!(delivered(state).await.len(), 1);
+}
+
+/// Whether the help desk ever wrote from an address is looked up in an index, however many messages there are.
+#[sqlx::test]
+async fn the_addresses_written_from_are_looked_up_in_an_index(db: PgPool) {
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT 1 FROM messages m
+         WHERE m.direction = 'outbound' AND mailbox_of(m.from_address) = mailbox_of('a+b@example.com')",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let plan = plan.join("\n");
+    assert!(plan.contains("messages_written_from"), "{plan}");
 }

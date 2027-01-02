@@ -17,10 +17,12 @@ the one before may not run on the database they leave: going back then means res
   its place: that of the core (`HD_ASSISTANT_CORE_URL`, `core.url`), of the model's service
   (`HD_ASSISTANT_MODEL_URL`) and of Zabbix (`zabbix.url`). Otherwise the add-on's calls fail, and its log
   says that it met a redirect. The same holds for add-ons of your own built on the Rust SDK.
-- **Check the trusted proxies.** Behind a reverse proxy the core does not know
-  ([Trusted proxies](deploy.md#trusted-proxies)), everyone's failed sign-ins count under the proxy's one
-  address. The chart's notes now warn when the Ingress is enabled and `core.signIn.trustedProxies` is
-  empty, and the core's log when `HD_PUBLIC_URL` is `https://` and `HD_TRUSTED_PROXIES` is not set.
+- **Check the trusted proxies.** Behind a reverse proxy the core does not know ([Trusted
+  proxies](deploy.md#trusted-proxies)), everyone's failed sign-ins count under the proxy's one address. So
+  do the requests for links, those of the portal and the new ones for agents who have forgotten their
+  password: a handful then hold back everybody's. The chart's notes now warn when the Ingress is enabled and
+  `core.signIn.trustedProxies` is empty, and the core's log when `HD_PUBLIC_URL` is `https://` and
+  `HD_TRUSTED_PROXIES` is not set.
 - **Deliver what an add-on must still get.** An event not delivered within 30 days of when it was made is
   now removed. If an add-on that was switched off, or did not answer, must still get older ones,
   let it get them before the upgrade: switch it on, and where the core had given up, after twelve attempts,
@@ -129,12 +131,13 @@ the one before may not run on the database they leave: going back then means res
   changes for it: it takes the permission to manage agents, and the rules for resetting a password.
 - **An agent who has forgotten their password gets a link by e-mail** to choose a new one, from **Forgotten
   password?** on the sign-in page ([the guide](guide/README.md#when-you-have-forgotten-your-password)). The page
-  offers it, from the upgrade on, where signing in with a password is on and the help desk has what the
-  portal's links need: an `https://` address in `HD_PUBLIC_URL`, `HD_MAIL_FROM` and `HD_SMTP_URL`
-  ([how it works](deploy.md#agents-who-have-forgotten-their-password)). There is nothing to switch on, and nothing that
+  offers it, from the upgrade on, where signing in with a password is on and the help desk has what the portal's links
+  need: an `https://` address in `HD_PUBLIC_URL`, `HD_MAIL_FROM` and `HD_SMTP_URL` ([how it
+  works](deploy.md#agents-who-have-forgotten-their-password)). There is nothing to switch on, and nothing that
   switches it off alone. Whoever reads an agent's mail can then choose their password: two-step sign-in, which the
-  link leaves on, still asks for the code. No link goes to an address the help desk reads its mail from. An agent
-  who has one as their e-mail is better given another.
+  link leaves on, still asks for the code. No link goes to an address the core knows the help desk reads the mail of,
+  and one that comes into the inbox by an alias or a forwarded mailbox does not work any more. An agent who has such
+  an address as their e-mail is better given another.
 - **A script that signs in with an agent's e-mail and password** (`POST /api/session`) gets a step to do in place of a
   session, `give_code`, once that agent has set it up: give the code with `POST /api/session/under-way/code`, or use
   an agent who has not set it up. The answer to a right code is 200, and its `next_step` is null once the session is
@@ -267,6 +270,10 @@ below before that too.
 
 ### Scripts that use the API
 
+- **`PUT /api/admin/agents/{id}` takes the current password where an agent changes their own e-mail address.** Put it
+  in `current_password`. Without it the change is refused (409, `current_password_needed`), and a wrong one is
+  refused (403) and counts as a failed sign-in, with the limits of those (429). Nothing changes for another
+  agent's e-mail address, for a name alone, and for an agent without a local password.
 - `GET /api/admin/installation-key` says in `state` how the core's key stands to the one the installation uses:
   `working`, `never_given`, `no_longer_given` or `not_the_one_before`. It needs the permission `mail.view` and
   access to all customers. `hd installation-key` says the same on the command line, and fails unless the key is

@@ -611,14 +611,16 @@ while. The chart's notes, which `helm install` and `helm upgrade` print, warn ab
 Ingress is enabled and the list is empty, and so does the core's log at every start when the help
 desk's public address is `https://`.
 
-**The chart's default list is empty: an install whose requesters use the portal must set it.**
-Every request for a link to the [requesters' portal](deploy.md#the-requesters-portal) is limited
-as a failed sign-in is, with the same settings, though counted apart from agents' failed sign-ins;
-with the empty list all of them count under the controller's address. With the defaults, after
-nine requests for links within 15 minutes from all requesters together, which is ordinary use of
-the portal, the portal holds back every requester's link until the window has passed. Agents'
-sign-ins are not affected by it. Compose is not affected: its install trusts its own network by
-default.
+**The chart's default list is empty: an install whose requesters use the portal, or whose agents sign in with
+a password, must set it.** Every request for a link to the [requesters'
+portal](deploy.md#the-requesters-portal) is limited as a failed sign-in is, with the same settings, though
+counted apart from agents' failed sign-ins; with the empty list all of them count under the controller's
+address. With the defaults, after nine requests for links within 15 minutes from all requesters together,
+which is ordinary use of the portal, the portal holds back every requester's link until the window has passed.
+Agents' sign-ins are not affected by it. The [links for agents who have forgotten their
+password](deploy.md#agents-who-have-forgotten-their-password) have a count of their own, limited in the same
+way: with the empty list, nine requests from anyone hold back every agent's link. Compose is not affected: its
+install trusts its own network by default.
 
 Links to addresses of a domain registered on a customer that lead to no requester yet are also
 limited per domain, whoever asks for them and from wherever: at most `core.signIn.linksPerDomain`

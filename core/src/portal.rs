@@ -15,7 +15,7 @@ use crate::auth::{
 use crate::clock::Clock;
 use crate::error::{Error, Result};
 use crate::identities::AuthorizedGroup;
-use crate::outbound::Sender;
+use crate::outbound::{self, Links, Sender};
 use crate::requesters::{self, Recognised};
 use crate::security_record::{self, MadeFor, Written};
 use crate::sign_in_limits::SignInLimits;
@@ -31,7 +31,8 @@ pub const API_PATH: &str = "/api/portal";
 /// How long a sign-in link works after it was asked for.
 pub const LINK_LIFETIME: Duration = Duration::minutes(15);
 
-/// The languages the portal speaks to requesters.
+/// The languages in which the core writes to people: to requesters, who see the portal in theirs, and to the agents
+/// it sends a link to choose a new password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -164,24 +165,20 @@ pub async fn send_link(
     .bind(now + LINK_LIFETIME)
     .execute(&mut *tx)
     .await?;
-    let (subject, body) = link_mail(
+    let mail = link_mail(
         portal_language.unwrap_or(language),
         &links.sender.name,
         &links.link(&token),
     );
-    sqlx::query(
-        "INSERT INTO portal_sign_in_mail
-             (link_token_hash, from_address, from_name, to_address, subject, body_text, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    outbound::queue_link(
+        &mut tx,
+        Links::ToPortal,
+        &hash,
+        &links.sender,
+        address,
+        mail,
+        now,
     )
-    .bind(&hash)
-    .bind(&links.sender.address)
-    .bind(&links.sender.name)
-    .bind(address)
-    .bind(subject)
-    .bind(body)
-    .bind(now)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
@@ -815,20 +812,4 @@ pub async fn choose_language(db: &PgPool, requester: Uuid, language: Language) -
         .execute(db)
         .await?;
     Ok(())
-}
-
-/// Deletes the sign-in links that have ended by `now`, with the e-mail that carried one if it is
-/// still queued, so that its token in clear goes too. A failure is only logged.
-pub async fn forget_ended_links(db: &PgPool, now: OffsetDateTime) {
-    let links = sqlx::query(
-        "DELETE FROM portal_sign_in_links WHERE token_hash IN (
-             SELECT token_hash FROM portal_sign_in_links WHERE ends_at <= $1
-             LIMIT 1000 FOR UPDATE SKIP LOCKED)",
-    )
-    .bind(now)
-    .execute(db)
-    .await;
-    if let Err(error) = links {
-        tracing::warn!(%error, "deleting ended sign-in links");
-    }
 }

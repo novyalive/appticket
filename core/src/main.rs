@@ -396,7 +396,7 @@ async fn main() -> anyhow::Result<()> {
                 .at_startup(&db, &by_clock)
                 .await
                 .context("checking the installation's key")?;
-            let links = links(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
+            let links = link_settings(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
             let portal_links =
                 links.map(|(url, sender)| portal::LinkSender::new(url, sender.clone()));
             let mut mailbox_user = None;
@@ -424,7 +424,11 @@ async fn main() -> anyhow::Result<()> {
                 None => tracing::warn!("HD_IMAP_URL is not set: no mail will be read"),
             }
             let password_links = links.map(|(url, sender)| {
-                password_links::PasswordLinks::new(url, sender.clone(), mailbox_user.as_deref())
+                password_links::PasswordLinkSender::new(
+                    url,
+                    sender.clone(),
+                    mailbox_user.as_deref(),
+                )
             });
             match smtp_url {
                 Some(url) => {
@@ -603,7 +607,7 @@ fn behind_a_proxy(public_url: Option<&str>) -> bool {
 /// (HD_MAIL_FROM), through the mail server when `smtp` says one is set (HD_SMTP_URL). Without any of
 /// them, or with a public address that is not https:// away from this machine, over which a link would
 /// travel in clear, no links are sent, as the log says; the rest of the help desk works as before.
-fn links<'a>(
+fn link_settings<'a>(
     public_url: Option<&'a str>,
     sender: Option<&'a outbound::Sender>,
     smtp: bool,
@@ -670,7 +674,7 @@ mod tests {
     #[test]
     fn links_are_sent_only_with_both_addresses_a_mail_server_and_https() {
         let sender = crate::testing::sender();
-        let links = |url| super::links(url, Some(&sender), true).is_some();
+        let links = |url| super::link_settings(url, Some(&sender), true).is_some();
         assert!(links(Some("https://helpdesk.example.com")));
         assert!(links(Some("http://localhost:5173")));
         assert!(!links(Some("http://helpdesk.example.com")));
@@ -678,8 +682,8 @@ mod tests {
         assert!(!links(Some("  ")));
         assert!(!links(None));
         let public = Some("https://helpdesk.example.com");
-        assert!(super::links(public, None, true).is_none());
-        assert!(super::links(public, Some(&sender), false).is_none());
+        assert!(super::link_settings(public, None, true).is_none());
+        assert!(super::link_settings(public, Some(&sender), false).is_none());
     }
 
     /// The core serves plain HTTP: something in front of it serves an https:// address, and it

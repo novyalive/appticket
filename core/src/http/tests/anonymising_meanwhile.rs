@@ -4,6 +4,7 @@
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use lettre::address::Envelope;
@@ -158,6 +159,7 @@ async fn arriving(db: &PgPool, first: bool) -> (Desk, i64) {
 
 /// A mail server that takes a message and answers only when told to.
 pub(super) struct Slow {
+    pub(super) answers_within: Duration,
     pub(super) server: AsyncStubTransport,
     pub(super) taken: Arc<Notify>,
     pub(super) answers: Arc<Notify>,
@@ -166,6 +168,7 @@ pub(super) struct Slow {
 impl Slow {
     pub(super) fn new() -> Slow {
         Slow {
+            answers_within: Duration::from_secs(60),
             server: AsyncStubTransport::new_ok(),
             taken: Arc::default(),
             answers: Arc::default(),
@@ -197,7 +200,12 @@ impl lettre::AsyncTransport for Slow {
 }
 
 impl crate::outbound::MailServer for Slow {
+    fn answers_within(&self) -> Duration {
+        self.answers_within
+    }
+
     async fn takes_the_password(&self) -> bool {
+        self.answers.notified().await;
         true
     }
 }
@@ -283,7 +291,7 @@ async fn an_event_on_its_way_is_not_sent_again(db: PgPool) {
     let (delivered, ()) = tokio::join!(crate::addons::deliver_due(&db, &http, &clock), anonymised);
     assert_eq!(delivered.unwrap(), 0);
     assert_eq!(columns_with(&db, TELLING).await, []);
-    clock.advance(std::time::Duration::from_secs(3600));
+    clock.advance(Duration::from_secs(3600));
     let delivered = crate::addons::deliver_due(&db, &http, &clock).await;
     assert_eq!(delivered.unwrap(), 0);
     assert!(arrives.try_recv().is_err());

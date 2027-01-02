@@ -92,6 +92,10 @@ Press **Forgotten password?** on the sign-in page and type the e-mail you sign i
 you a link, in the language the page is in: open it and choose a new password, which follows [the rule
 above](#your-password). Then sign in with it. Wherever you were signed in, you are signed out.
 
+If you were made to wait for [too many wrong passwords](#when-a-password-is-wrong), the new password lets you in at
+once, unless the wait is for wrong codes of [two-step sign-in](two-step-sign-in.md) or for the network address you
+are at. Those are not forgotten with a link: wait as long as the page says.
+
 - The link works once, within 30 minutes of asking for it, and only the latest one you asked for does. Opening
   it does not use it up: choosing the password does. If your password or your e-mail is changed meanwhile, ask for
   another.
@@ -103,7 +107,8 @@ above](#your-password). Then sign in with it. Wherever you were signed in, you a
 
 No link arrives when you have no password of the help desk's, because you sign in through the identity provider,
 when you are deactivated, or when your e-mail is one the help desk itself reads, where your colleagues would find
-it. If you forward your mail to the help desk, everybody there reads your link: do not.
+it. A link that reaches the help desk in another way, by another name of its mailbox or because you forward your
+mail there, does not work any more when it comes into the inbox.
 
 **If the page does not offer it**, the help desk cannot send mail, or does not know its own public address. Then,
 and whenever no link arrives, ask an agent who manages agents for a new password, from Administration, or whoever runs
@@ -130,6 +135,10 @@ own, up to the ten who signed in there last. You have at most fifty known browse
 signed in from only once go first, from the oldest.
 
 Too many wrong passwords from one network address are refused in every browser there.
+
+If you do not remember the password, [ask for a link](#when-you-have-forgotten-your-password) instead of trying on:
+choosing a new one clears the wrong passwords counted for you. It does not clear wrong codes, which changing the
+password in **Your account** does not clear either, nor what is counted for the network address.
 
 ## Whether your work on tickets is recorded
 

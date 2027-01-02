@@ -41,6 +41,16 @@ pub struct SignInLimits {
 /// every 15 minutes with the default window.
 pub const DEFAULT_LINKS_PER_DOMAIN: u32 = 30;
 
+/// What an attempt tries, and whose.
+#[derive(Clone)]
+pub enum Tried {
+    /// The password of the account with this e-mail address, as typed in: it counts for the address, whoever has it.
+    Password(String),
+    /// The code of two-step sign-in of this agent, whose password was right: it counts for them from now on, whichever
+    /// address they have.
+    Code(Uuid),
+}
+
 /// Whether an attempt may go on.
 pub enum CountedAttempt {
     Allowed(Attempt),
@@ -69,6 +79,9 @@ pub enum Checked<T> {
     /// there, which the last step does ([`SignInLimits::clear_failures_in_unknown_browsers`]). So it is for the
     /// code that begins a change of two-step sign-in, whose last step clears none.
     StepsLeft(T),
+    /// The current password that an agent who is signed in gives for a change is right, and the change is made:
+    /// it clears the wrong passwords, and not the wrong codes, of which it says nothing.
+    CurrentPassword(T),
     /// All that was asked for is done.
     Completed(T),
 }
@@ -93,22 +106,27 @@ impl SignInLimits {
         }
     }
 
-    /// Counts an attempt to sign in as `account` from `address`, or to change the account's own
-    /// password, in the browser that has `marks`, unless it is refused. The first refused has its entry
+    /// Counts an attempt at what is `tried` from `address`, to sign in or to change something of one's own, in the
+    /// browser that has `marks`, unless it is refused. The first refused has its entry
     /// in the security record, by `recording`. An attempt stays counted as a failure until
     /// [`SignInLimits::conclude`] says otherwise, also when whoever made it goes away.
     pub async fn count(
         &self,
         db: &PgPool,
         recording: Recording<'_>,
-        account: &str,
+        tried: &Tried,
         marks: &Marks,
         address: IpAddr,
     ) -> anyhow::Result<CountedAttempt> {
-        let known_browser = known_browsers::known_to(db, account, marks, self.clock.now()).await?;
+        let (account, agent) = match tried {
+            Tried::Password(account) => (account.clone(), agent_with(db, account).await?),
+            Tried::Code(agent) => (address_of(db, *agent).await?, Some(*agent)),
+        };
         let account = AccountCount {
-            account: AccountKey::new(account),
-            known_browser,
+            account: AccountKey::new(&account),
+            agent,
+            of_code: matches!(tried, Tried::Code(_)),
+            known_browser: known_browsers::known_to(db, &account, marks, self.clock.now()).await?,
         };
         let address = AddressKey::new(address);
         let reserved = self
@@ -155,12 +173,16 @@ impl SignInLimits {
                 return Err(error);
             }
         };
-        if let Checked::WrongCode = checked {
-            count_as_wrong_code(db, &account, attempt).await?;
+        if let (Checked::WrongCode, Some(agent)) = (&checked, account.agent) {
+            count_as_wrong_code(db, &account, agent, attempt).await?;
         }
+        let cleared = match checked {
+            Checked::CurrentPassword(_) => Cleared::WrongPasswords,
+            _ => Cleared::All,
+        };
         let failed = match checked {
-            Checked::Completed(value) => {
-                if let Err(error) = clear(db, &account, Some(attempt)).await {
+            Checked::Completed(value) | Checked::CurrentPassword(value) => {
+                if let Err(error) = clear(db, &account, Some(attempt), cleared).await {
                     // The agent is signed in or their password changed, which an error would not tell them,
                     // nor give their browser its new mark. The failures stay counted.
                     tracing::warn!(%error, "clearing the failed sign-ins of an account");
@@ -177,43 +199,31 @@ impl SignInLimits {
         // The same statements whether or not an agent has the account, and none that waits for a change of the
         // agent, so that how long the answer takes tells nothing. The failure stays counted if they fail.
         let mut db = db.acquire().await?;
-        let account = concerned(&mut db, recording, &account.account).await?;
+        let account = concerned(&mut db, recording, &account).await?;
         security_record::write(&mut *db, recording, failed, &account)
             .await?
             .log();
         Ok(None)
     }
 
-    /// Clears the failed sign-ins of `account` in the browsers not known to its agent, and no others, as the
-    /// last step of a sign-in to it does, whose password was checked before. The password that asks for a
-    /// step was set by someone else, which ended the browsers the agent had: none of them is the one that
-    /// signs in.
+    /// Clears the failed sign-ins of `agent` in the browsers not known as theirs, and no others, as the last step of a
+    /// sign-in does, whose password was checked before. The password that asks for a step was set by someone else,
+    /// which ended the browsers the agent had: none of them is the one that signs in.
     pub async fn clear_failures_in_unknown_browsers(
         &self,
         db: &PgPool,
-        account: &str,
+        agent: Uuid,
     ) -> anyhow::Result<()> {
-        clear(db, &AccountCount::of_unknown_browsers(account), None).await
+        let count = AccountCount::of_unknown_browsers(db, agent).await?;
+        clear(db, &count, None, Cleared::All).await
     }
 
-    /// Clears the wrong passwords of `account` in the browsers not known to its agent, which are all of its
-    /// browsers once the password has changed, as a password chosen with a link sent by e-mail does. The wrong
-    /// codes stay counted: the link proves nothing of the app, and asking for links must give no more guesses.
-    pub async fn clear_wrong_passwords(&self, db: &PgPool, account: &str) -> anyhow::Result<()> {
-        let count = AccountCount::of_unknown_browsers(account);
-        let mut tx = db.begin().await?;
-        advisory_locks::take_turn(&mut tx, advisory_locks::SIGN_INS_OF_ACCOUNT, &count.turn())
-            .await?;
-        sqlx::query(
-            "UPDATE sign_in_failures SET account = NULL
-             WHERE counted_as = $1 AND account = $2 AND known_browser IS NULL AND NOT wrong_code",
-        )
-        .bind(Counted::Password)
-        .bind(&count.account.0)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(())
+    /// Clears the wrong passwords of `agent` in the browsers not known as theirs, which are all of their browsers once
+    /// the password has changed, as a password chosen with a link sent by e-mail does. The wrong codes stay counted:
+    /// the link proves nothing of the app, and asking for links must give no more guesses.
+    pub async fn clear_wrong_passwords(&self, db: &PgPool, agent: Uuid) -> anyhow::Result<()> {
+        let count = AccountCount::of_unknown_browsers(db, agent).await?;
+        clear(db, &count, None, Cleared::WrongPasswords).await
     }
 
     /// Counts a request for a link to sign in to the portal, sent to `account` and asked from
@@ -226,7 +236,7 @@ impl SignInLimits {
         account: &str,
         address: IpAddr,
     ) -> anyhow::Result<bool> {
-        let account = AccountCount::whichever_browser(account);
+        let account = AccountCount::whichever_browser(AccountKey::new(account));
         Ok(matches!(
             self.admit(db, Counted::LinkRequest, None, &account, address)
                 .await?,
@@ -242,10 +252,7 @@ impl SignInLimits {
         email: &str,
         address: IpAddr,
     ) -> anyhow::Result<bool> {
-        let account = AccountCount {
-            account: AccountKey::hashed(email),
-            known_browser: None,
-        };
+        let account = AccountCount::whichever_browser(AccountKey::hashed(email));
         let counted = Counted::PasswordLinkRequest;
         Ok(matches!(
             self.admit(db, counted, None, &account, address).await?,
@@ -359,12 +366,13 @@ impl SignInLimits {
                 let attempt = Uuid::new_v4();
                 sqlx::query(
                     "INSERT INTO sign_in_failures
-                         (id, counted_as, account, known_browser, address, failed_at)
-                     VALUES ($1, $2, $3, $4, $5, $6)",
+                         (id, counted_as, account, agent_id, known_browser, address, failed_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(attempt)
                 .bind(counted)
-                .bind(&account.account.0)
+                .bind((!account.of_code).then_some(&account.account.0))
+                .bind(account.agent.filter(|_| account.of_code))
                 .bind(account.known_browser)
                 .bind(&address.0)
                 .bind(now)
@@ -417,6 +425,7 @@ impl SignInLimits {
                     .bind(&count.account.0)
                     .bind(most)
                     .bind(count.known_browser)
+                    .bind(count.agent)
             }
             CountedFor::Address(address) => {
                 advisory_locks::take_turn(tx, from_address, &address.0).await?;
@@ -464,11 +473,12 @@ impl SignInLimits {
     }
 }
 
-/// The newest attempts counted as $1 for the account $2 in its count $4, a known browser or none, at most $3.
+/// The newest attempts counted as $1 for the account $2, and for the agent $5 who has it, in its count $4, a known
+/// browser or none, at most $3.
 /// The id settles which is the newest of those of the same instant.
 const BY_ACCOUNT: &str = "SELECT id, failed_at, account_refusal_recorded AS refusal_recorded
      FROM sign_in_failures
-     WHERE counted_as = $1 AND account = $2 AND known_browser IS NOT DISTINCT FROM $4
+     WHERE counted_as = $1 AND (account = $2 OR agent_id = $5) AND known_browser IS NOT DISTINCT FROM $4
      ORDER BY failed_at DESC, id DESC LIMIT $3";
 /// The newest attempts counted as $1 from the address $2, at most $3, in the same order.
 const BY_ADDRESS: &str = "SELECT id, failed_at, address_refusal_recorded AS refusal_recorded
@@ -480,23 +490,53 @@ const SLOWED_ATTEMPTS: u32 = 4;
 /// How long the first slowed attempt waits; each one after waits twice as long as the last.
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 
-/// Whose account an attempt counted for `key` concerns: the agent's who is signed in, as they change
-/// their password, or the one with the address typed in.
+/// The agent who has the address `account`, as typed in, if one has. It takes the same statement, with an answer of
+/// the same form, when nobody has.
+async fn agent_with(db: &PgPool, account: &str) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT (SELECT id FROM agents WHERE email = $1)")
+        .bind(AccountKey::new(account).0)
+        .fetch_one(db)
+        .await
+}
+
+/// The e-mail address that `agent` has now.
+async fn address_of(db: &PgPool, agent: Uuid) -> sqlx::Result<String> {
+    sqlx::query_scalar("SELECT email FROM agents WHERE id = $1")
+        .bind(agent)
+        .fetch_one(db)
+        .await
+}
+
+/// Whose account an attempt of `count` concerns: the agent's who is signed in, as they change their password, or
+/// whose code it is, or the one with the address typed in.
 async fn concerned(
     db: &mut PgConnection,
     recording: Recording<'_>,
-    key: &AccountKey,
+    count: &AccountCount,
 ) -> sqlx::Result<Concerned> {
-    match recording.by.agent_id() {
+    let of_code = count.agent.filter(|_| count.of_code);
+    match recording.by.agent_id().or(of_code) {
         Some(agent) => Concerned::of_agent(db, agent).await,
-        None => Concerned::with_email(db, &key.0).await,
+        None => Concerned::with_email(db, &count.account.0).await,
     }
 }
 
-/// Makes the account forget the failures in `count`, which were the person's own, and withdraws `attempt`, the
-/// one that succeeded. Its other counts and the address keep theirs, as they may be someone else's guesses, and
+/// Which failures of a count are cleared.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cleared {
+    All,
+    WrongPasswords,
+}
+
+/// Makes the account forget the failures in `count` that `cleared` says, which were the person's own, and withdraws
+/// `attempt`, the one that succeeded. Its other counts and the address keep theirs, as they may be someone else's guesses, and
 /// requests for links to the account's address are no failures of theirs.
-async fn clear(db: &PgPool, count: &AccountCount, attempt: Option<Uuid>) -> anyhow::Result<()> {
+async fn clear(
+    db: &PgPool,
+    count: &AccountCount,
+    attempt: Option<Uuid>,
+    cleared: Cleared,
+) -> anyhow::Result<()> {
     let mut tx = db.begin().await?;
     // Of two attempts that succeed together one forgets them after the other: each clears the other's
     // attempt too.
@@ -505,30 +545,33 @@ async fn clear(db: &PgPool, count: &AccountCount, attempt: Option<Uuid>) -> anyh
         withdraw(&mut *tx, attempt).await?;
     }
     sqlx::query(
-        "UPDATE sign_in_failures SET account = NULL
-         WHERE counted_as = $1 AND account = $2 AND known_browser IS NOT DISTINCT FROM $3",
+        "UPDATE sign_in_failures SET account = NULL, agent_id = NULL
+         WHERE counted_as = $1 AND (account = $2 OR agent_id = $4) AND known_browser IS NOT DISTINCT FROM $3",
     )
     .bind(Counted::Password)
     .bind(&count.account.0)
     .bind(count.known_browser)
+    .bind(count.agent.filter(|_| cleared == Cleared::All))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Says of `attempt` that it was a wrong code, and counts it in `count` also when the failures there were
-/// cleared while the code was being checked.
-async fn count_as_wrong_code(db: &PgPool, count: &AccountCount, attempt: Uuid) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE sign_in_failures SET wrong_code = true, account = $2, known_browser = $3
-         WHERE id = $1",
-    )
-    .bind(attempt)
-    .bind(&count.account.0)
-    .bind(count.known_browser)
-    .execute(db)
-    .await?;
+/// Counts `attempt`, a wrong code of `agent`, in `count` also when the failures there were cleared while the code was
+/// being checked.
+async fn count_as_wrong_code(
+    db: &PgPool,
+    count: &AccountCount,
+    agent: Uuid,
+    attempt: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE sign_in_failures SET agent_id = $2, known_browser = $3 WHERE id = $1")
+        .bind(attempt)
+        .bind(agent)
+        .bind(count.known_browser)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -582,7 +625,7 @@ impl Refusals {
         .bind(self.from_address)
         .execute(&mut *tx)
         .await?;
-        let account = concerned(tx, recording, &count.account).await?;
+        let account = concerned(tx, recording, count).await?;
         let what = What::SignInRefused {
             limits: &refused_for,
             known_browser: count.known_browser.is_some(),
@@ -663,39 +706,59 @@ impl AccountKey {
     }
 }
 
+/// The accounts that what was typed as `address` is counted for: itself, and its hash for the requests for links to
+/// choose a new password.
+pub(crate) fn accounts_of(address: &str) -> [String; 2] {
+    [AccountKey::new(address).0, AccountKey::hashed(address).0]
+}
+
 /// One of the counts of an account, each with the limit: that of a browser known to its agent, or the one
-/// without a browser, which is of all those not known ([`AccountCount::of_unknown_browsers`]).
+/// without a browser, which is of all those not known ([`AccountCount::of_unknown_browsers`]). The wrong passwords in
+/// it are those of the account, and the wrong codes those of the agent who has it: an agent given another address
+/// takes their codes along, and leaves the passwords typed for the one before.
 ///
 /// Whoever must have one limit whichever the browser has that one alone, whatever marks come with the
 /// attempt ([`AccountCount::whichever_browser`]). So are requests for links, and so are the passwords of a
 /// directory to be, under the person's stable identifier, so that its own lockout is not reached.
 struct AccountCount {
     account: AccountKey,
+    /// Who has the account, if anyone does.
+    agent: Option<Uuid>,
+    /// Whether what is tried is their code, which is kept with the agent, and not a password, which is with the account.
+    of_code: bool,
     known_browser: Option<Uuid>,
 }
 
 impl AccountCount {
-    /// The count of the browsers not known to the agent of `account`.
-    fn of_unknown_browsers(account: &str) -> AccountCount {
-        AccountCount {
-            account: AccountKey::new(account),
+    /// The count of `agent` in the browsers not known as theirs.
+    async fn of_unknown_browsers(db: &PgPool, agent: Uuid) -> sqlx::Result<AccountCount> {
+        Ok(AccountCount {
+            account: AccountKey::new(&address_of(db, agent).await?),
+            agent: Some(agent),
+            of_code: false,
             known_browser: None,
-        }
+        })
     }
 
     /// The only count of `person`, for whom no browser is told from another.
-    fn whichever_browser(person: &str) -> AccountCount {
+    fn whichever_browser(person: AccountKey) -> AccountCount {
         AccountCount {
-            account: AccountKey::new(person),
+            account: person,
+            agent: None,
+            of_code: false,
             known_browser: None,
         }
     }
 
-    /// What its attempts take their turn under.
+    /// What its attempts take their turn under: of an agent the same, whichever address they have.
     fn turn(&self) -> String {
-        match self.known_browser {
-            Some(browser) => format!("{} {browser}", self.account.0),
+        let whose = match self.agent {
+            Some(agent) => agent.to_string(),
             None => self.account.0.clone(),
+        };
+        match self.known_browser {
+            Some(browser) => format!("{whose} {browser}"),
+            None => whose,
         }
     }
 }
@@ -795,7 +858,8 @@ impl SignInLimits {
         check: impl Future<Output = anyhow::Result<Option<T>>>,
     ) -> anyhow::Result<Guarded<T>> {
         let marks = Marks::default();
-        match self.count(db, recording, account, &marks, address).await? {
+        let tried = Tried::Password(account.to_owned());
+        match self.count(db, recording, &tried, &marks, address).await? {
             CountedAttempt::Refused { retry_after } => Ok(Guarded::Refused { retry_after }),
             CountedAttempt::Allowed(attempt) => {
                 self.wait(&attempt).await;
@@ -1147,10 +1211,10 @@ mod tests {
                 Ok(Reserved::Allowed { .. })
             )
         };
-        let person = AccountCount::whichever_browser("ada@example.com");
+        let person = AccountCount::whichever_browser(AccountKey::new("ada@example.com"));
         let in_a_known_browser = AccountCount {
-            account: AccountKey::new("ada@example.com"),
             known_browser: Some(Uuid::new_v4()),
+            ..AccountCount::whichever_browser(AccountKey::new("ada@example.com"))
         };
         for n in 1..=9 {
             assert!(count(&person, n).await, "{n}");

@@ -1613,6 +1613,7 @@
           "admin"
         ],
         "summary": "Changes an agent's e-mail and name; refused for an agent linked to the identity provider,\nwhich they come from.",
+        "description": "An agent with a local password changes their own e-mail with `current_password`, as a link to choose another\npassword goes there: without it the change is refused (409, `current_password_needed`). A wrong one (403) counts\nas a failed sign-in, as where the password is changed (`PUT /api/session/password`), and past the limits the\nchange is refused for a while (429).",
         "operationId": "edit_agent",
         "parameters": [
           {
@@ -1666,6 +1667,25 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until attempts are accepted again"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9647,7 +9667,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Sends a link to choose a new password to the e-mail, valid once for 30 minutes, when it is that of an active\nagent with a local password; it voids the one sent to the agent before. None goes to an address whose mail the\nhelp desk itself reads, where every agent would find it. Every request counts, for the e-mail and from the\nclient's network address, in limits as those on failed sign-ins, apart from them and from the links of the\nportal: past them it is slowed, then refused without a link.",
+        "summary": "Sends a link to choose a new password to the e-mail, valid once for 30 minutes, when it is that of an active\nagent with a local password; it voids the one sent to the agent before. None goes to an address that the\ncore knows the help desk reads the mail of, where every agent would find it; one that is in an e-mail it takes in\nends. Every request counts, for the e-mail and from the client's network address, in limits as those on failed\nsign-ins, apart from them and from the links of the portal: past them it is slowed, then refused without a link.",
         "description": "The answer is the same whether or not the e-mail is an agent's, whoever they are, and whether or not the request\nwas refused; it comes once the request is counted, before the e-mail is looked up, so that its time says nothing\neither. Refused (403) while local sign-in is off, and (503) when the deployment does not say the help desk's\npublic address, its own address or its mail server, which links need.",
         "operationId": "ask_password_link",
         "requestBody": {
@@ -9701,8 +9721,8 @@
         "tags": [
           "session"
         ],
-        "summary": "Chooses a new password for the agent whom a link sent by e-mail leads to, and uses the link up. Their sessions\nend, the wrong passwords counted for their account are forgotten, and nobody is signed in: the agent then signs\nin with the new password, and with the code if they have two-step sign-in, which stays as it is.",
-        "description": "Refused (409) for a password that is too short, too long or easily guessed, that contains the agent's name,\ntheir e-mail or the help desk's name, or that is the one they were given by someone else: `code` says which, and\nthe link goes on working. Refused (409, `password_link_ended`), the same for every reason, when the link does not\nwork: 30 minutes after it was asked for, once it is used or a newer one is sent, when the password or the e-mail\nof the agent changes, when they are deactivated, when local sign-in is switched off, and after 20 passwords\ntried with it.",
+        "summary": "Chooses a new password for the agent whom a link sent by e-mail leads to, and uses the link up. Their sessions\nend, the wrong passwords counted for their account are forgotten, and nobody is signed in: the agent then signs\nin with the new password, and with the code if they have two-step sign-in, which stays as it is. Wrong codes, the\ntries at the code and what is counted for the network address stay counted, so that a sign-in may still be\nrefused for a while (429).",
+        "description": "Refused (409) for a password that is too short, too long or easily guessed, that contains the agent's name,\ntheir e-mail or the help desk's name, or that is the one they were given by someone else: `code` says which, and\nthe link goes on working. Refused (409, `password_link_ended`), the same for every reason, when the link does not\nwork: 30 minutes after it was asked for, once it is used or a newer one is sent, when the password or the e-mail\nof the agent changes, when it is in an e-mail the help desk takes in, when they are deactivated, when local\nsign-in is switched off, and after 20 passwords tried with it.",
         "operationId": "choose_password_with_link",
         "requestBody": {
           "content": {
@@ -15495,6 +15515,13 @@
           "name"
         ],
         "properties": {
+          "current_password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That of the agent who asks, when they change their own `email` and have a local password; not looked at\notherwise."
+          },
           "email": {
             "type": "string"
           },
@@ -19144,7 +19171,7 @@
       },
       "Language": {
         "type": "string",
-        "description": "The languages the portal speaks to requesters.",
+        "description": "The languages in which the core writes to people: to requesters, who see the portal in theirs, and to the agents\nit sends a link to choose a new password.",
         "enum": [
           "en",
           "it"
@@ -21187,6 +21214,7 @@
           "retention_not_confirmed",
           "anonymising_not_confirmed",
           "upgrade_step_due",
+          "current_password_needed",
           "upgrade_step_done",
           "unencrypted_not_acknowledged",
           "passage_removed",

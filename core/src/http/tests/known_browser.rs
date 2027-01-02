@@ -69,6 +69,11 @@ impl Browser {
         browser
     }
 
+    /// It loses what makes it known.
+    pub(super) fn is_known_no_more(&self) {
+        self.cookies.borrow_mut().remove(COOKIE).unwrap();
+    }
+
     pub(super) async fn sends(
         &self,
         from: &str,
