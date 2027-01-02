@@ -814,6 +814,12 @@ expect_addon_running() {
       # MeshCentral's address in the round's error says the core took its token. The session
       # that keeps the devices' live state connects without the core, and its error says
       # otherwise.
+      # Like the Assistant, it can ask before the core answers, and its next round comes after the
+      # interval, minutes later: once its first round has ended so, it is started again.
+      expect_log meshcentral "hd_meshcentral::schedule"
+      if hd_compose logs --no-color meshcentral | grep -F "asking the core who the add-on is" > /dev/null; then
+        hd_compose restart meshcentral
+      fi
       expect_log meshcentral "reading MeshCentral's device groups: connecting to MeshCentral at wss://meshcentral.invalid/control.ashx"
       expect_log meshcentral "answering the core's reads of their live details"
       ;;
