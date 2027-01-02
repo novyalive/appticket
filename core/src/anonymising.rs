@@ -63,6 +63,7 @@ macro_rules! their_address {
         "CASE m.direction WHEN 'inbound' THEN m.from_address ELSE m.to_address END"
     };
 }
+pub(crate) use their_address;
 
 /// The SQL condition that the message `m` is from, or was sent to, one of the requesters of [`Theirs`], bound
 /// as `$1` and `$2`: whose an address was at an instant, `had_address` tells. Expands to a literal, to put into

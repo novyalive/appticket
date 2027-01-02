@@ -777,7 +777,7 @@ async fn identity_provider_state(
     }))
 }
 
-/// How many new tickets one address opens by mail within an hour.
+/// How many new tickets one address opens by e-mail within an hour.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewTicketLimit {
     /// From 1 to 1000.
@@ -785,7 +785,7 @@ pub struct NewTicketLimit {
     limit: i32,
 }
 
-/// How many new tickets one address opens by mail within an hour. Past it, its messages that would open one
+/// How many new tickets one address opens by e-mail within an hour. Past it, its messages that would open one
 /// wait in the inbox instead, with `held_back`. Needs the permission to view the state of the mail.
 #[utoipa::path(get, path = "/api/admin/mail/new-ticket-limit", tag = "admin",
     responses((status = OK, body = NewTicketLimit), (status = FORBIDDEN, body = Problem),
@@ -802,7 +802,7 @@ async fn new_ticket_limit(
     Ok(Json(NewTicketLimit { limit }))
 }
 
-/// Changes how many new tickets one address opens by mail within an hour, from the next message read on, and
+/// Changes how many new tickets one address opens by e-mail within an hour, from the next message read on, and
 /// records it with the number before and after. Only an Administrator can. The same number as now changes
 /// nothing, and is not recorded. The messages held back until then stay in the inbox.
 #[utoipa::path(put, path = "/api/admin/mail/new-ticket-limit", tag = "admin", request_body = NewTicketLimit,

@@ -13,8 +13,9 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   attaches it to an existing ticket or discards it.
 - The inbox is read in pages, the oldest message first, and can be narrowed to a sender: a whole address or a
   whole mail domain, in any case. A subdomain is another domain. Its count stays that of all that wait.
-- One address opens at most 20 new tickets by mail within an hour, unless an Administrator sets another number, from
-  1 to 1000, which holds from the next message. Its further messages that would open one are held back: each waits in
+- One address opens at most 20 new tickets by e-mail within an hour, unless an Administrator sets another number, from
+  1 to 1000, which holds from the next message; whoever may view the state of the mail reads it. Its further
+  messages that would open one are held back: each waits in
   the inbox, which says why and whose ticket it would have opened, and registers no requester. An hour after the
   first of those tickets the next message opens one again. What was held back opens no ticket by itself later: an
   agent sorts it as any other message, one by one or all of a sender's. The sender is told nothing, as of any message
@@ -195,7 +196,7 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
   exporting the activity record, changing how long the latter is kept and the syslog server it is sent
   to, reading and changing whether and when personal data is anonymised by itself, importing,
-  asset kinds, topics, SLAs and the inbox time limit, changing how many new tickets one address opens by mail,
+  asset kinds, topics, SLAs and the inbox time limit, changing how many new tickets one address opens by e-mail,
   turning figures per agent on and off
   and reading the record of it, turning the recording of the work on tickets on and off, creating, changing
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
@@ -214,8 +215,9 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
 - A limited agent sees in the inbox only the messages whose sender leads to one of their customers
   for certain (a departed requester, an address or domain of an offboarded customer, with nothing
   about the sender leading to another customer), and those held back in place of a ticket of one of their
-  customers, as they would see the ticket: with the requester moved to another customer they go there, as the
-  tickets do. They sort them only towards their customers. They
+  customers, as they would see the ticket: with the requester moved to another customer those they wrote go there, as
+  the tickets do. A message that says from which customer its sender departed says it only to who has access to that
+  customer. They sort them only towards their customers. They
   are not offered to open a ticket, by hand or by accepting a proposal, from the message of a sender
   nobody knows whose address they may register with none of the customers they can open tickets for,
   as one at the domain of an offboarded customer: the inbox says that only an agent with access to
@@ -438,7 +440,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the same for all its entries.
 - Every change to a setting of the installation has an entry of configuration, unless it is one of security
   below: SLAs (made, renamed, edited, made the default, retired) and what the installation says for all of
-  them, the inbox time limit, how many new tickets one address opens by mail within an hour, topics (added,
+  them, the inbox time limit, how many new tickets one address opens by e-mail within an hour, topics (added,
   renamed, moved, shown to requesters or hidden, retired, brought back), asset kinds (added, edited), the order of
   the add-ons for live details, and an add-on's
   display name, which the add-on gives itself: the entry says that the add-on did it.
@@ -884,7 +886,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   not fit the new customer are unlinked after a warning, and the agent either moves the requester
   too or removes the requester from the ticket. Moving the requester means the requester was
   identified with the wrong customer, so all of the requester's tickets move with them, closed ones
-  included. No ticket is ever left breaking the rules above.
+  included, and so do the messages they wrote that are held back in the inbox. One that came while its
+  address was nobody's stays with the customer that has the mail domain, unless the requester is the
+  only one who ever had the address and has it again. No ticket is ever left breaking the rules above.
 - A parent ticket belongs to the help desk's own organization; its children keep their own customer
   and requester. Resolving the children of a parent sends a message to each child's requester and to
   the key requesters of each child's customer, each person once, and resolves every child that is open

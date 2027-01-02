@@ -141,7 +141,7 @@ async fn changes_to_slas_say_what_they_were_before_and_after(db: PgPool) {
 }
 
 /// What the installation says for every SLA, the time within which the inbox should be sorted and how many
-/// new tickets one address opens by mail: only what changed of the first, and no limit before and after the
+/// new tickets one address opens by e-mail: only what changed of the first, and no limit before and after the
 /// second.
 #[sqlx::test]
 async fn changes_to_the_settings_of_slas_and_of_the_inbox_say_the_values(db: PgPool) {

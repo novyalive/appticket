@@ -1,4 +1,4 @@
--- How many new tickets one address opens by mail within an hour: past that, its messages that would open one
+-- How many new tickets one address opens by e-mail within an hour: past that, its messages that would open one
 -- are held back in the inbox (docs/domain-rules.md, "Incoming messages").
 
 ALTER TABLE installation_settings

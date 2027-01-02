@@ -2250,7 +2250,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "How many new tickets one address opens by mail within an hour. Past it, its messages that would open one\nwait in the inbox instead, with `held_back`. Needs the permission to view the state of the mail.",
+        "summary": "How many new tickets one address opens by e-mail within an hour. Past it, its messages that would open one\nwait in the inbox instead, with `held_back`. Needs the permission to view the state of the mail.",
         "operationId": "new_ticket_limit",
         "responses": {
           "200": {
@@ -2286,7 +2286,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Changes how many new tickets one address opens by mail within an hour, from the next message read on, and\nrecords it with the number before and after. Only an Administrator can. The same number as now changes\nnothing, and is not recorded. The messages held back until then stay in the inbox.",
+        "summary": "Changes how many new tickets one address opens by e-mail within an hour, from the next message read on, and\nrecords it with the number before and after. Only an Administrator can. The same number as now changes\nnothing, and is not recorded. The messages held back until then stay in the inbox.",
         "operationId": "set_new_ticket_limit",
         "requestBody": {
           "content": {
@@ -18010,27 +18010,16 @@
       },
       "HeldBack": {
         "type": "object",
-        "description": "That a message would have opened a ticket, and whose.",
+        "description": "That a message would have opened a ticket, and whose, had its address not opened as many by e-mail in the hour before\nas the help desk allows one address (`GET /api/admin/mail/new-ticket-limit`).",
         "required": [
-          "reason",
           "customer"
         ],
         "properties": {
           "customer": {
             "$ref": "#/components/schemas/CustomerRef",
             "description": "The customer whose ticket it would have opened."
-          },
-          "reason": {
-            "$ref": "#/components/schemas/HeldBackReason"
           }
         }
-      },
-      "HeldBackReason": {
-        "type": "string",
-        "description": "Why a message that would have opened a ticket waits in the inbox.",
-        "enum": [
-          "many_from_address"
-        ]
       },
       "Holder": {
         "type": "object",
@@ -18292,7 +18281,7 @@
               "string",
               "null"
             ],
-            "description": "When the sender is a departed requester, the customer they left: their messages wait here\nand no ticket is opened for them there."
+            "description": "When the sender is a departed requester, the customer they left: their messages wait here\nand no ticket is opened for them there. Empty as well when the agent has no access to that customer."
           },
           "from_address": {
             "type": "string"
@@ -19670,7 +19659,7 @@
       },
       "NewTicketLimit": {
         "type": "object",
-        "description": "How many new tickets one address opens by mail within an hour.",
+        "description": "How many new tickets one address opens by e-mail within an hour.",
         "required": [
           "limit"
         ],

@@ -17,10 +17,9 @@ pub const MAX_BODY_CHARS: usize = 6_000;
 pub const MAX_MESSAGES: usize = 8;
 
 pub const TRIAGE_SYSTEM: &str = "\
-You help the agents of an IT help desk sort incoming e-mail. The message below comes from a sender \
-the help desk could not identify, so it waits in the inbox until an agent decides what to do with \
-it. Your answer becomes a proposal: an agent reads it and accepts or discards it. You never act \
-yourself.
+You help the agents of an IT help desk sort incoming e-mail. The message below waits in the inbox, \
+often because the sender is not known, until an agent decides what to do with it. Your answer \
+becomes a proposal: an agent reads it and accepts or discards it. You never act yourself.
 
 Choose one action:
 - open_ticket: the message asks for IT assistance and you can tell which customer the sender \

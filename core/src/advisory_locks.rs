@@ -146,7 +146,6 @@
 //!   than once;
 //! - a ticket being closed takes the sites it keeps after it;
 //! - an e-mail that opens a ticket, or is held back in place of it, takes the requester, then their customer;
-//! - moving a requester takes the messages held back in place of tickets of theirs after the customers;
 //! - an address passing from a requester who departed from another customer is taken after the customer
 //!   it passes to;
 //! - discarding a proposal takes the proposal, then the agent;
@@ -200,7 +199,7 @@ pub const TICKET_WORK_RECORDING: i32 = 16;
 /// security record, a core that finds another at it leaves it to that one ([`try_the_turn`]). Each step that
 /// anonymises a customer under way waits for it.
 pub const ANONYMISING_BY_TIME: i32 = 17;
-/// The new tickets that one sender's address opens by mail: its messages are read one at a time, whatever
+/// The new tickets that one sender's address opens by e-mail: its messages are read one at a time, whatever
 /// mailbox and core each comes through, so that each finds the tickets of those before it.
 pub const NEW_TICKETS_FROM_ADDRESS: i32 = 18;
 

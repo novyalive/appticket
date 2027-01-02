@@ -108,7 +108,7 @@ For a ticket opened for the wrong customer, with the permission **Move tickets t
 **Change**, beside the customer. Choose what happens to the requester:
 
 - they were assigned to the wrong customer: they move too, with all their tickets, closed ones
-  included;
+  included, and the messages they wrote that are [held back](inbox.md#many-messages-from-one-address) in the inbox;
 - they stay, and are removed from this ticket.
 
 Assets and services that do not fit the new customer are unlinked, and you see which before

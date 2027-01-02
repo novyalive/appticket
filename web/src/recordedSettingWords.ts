@@ -1,5 +1,5 @@
 // How an entry of the record says what a setting of the installation was before and after: an SLA, a topic,
-// an asset kind, the inbox time limit, how many new tickets one address opens by mail, the add-ons' display names
+// an asset kind, the inbox time limit, how many new tickets one address opens by e-mail, the add-ons' display names
 // and their order for live details. The core gives what is new whole, and of a change only the values that changed.
 import type { AssetKindIcon, Priority, SecurityRecordEntry, SlaContent, SlaSettings, SlaTime } from './api/client'
 import { countryName } from './countries'

@@ -322,7 +322,7 @@ none does.
 | SLA retired | `sla.retired` | configuration | notice |
 | SLA settings changed | `sla_settings.changed` | configuration | notice |
 | Inbox time limit changed | `inbox_time_limit.changed` | configuration | notice |
-| Number of new tickets by mail from one address changed | `new_ticket_limit.changed` | configuration | notice |
+| Number of new tickets by e-mail from one address changed | `new_ticket_limit.changed` | configuration | notice |
 | Topic added | `topic.created` | configuration | notice |
 | Topic renamed | `topic.renamed` | configuration | notice |
 | Topic moved | `topic.moved` | configuration | notice |
