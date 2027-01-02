@@ -60,7 +60,8 @@ export INDEX="$work/index"
 echo "${image%:*}@sha256:$(sha256sum "$work/index" | cut -d ' ' -f 1)" > "$work/published"
 
 # start CASE GUIDE VERSION FILE SECTION...: verifies, beside the others, a release whose Compose archive is
-# FILE.
+# FILE. Each case has a cache of its own, here and below: gh keeps there the roots that it trusts, and two that
+# write them at the same time can fail.
 start() {
   local name=$1 guide=$2 of=$3 file=$4
   shift 4
@@ -68,7 +69,8 @@ start() {
   cp "$file" "$work/$name/hd-compose-$of.tar.gz"
   {
     status=0
-    PATH="$work/bin:$PATH" GUIDE="$guide" bash "$root/scripts/verify-release.sh" "$of" "$work/$name" "$work/published" "$@" \
+    XDG_CACHE_HOME="$work/$name.cache" PATH="$work/bin:$PATH" GUIDE="$guide" \
+      bash "$root/scripts/verify-release.sh" "$of" "$work/$name" "$work/published" "$@" \
       > "$work/$name.output" 2>&1 || status=$?
     echo "$status" > "$work/$name.status"
   } &
@@ -107,7 +109,8 @@ sed -e 's#novyalive/appticket#fission/fission#g' -e 's#/release\.yml#/release.ya
 mkdir "$work/fission"
 touch "$work/fission/none"
 registry() {
-  TAGGED="$work/fission.index" PATH="$work/bin:$PATH" GUIDE="$1" bash "$root/scripts/verify-release.sh" 1.27.0 \
+  TAGGED="$work/fission.index" XDG_CACHE_HOME="$work/$2.cache" PATH="$work/bin:$PATH" GUIDE="$1" \
+    bash "$root/scripts/verify-release.sh" 1.27.0 \
     "$work/fission" "$work/fission.published" "The signatures in the registry" > "$work/$2.output" 2>&1 \
     && echo 0 > "$work/$2.status" || echo $? > "$work/$2.status"
 }
@@ -131,7 +134,8 @@ bill() {
     block 'signed() {' | sed 's/^version=.*/version=1.27.0/'
     block '> hd-core-amd64.json' | sed "s#hd-core-\$version-amd64#$1#"
   } > "$work/$2.sh"
-  (cd "$work/$2" && bash "$work/$2.sh") > "$work/$2.output" 2>&1 && echo 0 > "$work/$2.status" \
+  (cd "$work/$2" && XDG_CACHE_HOME="$work/$2.cache" bash "$work/$2.sh") > "$work/$2.output" 2>&1 \
+    && echo 0 > "$work/$2.status" \
     || echo $? > "$work/$2.status"
 }
 bill . their-bill &

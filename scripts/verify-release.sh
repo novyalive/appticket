@@ -93,8 +93,9 @@ for section in "${sections[@]}"; do
     if [[ "$text" == grype\ * || "$text" == *registry.example.com* ]]; then
       continue
     elif [[ "$text" == *--custom-trusted-root* ]]; then
-      # A proxy that is not there keeps what runs here from the network.
-      printf '%s\n' '(' 'unset GH_TOKEN GITHUB_TOKEN' "export HOME=$work/home GH_CONFIG_DIR=$work/home" \
+      # A proxy that is not there keeps what runs here from the network, and nothing is in the cache.
+      printf '%s\n' '(' 'unset GH_TOKEN GITHUB_TOKEN' \
+        "export HOME=$work/home GH_CONFIG_DIR=$work/home XDG_CACHE_HOME=$work/home" \
         'export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=' "$text" ')' >> "$work/script"
     elif [ "$section" = "The bills of materials" ]; then
       [[ "$text" != *'> hd-core-amd64.json' ]] || compared=1
