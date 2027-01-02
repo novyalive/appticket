@@ -364,8 +364,9 @@ below before that too.
 - `GET /api/inbox/from-address?address=ada@example.com` says how many messages from an address wait, in `messages`, and
   `POST /api/inbox/from-address/discard` discards them: `{"address": "ada@example.com", "as_of": "…"}`, with the
   `as_of` that came with the number, so that none that came after is discarded. It answers how many it did, in
-  `discarded`. Both are for an agent who sorts the inbox. When it is refused or fails halfway, the same request
-  does the rest.
+  `discarded`, and with `finished` whether it did all: when that is `false` it stopped halfway, and the same request
+  does the rest. An `as_of` from before the database was restored can be refused (409, `count_again`): after a
+  restore, read the number again. Both are for an agent who sorts the inbox.
 - Tickets and drafts have `removals`, how many times passages were removed there. The requests that write a
   text on a ticket (`/replies`, `/notes`, `/draft`, `/announcements` and `/resolve-children`) take it as it was when
   the text was begun, and are refused (409, `passage_removed`) once a passage was removed since. Scripts go on

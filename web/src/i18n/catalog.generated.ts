@@ -20,6 +20,7 @@ export interface Messages {
   "error.passageRemoved": { plural: false; placeholders: never; tags: never }
   "error.passageChanged": { plural: false; placeholders: never; tags: never }
   "error.senderNotWhole": { plural: false; placeholders: never; tags: never }
+  "error.countAgain": { plural: false; placeholders: never; tags: never }
   "error.alreadyAnonymised": { plural: false; placeholders: never; tags: never }
   "error.anonymisingChanged": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
@@ -1755,11 +1756,14 @@ export interface Messages {
   "inbox.onlyFrom": { plural: false; placeholders: "address"; tags: never }
   "inbox.onlyOf": { plural: false; placeholders: "sender"; tags: never }
   "inbox.noneFrom": { plural: false; placeholders: "sender"; tags: never }
+  "inbox.found": { plural: true; placeholders: "count" | "sender"; tags: never }
+  "inbox.foundOrMore": { plural: false; placeholders: "count" | "sender"; tags: never }
   "inbox.more": { plural: false; placeholders: never; tags: never }
   "inbox.discardAll": { plural: false; placeholders: never; tags: never }
   "inbox.discardingAll": { plural: false; placeholders: never; tags: never }
   "inbox.confirmDiscardAll": { plural: true; placeholders: "count" | "sender"; tags: never }
   "inbox.allDiscarded": { plural: true; placeholders: "count" | "sender"; tags: never }
+  "inbox.discardingStopped": { plural: false; placeholders: never; tags: never }
   "inbox.allDiscardedBut": { plural: true; placeholders: "count"; tags: never }
   "inbox.limit.left": { plural: false; placeholders: "time"; tags: never }
   "inbox.limit.leftUnderMinute": { plural: false; placeholders: never; tags: never }

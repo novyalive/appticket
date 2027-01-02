@@ -10,8 +10,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
-use super::tickets::{next_page, page_limit, unknown_cursor};
-use super::{ApiError, AppState, Problem, given};
+use super::{ApiError, AppState, Problem, given, next_page, page_end, page_limit, unknown_cursor};
 use crate::auth::SignedIn;
 use crate::customer_access::CustomerAccess;
 use crate::error::Error;
@@ -22,7 +21,7 @@ use crate::roles::Permission;
 use crate::slas::Amount;
 use crate::snapshot::Snapshot;
 use crate::tickets::FollowedTicket;
-use crate::triage::{self, Sender};
+use crate::triage::{self, SenderFilter};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -149,13 +148,10 @@ async fn list_inbox(
     Query(filter): Query<InboxFilter>,
 ) -> Result<(HeaderMap, Json<Vec<InboxMessage>>), ApiError> {
     let sender = given(&filter.sender)
-        .map(|text| Sender::named(text).ok_or(ApiError::SenderNotWhole))
+        .map(|text| SenderFilter::named(text).ok_or(ApiError::SenderNotWhole))
         .transpose()?;
     let limit = page_limit(filter.limit.as_deref())?;
-    let after = match given(&filter.cursor) {
-        None => PageEnd::BEFORE_ALL,
-        Some(cursor) => cursor.parse().map_err(|()| unknown_cursor())?,
-    };
+    let after = page_end(filter.cursor.as_deref(), unknown_cursor)?.unwrap_or(PageEnd::BEFORE_ALL);
     let read = Read::Page {
         sender,
         after,
@@ -222,7 +218,7 @@ enum Read {
     One(Uuid),
     /// Up to `limit` messages after the place `after`, of a sender if any is asked for.
     Page {
-        sender: Option<Sender>,
+        sender: Option<SenderFilter>,
         after: PageEnd,
         limit: u16,
     },
@@ -245,8 +241,8 @@ async fn waiting(
     };
     let (address, domain) = match sender {
         None => (None, None),
-        Some(Sender::Address(address)) => (Some(address), None),
-        Some(Sender::Domain(domain)) => (None, Some(domain)),
+        Some(SenderFilter::Address(address)) => (Some(address), None),
+        Some(SenderFilter::Domain(domain)) => (None, Some(domain)),
     };
     let messages: Vec<InboxMessage> = sqlx::query_as(concat!(
         "SELECT m.id, m.from_address, m.from_name, m.automatic, m.subject,
@@ -436,13 +432,16 @@ pub struct Discarded {
     /// How many messages were discarded. Fewer than the number shown when some were sorted, or changed,
     /// meanwhile.
     discarded: u64,
+    /// Whether all were gone through. False when it stopped halfway, after the `discarded` ones: the same
+    /// request does the rest.
+    finished: bool,
 }
 
 /// The address whose messages are all discarded: a domain is not one.
 fn whole_address(text: &str) -> Result<String, ApiError> {
-    match Sender::named(text) {
-        Some(Sender::Address(address)) => Ok(address),
-        Some(Sender::Domain(_)) | None => Err(ApiError::BadRequest(
+    match SenderFilter::named(text) {
+        Some(SenderFilter::Address(address)) => Ok(address),
+        Some(SenderFilter::Domain(_)) | None => Err(ApiError::BadRequest(
             "all messages are discarded of one sender: give the whole address, such as \
              ada@example.com"
                 .into(),
@@ -471,12 +470,14 @@ async fn waiting_from(
 
 /// Discards the messages from an address that waited in the inbox when their number was read, of those the agent
 /// sees there, each as if by hand. One that came after stays, and one sorted meanwhile is left as it is.
-/// It goes on when whoever asked goes away. When it is refused or fails halfway, the same request does the
-/// rest.
+/// It goes on when whoever asked goes away. When it stops halfway the answer says so, with how many were
+/// discarded, and the same request does the rest.
 #[utoipa::path(post, path = "/api/inbox/from-address/discard", tag = "inbox", request_body = DiscardAll,
     responses((status = OK, body = Discarded), (status = BAD_REQUEST, body = Problem),
-        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
-        (status = UNAUTHORIZED, body = Problem)))]
+        (status = CONFLICT, body = Problem,
+            description = "An `as_of` from ahead of the database, as after a backup is restored \
+                           (`count_again`)"),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
 async fn discard_all(
     State(state): State<AppState>,
     agent: SignedIn,
@@ -494,8 +495,11 @@ async fn discard_all(
         let access = &agent.customer_access;
         triage::discard_all_from(&core.db, &core.clock, &address, &as_of, access).await
     });
-    let discarded = done.await??;
-    Ok(Json(Discarded { discarded }))
+    let done = done.await??;
+    Ok(Json(Discarded {
+        discarded: done.discarded,
+        finished: done.finished,
+    }))
 }
 
 /// The time within which a message waiting in the inbox should be sorted.

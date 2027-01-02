@@ -9,7 +9,7 @@ those that need an agent to decide:
 - from a requester who has departed, or from an offboarded customer, answers included.
 
 The oldest comes first. **Show the whole message** opens the text, and **Show more**, at the end, goes on with the
-next messages. The number under the title is of all that wait.
+next messages. The number under the title is of all that wait and that you can see.
 
 ## Finding the messages of a sender
 
@@ -45,10 +45,11 @@ When the inbox shows the messages of one address, **Discard all from this sender
 the pages not shown yet too. It says first how many they are, and asks to confirm.
 
 - It discards the messages that were there when it said the number. One that comes after stays in the inbox.
-- It discards only messages that you see in the inbox. One that somebody else sorts meanwhile is left as it is,
-  and at the end the page says how many were discarded.
-- Each is discarded as with **Discard**, and cannot be brought back. If it stops halfway, press the button again: it goes
-  on with those left.
+- It discards only messages that you see in the inbox. One that somebody else sorts meanwhile is left as it is.
+  One that changes meanwhile, as when a passage is removed from it, stays in the inbox: press the button again to
+  discard it. At the end the page says how many were discarded.
+- Each is discarded as with **Discard**, and cannot be brought back. If it stops halfway, the page says so: press the button
+  again, and it goes on with those left.
 
 The next messages from that sender come to the inbox as before. To refuse a sender's mail altogether, use the filters
 of your mail server.

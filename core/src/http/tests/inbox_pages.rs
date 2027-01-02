@@ -17,7 +17,7 @@ use super::{Client, addon, agent_with};
 use crate::addons::PROPOSALS_WRITE;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
-use crate::http::tickets::NEXT_CURSOR_HEADER;
+use crate::http::NEXT_CURSOR_HEADER;
 use crate::roles::Permission;
 use crate::testing;
 
@@ -100,6 +100,7 @@ async fn shown(agent: &Client, address: &str) -> (i64, Value) {
 async fn discard_all(agent: &Client, address: &str, as_of: &Value) -> i64 {
     let asked = json!({"address": address, "as_of": as_of});
     let answer = agent.does("POST", DISCARD_ALL, asked, StatusCode::OK).await;
+    assert_eq!(answer["finished"], true, "{answer}");
     answer["discarded"].as_i64().unwrap()
 }
 
@@ -341,6 +342,47 @@ async fn only_what_was_there_when_the_number_was_shown_is_discarded(db: PgPool) 
     assert_eq!(shown(&agent, DEVICE).await.0, 0);
 }
 
+/// A message that changed after the number was shown, as when a passage is removed from it, stays though nobody
+/// sorted it: what the agent confirmed is no longer what it is. The next number has it, and so what that confirms.
+#[sqlx::test]
+async fn one_that_changed_meanwhile_waits_for_the_next_confirmation(db: PgPool) {
+    let agent = Client::new(&db).await;
+    let there = many(&db, DEVICE, 3).await;
+    let (_, as_of) = shown(&agent, DEVICE).await;
+    sqlx::query("UPDATE messages SET body_text = '[removed]' WHERE id = $1")
+        .bind(there[1])
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(discard_all(&agent, DEVICE, &as_of).await, 2);
+    assert_eq!(every_page(&agent, "").await, [there[1]]);
+    let (messages, as_of) = shown(&agent, DEVICE).await;
+    assert_eq!(messages, 1);
+    assert_eq!(discard_all(&agent, DEVICE, &as_of).await, 1);
+}
+
+/// A number shown by a database that has since gone back, as when a backup is restored, tells nothing of what
+/// came after: it is refused, with what to do.
+#[sqlx::test]
+async fn a_number_from_ahead_of_the_database_is_counted_again(db: PgPool) {
+    let agent = Client::new(&db).await;
+    many(&db, DEVICE, 3).await;
+    let next: i64 = sqlx::query_scalar(
+        "SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint + 1000000",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let asked = json!({"address": DEVICE, "as_of": format!("{next}:{next}:")});
+    let answer = agent
+        .does("POST", DISCARD_ALL, asked, StatusCode::CONFLICT)
+        .await;
+    assert_eq!(answer["code"], "count_again", "{answer}");
+    let why = answer["error"].as_str().unwrap();
+    assert!(why.contains("count the messages again"), "{why}");
+    assert_eq!(count(&agent).await, [3, 0, 0]);
+}
+
 /// The number and the discarding need the permission that discarding one message needs, and are of the
 /// messages the agent is shown.
 #[sqlx::test]
@@ -533,8 +575,8 @@ async fn thousands_hold_up_neither_the_mail_nor_the_other_agents(db: PgPool) {
     assert_eq!(count(&agent).await, [1, 0, 0]);
 }
 
-/// Stopped halfway, by the database here, it leaves each message discarded or waiting, and the same
-/// confirmation sent again does the rest and nothing more.
+/// Stopped halfway, by the database here, it leaves each message discarded or waiting and says how many it
+/// discarded, and the same confirmation sent again does the rest and nothing more. Stopped before any, it fails.
 #[sqlx::test]
 async fn stopped_halfway_it_is_completed_by_asking_again(db: PgPool) {
     let agent = Client::new(&db).await;
@@ -553,16 +595,15 @@ async fn stopped_halfway_it_is_completed_by_asking_again(db: PgPool) {
         .await
         .unwrap();
     let asked = json!({"address": DEVICE, "as_of": as_of});
-    agent
-        .does(
-            "POST",
-            DISCARD_ALL,
-            asked,
-            StatusCode::INTERNAL_SERVER_ERROR,
-        )
+    let answer = agent
+        .does("POST", DISCARD_ALL, asked.clone(), StatusCode::OK)
         .await;
     let [left, ..] = count(&agent).await;
     assert!((450..1000).contains(&left), "{left}");
+    assert_eq!(answer, json!({"discarded": 1000 - left, "finished": false}));
+    let fails = StatusCode::INTERNAL_SERVER_ERROR;
+    agent.does("POST", DISCARD_ALL, asked, fails).await;
+    assert_eq!(count(&agent).await[0], left);
     assert_eq!(every_page(&agent, "").await.len() as u64, left);
 
     sqlx::query("DROP TRIGGER stops ON messages")

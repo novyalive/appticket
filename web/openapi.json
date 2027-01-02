@@ -6715,7 +6715,7 @@
         "tags": [
           "inbox"
         ],
-        "summary": "Discards the messages from an address that waited in the inbox when their number was read, of those the agent\nsees there, each as if by hand. One that came after stays, and one sorted meanwhile is left as it is.\nIt goes on when whoever asked goes away. When it is refused or fails halfway, the same request does the\nrest.",
+        "summary": "Discards the messages from an address that waited in the inbox when their number was read, of those the agent\nsees there, each as if by hand. One that came after stays, and one sorted meanwhile is left as it is.\nIt goes on when whoever asked goes away. When it stops halfway the answer says so, with how many were\ndiscarded, and the same request does the rest.",
         "operationId": "discard_all",
         "requestBody": {
           "content": {
@@ -6765,6 +6765,7 @@
             }
           },
           "409": {
+            "description": "An `as_of` from ahead of the database, as after a backup is restored (`count_again`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17006,7 +17007,8 @@
       "Discarded": {
         "type": "object",
         "required": [
-          "discarded"
+          "discarded",
+          "finished"
         ],
         "properties": {
           "discarded": {
@@ -17014,6 +17016,10 @@
             "format": "int64",
             "description": "How many messages were discarded. Fewer than the number shown when some were sorted, or changed,\nmeanwhile.",
             "minimum": 0
+          },
+          "finished": {
+            "type": "boolean",
+            "description": "Whether all were gone through. False when it stopped halfway, after the `discarded` ones: the same\nrequest does the rest."
           }
         }
       },
@@ -20055,6 +20061,7 @@
           "passage_removed",
           "passage_changed",
           "sender_not_whole",
+          "count_again",
           "anonymising_changed",
           "already_anonymised",
           "not_from_own_pages",

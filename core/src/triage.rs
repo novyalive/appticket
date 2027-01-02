@@ -76,18 +76,18 @@ pub(crate) use shown_in_the_inbox;
 
 /// Whose messages the inbox is narrowed to, in lower case as senders are kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Sender {
+pub enum SenderFilter {
     /// A whole address, with whatever comes before its last `@`.
     Address(String),
     /// Every address at a mail domain, and none at its subdomains.
     Domain(String),
 }
 
-impl Sender {
+impl SenderFilter {
     /// The sender `text` names: a whole address, or a whole domain, with an `@` before it or not; none when
     /// it is neither. A domain without a dot, as of a device on the local network, is told from a word by that `@`.
     /// An address is not looked at more closely than an incoming e-mail's is, so that any kept one is found.
-    pub fn named(text: &str) -> Option<Sender> {
+    pub fn named(text: &str) -> Option<SenderFilter> {
         let text = text.trim().to_lowercase();
         // PostgreSQL text cannot hold NUL characters.
         if text.contains('\0') {
@@ -95,12 +95,12 @@ impl Sender {
         }
         let of_domain = |domain: &str| {
             let one_word = !domain.is_empty() && !domain.contains(char::is_whitespace);
-            one_word.then(|| Sender::Domain(domain.to_owned()))
+            one_word.then(|| SenderFilter::Domain(domain.to_owned()))
         };
         match text.rsplit_once('@') {
             Some((_, "")) => None,
             Some(("", domain)) => of_domain(domain),
-            Some(_) => Some(Sender::Address(text)),
+            Some(_) => Some(SenderFilter::Address(text)),
             None if text.contains('.') => of_domain(&text),
             None => None,
         }
@@ -471,51 +471,98 @@ pub async fn waiting_from(
     Ok(WaitingFrom { messages, as_of })
 }
 
+/// What [`discard_all_from`] did.
+pub struct DiscardedAll {
+    /// How many messages it discarded.
+    pub discarded: u64,
+    /// Whether it went through all of them; if not it stopped halfway, and the same asked again does the rest.
+    pub finished: bool,
+}
+
 /// Discards the messages from `address`, in lower case, that an agent with `access` was shown `as_of` then, each
-/// as [`discard`] does, and says how many: one sorted since by somebody else is left as it is, and so is one that
-/// came since. A few at a time, each time on its own: what was discarded stays so when a later part fails
-/// or the core stops, and the same asked again does the rest.
+/// as [`discard`] does: one sorted since by somebody else is left as it is, and so is one that came or changed
+/// since. A few at a time, each time on its own: what was discarded stays so when a later part fails, which is
+/// told then, or the core stops.
 pub async fn discard_all_from(
     db: &PgPool,
     clock: &Clock,
     address: &str,
     as_of: &Snapshot,
     access: &CustomerAccess,
-) -> Result<u64> {
+) -> Result<DiscardedAll> {
+    if as_of.is_ahead_of(db).await? {
+        return Err(Error::CountAgain);
+    }
     let mut discarded = 0;
     let mut after = PageEnd::BEFORE_ALL;
     loop {
-        let next: Vec<(OffsetDateTime, Uuid)> = sqlx::query_as(concat!(
-            "SELECT m.created_at, m.id FROM messages m
-             WHERE ",
-            shown_in_the_inbox!(),
-            " AND m.from_address = $2 AND ",
-            there_in_snapshot!("m", "$3"),
-            " AND (m.created_at, m.id) > ($4, $5)
-             ORDER BY m.created_at, m.id LIMIT $6"
-        ))
-        .bind(access.narrowing())
-        .bind(address)
-        .bind(as_of.to_string())
-        .bind(after.at)
-        .bind(after.id)
-        .bind(DISCARDED_AT_ONCE)
-        .fetch_all(db)
-        .await?;
-        let Some((at, id)) = next.last().copied() else {
-            return Ok(discarded);
-        };
-        after = PageEnd { at, id };
-
-        let ids: Vec<Uuid> = next.into_iter().map(|(_, id)| id).collect();
-        let mut tx = db.begin().await?;
-        let mut messages = lock(&mut tx, &ids).await?;
-        // Somebody may have sorted one, or its sender may be of another customer, since they were found.
-        messages.retain(|m| m.waits && require_shown(m.attributed, access).is_ok());
-        leave_inbox(&mut tx, &messages, Sorted::Discarded, clock.now()).await?;
-        tx.commit().await?;
-        discarded += messages.len() as u64;
+        match discard_some_from(db, clock, address, as_of, access, after).await {
+            Ok(Some((some, end))) => {
+                discarded += some;
+                after = end;
+            }
+            Ok(None) => {
+                return Ok(DiscardedAll {
+                    discarded,
+                    finished: true,
+                });
+            }
+            Err(error) if discarded > 0 => {
+                let error = error.to_string();
+                tracing::error!(
+                    error,
+                    discarded,
+                    "discarding all from a sender stopped halfway"
+                );
+                return Ok(DiscardedAll {
+                    discarded,
+                    finished: false,
+                });
+            }
+            Err(error) => return Err(error),
+        }
     }
+}
+
+/// The next messages after the place `after` that [`discard_all_from`] discards together: how many it discarded,
+/// and the place it came to; none when there are no more.
+async fn discard_some_from(
+    db: &PgPool,
+    clock: &Clock,
+    address: &str,
+    as_of: &Snapshot,
+    access: &CustomerAccess,
+    after: PageEnd,
+) -> Result<Option<(u64, PageEnd)>> {
+    let next: Vec<(OffsetDateTime, Uuid)> = sqlx::query_as(concat!(
+        "SELECT m.created_at, m.id FROM messages m
+         WHERE ",
+        shown_in_the_inbox!(),
+        " AND m.from_address = $2 AND ",
+        there_in_snapshot!("m", "$3"),
+        " AND (m.created_at, m.id) > ($4, $5)
+         ORDER BY m.created_at, m.id LIMIT $6"
+    ))
+    .bind(access.narrowing())
+    .bind(address)
+    .bind(as_of.to_string())
+    .bind(after.at)
+    .bind(after.id)
+    .bind(DISCARDED_AT_ONCE)
+    .fetch_all(db)
+    .await?;
+    let Some((at, id)) = next.last().copied() else {
+        return Ok(None);
+    };
+
+    let ids: Vec<Uuid> = next.into_iter().map(|(_, id)| id).collect();
+    let mut tx = db.begin().await?;
+    let mut messages = lock(&mut tx, &ids).await?;
+    // Somebody may have sorted one, or its sender may be of another customer, since they were found.
+    messages.retain(|m| m.waits && require_shown(m.attributed, access).is_ok());
+    leave_inbox(&mut tx, &messages, Sorted::Discarded, clock.now()).await?;
+    tx.commit().await?;
+    Ok(Some((messages.len() as u64, PageEnd { at, id })))
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@
   "error.passageRemoved": "A passage was removed from this ticket after you began to write. Check that your text does not have it before you send it.",
   "error.passageChanged": "The text or the conversation changed meanwhile, so nothing was removed. Close this panel and select the passage again.",
   "error.senderNotWhole": "Search by a whole address, such as ada@example.com, or by a whole domain, such as example.com.",
+  "error.countAgain": "Nothing was discarded: the number of messages is not of the database as it is now. Press the button again to count them.",
   "error.alreadyAnonymised": "Nothing was changed: it was anonymised already, or anonymising it has begun already.",
   "error.anonymisingChanged": "Nothing was anonymised: the data it concerns has changed meanwhile. Read it again, and confirm again.",
   "error.ticketNotWaiting": "The ticket is no longer waiting, so its waiting reason was not changed.",
@@ -2027,6 +2028,11 @@
   "inbox.onlyFrom": "Show only the messages from {address}",
   "inbox.onlyOf": "Only the messages from {sender}.",
   "inbox.noneFrom": "No message from {sender} is waiting.",
+  "inbox.found": {
+    "one": "{count} message from {sender}.",
+    "other": "{count} messages from {sender}."
+  },
+  "inbox.foundOrMore": "{count} or more messages from {sender}.",
   "inbox.more": "Show more",
   "inbox.discardAll": "Discard all from this sender",
   "inbox.discardingAll": "Discarding the messages…",
@@ -2038,6 +2044,7 @@
     "one": "{count} message from {sender} discarded.",
     "other": "{count} messages from {sender} discarded."
   },
+  "inbox.discardingStopped": "It stopped halfway: press the button again to go on with those left.",
   "inbox.allDiscardedBut": {
     "one": "{count} was sorted by someone else, or changed, meanwhile.",
     "other": "{count} were sorted by someone else, or changed, meanwhile."

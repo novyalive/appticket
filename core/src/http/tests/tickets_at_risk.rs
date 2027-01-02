@@ -13,7 +13,7 @@ use sqlx::PgPool;
 use super::statistics::Desk;
 use super::{ADA, Client, agent_with, statistics_sla};
 use crate::customer_access::CustomerAccess;
-use crate::http::tickets::NEXT_CURSOR_HEADER;
+use crate::http::NEXT_CURSOR_HEADER;
 use crate::testing;
 
 const COUNT: &str = "/api/tickets/at-risk-count";

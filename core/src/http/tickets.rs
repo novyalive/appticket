@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
+    http::{HeaderMap, StatusCode},
 };
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::acting_agent::ActingAgent;
 use super::directory::AgentEntry;
-use super::{ApiError, AppState, Problem, optional_id};
+use super::{ApiError, AppState, Problem, next_page, optional_id, page_limit, unknown_cursor};
 use crate::anonymising::retention::{self, resolved_past_retention};
 use crate::asset_states;
 use crate::auth::SignedIn;
@@ -203,12 +203,6 @@ pub(super) fn states(filter: Option<&str>) -> Result<Option<Vec<TicketState>>, A
     }
 }
 
-/// The header in which a page of the ticket list, or of the inbox, gives the cursor of the next page.
-pub const NEXT_CURSOR_HEADER: &str = "hd-next-cursor";
-
-/// The most rows a page of these lists holds, and how many it holds when no size is asked for.
-const PAGE_LIMIT: u16 = 200;
-
 /// Whether the parameter `name` asks for some tickets alone.
 fn only(filter: Option<&str>, name: &str) -> Result<bool, ApiError> {
     match filter.map(str::trim) {
@@ -218,38 +212,6 @@ fn only(filter: Option<&str>, name: &str) -> Result<bool, ApiError> {
             "the filter {name} must be true or false"
         ))),
     }
-}
-
-/// The size of a page the `limit` parameter asks for.
-pub(super) fn page_limit(limit: Option<&str>) -> Result<u16, ApiError> {
-    match limit.map(str::trim) {
-        None | Some("") => Ok(PAGE_LIMIT),
-        Some(limit) => match limit.parse() {
-            Ok(limit) if (1..=PAGE_LIMIT).contains(&limit) => Ok(limit),
-            _ => Err(ApiError::BadRequest(format!(
-                "the size of a page, limit, must be a number from 1 to {PAGE_LIMIT}"
-            ))),
-        },
-    }
-}
-
-/// The refusal of a cursor that the list did not give.
-pub(super) fn unknown_cursor() -> ApiError {
-    ApiError::BadRequest(
-        "the cursor is not one the list gave: read the list again from its first page, without a \
-         cursor"
-            .into(),
-    )
-}
-
-/// The headers of a page after which the one of `cursor` comes, if any.
-pub(super) fn next_page(cursor: Option<&str>) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    // Hexadecimal digits, or digits and signs, which any header takes.
-    if let Some(cursor) = cursor.and_then(|cursor| HeaderValue::from_str(cursor).ok()) {
-        headers.insert(HeaderName::from_static(NEXT_CURSOR_HEADER), cursor);
-    }
-    headers
 }
 
 /// The orders the ticket list is read in. Each ends with the ticket's number, so that tickets of
