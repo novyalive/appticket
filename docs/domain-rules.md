@@ -288,7 +288,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - An agent's steps are tried at most 20 times within 10 minutes from the first try, over all the agent's
   sign-ins under way; after those a step is refused until the 10 minutes have passed or the password
   changes. Only whoever has the right password tries them, so that knowing the e-mail address holds
-  nobody back.
+  nobody back. A step that is not the next one is refused before it is counted, as a try or as a failure.
 - A local password set by another agent or from the command line, that of the first agent included, is
   replaced at the first sign-in with it: the agent chooses another, by the rule below, that differs from the
   one given in at least one character. One that the agent changes in their account counts as chosen, and so
@@ -310,13 +310,16 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   code of the current step is taken, and that of the step before or after; each once, and none older than the last
   taken, the one that proved the app included. Of two requests at once with the same code one is taken.
 - A recovery code is made by the core, from 80 random bits, and works once. Whoever signs in with one is told how many
-  are left.
+  are left, and when the app's codes cannot be checked, that too.
+- With its key the app is given the name of the help desk and the agent's e-mail address, no longer than these limits,
+  cut at a whole character, so that they always fit the code to scan: the name 40 characters, and 120 as a web address
+  writes it, where a letter other than a to z takes from 6 to 12; the e-mail address 362, written so too.
 - A wrong code is a failed sign-in of the agent's account, in the count of the browser it comes from, and of the
   address, and is held back by the limits below as a password is: past them the right one is refused too, without
   being checked, and counts as none of the 20 tries.
 - The app's key is encrypted with the installation's key, and a recovery code is kept only as a hash. While the core has
-  not the key that the app's was encrypted with, the app's codes are refused, saying so, which is no failure; a
-  recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up only with the
+  not the key that the app's was encrypted with, the app's codes are refused, saying so, which is no failure and none
+  of the 20 tries; a recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up only with the
   installation's key in use.
 - A request with a session, an agent's or a requester's, or with a sign-in under way, that changes
   something is taken only from the installation's own pages: one that the browser says another site
@@ -488,8 +491,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   password was right, and a recovery code used, with how many are left. A code refused because it could not be
   checked has none. No entry has a code or the app's key, nor has the core's log.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
-  current password when an agent changes theirs, or a person the identity provider names whom the
-  help desk refuses. Three things are none: a password while local sign-in is off, which is not
+  current password when an agent changes theirs or sets up two-step sign-in, a wrong code of two-step
+  sign-in, which has the entry of its own above, or a person the identity provider names whom the help
+  desk refuses. Three things are none: a password while local sign-in is off, which is not
   checked; a sign-in through the identity provider refused as it sets out, because too many from its
   address are under way; and a return from the identity provider that does not say who signed in,
   which anyone can make up.

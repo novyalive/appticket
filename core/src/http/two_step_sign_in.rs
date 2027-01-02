@@ -2,7 +2,7 @@
 //! up. The code it then asks for at each sign-in is a step of the sign-in under way.
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderName, StatusCode, header};
 use axum::{Json, response::IntoResponse};
 use axum_extra::extract::cookie::CookieJar;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,9 @@ use super::{ApiError, AppState, Problem, marks_of, refused_or_internal};
 use crate::auth::SignedIn;
 use crate::sign_in_limits::Checked;
 use crate::two_step_sign_in;
+
+/// For the answers that show what is not shown again: no cache keeps them.
+const SHOWN_ONCE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -112,11 +115,14 @@ async fn begin_setup(
             .await
     });
     match begun.await? {
-        Ok(Some(setup)) => Ok(Json(TwoStepSetup {
-            id: setup.id,
-            key: setup.key.written(),
-            address: setup.address,
-        })),
+        Ok(Some(setup)) => {
+            let setup = TwoStepSetup {
+                id: setup.id,
+                key: setup.key.written(),
+                address: setup.address,
+            };
+            Ok((SHOWN_ONCE, Json(setup)))
+        }
         Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
         Err(error) => Err(refused_or_internal(error)),
     }
@@ -148,11 +154,11 @@ async fn prove_app(
     ActingAgent { actor, .. }: ActingAgent,
     Path(id): Path<Uuid>,
     Json(AppCode { code }): Json<AppCode>,
-) -> Result<Json<RecoveryCodes>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let (key, now) = (&state.installation_key, state.session_limits.now());
     let recording = state.recording(&actor);
     let recovery_codes = two_step_sign_in::prove(&state.db, recording, key, id, &code, now).await?;
-    Ok(Json(RecoveryCodes { recovery_codes }))
+    Ok((SHOWN_ONCE, Json(RecoveryCodes { recovery_codes })))
 }
 
 /// Turns two-step sign-in on for the signed-in agent, who says with it that they have the recovery codes.

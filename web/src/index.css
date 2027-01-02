@@ -1634,8 +1634,8 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 /* A code typed from another screen or from paper: its digits apart, and each as wide as the next. */
 .code-typed { max-width: 16rem; font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
 .sign-in .code-typed { max-width: none; }
-/* Setting up two-step sign-in: the code to scan beside the same key to type, one under the other in a
-   narrow window. */
+/* Setting up two-step sign-in: the code to scan beside the same key to type, one under the other where
+   there is no room for both. */
 .two-step h3 { margin: 0; color: var(--text); font-size: 1.0667rem; font-weight: 700; }
 .two-step p { margin: 0; }
 .stacked.two-step > .acknowledge { display: flex; align-items: baseline; gap: 0.5rem; color: var(--text); font-size: 1rem; }
@@ -1643,8 +1643,9 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 .two-step-app { display: flex; flex-wrap: wrap; gap: 1rem 1.25rem; align-items: center; }
 .two-step-app > div { flex: 1 1 14rem; display: grid; gap: 0.5rem; }
 .two-step-app code { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; font-size: 1.0667rem; user-select: all; }
-/* Black on white in both themes, with its margin in the picture: what every reader takes. */
-.qr-code { flex: none; width: 13rem; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius); background: #ffffff; }
+/* Black on white in both themes, with its margin in the picture: what every reader takes. As wide as QrCode.tsx
+   says, and no wider than the page. */
+.qr-code { flex: none; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: #ffffff; }
 .qr-code path { fill: #000000; }
 .recovery-codes {
   list-style: none;
@@ -2333,19 +2334,21 @@ button.compact-select.reason::after { content: ''; flex: none; width: 5px; heigh
   margin: 14mm 12mm 16mm;
   @bottom-right { content: counter(page) ' / ' counter(pages); color: var(--muted); font: 9pt system-ui, sans-serif; }
 }
+/* What both papers ask of the page that they take the place of. */
+@media print {
+  :root:has(> body > :is(.statistics-paper, .codes-paper)) { color-scheme: light; background: none; }
+  body:has(> :is(.statistics-paper, .codes-paper))::before,
+  body:has(> :is(.statistics-paper, .codes-paper)) > :not(.statistics-paper, .codes-paper) { display: none; }
+}
 /* The recovery codes on paper, in place of the page that shows them, until the agent has kept them. */
 .codes-paper { display: none; }
 @media print {
-  :root:has(> body > .codes-paper) { color-scheme: light; background: none; }
-  body:has(> .codes-paper)::before, body:has(> .codes-paper) > :not(.codes-paper) { display: none; }
   .codes-paper { display: block; }
   .codes-paper h1 { font-size: 1.4667rem; }
   .codes-paper ul { list-style: none; margin: 1.5rem 0 0; padding: 0; }
   .codes-paper li { margin: 0 0 0.6rem; font-size: 1.2rem; }
 }
 @media print {
-  :root:has(> body > .statistics-paper) { color-scheme: light; background: none; }
-  body:has(> .statistics-paper)::before, body:has(> .statistics-paper) > :not(.statistics-paper) { display: none; }
   .statistics-paper { display: block; page: statistics; }
   .statistics-paper > header > * { margin: 0 0 0.5rem; }
   .statistics-paper > header { color: var(--muted); }

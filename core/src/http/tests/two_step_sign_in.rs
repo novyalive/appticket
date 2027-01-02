@@ -196,8 +196,9 @@ async fn a_sign_in_asks_for_a_code_once_the_app_is_set_up(db: PgPool) {
     let elsewhere = Browser::new(&state);
     for browser in [&ada, &elsewhere, &ada] {
         browser.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-        let (status, body) = browser.gives(&app.shows_next()).await;
-        assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+        let taken = json!({"next_step": null, "recovery_codes_left": null, "key_works": true});
+        let answer = browser.gives(&app.shows_next()).await;
+        assert_eq!(answer, (StatusCode::OK, taken));
         assert!(browser.is_signed_in().await);
     }
 }
@@ -242,7 +243,7 @@ async fn an_app_proved_again_has_other_recovery_codes(db: PgPool) {
     ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     assert_wrong(ada.gives(&lost[0]).await, "a list that was replaced");
     assert_wrong(ada.gives(&last).await, "the code that proved the app");
-    assert_eq!(ada.gives(&kept[0]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&kept[0]).await.0, StatusCode::OK);
 }
 
 /// What is being set up is of the session it is made in, of its agent, and lasts 30 minutes; beginning again
@@ -312,7 +313,7 @@ async fn a_code_is_taken_once_and_within_one_step(db: PgPool) {
 
     let code = app.shows_next();
     ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-    assert_eq!(ada.gives(&code).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&code).await.0, StatusCode::OK);
     for browser in [&ada, &elsewhere] {
         browser.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
         assert_wrong(browser.gives(&code).await, "taken already");
@@ -327,10 +328,10 @@ async fn a_code_is_taken_once_and_within_one_step(db: PgPool) {
     assert_wrong(ada.gives(&newer).await, "two steps early");
 
     let just_gone = app.key.code_at(now - STEP);
-    assert_eq!(ada.gives(&just_gone).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&just_gone).await.0, StatusCode::OK);
     elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     let early = app.key.code_at(now + STEP);
-    assert_eq!(elsewhere.gives(&early).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(elsewhere.gives(&early).await.0, StatusCode::OK);
     // One that comes before the last taken is not, though nobody gave it.
     ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     assert_wrong(ada.gives(&app.shows()).await, "before the last one");
@@ -349,7 +350,7 @@ async fn a_code_brought_twice_at_once_opens_one_session(db: PgPool) {
         let (first, second) = tokio::join!(one.gives(&code), other.gives(&code));
         let mut answers = [first.0, second.0];
         answers.sort();
-        assert_eq!(answers, [StatusCode::NO_CONTENT, StatusCode::FORBIDDEN]);
+        assert_eq!(answers, [StatusCode::OK, StatusCode::FORBIDDEN]);
         assert!(one.is_signed_in().await != other.is_signed_in().await);
     }
 
@@ -359,7 +360,7 @@ async fn a_code_brought_twice_at_once_opens_one_session(db: PgPool) {
     let (first, second) = tokio::join!(one.gives(&code), one.gives(&recovery[1]));
     let mut answers = [first.0, second.0];
     answers.sort();
-    assert_eq!(answers, [StatusCode::NO_CONTENT, StatusCode::UNAUTHORIZED]);
+    assert_eq!(answers, [StatusCode::OK, StatusCode::UNAUTHORIZED]);
     assert_eq!(how_many_sessions(&db).await, sessions + 1);
 }
 
@@ -382,7 +383,8 @@ async fn a_recovery_code_works_once_and_says_how_many_are_left(db: PgPool) {
     ];
     for (used, code) in typed.iter().enumerate() {
         ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-        assert_eq!(ada.gives(code).await.0, StatusCode::NO_CONTENT, "{code}");
+        let left = json!({"next_step": null, "recovery_codes_left": 9 - used, "key_works": true});
+        assert_eq!(ada.gives(code).await, (StatusCode::OK, left), "{code}");
         assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 9 - used);
     }
     ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
@@ -418,14 +420,11 @@ async fn wrong_codes_count_as_failed_sign_ins_of_the_account(db: PgPool) {
     assert!(!elsewhere.is_signed_in().await);
 
     ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-    assert_eq!(ada.gives(&app.shows_next()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&app.shows_next()).await.0, StatusCode::OK);
 
     a_window_later(&state);
     elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-    assert_eq!(
-        elsewhere.gives(&recovery[0]).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(elsewhere.gives(&recovery[0]).await.0, StatusCode::OK);
 }
 
 /// They count from the address as well, over several accounts.
@@ -449,7 +448,7 @@ async fn wrong_codes_count_as_failed_sign_ins_from_the_address(db: PgPool) {
     assert_eq!(from_office("000000").await, StatusCode::FORBIDDEN);
     let right = app.shows_next();
     assert_eq!(from_office(&right).await, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(ada.gives(&right).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&right).await.0, StatusCode::OK);
 }
 
 /// The right password with a code left is no failure and clears none; the sign-in completed clears those of
@@ -465,7 +464,7 @@ async fn only_the_code_clears_the_failures(db: PgPool) {
         ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     }
     // Eight, and the ninth is the last that is looked at.
-    assert_eq!(ada.gives(&app.shows_next()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&app.shows_next()).await.0, StatusCode::OK);
     for _ in 0..9 {
         assert_eq!(ada.tries(ADA, "a guess").await, StatusCode::UNAUTHORIZED);
     }
@@ -503,7 +502,47 @@ async fn codes_are_tried_twenty_times_in_ten_minutes(db: PgPool) {
     later(&state, Duration::from_secs(10 * 60));
     elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     let status = elsewhere.gives(&app.shows_next()).await.0;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A step that is not the next one is refused and counts as no try, so that it takes none of those that the agent
+/// has for the one that is.
+#[sqlx::test]
+async fn a_step_out_of_its_turn_takes_no_try(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    let set = ["agent", "set-password", ADA, "--password", GIVEN];
+    run(&db, &set).await.unwrap();
+    ada.is_asked_for_a_code(ADA, GIVEN).await;
+    let choose = async || {
+        let body = json!({"new_password": CHOSEN});
+        ada.sends(&another_address(), "PUT", PASSWORD, body).await.0
+    };
+    for _ in 0..20 {
+        assert_eq!(choose().await, StatusCode::CONFLICT);
+    }
+    assert_eq!(ada.gives(&app.shows_next()).await.0, StatusCode::OK);
+    for _ in 0..20 {
+        assert_eq!(ada.gives(&recovery[0]).await.0, StatusCode::CONFLICT);
+    }
+    assert_eq!(choose().await, StatusCode::NO_CONTENT);
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 10);
+}
+
+/// What is shown once is kept by no cache.
+#[sqlx::test]
+async fn no_cache_keeps_the_app_s_key_or_the_recovery_codes(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let body = json!({"current_password": ADAS_PASSWORD});
+    let (status, headers, setup) = ada.sends(OFFICE, "POST", SETUP, body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let key = AppKey::read(setup["key"].as_str().unwrap());
+    let uri = format!("{SETUP}/{}/code", setup["id"].as_str().unwrap());
+    let code = json!({"code": key.code_at(state.session_limits.now())});
+    let (status, headers, _) = ada.sends(OFFICE, "POST", &uri, code).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
 }
 
 /// A password given by someone else is replaced after the code: with the password alone nothing is changed,
@@ -524,8 +563,12 @@ async fn a_password_given_by_someone_else_is_replaced_after_the_code(db: PgPool)
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
         assert!(!ada.is_signed_in().await);
 
-        let asked = json!({"next_step": "choose_password"});
-        assert_eq!(ada.gives(&code).await, (StatusCode::OK, asked));
+        let (status, answer) = ada.gives(&code).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(answer["next_step"], "choose_password");
+        let of_recovery = code == recovery[0];
+        let left = of_recovery.then_some(9);
+        assert_eq!(answer["recovery_codes_left"], json!(left));
         assert!(!ada.is_signed_in().await, "a password is to be chosen");
         let (status, _) = ada.gives(&recovery[1]).await;
         assert_eq!(status, StatusCode::CONFLICT, "the code was given");
@@ -533,7 +576,7 @@ async fn a_password_given_by_someone_else_is_replaced_after_the_code(db: PgPool)
         assert!(ada.is_signed_in().await);
         ada.is_asked_for_a_code(ADA, CHOSEN).await;
     }
-    assert_eq!(ada.gives(&recovery[1]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&recovery[1]).await.0, StatusCode::OK);
 }
 
 /// Nor does an Administrator who resets the password, the agent who changes it, or a deactivation.
@@ -644,16 +687,18 @@ async fn without_the_installation_s_key_the_codes_of_the_app_are_refused(db: PgP
         };
         let browser = Browser::new(&state);
         browser.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-        for _ in 0..9 {
-            let (status, body) = browser.gives(&app.shows_next()).await;
+        let code = app.shows_next();
+        // More than the tries of ten minutes: what is not checked is none.
+        for _ in 0..21 {
+            let (status, body) = browser.gives(&code).await;
             assert_eq!(status, StatusCode::CONFLICT);
             assert_eq!(body["code"], "app_codes_not_checked");
             let why = body["error"].as_str().unwrap();
             assert!(why.contains("use a recovery code"), "{why}");
         }
         assert!(!browser.is_signed_in().await);
-        let (status, _) = browser.gives(&recovery[n]).await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
+        let left = json!({"next_step": null, "recovery_codes_left": 9 - n, "key_works": false});
+        assert_eq!(browser.gives(&recovery[n]).await, (StatusCode::OK, left));
         let now = browser.reads(OWN).await.1;
         assert_eq!(
             (&now["on"], &now["key_works"]),
@@ -673,7 +718,7 @@ async fn without_the_installation_s_key_the_codes_of_the_app_are_refused(db: PgP
     browser.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     let (_, body) = browser.gives(&app.shows_next()).await;
     assert_eq!(body["code"], "app_codes_not_checked");
-    assert_eq!(browser.gives(&recovery[2]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(browser.gives(&recovery[2]).await.0, StatusCode::OK);
     assert_eq!(browser.reads(OWN).await.1["key_works"], false);
 }
 
@@ -739,7 +784,7 @@ async fn set_up_twice_at_once_it_is_on_once(db: PgPool) {
     assert_eq!(signed_in.reads(OWN).await.1["recovery_codes_left"], 10);
     signed_in.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     let status = signed_in.gives(&app.shows_next()).await.0;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
 }
 
 /// A sign-in with the password while the setup is being confirmed opens no session that stays: it comes
@@ -785,7 +830,7 @@ async fn the_record_tells_of_two_step_sign_in(db: PgPool) {
     assert!(ada.gives(&recovery[0]).await.0.is_server_error());
     assert!(ada.gives("000000").await.0.is_server_error());
     refuse_entries(&db, false).await;
-    assert_eq!(ada.gives(&recovery[0]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.gives(&recovery[0]).await.0, StatusCode::OK);
 
     let entries = all_entries(&api).await.split_off(before);
     assert_eq!(

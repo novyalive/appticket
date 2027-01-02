@@ -49,21 +49,38 @@ pub enum SignIn {
     UnderWay { token: String, step: SignInStep },
 }
 
-/// Goes on with the sign-in of `agent`, whom `tx` holds and whose password was right at `began_at`, and who has
-/// given a code of two-step sign-in since, or has not (`code_given`): opens the session, with its entry in the
-/// security record, and makes the browser, which has `marks`, a known one, or else opens a sign-in under way for
-/// the step that is next. The one place that opens a session after a password. Returns the entry too, to log
-/// once `tx` is committed.
+/// How far a sign-in has got.
+#[derive(Debug, Clone, Copy, sqlx::FromRow)]
+pub struct Progress {
+    /// When its password was right.
+    began_at: OffsetDateTime,
+    /// Whether a code of two-step sign-in was taken since.
+    code_given: bool,
+}
+
+impl Progress {
+    /// Of a sign-in whose password is right, at `now`.
+    pub fn of_the_password(now: OffsetDateTime) -> Progress {
+        Progress {
+            began_at: now,
+            code_given: false,
+        }
+    }
+}
+
+/// Goes on with the sign-in of `agent`, whom `tx` holds, which has got as far as `progress`: opens the session,
+/// with its entry in the security record, and makes the browser, which has `marks`, a known one, or else opens a
+/// sign-in under way for the step that is next. The one place that opens a session after a password. Returns the
+/// entry too, to log once `tx` is committed.
 pub async fn go_on(
     tx: &mut PgConnection,
     recording: Recording<'_>,
     agent: Uuid,
     marks: &Marks,
-    began_at: OffsetDateTime,
-    code_given: bool,
+    progress: Progress,
     now: OffsetDateTime,
 ) -> anyhow::Result<(SignIn, Option<Written>)> {
-    let Some(step) = next_step(&mut *tx, agent, code_given).await? else {
+    let Some(step) = next_step(&mut *tx, agent, progress).await? else {
         let method = SignInMethod::Password;
         let (token, entry) =
             auth::open_session(&mut *tx, recording, agent, method, None, now).await?;
@@ -77,22 +94,22 @@ pub async fn go_on(
     )
     .bind(token_hash(&token))
     .bind(agent)
-    .bind(began_at)
-    .bind(code_given)
+    .bind(progress.began_at)
+    .bind(progress.code_given)
     .execute(tx)
     .await
     .map_err(crate::local_sign_in::refused_when_off)?;
     Ok((SignIn::UnderWay { token, step }, None))
 }
 
-/// The step that `agent`, whom the caller holds, has to do next. The code comes first: before it, whoever has
-/// only the password changes nothing.
+/// The step that `agent` has to do next in a sign-in that has got as far as `progress`. The code comes first:
+/// before it, whoever has only the password changes nothing.
 async fn next_step(
     db: &mut PgConnection,
     agent: Uuid,
-    code_given: bool,
+    progress: Progress,
 ) -> sqlx::Result<Option<SignInStep>> {
-    if !code_given && two_step_sign_in::standing(&mut *db, agent).await?.on {
+    if !progress.code_given && two_step_sign_in::standing(&mut *db, agent).await?.on {
         return Ok(Some(SignInStep::GiveCode));
     }
     let to_replace: bool =
@@ -115,8 +132,9 @@ pub enum Try {
 }
 
 /// Counts a try at a step of the sign-in under way that `token` opens, before the work it asks for. Each
-/// step does, whichever it is. Only whoever has given the right password has a token to try with, and a
-/// change of the password forgets the tries (migration 0107): nobody else can keep the agent out.
+/// step does, whichever it is, once [`require_next`] has said that it is its turn. Only whoever has given
+/// the right password has a token to try with, and a change of the password forgets the tries
+/// (migration 0107): nobody else can keep the agent out.
 pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::Result<Try> {
     let agent: Option<Uuid> = sqlx::query_scalar(
         "SELECT agent_id FROM agent_sign_ins_under_way WHERE token_hash = $1 AND began_at > $2",
@@ -157,26 +175,52 @@ pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::R
     })
 }
 
-/// The agent, with the e-mail address of their account, whose sign-in under way `token` opens, if it does.
-pub async fn whose(
+/// The agent whose sign-in under way `token` opens, with the e-mail address of their account, when `step` is the
+/// one that is next. Every step asks before it counts a try or a failure, so that one out of its turn is refused
+/// and counts for nothing; [`hold`] asks again, as it does the step.
+pub async fn require_next(
     db: &PgPool,
     token: &str,
+    step: SignInStep,
     now: OffsetDateTime,
-) -> sqlx::Result<Option<(Uuid, String)>> {
-    sqlx::query_as(
-        "SELECT a.id, a.email FROM agent_sign_ins_under_way u JOIN agents a ON a.id = u.agent_id
+) -> Result<(Uuid, String)> {
+    let mut db = db.acquire().await?;
+    let found: Option<(Uuid, String, OffsetDateTime, bool)> = sqlx::query_as(
+        "SELECT a.id, a.email, u.began_at, u.code_given
+         FROM agent_sign_ins_under_way u JOIN agents a ON a.id = u.agent_id
          WHERE u.token_hash = $1 AND u.began_at > $2",
     )
     .bind(token_hash(token))
     .bind(now - LASTS)
-    .fetch_optional(db)
-    .await
+    .fetch_optional(&mut *db)
+    .await?;
+    let (agent, account, began_at, code_given) = found.ok_or(Error::SessionEnded)?;
+    let progress = Progress {
+        began_at,
+        code_given,
+    };
+    let next = next_step(&mut db, agent, progress).await?;
+    its_turn(next, step)?;
+    Ok((agent, account))
+}
+
+/// Refuses `step` unless it is the one that is `next`.
+fn its_turn(next: Option<SignInStep>, step: SignInStep) -> Result<()> {
+    match next {
+        Some(next) if next == step => Ok(()),
+        Some(SignInStep::GiveCode) => {
+            rule("the sign-in asks for a code of the authenticator app, or a recovery code, first")
+        }
+        Some(SignInStep::ChoosePassword) => {
+            rule("the code was given already: the sign-in asks for a password of your own")
+        }
+        None => Err(Error::SessionEnded),
+    }
 }
 
 /// A sign-in under way that a transaction holds, with its agent.
 struct Held {
-    began_at: OffsetDateTime,
-    code_given: bool,
+    progress: Progress,
     password: Option<String>,
 }
 
@@ -205,7 +249,7 @@ async fn hold(
     if !local_sign_in {
         return Err(Error::SessionEnded);
     }
-    let held: Option<(OffsetDateTime, bool)> = sqlx::query_as(
+    let progress: Option<Progress> = sqlx::query_as(
         "SELECT began_at, code_given FROM agent_sign_ins_under_way
          WHERE token_hash = $1 AND agent_id = $2 AND began_at > $3 FOR UPDATE",
     )
@@ -214,21 +258,18 @@ async fn hold(
     .bind(now - LASTS)
     .fetch_optional(&mut *tx)
     .await?;
-    let (began_at, code_given) = held.ok_or(Error::SessionEnded)?;
-    match next_step(tx, agent, code_given).await? {
-        Some(next) if next == step => Ok(Held {
-            began_at,
-            code_given,
-            password,
-        }),
-        Some(SignInStep::GiveCode) => {
-            rule("the sign-in asks for a code of the authenticator app, or a recovery code, first")
-        }
-        Some(SignInStep::ChoosePassword) => {
-            rule("the code was given already: the sign-in asks for a password of your own")
-        }
-        None => Err(Error::SessionEnded),
-    }
+    let progress = progress.ok_or(Error::SessionEnded)?;
+    its_turn(next_step(tx, agent, progress).await?, step)?;
+    Ok(Held { progress, password })
+}
+
+/// What taking a code came to.
+pub struct CodeTaken {
+    pub sign_in: SignIn,
+    /// How many recovery codes are left, when it was one.
+    pub recovery_codes_left: Option<i64>,
+    /// Whether the codes of the agent's app can be checked.
+    pub key_works: bool,
 }
 
 /// Goes on with the sign-in under way of the agent `token` opens once `code`, of their authenticator app or a
@@ -242,8 +283,8 @@ pub async fn give_code(
     marks: &Marks,
     code: &str,
     now: OffsetDateTime,
-) -> Result<Option<SignIn>> {
-    let (agent, _) = whose(db, token, now).await?.ok_or(Error::SessionEnded)?;
+) -> Result<Option<CodeTaken>> {
+    let (agent, _) = require_next(db, token, SignInStep::GiveCode, now).await?;
     let mut tx = db.begin().await?;
     let held = hold(&mut tx, agent, token, SignInStep::GiveCode, now).await?;
     let taken = {
@@ -255,11 +296,18 @@ pub async fn give_code(
         return Ok(None);
     };
     end(&mut *tx, token).await?;
-    let (sign_in, signed_in) =
-        go_on(&mut tx, recording, agent, marks, held.began_at, true, now).await?;
+    let progress = Progress {
+        code_given: true,
+        ..held.progress
+    };
+    let (sign_in, signed_in) = go_on(&mut tx, recording, agent, marks, progress, now).await?;
     tx.commit().await?;
-    security_record::log(taken.0.into_iter().chain(signed_in));
-    Ok(Some(sign_in))
+    security_record::log(taken.entry.into_iter().chain(signed_in));
+    Ok(Some(CodeTaken {
+        sign_in,
+        recovery_codes_left: taken.recovery_codes_left,
+        key_works: taken.key_works,
+    }))
 }
 
 /// What choosing a password came to.
@@ -313,16 +361,7 @@ pub async fn choose_password(
         let recording = Recording { by, ..recording };
         agents::keep_chosen_password(&mut tx, recording, agent, &hash, None).await?
     };
-    let (sign_in, signed_in) = go_on(
-        &mut tx,
-        recording,
-        agent,
-        marks,
-        held.began_at,
-        held.code_given,
-        now,
-    )
-    .await?;
+    let (sign_in, signed_in) = go_on(&mut tx, recording, agent, marks, held.progress, now).await?;
     tx.commit().await?;
     security_record::log(std::iter::once(changed).chain(signed_in));
     Ok(Chosen {

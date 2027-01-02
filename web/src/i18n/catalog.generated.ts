@@ -1893,6 +1893,7 @@ export interface Messages {
   "twoStep.left": { plural: true; placeholders: "count"; tags: never }
   "twoStep.noneLeft": { plural: false; placeholders: never; tags: never }
   "twoStep.keyNotWorkingOn": { plural: false; placeholders: never; tags: never }
+  "twoStep.keyNotWorkingNoneLeft": { plural: false; placeholders: never; tags: never }
   "twoStep.keyNotWorkingOff": { plural: false; placeholders: never; tags: never }
   "twoStep.setUp": { plural: false; placeholders: never; tags: never }
   "twoStep.cancel": { plural: false; placeholders: never; tags: never }
@@ -1901,6 +1902,7 @@ export interface Messages {
   "twoStep.app.scan": { plural: false; placeholders: never; tags: never }
   "twoStep.app.qrCode": { plural: false; placeholders: never; tags: never }
   "twoStep.app.byHand": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.noPicture": { plural: false; placeholders: never; tags: never }
   "twoStep.app.byHandKind": { plural: false; placeholders: never; tags: never }
   "twoStep.app.code": { plural: false; placeholders: never; tags: never }
   "twoStep.app.proves": { plural: false; placeholders: never; tags: never }

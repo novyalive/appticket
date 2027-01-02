@@ -1,11 +1,11 @@
 // The step of a sign-in of an agent who has two-step sign-in: the password was right, and a code of their
 // authenticator app, or one of their recovery codes, is asked for.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { giveCode, Refused, type SignInOutcome } from './api/client'
+import { giveCode, Refused, type CodeTaken } from './api/client'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
-import { Problem } from './Problem'
-import { isCodeOfApp } from './recoveryCodes'
+import { NoAppCodes } from './NoAppCodes'
+import { StepProblem } from './StepProblem'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { useAction } from './useAction'
 import { WaitingButton } from './WaitingButton'
@@ -13,8 +13,8 @@ import { WaitingButton } from './WaitingButton'
 export function GiveCode({ email, onDone, onEnded, onBack }: {
   /** The address typed with the password, by which a password manager finds the code it makes. */
   email: string
-  /** The code is right: resolves once the page has moved on. `recovery`: whether it was a recovery code. */
-  onDone: (outcome: SignInOutcome, recovery: boolean) => Promise<void>
+  /** The code is right: resolves once the page has moved on. */
+  onDone: (taken: CodeTaken) => Promise<void>
   /** The sign-in is no longer under way: it starts again. */
   onEnded: () => void
   onBack: () => void
@@ -31,7 +31,7 @@ export function GiveCode({ email, onDone, onEnded, onBack }: {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    void action.run(async () => onDone(await giveCode(code), !isCodeOfApp(code))).then((ok) => {
+    void action.run(async () => onDone(await giveCode(code))).then((ok) => {
       if (ok) return
       // The next one is typed in its place.
       field.current?.focus()
@@ -61,7 +61,9 @@ export function GiveCode({ email, onDone, onEnded, onBack }: {
             aria-describedby={`${id}-what`} value={code} onChange={(e) => setCode(e.target.value)} />
         </label>
       )}
-      <NotTaken error={action.error} recovery={recovery} />
+      {recovery && action.error instanceof Refused && action.error.code === 'wrong_code'
+        ? <p className="error" role="alert">{t('signIn.code.wrongRecovery')}</p>
+        : <StepProblem error={action.error} />}
       <WaitingButton type="submit" busy={action.busy}>{t('signIn.submit')}</WaitingButton>
       <button type="button" className="quiet" onClick={() => {
         setRecovery(!recovery)
@@ -79,20 +81,8 @@ export function GiveCode({ email, onDone, onEnded, onBack }: {
   )
 }
 
-/** Why the core did not take the code: 429 after too many wrong ones, which says how long to wait. */
-function NotTaken({ error, recovery }: { error: unknown; recovery: boolean }) {
-  const { t } = useI18n()
-  if (error instanceof Refused && error.status === 429 && error.retryAfter !== null) {
-    return <p className="error" role="alert">{t('signIn.choose.tooManyTries', { count: Math.ceil(error.retryAfter / 60) })}</p>
-  }
-  if (recovery && error instanceof Refused && error.code === 'wrong_code') {
-    return <p className="error" role="alert">{t('signIn.code.wrongRecovery')}</p>
-  }
-  return <Problem error={error} />
-}
-
-/** After a sign-in with a recovery code: how many are left, before the desk opens. */
-export function RecoveryCodeUsed({ left, onGoOn }: { left: number; onGoOn: () => void }) {
+/** After a sign-in with a recovery code: how many are left, and whether the app can take their place, before the desk opens. */
+export function RecoveryCodeUsed({ left, keyWorks, onGoOn }: { left: number; keyWorks: boolean; onGoOn: () => void }) {
   const { t } = useI18n()
   const id = useId()
   const goOn = useRef<HTMLButtonElement>(null)
@@ -100,7 +90,11 @@ export function RecoveryCodeUsed({ left, onGoOn }: { left: number; onGoOn: () =>
   return (
     <section className="sign-in" aria-labelledby={`${id}-title`}>
       <h1 id={`${id}-title`}>{t('signIn.code.usedTitle')}</h1>
-      <p id={`${id}-left`}>{left === 0 ? t('signIn.code.noneLeft') : t('signIn.code.left', { count: left })}</p>
+      <div id={`${id}-left`}>
+        {left > 0 && <p>{t('signIn.code.left', { count: left })}</p>}
+        {left === 0 && keyWorks && <p>{t('signIn.code.noneLeft')}</p>}
+        {!keyWorks && <NoAppCodes left={left} />}
+      </div>
       <button ref={goOn} type="button" className="primary" aria-describedby={`${id}-left`} onClick={onGoOn}>{t('signIn.code.goOn')}</button>
     </section>
   )

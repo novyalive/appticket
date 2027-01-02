@@ -267,7 +267,7 @@ export async function signIn(email: string, password: string): Promise<SignInOut
   }
 }
 
-/** What a password or a step of the sign-in came to: a session, or the step that is next. */
+/** What a password came to: a session, or the step that is next. */
 export type SignInStep = Schemas['SignInStep']
 export type SignInOutcome = 'signedIn' | SignInStep
 
@@ -276,15 +276,18 @@ async function signInOutcome(response: Response): Promise<SignInOutcome> {
   return ((await response.json()) as Schemas['SignInUnderWay']).next_step
 }
 
+/** What a code came to: the step that is next, if any, and how the agent's recovery codes and key are then. */
+export type CodeTaken = Schemas['CodeTaken']
+
 /**
  * Gives a code of the agent's authenticator app, or a recovery code, the step `give_code` of a sign-in under
  * way. Refused (403, `wrong_code`), which counts as a failed sign-in; (409, `app_codes_not_checked`) while the
  * core has not the key that the app's codes are checked with; and (429, with `retryAfter`) after too many
  * wrong ones; `Unauthorized` when the sign-in is no longer under way.
  */
-export async function giveCode(code: string): Promise<SignInOutcome> {
+export function giveCode(code: string): Promise<CodeTaken> {
   const request: Schemas['GivenCode'] = { code }
-  return signInOutcome(await call('POST', '/api/session/under-way/code', request))
+  return json('POST', '/api/session/under-way/code', request)
 }
 
 /**

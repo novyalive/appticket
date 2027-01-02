@@ -10,7 +10,6 @@ import {
   leaveSignIn,
   listTickets,
   notFromOwnPages,
-  ownTwoStepSignIn,
   Refused,
   signIn,
   signInOptions,
@@ -197,9 +196,10 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   const [busy, setBusy] = useState(false)
   // What is left to do, after the password was right, before the session opens.
   const [step, setStep] = useState<SignInStep | null>(null)
-  // The agent signed in with a recovery code, who is told how many are left before going on.
-  const [usedRecoveryCode, setUsedRecoveryCode] = useState<{ agent: Agent; left: number } | null>(null)
-  const withRecoveryCode = useRef(false)
+  // What the code came to, when it was a recovery code, and the agent once signed in, who is told how many are
+  // left before going on.
+  const recoveryCode = useRef<{ left: number; keyWorks: boolean } | null>(null)
+  const [usedRecoveryCode, setUsedRecoveryCode] = useState<{ agent: Agent; left: number; keyWorks: boolean } | null>(null)
   // Why a sign-in with a step left starts again: the page was left, or the core ended it at that step.
   const [startsAgain, setStartsAgain] = useState<keyof typeof startsAgainMessages | null>(() => stepWasLeft() ? 'left' : null)
   const passwordField = useRef<HTMLInputElement>(null)
@@ -224,9 +224,7 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
     const agent = await currentAgent()
     noteStep(false)
     if (!agent) return
-    // Signed in all the same when it cannot be told: the account tells it too.
-    const own = withRecoveryCode.current ? await ownTwoStepSignIn().catch(() => null) : null
-    if (own) setUsedRecoveryCode({ agent, left: own.recovery_codes_left })
+    if (recoveryCode.current) setUsedRecoveryCode({ agent, ...recoveryCode.current })
     else onSignedIn(agent)
   }
 
@@ -241,7 +239,7 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   /** Goes back from a step to the e-mail, which stays, and the password, where the keyboard goes. */
   function startAgain(endedAt: SignInStep | null) {
     noteStep(false)
-    withRecoveryCode.current = false
+    recoveryCode.current = null
     setStartsAgain(endedAt)
     setStep(null)
     if (endedAt) void askOptions()
@@ -280,7 +278,8 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   if (usedRecoveryCode) {
     return (
       <main className="center">
-        <RecoveryCodeUsed left={usedRecoveryCode.left} onGoOn={() => onSignedIn(usedRecoveryCode.agent)} />
+        <RecoveryCodeUsed left={usedRecoveryCode.left} keyWorks={usedRecoveryCode.keyWorks}
+          onGoOn={() => onSignedIn(usedRecoveryCode.agent)} />
       </main>
     )
   }
@@ -294,9 +293,9 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
       <main className="center">
         {step === 'give_code'
           ? <GiveCode email={email} onEnded={() => startAgain(step)} onBack={onBack}
-            onDone={(outcome, recovery) => {
-              withRecoveryCode.current = recovery
-              return goOn(outcome)
+            onDone={({ next_step, recovery_codes_left: left, key_works: keyWorks }) => {
+              recoveryCode.current = left == null ? null : { left, keyWorks }
+              return goOn(next_step ?? 'signedIn')
             }} />
           : <ChoosePassword email={email} onDone={enter} onEnded={() => startAgain(step)} onBack={onBack} />}
       </main>

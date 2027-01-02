@@ -18,9 +18,16 @@ const TOLERANCE: i64 = 1;
 /// As long as what HMAC-SHA-1 gives, which RFC 4226 recommends.
 const KEY_BYTES: usize = 20;
 
-/// The longest name of the help desk that goes in the address, in characters: an app has little room for it,
-/// and each makes the QR code denser.
+/// The longest name of the help desk that goes in the address, in characters: an app has little room for it.
 const ISSUER_CHARS: usize = 40;
+/// And as the address writes it, where a letter that is not of the Latin alphabet takes from 6 to 12 characters:
+/// each makes the QR code denser, and the name is there twice.
+const ISSUER_WRITTEN: usize = 120;
+/// The longest account that goes in it, as the address writes it: with the longest name and what else there is,
+/// no more than the QR code of the page holds (`web/src/qrModules.ts`).
+const ACCOUNT_WRITTEN: usize = ADDRESS_HOLDS - 2 * ISSUER_WRITTEN - 64;
+/// How many bytes the largest QR code that the page makes holds.
+const ADDRESS_HOLDS: usize = 666;
 
 /// What an app makes its codes from, and the core checks them with.
 pub struct AppKey(Vec<u8>);
@@ -51,17 +58,12 @@ impl AppKey {
     }
 
     /// What the QR code says: the account of `email` at the help desk called `issuer`. What is not there, an
-    /// app takes as it is here.
+    /// app takes as it is here. However long the two are, it is no longer than a QR code holds: what is over is
+    /// left out, whole characters at a time, of what the app only shows.
     pub fn address(&self, issuer: &str, email: &str) -> String {
-        // What no part of an address needs written otherwise.
-        const WRITTEN: &AsciiSet = &NON_ALPHANUMERIC
-            .remove(b'-')
-            .remove(b'.')
-            .remove(b'_')
-            .remove(b'~');
         let issuer: String = issuer.trim().chars().take(ISSUER_CHARS).collect();
-        let issuer = utf8_percent_encode(issuer.trim_end(), WRITTEN);
-        let account = utf8_percent_encode(email, WRITTEN);
+        let issuer = written_within(&issuer, ISSUER_WRITTEN);
+        let account = written_within(email, ACCOUNT_WRITTEN);
         let key = self.written();
         format!("otpauth://totp/{issuer}:{account}?secret={key}&issuer={issuer}")
     }
@@ -101,6 +103,27 @@ impl AppKey {
         let byte = |bits: &[usize; 8]| bits.iter().fold(0, |byte, bit| byte << 1 | *bit as u8);
         AppKey(bits.as_chunks::<8>().0.iter().map(byte).collect())
     }
+}
+
+/// `text` as an address writes it, as many whole characters from its start as `most` holds.
+fn written_within(text: &str, most: usize) -> String {
+    // What no part of an address needs written otherwise.
+    const AS_IT_IS: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    let (mut length, mut end) = (0, 0);
+    for letter in text.chars() {
+        length += utf8_percent_encode(letter.encode_utf8(&mut [0; 4]), AS_IT_IS)
+            .map(str::len)
+            .sum::<usize>();
+        if length > most {
+            break;
+        }
+        end += letter.len_utf8();
+    }
+    utf8_percent_encode(text[..end].trim_end(), AS_IT_IS).to_string()
 }
 
 /// What was typed as the code of an app, when it can be one: six digits, which an app shows with a space among
@@ -214,6 +237,36 @@ mod tests {
             long.ends_with(&"Oak%20".repeat(10).trim_end_matches("%20")),
             "{long}"
         );
+    }
+
+    /// The longest e-mail there can be, and longer, at a help desk of any name.
+    #[test]
+    fn the_address_is_never_longer_than_a_qr_code_holds() {
+        let key = AppKey::random().unwrap();
+        let longest = format!("{}@{}.example.com", "a".repeat(64), "b".repeat(177));
+        assert_eq!(longest.len(), 254);
+        let whole = "%40".to_owned() + &"b".repeat(177) + ".example.com?";
+        for name in [
+            "Brightfield IT, ",
+            "Поддержка ",
+            "北門資訊服務",
+            "सहायता",
+            "👩‍🔧",
+        ] {
+            let name = name.repeat(20);
+            let address = key.address(&name, &longest);
+            assert!(address.len() <= 666, "{} {address}", address.len());
+            assert!(address.contains(&whole), "{address}");
+            for account in ["ж".repeat(254), format!("{}@example.com", "+".repeat(254))] {
+                let address = key.address(&name, &account);
+                assert!(address.len() <= 666, "{} {address}", address.len());
+                let read = percent_encoding::percent_decode_str(&address).decode_utf8();
+                assert!(read.is_ok(), "cut within a character: {address}");
+            }
+        }
+        // 13 of 9 characters each are 117.
+        let chinese = key.address(&"北".repeat(20), "ada@example.com");
+        assert!(chinese.ends_with(&format!("issuer={}", "%E5%8C%97".repeat(13))));
     }
 
     #[test]

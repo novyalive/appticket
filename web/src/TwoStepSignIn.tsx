@@ -1,15 +1,18 @@
 // Two-step sign-in in the agent's account: how it is, and setting it up. Their password, the authenticator
 // app and a code it shows, the recovery codes, and only then it is on.
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  beginTwoStepSetup, confirmTwoStepSetup, notFromOwnPages, ownTwoStepSignIn, proveApp, Refused, type TwoStepSetup, type TwoStepSignIn,
+  beginTwoStepSetup, confirmTwoStepSetup, ownTwoStepSignIn, proveApp, Refused, type TwoStepSetup, type TwoStepSignIn,
 } from './api/client'
 import { Card } from './Card'
+import { CurrentPasswordProblem } from './CurrentPasswordProblem'
 import { download } from './download'
 import { useI18n } from './i18n/context'
+import { NoAppCodes } from './NoAppCodes'
 import { Problem } from './Problem'
 import { QrCode } from './QrCode'
+import { qrCode } from './qrModules'
 import { recoveryCodesText } from './recoveryCodes'
 import { useSession } from './session'
 import { useToast } from './toastContext'
@@ -42,15 +45,14 @@ export function TwoStepSignInCard({ onSignedOut }: { onSignedOut: () => void }) 
   )
 }
 
-function On({ standing }: { standing: TwoStepSignIn }) {
+function On({ standing: { recovery_codes_left: left, key_works: keyWorks } }: { standing: TwoStepSignIn }) {
   const { t } = useI18n()
   return (
     <>
       <p>{t('twoStep.on')}</p>
-      {standing.recovery_codes_left === 0
-        ? <p className="warning">{t('twoStep.noneLeft')}</p>
-        : <p>{t('twoStep.left', { count: standing.recovery_codes_left })}</p>}
-      {!standing.key_works && <p className="warning">{t('twoStep.keyNotWorkingOn')}</p>}
+      {left > 0 && <p>{t('twoStep.left', { count: left })}</p>}
+      {left === 0 && keyWorks && <p className="warning">{t('twoStep.noneLeft')}</p>}
+      {!keyWorks && <NoAppCodes left={left} />}
     </>
   )
 }
@@ -83,11 +85,11 @@ function Off({ keyWorks, onSetUp, onSignedOut }: {
     action.clear()
     setStage({ at: 'password', again: true })
   }
-  const error = <NotSetUp error={action.error} />
+  const error = <CurrentPasswordProblem error={action.error} />
 
   if (stage.at === 'app') {
     const { setup } = stage
-    return <App setup={setup} busy={action.busy} error={error} onCancel={cancel}
+    return <AppToAdd setup={setup} busy={action.busy} error={error} onCancel={cancel}
       onCode={(code) => run(async () => setStage({ at: 'recoveryCodes', setup, codes: await proveApp(setup.id, code) }))} />
   }
   if (stage.at === 'recoveryCodes') {
@@ -145,7 +147,7 @@ function StageTitle({ children }: { children: ReactNode }) {
   return <h3 ref={title} tabIndex={-1}>{children}</h3>
 }
 
-function App({ setup, busy, error, onCode, onCancel }: {
+function AppToAdd({ setup, busy, error, onCode, onCancel }: {
   setup: TwoStepSetup
   busy: boolean
   error: ReactNode
@@ -155,17 +157,18 @@ function App({ setup, busy, error, onCode, onCancel }: {
   const { t } = useI18n()
   const [code, setCode] = useState('')
   const id = useId()
+  const picture = useMemo(() => qrCode(setup.address), [setup.address])
   return (
     <form className="stacked two-step" onSubmit={(event: FormEvent) => {
       event.preventDefault()
       onCode(code)
     }}>
       <StageTitle>{t('twoStep.app.title')}</StageTitle>
-      <p>{t('twoStep.app.scan')}</p>
+      {picture && <p>{t('twoStep.app.scan')}</p>}
       <div className="two-step-app">
-        <QrCode text={setup.address} label={t('twoStep.app.qrCode')} />
+        {picture && <QrCode code={picture} label={t('twoStep.app.qrCode')} />}
         <div>
-          <p id={`${id}-key`}>{t('twoStep.app.byHand')}</p>
+          <p id={`${id}-key`}>{t(picture ? 'twoStep.app.byHand' : 'twoStep.app.noPicture')}</p>
           {/* In groups to read, which whoever copies it does not get. */}
           <code aria-describedby={`${id}-key`}>
             {(setup.key.match(/.{1,4}/g) ?? []).map((letters, at) => <span key={at}>{letters}</span>)}
@@ -246,22 +249,4 @@ function RecoveryCodes({ codes, busy, error, onKept, onCancel }: {
       )}
     </form>
   )
-}
-
-/** Why the core did not go on, in the agent's language: a wrong password (403), or too many failed sign-ins (429). */
-function NotSetUp({ error }: { error: unknown }) {
-  const { t } = useI18n()
-  if (error instanceof Refused && error.status === 403 && error.code === null && !notFromOwnPages(error)) {
-    return <p className="error" role="alert">{t('account.wrongCurrent')}</p>
-  }
-  if (error instanceof Refused && error.status === 429) {
-    return (
-      <p className="error" role="alert">
-        {error.retryAfter === null
-          ? t('signIn.tooManyFailures')
-          : t('account.tooManyFailures', { count: Math.ceil(error.retryAfter / 60) })}
-      </p>
-    )
-  }
-  return <Problem error={error} />
 }

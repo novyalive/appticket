@@ -1,14 +1,14 @@
 // The signed-in agent's own account: who they are, their role, changing their password if they have
 // a local one and two-step sign-in with it, whether their work on tickets is recorded, and the switch of the single-key shortcuts.
 import { useState, type FormEvent } from 'react'
-import { changeOwnPassword, notFromOwnPages, Refused } from './api/client'
+import { changeOwnPassword } from './api/client'
 import { Avatar } from './Avatar'
 import { Card } from './Card'
+import { CurrentPasswordProblem } from './CurrentPasswordProblem'
 import { useI18n } from './i18n/context'
 import { invalidPassword, minPasswordLength, type InvalidPassword } from './newPassword'
 import { InvalidPasswordProblem, NewPasswordFields } from './NewPasswordFields'
 import { PageHead } from './PageHead'
-import { Problem } from './Problem'
 import { useSession } from './session'
 import { SingleKeysSwitch } from './SingleKeysSwitch'
 import { OwnTicketWork } from './TicketWorkRecording'
@@ -91,7 +91,7 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
         <NewPasswordFields next={next} repeat={repeat} onNext={setNext} onRepeat={setRepeat}
           hint={`${t('account.passwordRule', { count: minPasswordLength })} ${t('account.otherSessions')}`} />
         <InvalidPasswordProblem invalid={invalid} />
-        <NotChanged error={action.error} />
+        <CurrentPasswordProblem error={action.error} />
         {/* The toast says it, and goes; the line stays, and is not said twice to screen readers. */}
         {done && <p className="done">{t('account.changed')}</p>}
         <div className="move-foot">
@@ -102,26 +102,4 @@ function ChangePassword({ onSignedOut }: { onSignedOut: () => void }) {
       </form>
     </Card>
   )
-}
-
-/**
- * Why the core did not change the password, in the agent's language where the status says it: 403
- * for a wrong current password, unless it is the refusal of a request that does not come from the
- * help desk's own pages; 429 for too many failed sign-ins, which wrong ones count as.
- */
-function NotChanged({ error }: { error: unknown }) {
-  const { t } = useI18n()
-  if (error instanceof Refused && error.status === 403 && !notFromOwnPages(error)) {
-    return <p className="error" role="alert">{t('account.wrongCurrent')}</p>
-  }
-  if (error instanceof Refused && error.status === 429) {
-    return (
-      <p className="error" role="alert">
-        {error.retryAfter === null
-          ? t('signIn.tooManyFailures')
-          : t('account.tooManyFailures', { count: Math.ceil(error.retryAfter / 60) })}
-      </p>
-    )
-  }
-  return <Problem error={error} />
 }
