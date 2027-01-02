@@ -474,6 +474,26 @@ To give up a key that is not lost, see first that there is a copy of it for as l
 then give the core another one and restart it, and run the same command. The Secret that the chart generated
 is [deleted for that](kubernetes.md#the-installations-key).
 
+### Agents who have forgotten their password
+
+The sign-in page offers them [a link by e-mail](guide/README.md#when-you-have-forgotten-your-password) to choose a
+new one, as soon as the core has what it takes: `HD_PUBLIC_URL`, `HD_MAIL_FROM` and `HD_SMTP_URL`. With one of
+them missing, or with a public address on `http://` away from this machine, it does not, and the core says so in
+its log as it starts; an agent then gets a new password from Administration or with `hd agent set-password`. It is
+not offered either while [local sign-in is off](#switching-local-sign-in-off).
+
+The link leads to `HD_PUBLIC_URL`, never to the address a request came to, and works once within 30 minutes.
+Requests are limited as [failed sign-ins](kubernetes.md#failed-sign-ins) are, with their settings, for the e-mail
+typed and from the browser's address, and are counted apart from those and from the links of the portal; so the
+core has to know its [trusted proxies](#trusted-proxies) here too. The answer is the same whoever's the e-mail
+is.
+
+No link goes to an address whose mail the help desk reads, as every agent would find it there: `HD_MAIL_FROM`, the
+user of `HD_IMAP_URL` (without an `@`, at the domain of `HD_MAIL_FROM`) and every address the help desk has sent
+messages from. The log then says `no link to choose a new password was sent: the help desk reads the mail of the
+agent's address`, with the agent's identifier. The core cannot know of another mailbox that is forwarded to the one
+it reads: do not give an agent such an address.
+
 ### The requesters' portal
 
 Requesters have a portal at `/portal/` of the same address, such as

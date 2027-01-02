@@ -363,6 +363,8 @@ const OPEN: &[&str] = &[
     "GET /api/session/identity-provider",
     "GET /api/session/identity-provider/callback",
     "POST /api/session",
+    "POST /api/session/password-link",
+    "PUT /api/session/password-link/password",
     "DELETE /api/session",
     "DELETE /api/session/under-way",
     "GET /api/portal/session/options",

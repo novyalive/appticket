@@ -301,6 +301,40 @@ export async function choosePassword(newPassword: string): Promise<void> {
   await call('PUT', '/api/session/under-way/password', { new_password: newPassword })
 }
 
+/**
+ * Asks for a link to choose a new password, sent to `email` in `language`: `sent` whoever's it is, as the core
+ * answers the same; `unavailable` when the help desk cannot send links, `off` while nobody signs in with a
+ * password.
+ */
+export async function askPasswordLink(
+  email: string, language: Schemas['Language'],
+): Promise<'sent' | 'unavailable' | 'off'> {
+  const request: Schemas['PasswordLinkRequest'] = { email, language }
+  try {
+    await call('POST', '/api/session/password-link', request)
+    return 'sent'
+  } catch (error) {
+    if (error instanceof Refused && error.code === 'password_links_unavailable') return 'unavailable'
+    if (error instanceof Refused && error.code === 'local_sign_in_off') return 'off'
+    throw error
+  }
+}
+
+/**
+ * Chooses the new password of the agent a link leads to, which uses the link up; `ended` when it does not work
+ * any more. Nobody is signed in with it.
+ */
+export async function choosePasswordWithLink(token: string, newPassword: string): Promise<'chosen' | 'ended'> {
+  const request: Schemas['PasswordChosenWithLink'] = { token, new_password: newPassword }
+  try {
+    await call('PUT', '/api/session/password-link/password', request)
+    return 'chosen'
+  } catch (error) {
+    if (error instanceof Refused && error.code === 'password_link_ended') return 'ended'
+    throw error
+  }
+}
+
 /** Ends a sign-in under way, and no session: also not one opened meanwhile in another tab. */
 export async function leaveSignIn(): Promise<void> {
   await call('DELETE', '/api/session/under-way')

@@ -60,6 +60,7 @@ mod identity_provider;
 mod imports;
 mod inbox;
 mod own_pages;
+mod password_links;
 mod personal_data;
 mod portal;
 mod portal_identity_provider;
@@ -398,6 +399,8 @@ pub struct AppState {
     pub asset_states: crate::asset_states::Cache,
     /// Where requesters' sign-in links lead and who sends them, when the deployment says both.
     pub portal_links: Option<crate::portal::LinkSender>,
+    /// The same for the links with which agents choose a new password, when the deployment says both.
+    pub password_links: Option<crate::password_links::PasswordLinks>,
     /// Work a request leaves running once it has answered, such as sending a sign-in link, so
     /// that how long the answer takes says nothing of it, or that goes on without whoever asked
     /// ([`AppState::to_its_end`]); tests wait for it here.
@@ -502,6 +505,11 @@ impl AppState {
             portal_links: Some(crate::portal::LinkSender::new(
                 "https://helpdesk.example.com",
                 crate::testing::sender(),
+            )),
+            password_links: Some(crate::password_links::PasswordLinks::new(
+                "https://helpdesk.example.com",
+                crate::testing::sender(),
+                None,
             )),
             after_answer: tokio_util::task::TaskTracker::new(),
             exports: Default::default(),
@@ -628,6 +636,7 @@ fn api_router() -> OpenApiRouter<AppState> {
                 .routes(routes!(choose_password))
                 .routes(routes!(give_code))
                 .merge(two_step_sign_in::routes())
+                .merge(password_links::routes())
                 .layer(DefaultBodyLimit::max(PASSWORD_BODY_LIMIT)),
         )
         .routes(routes!(time_left))
@@ -756,6 +765,11 @@ pub enum ApiError {
     SignInLinksUnavailable,
     /// A sign-in link asked for while the e-mail link is off: the same answer for every address.
     SignInLinksOff,
+    /// A link to choose a new password asked for while the deployment does not say where links lead or who
+    /// sends them: the same answer for every address.
+    PasswordLinksUnavailable,
+    /// A password chosen with a link that does not work, whatever the reason.
+    PasswordLinkEnded,
     /// An export whose turn did not come: others are being made, or read.
     TooManyExports,
     /// A what-if of an SLA whose turn did not come: others are being counted.
@@ -1015,6 +1029,23 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::FORBIDDEN,
                     "signing in with an e-mail link is off: sign in through the identity provider"
+                        .to_owned(),
+                )
+            }
+            ApiError::PasswordLinksUnavailable => {
+                code = Some(ProblemCode::PasswordLinksUnavailable);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the help desk cannot send links to choose a new password: ask an agent who manages \
+                     agents for a password"
+                        .to_owned(),
+                )
+            }
+            ApiError::PasswordLinkEnded => {
+                code = Some(ProblemCode::PasswordLinkEnded);
+                (
+                    StatusCode::CONFLICT,
+                    "this link does not work any more: ask for another one on the sign-in page"
                         .to_owned(),
                 )
             }
@@ -1356,6 +1387,10 @@ pub enum ProblemCode {
     SignInLinksUnavailable,
     /// A sign-in link to the portal asked for while the e-mail link is off.
     SignInLinksOff,
+    /// A link to choose a new password asked for while the help desk cannot send them.
+    PasswordLinksUnavailable,
+    /// A password chosen with a link that does not work any more, or never did.
+    PasswordLinkEnded,
     /// An export asked for while others are being made, or read, whose turn did not come in time.
     TooManyExports,
     /// What an SLA being edited would have done, asked for while others are being counted, whose turn
@@ -1512,6 +1547,9 @@ struct SignInOptions {
     /// Whether agents can sign in with a local password; when not, the page offers the identity
     /// provider only.
     local_sign_in: bool,
+    /// Whether an agent who has forgotten their password can ask for a link by e-mail to choose another:
+    /// while local sign-in is on and the help desk sends mail and knows its public address.
+    forgotten_password: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1524,13 +1562,15 @@ struct IdentityProviderButton {
 #[utoipa::path(get, path = "/api/session/options", tag = "session",
     responses((status = OK, body = SignInOptions)))]
 async fn sign_in_options(State(state): State<AppState>) -> Result<Json<SignInOptions>, ApiError> {
+    let local_sign_in = crate::local_sign_in::is_on(&state.db).await?;
     Ok(Json(SignInOptions {
         identity_provider: state.identity_provider.as_ref().map(|provider| {
             IdentityProviderButton {
                 label: provider.label().to_owned(),
             }
         }),
-        local_sign_in: crate::local_sign_in::is_on(&state.db).await?,
+        local_sign_in,
+        forgotten_password: local_sign_in && state.password_links.is_some(),
     }))
 }
 

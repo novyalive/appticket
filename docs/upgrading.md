@@ -127,6 +127,14 @@ the one before may not run on the database they leave: going back then means res
   whoever manages agents resets it in Administration, where the list of agents says who has it, or whoever runs the help
   desk does with `hd agent reset-two-step` ([without the phone](guide/two-step-sign-in.md#without-the-phone)). No role
   changes for it: it takes the permission to manage agents, and the rules for resetting a password.
+- **An agent who has forgotten their password gets a link by e-mail** to choose a new one, from **Forgotten
+  password?** on the sign-in page ([the guide](guide/README.md#when-you-have-forgotten-your-password)). The page
+  offers it, from the upgrade on, where signing in with a password is on and the help desk has what the
+  portal's links need: an `https://` address in `HD_PUBLIC_URL`, `HD_MAIL_FROM` and `HD_SMTP_URL`
+  ([how it works](deploy.md#agents-who-have-forgotten-their-password)). There is nothing to switch on, and nothing that
+  switches it off alone. Whoever reads an agent's mail can then choose their password: two-step sign-in, which the
+  link leaves on, still asks for the code. No link goes to an address the help desk reads its mail from. An agent
+  who has one as their e-mail is better given another.
 - **A script that signs in with an agent's e-mail and password** (`POST /api/session`) gets a step to do in place of a
   session, `give_code`, once that agent has set it up: give the code with `POST /api/session/under-way/code`, or use
   an agent who has not set it up. The answer to a right code is 200, and its `next_step` is null once the session is

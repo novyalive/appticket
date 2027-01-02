@@ -210,7 +210,8 @@ The requesters' portal is at http://localhost:5173/portal/. Its sign-in links ne
 address of a requester, such as one who wrote a [test mail](#sending-a-test-mail), and the core
 sends it to the test mail server, which keeps it in that address's mailbox (GreenMail creates
 one per address, with the address as user and password). Until the outbox sends it, the e-mail
-also waits in the table `portal_sign_in_mail`.
+also waits in the table `portal_sign_in_mail`. The link for an agent who has forgotten their password needs the
+same settings, and waits in `agent_password_mail`.
 
 ## Sending a test mail
 

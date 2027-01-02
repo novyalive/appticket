@@ -311,6 +311,8 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
                 "agent_new_recovery_codes",
                 &["session_token_hash", "code_hashes", "given_code_hash"],
             ),
+            ("agent_password_links", &["token_hash"]),
+            ("agent_password_mail", &["link_token_hash"]),
             ("agent_recovery_codes", &["code_hash"]),
             ("agent_sign_in_methods", &["method", "app_key"]),
             ("agent_sign_ins_under_way", &["token_hash"]),
@@ -327,19 +329,30 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
     (
         "what the help desk calls itself in the e-mails it sends, and the subject of those with a link, which \
          the product writes",
-        &[(
-            "portal_sign_in_mail",
-            &["from_address", "from_name", "subject"],
-        )],
+        &[
+            (
+                "agent_password_mail",
+                &["from_address", "from_name", "subject"],
+            ),
+            (
+                "portal_sign_in_mail",
+                &["from_address", "from_name", "subject"],
+            ),
+        ],
     ),
     (
         "the text of an announcement, which stays as it was sent to everybody",
         &[("announcements", &["subject", "body"])],
     ),
     (
-        "a value derived from the installation's key, and the help desk's own agents, roles, settings and lists",
+        "a value derived from the installation's key, and the help desk's own agents, with the e-mail that takes a \
+         link to one of them, roles, settings and lists",
         &[
             ("agent_identities", &["issuer", "subject"]),
+            (
+                "agent_password_mail",
+                &["to_address", "body_text", "last_error"],
+            ),
             ("agent_sessions", &["token_hash", "id_token"]),
             ("agents", &["email", "name", "password_hash"]),
             ("asset_kinds", &["name", "icon"]),

@@ -1,9 +1,10 @@
 //! Limits on failed sign-ins (docs/domain-rules.md, "Signing in"): repeated failures for an
 //! account or from an address are slowed, then refused for a while. Those in a browser the agent has
 //! signed in with are counted for the account apart from the others ([`crate::known_browsers`]).
-//! Requests for links to sign in to the portal are limited the same way, with the same settings, but
-//! counted apart; and the links they send to addresses of a registered domain that lead to no
-//! requester yet are limited per domain (docs/domain-rules.md, "Portal").
+//! Requests for links to sign in to the portal, and those of agents for links to choose a new password, are
+//! limited the same way, with the same settings, but each counted apart; and the portal's links sent to
+//! addresses of a registered domain that lead to no requester yet are limited per domain
+//! (docs/domain-rules.md, "Portal").
 //!
 //! The security record gets its entries of failed and refused password sign-ins here, where both
 //! are told apart; requests for links leave none.
@@ -154,6 +155,9 @@ impl SignInLimits {
                 return Err(error);
             }
         };
+        if let Checked::WrongCode = checked {
+            count_as_wrong_code(db, &account, attempt).await?;
+        }
         let failed = match checked {
             Checked::Completed(value) => {
                 if let Err(error) = clear(db, &account, Some(attempt)).await {
@@ -192,6 +196,26 @@ impl SignInLimits {
         clear(db, &AccountCount::of_unknown_browsers(account), None).await
     }
 
+    /// Clears the wrong passwords of `account` in the browsers not known to its agent, which are all of its
+    /// browsers once the password has changed, as a password chosen with a link sent by e-mail does. The wrong
+    /// codes stay counted: the link proves nothing of the app, and asking for links must give no more guesses.
+    pub async fn clear_wrong_passwords(&self, db: &PgPool, account: &str) -> anyhow::Result<()> {
+        let count = AccountCount::of_unknown_browsers(account);
+        let mut tx = db.begin().await?;
+        advisory_locks::take_turn(&mut tx, advisory_locks::SIGN_INS_OF_ACCOUNT, &count.turn())
+            .await?;
+        sqlx::query(
+            "UPDATE sign_in_failures SET account = NULL
+             WHERE counted_as = $1 AND account = $2 AND known_browser IS NULL AND NOT wrong_code",
+        )
+        .bind(Counted::Password)
+        .bind(&count.account.0)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Counts a request for a link to sign in to the portal, sent to `account` and asked from
     /// `address`, whatever it then finds: past the limits it waits first, then is refused. It is
     /// counted with the other requests for links, apart from failed sign-ins. Whether it may go
@@ -206,6 +230,25 @@ impl SignInLimits {
         Ok(matches!(
             self.admit(db, Counted::LinkRequest, None, &account, address)
                 .await?,
+            Reserved::Allowed { .. }
+        ))
+    }
+
+    /// As [`SignInLimits::count_link_request`], for a link to choose a new password sent to the agent with the
+    /// address `email`. What was typed is kept only as its hash, as it may be nobody's here.
+    pub async fn count_password_link_request(
+        &self,
+        db: &PgPool,
+        email: &str,
+        address: IpAddr,
+    ) -> anyhow::Result<bool> {
+        let account = AccountCount {
+            account: AccountKey::hashed(email),
+            known_browser: None,
+        };
+        let counted = Counted::PasswordLinkRequest;
+        Ok(matches!(
+            self.admit(db, counted, None, &account, address).await?,
             Reserved::Allowed { .. }
         ))
     }
@@ -474,6 +517,21 @@ async fn clear(db: &PgPool, count: &AccountCount, attempt: Option<Uuid>) -> anyh
     Ok(())
 }
 
+/// Says of `attempt` that it was a wrong code, and counts it in `count` also when the failures there were
+/// cleared while the code was being checked.
+async fn count_as_wrong_code(db: &PgPool, count: &AccountCount, attempt: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE sign_in_failures SET wrong_code = true, account = $2, known_browser = $3
+         WHERE id = $1",
+    )
+    .bind(attempt)
+    .bind(&count.account.0)
+    .bind(count.known_browser)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// An attempt counted for an account or an address.
 #[derive(sqlx::FromRow)]
 struct Failure {
@@ -591,7 +649,13 @@ impl AccountKey {
         if account.len() <= 254 {
             return AccountKey(account);
         }
+        AccountKey::hashed(&account)
+    }
+
+    /// The SHA-256 of what was typed in, trimmed and in lower case.
+    fn hashed(account: &str) -> AccountKey {
         use sha2::Digest;
+        let account = account.trim().to_lowercase();
         AccountKey(format!(
             "sha256:{}",
             hex::encode(sha2::Sha256::digest(account.as_bytes()))
@@ -639,7 +703,7 @@ impl AccountCount {
 /// The address an attempt counts for, as stored.
 pub(crate) struct AddressKey(pub(crate) String);
 
-/// What an attempt is counted as: each is limited apart from the other, with the same settings.
+/// What an attempt is counted as: each is limited apart from the others, with the same settings.
 #[derive(Clone, Copy, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 enum Counted {
@@ -647,6 +711,8 @@ enum Counted {
     Password,
     /// A request for a link to sign in to the portal.
     LinkRequest,
+    /// A request for a link to choose a new password.
+    PasswordLinkRequest,
 }
 
 impl Counted {
@@ -661,6 +727,10 @@ impl Counted {
             Counted::LinkRequest => (
                 advisory_locks::LINK_REQUESTS_OF_ACCOUNT,
                 advisory_locks::LINK_REQUESTS_FROM_ADDRESS,
+            ),
+            Counted::PasswordLinkRequest => (
+                advisory_locks::PASSWORD_LINK_REQUESTS_OF_ACCOUNT,
+                advisory_locks::PASSWORD_LINK_REQUESTS_FROM_ADDRESS,
             ),
         }
     }

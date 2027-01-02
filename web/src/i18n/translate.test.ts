@@ -81,7 +81,7 @@ describe('what a refusal says', () => {
   // Those no form of the UI can be refused with, or whose screen has words of its own.
   const asSent: Refused['code'][] = [
     'waiting_reason_missing', 'agreed_date_missing', 'local_sign_in_off', 'sign_in_links_unavailable', 'sign_in_links_off',
-    'addon_token_ended',
+    'addon_token_ended', 'password_links_unavailable', 'password_link_ended',
   ]
   const codes = openapi.components.schemas.ProblemCode.enum as NonNullable<Refused['code']>[]
   it.each(codes.filter((code) => !asSent.includes(code)))('%s has a sentence of its own in each language', (code) => {

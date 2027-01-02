@@ -315,6 +315,32 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   do those there when this rule came. Signing in through the identity provider asks for nothing, also of an
   agent who was given a local password. The new one ends the agent's other sessions, as any change of their
   own password does.
+- An agent who has forgotten their password asks for a link by e-mail on the sign-in page, and chooses a new one
+  with it. It goes only to the e-mail of an active agent with a local password. None goes to an address whose
+  mail the help desk reads, since every agent would find the link in the inbox: the one it sends from, the one
+  it signs in to the mailbox with, and any it has sent a message from before, whatever their case and with
+  anything after a `+`. The core's log says so, with the agent's identifier alone.
+- The answer is the same for every e-mail, and comes before the core looks it up: neither what it says nor how
+  long it takes tells whether an agent has it. Requests are limited as those for a link of the portal are, for the
+  e-mail and for the network address, and counted apart from those, from failed sign-ins and from wrong codes.
+  One over the limits is answered in the same way, and no link is sent. The count keeps a hash of the e-mail typed,
+  never the e-mail.
+- The link works once, within 30 minutes. It ends when the agent asks for another, when their password or their
+  e-mail changes, whoever changes it, when their local password is removed, when they are deactivated, when local
+  sign-in is switched off, and after 20 passwords tried with it. This is looked at again as the password is kept,
+  so that of two requests at once one alone chooses it. Opening the link uses nothing up, and neither does a
+  password that the rule below refuses. A link that does not work is refused in the same way for every reason, and
+  only when a password is chosen with it.
+- A password chosen with a link follows the rule below, and is not the one that someone else gave the agent. It
+  takes the place of one that had to be replaced. It ends every session and sign-in under way of the agent and
+  the browsers known to them, as any change of password does, and clears the wrong passwords counted for
+  their account, but not the wrong codes of two-step sign-in. It signs nobody in, and leaves two-step sign-in and
+  the link with the identity provider as they are.
+- The link leads to the installation's public address, never to the one the request came to, with its token after
+  the `#`, which browsers send to no server; the page takes it out of the address as it opens. The database has
+  only a hash of the token, but for the e-mail that waits to be sent, and no entry and no log has it. The e-mail is
+  in the language of the page that asked, greets without a name and says that it is automatic. Without a public
+  address, an address to send from or a server to send with, the page does not offer the link.
 - An agent with a local password can set up **two-step sign-in** for themselves, which is off until then
   ([ADR 0024](adr/0024-two-step-sign-in-starts-from-an-authenticator-app-and-is-off-until-turned-on.md)). From
   then on each sign-in with the password, in a known browser too, asks for a code of their authenticator app or for a
@@ -530,6 +556,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   has an entry, and so have a wrong code, which nobody known gave for the agent whose password was right, unless it was
   given in their session, and a recovery code used, with how many are left. A code refused because it could not be
   checked has none. No entry has a code or the app's key, nor has the core's log.
+- A link to choose a new password has an entry once it is made for an agent, as asked for by nobody known, and so
+  has the password chosen with it, by the agent. A request that sends none has no entry, so that nothing is kept of
+  an address no agent has.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs or sets up two-step sign-in, a wrong code of two-step
   sign-in, which has the entry of its own above, or a person the identity provider names whom the help
@@ -543,7 +572,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   has refusals of its own.
 - Every change to agents, roles and customer access has an entry, whoever makes it and also from the
   command line. For agents: added, name or e-mail address edited, another role, customer access,
-  password changed by themselves, reset by someone else or removed, identity linked or unlinked,
+  password changed by themselves, chosen with a link, reset by someone else or removed, identity linked or unlinked,
   deactivated and reactivated. For roles: created, renamed, permissions, made the default, removed.
   For new agents: their customer access.
 - One entry is one kind of change. What is asked for at once and is of two kinds has two entries: a

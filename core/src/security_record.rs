@@ -142,6 +142,15 @@ pub enum Kind {
     #[serde(rename = "agent.password_reset")]
     #[sqlx(rename = "agent.password_reset")]
     AgentPasswordReset,
+    /// A link to choose a new password was sent by e-mail to an agent, for whoever asked for one with the
+    /// agent's address.
+    #[serde(rename = "agent.password_link_sent")]
+    #[sqlx(rename = "agent.password_link_sent")]
+    AgentPasswordLinkSent,
+    /// An agent chose a new password with the link sent to them by e-mail.
+    #[serde(rename = "agent.password_chosen_with_link")]
+    #[sqlx(rename = "agent.password_chosen_with_link")]
+    AgentPasswordChosenWithLink,
     /// An agent's local password was removed.
     #[serde(rename = "agent.password_removed")]
     #[sqlx(rename = "agent.password_removed")]
@@ -805,6 +814,8 @@ pub enum What<'a> {
         /// Whether the agent had a local password before.
         had_one: bool,
     },
+    AgentPasswordLinkSent,
+    AgentPasswordChosenWithLink,
     AgentPasswordRemoved,
     AgentTwoStepSetUp,
     AgentTwoStepAppChanged,
@@ -1388,6 +1399,8 @@ impl What<'_> {
             What::AgentCustomerAccessChanged { .. } => Kind::AgentCustomerAccessChanged,
             What::AgentPasswordChanged => Kind::AgentPasswordChanged,
             What::AgentPasswordReset { .. } => Kind::AgentPasswordReset,
+            What::AgentPasswordLinkSent => Kind::AgentPasswordLinkSent,
+            What::AgentPasswordChosenWithLink => Kind::AgentPasswordChosenWithLink,
             What::AgentPasswordRemoved => Kind::AgentPasswordRemoved,
             What::AgentTwoStepSetUp => Kind::AgentTwoStepSetUp,
             What::AgentTwoStepAppChanged => Kind::AgentTwoStepAppChanged,
@@ -1599,6 +1612,7 @@ impl What<'_> {
             | What::SignInRefused { .. }
             | What::SignedOut
             // Their kind says it all.
+            | What::AgentPasswordLinkSent
             | What::AgentTwoStepSetUp
             | What::AgentTwoStepAppChanged
             | What::AgentRecoveryCodesMade
@@ -1651,7 +1665,7 @@ impl What<'_> {
             What::AgentCustomerAccessChanged { before, after } => {
                 both(customer_access(before), customer_access(after))
             }
-            What::AgentPasswordChanged => password(true, true),
+            What::AgentPasswordChanged | What::AgentPasswordChosenWithLink => password(true, true),
             What::AgentPasswordReset { had_one } => password(had_one, true),
             What::AgentPasswordRemoved => password(true, false),
             What::AgentRecoveryCodeUsed { left } => {

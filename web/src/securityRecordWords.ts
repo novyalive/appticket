@@ -34,6 +34,8 @@ const subjects = {
   'agent.customer_access_changed': 'agents',
   'agent.password_changed': 'agents',
   'agent.password_reset': 'agents',
+  'agent.password_link_sent': 'agents',
+  'agent.password_chosen_with_link': 'agents',
   'agent.password_removed': 'agents',
   'agent.two_step_set_up': 'agents',
   'agent.two_step_app_changed': 'agents',

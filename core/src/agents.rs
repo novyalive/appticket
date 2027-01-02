@@ -881,14 +881,15 @@ pub(crate) async fn hash_of_chosen(
     turn.hash(db, owner, new).await
 }
 
-/// Keeps `hash` as the password that `agent`, whom `tx` holds, chose for themselves, with its entry in the
-/// security record: their sessions end, but the one that `keep_session` opens. Returns the entry, to log
+/// Keeps `hash` as the password that `agent`, whom `tx` holds, chose for themselves, with the entry of `what`
+/// in the security record: their sessions end, but the one that `keep_session` opens. Returns the entry, to log
 /// once `tx` is committed.
 pub(crate) async fn keep_chosen_password(
     tx: &mut Transaction<'_, Postgres>,
     recording: Recording<'_>,
     agent: Uuid,
     hash: &str,
+    what: What<'_>,
     keep_session: Option<&str>,
 ) -> sqlx::Result<Written> {
     sqlx::query("UPDATE agents SET password_hash = $2, password_to_replace = false WHERE id = $1")
@@ -903,7 +904,7 @@ pub(crate) async fn keep_chosen_password(
     .bind(keep_session.map(auth::token_hash))
     .execute(&mut **tx)
     .await?;
-    write_entry_of_agent(tx, recording, What::AgentPasswordChanged, agent).await
+    write_entry_of_agent(tx, recording, what, agent).await
 }
 
 /// Works out the change of `agent`'s own password from `current` to `new`, which the rule must take.
@@ -979,7 +980,9 @@ pub async fn change_own_password(
         return Ok(None);
     };
     let this_browser = known_browsers::set_aside(&mut tx, marks).await?;
-    let entry = keep_chosen_password(&mut tx, recording, agent, &hash, Some(keep_session)).await?;
+    let what = What::AgentPasswordChanged;
+    let entry =
+        keep_chosen_password(&mut tx, recording, agent, &hash, what, Some(keep_session)).await?;
     let marks = known_browsers::put_back(&mut tx, agent, marks, this_browser).await?;
     tx.commit().await?;
     entry.log();

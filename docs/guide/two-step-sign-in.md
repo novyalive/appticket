@@ -69,7 +69,8 @@ else may have your phone, do it at once.
 
 **If you have none left,** ask an agent who manages agents to reset your two-step sign-in. You then sign in with your
 password alone, which does not change, and set it up again from **Your account**. Your sessions end. If you have
-forgotten the password too, they reset that as well.
+forgotten the password too, get [a link by e-mail](README.md#when-you-have-forgotten-your-password) for it, or ask
+them to reset that as well.
 
 **If you manage agents** and a colleague asks you: be sure first that it is really them, by a way other than an e-mail or
 a message that somebody else may have written. In **Administration**, **Agents**, press **Reset two-step sign-in** in
@@ -91,8 +92,9 @@ docker compose exec core hd agent reset-two-step agent@example.com
 It says that it was reset, or that there was nothing to reset. It needs neither a code nor [the installation's
 key](../deploy.md#the-installations-key).
 
-A password reset, from Administration or from the command line, is not enough: it leaves two-step sign-in on. An agent
-whom the help desk's identity provider knows can also sign in through it, which asks for no code here.
+A password reset, from Administration or from the command line, is not enough, and neither is one you choose with a
+link by e-mail: both leave two-step sign-in on. An agent whom the help desk's identity provider knows can also sign in
+through it, which asks for no code here.
 
 ## Signing in
 

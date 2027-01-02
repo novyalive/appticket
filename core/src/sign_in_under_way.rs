@@ -14,7 +14,7 @@ use crate::error::{Error, Result, rule};
 use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
 use crate::passwords::{Owner, Turn};
-use crate::security_record::{self, Recording, SignInMethod, Written};
+use crate::security_record::{self, Recording, SignInMethod, What, Written};
 use crate::two_step_sign_in::{self, Asked};
 
 /// Name of the cookie that carries the token of a sign-in under way.
@@ -363,7 +363,8 @@ pub async fn choose_password(
     let changed = {
         let by = &recording.by.as_agent(agent);
         let recording = Recording { by, ..recording };
-        agents::keep_chosen_password(&mut tx, recording, agent, &hash, None).await?
+        let what = What::AgentPasswordChanged;
+        agents::keep_chosen_password(&mut tx, recording, agent, &hash, what, None).await?
     };
     let (sign_in, signed_in) = go_on(&mut tx, recording, agent, marks, held.progress, now).await?;
     tx.commit().await?;

@@ -107,6 +107,21 @@ export interface Messages {
   "signIn.choose.tooManyTries": { plural: true; placeholders: "count"; tags: never }
   "signIn.choose.submit": { plural: false; placeholders: never; tags: never }
   "signIn.choose.back": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.offer": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ask.title": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ask.what": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ask.submit": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ask.unavailable": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.sent.title": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.sent.text": { plural: false; placeholders: "email"; tags: never }
+  "forgottenPassword.choose.title": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.choose.what": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.choose.submit": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.chosen": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ended.title": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ended.text": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.ended.askAgain": { plural: false; placeholders: never; tags: never }
+  "forgottenPassword.back": { plural: false; placeholders: never; tags: never }
   "desk.sections": { plural: false; placeholders: never; tags: never }
   "desk.tickets": { plural: false; placeholders: never; tags: never }
   "desk.inbox": { plural: false; placeholders: never; tags: never }
@@ -2039,6 +2054,8 @@ export interface Messages {
   "securityRecord.kind.agent.customer_access_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.password_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.password_reset": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.password_link_sent": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.password_chosen_with_link": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.password_removed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.two_step_set_up": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.two_step_app_changed": { plural: false; placeholders: never; tags: never }
