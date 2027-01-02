@@ -787,6 +787,15 @@ register_addon() {
   esac
 }
 
+# Starts the add-on NAME again if its first round, which has ended once its log holds TEXT, asked the core
+# who the add-on is before the core answered: its next round comes after the interval, minutes later.
+start_again_if_too_early() {
+  expect_log "$1" "$2"
+  if hd_compose logs --no-color "$1" | grep -F "asking the core who the add-on is" > /dev/null; then
+    hd_compose restart "$1"
+  fi
+}
+
 # Expects the add-on NAME, started after register_addon, to run the image of the version
 # IMAGE_VERSION, and its log to say that the core took its token and that it runs.
 expect_addon_running() {
@@ -805,6 +814,7 @@ expect_addon_running() {
     zabbix)
       # Its round asks the core who it is before it asks Zabbix: Zabbix's address in the round's
       # error says the core took its token.
+      start_again_if_too_early zabbix "round stopped; nothing was retired"
       expect_log zabbix "calling hostgroup.get on http://zabbix.invalid/api_jsonrpc.php"
       expect_log zabbix "answering the core's reads of live details"
       expect_log zabbix "receiving Zabbix's alerts through its webhook"
@@ -814,12 +824,7 @@ expect_addon_running() {
       # MeshCentral's address in the round's error says the core took its token. The session
       # that keeps the devices' live state connects without the core, and its error says
       # otherwise.
-      # Like the Assistant, it can ask before the core answers, and its next round comes after the
-      # interval, minutes later: once its first round has ended so, it is started again.
-      expect_log meshcentral "hd_meshcentral::schedule"
-      if hd_compose logs --no-color meshcentral | grep -F "asking the core who the add-on is" > /dev/null; then
-        hd_compose restart meshcentral
-      fi
+      start_again_if_too_early meshcentral "hd_meshcentral::schedule"
       expect_log meshcentral "reading MeshCentral's device groups: connecting to MeshCentral at wss://meshcentral.invalid/control.ashx"
       expect_log meshcentral "answering the core's reads of their live details"
       ;;
