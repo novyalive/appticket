@@ -1,6 +1,6 @@
 // Two-step sign-in that is on, in the agent's account: since when, the recovery codes left, and, with a code each,
 // moving to another app or phone, making new recovery codes and removing it.
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import {
   beginMoveToApp, finishMoveToApp, keepRecoveryCodes, makeRecoveryCodes, Refused, removeTwoStepSignIn,
   type NewRecoveryCodes, type TwoStepSetup, type TwoStepSignIn,
@@ -12,6 +12,7 @@ import { NoAppCodes } from './NoAppCodes'
 import { useToast } from './toastContext'
 import { AppToAdd, RecoveryCodes, StageTitle } from './TwoStepStages'
 import { useAction } from './useAction'
+import { useCodeField } from './useCodeField'
 import { WaitingButton } from './WaitingButton'
 
 type Change = 'move' | 'codes' | 'remove'
@@ -70,7 +71,7 @@ export function TwoStepOn({ standing, toCard, onChanged, onSignedOut }: {
 
   if (stage.at === 'code') {
     const { change } = stage
-    return <CodeToChange change={change} appWorks={standing.key_works} busy={action.busy} error={action.error} onCancel={cancel}
+    return <CodeToChange change={change} appWorks={standing.key_works} action={action} onCancel={cancel}
       onCode={(code) => run(async () => {
         if (change === 'move') setStage({ at: 'app', setup: await beginMoveToApp(code) })
         else if (change === 'codes') setStage({ at: 'recoveryCodes', made: await makeRecoveryCodes(code) })
@@ -127,52 +128,44 @@ export function TwoStepOn({ standing, toCard, onChanged, onSignedOut }: {
 }
 
 /** Asks for the code that `change` takes, and says what the change does. */
-function CodeToChange({ change, appWorks, busy, error, onCode, onCancel }: {
+function CodeToChange({ change, appWorks, action, onCode, onCancel }: {
   change: Change
   /** Whether the codes of the app can be checked: without it a recovery code is asked for. */
   appWorks: boolean
-  busy: boolean
-  error: unknown
+  action: ReturnType<typeof useAction>
   /** Resolves to whether the code was taken. */
   onCode: (code: string) => Promise<boolean>
   onCancel: () => void
 }) {
   const { t } = useI18n()
-  const [recovery, setRecovery] = useState(!appWorks)
-  const [code, setCode] = useState('')
+  const { field, recovery, code, wrongRecovery, switchKind, typeAgain } = useCodeField(action, !appWorks)
   const id = useId()
-  const field = useRef<HTMLInputElement>(null)
-  const wrong: ReactNode = recovery && error instanceof Refused && error.code === 'wrong_code'
-    ? <p className="error" role="alert">{t('signIn.code.wrongRecovery')}</p>
-    : <CurrentPasswordProblem error={error} />
+  // Removing is done at once; the others only with a step after this one.
+  const withRecovery = change === 'remove' ? 'twoStep.change.withRecovery' : 'twoStep.change.withRecoveryToBegin'
   return (
     <form className="stacked two-step" onSubmit={(event: FormEvent) => {
       event.preventDefault()
       void onCode(code).then((taken) => {
-        // The next one is typed in its place.
-        if (!taken) field.current?.select()
+        if (!taken) typeAgain()
       })
     }}>
       <StageTitle>{t(`twoStep.change.${change}`)}</StageTitle>
       <p>{t(`twoStep.change.${change}What`)}</p>
-      <CodeField ref={field} recovery={recovery} code={code} onCode={setCode} describedBy={`${id}-which`} />
-      <p className="hint" id={`${id}-which`}>{t(recovery ? 'twoStep.change.withRecovery' : 'twoStep.change.withApp')}</p>
+      <CodeField {...field} describedBy={`${id}-which`} />
+      <p className="hint" id={`${id}-which`}>{t(recovery ? withRecovery : 'twoStep.change.withApp')}</p>
       {appWorks && (
         <div>
-          <button type="button" className="link" onClick={() => {
-            setRecovery(!recovery)
-            setCode('')
-            // The field is another one: the keyboard goes to it once it is there.
-            requestAnimationFrame(() => field.current?.focus())
-          }}>
+          <button type="button" className="link" onClick={switchKind}>
             {t(recovery ? 'signIn.code.useApp' : 'signIn.code.useRecovery')}
           </button>
         </div>
       )}
-      {wrong}
+      {wrongRecovery
+        ? <p className="error" role="alert">{t('signIn.code.wrongRecovery')}</p>
+        : <CurrentPasswordProblem error={action.error} />}
       <div className="move-foot">
         <button type="button" className="quiet" onClick={onCancel}>{t('twoStep.cancel')}</button>
-        <WaitingButton type="submit" busy={busy} disabled={!code}>
+        <WaitingButton type="submit" busy={action.busy} disabled={!code}>
           {t(change === 'remove' ? 'twoStep.change.remove' : 'twoStep.goOn')}
         </WaitingButton>
       </div>

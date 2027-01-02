@@ -50,7 +50,7 @@ interface Secret {
 /** What the last change to an agent, or to what new agents get, did beyond what the page shows. */
 type Done =
   | { kind: 'deactivated' | 'customerAccessChanged'; name: string; unassigned: number }
-  | { kind: 'reactivated' | 'twoStepReset' | 'passwordRemoved' | 'unlinked'; name: string }
+  | { kind: 'reactivated' | 'twoStepReset' | 'twoStepResetNoPassword' | 'passwordRemoved' | 'unlinked'; name: string }
   | { kind: 'defaultAccessChanged' }
 
 /** How the agent signs in: the key of its words. */
@@ -166,10 +166,12 @@ export function AdminAgents({ onSignedOut }: { onSignedOut: () => void }) {
   }
 
   function resetTwoStep(a: AgentAccount) {
-    if (!window.confirm(t('agents.confirmResetTwoStep', { name: a.name }))) return
+    // Without a local password there is none to sign them in alone.
+    const question = a.has_local_password ? 'agents.confirmResetTwoStep' : 'agents.confirmResetTwoStepNoPassword'
+    if (!window.confirm(t(question, { name: a.name }))) return
     setDone(null)
     void actionOf(a.id).run(() => resetAgentTwoStepSignIn(a.id)).then(async (ok) => {
-      if (ok) setDone({ kind: 'twoStepReset', name: a.name })
+      if (ok) setDone({ kind: a.has_local_password ? 'twoStepReset' : 'twoStepResetNoPassword', name: a.name })
       await changed(false)
     })
   }

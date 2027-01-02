@@ -465,9 +465,10 @@ kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
 It works at once, without a restart, and leaves an entry in the activity record. The secrets encrypted
 with the lost key stay unreadable: the agents who had two-step sign-in go on having it, with their recovery codes
 alone. With one of those each [sets up the app again](guide/two-step-sign-in.md#changing-phone-or-app) in **Your
-account**; whoever has none left is [reset](guide/two-step-sign-in.md#without-the-phone), which needs no key. Should the
-lost key turn up, the same command, with the core restarted with that key, puts it back, and the apps set up
-with the other one are then the unreadable ones.
+account**, and with another signs in first, if they are signed out; whoever has too few is
+[reset](guide/two-step-sign-in.md#without-the-phone), which needs no key. Should the lost key turn up, the same
+command, with the core restarted with that key, puts it back, and the apps set up with the other one are then the
+unreadable ones.
 
 To give up a key that is not lost, see first that there is a copy of it for as long as a dump may need it,
 then give the core another one and restart it, and run the same command. The Secret that the chart generated

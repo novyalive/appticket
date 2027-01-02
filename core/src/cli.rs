@@ -640,8 +640,8 @@ pub enum AgentCommand {
         help_desk: HelpDeskName,
     },
     /// Reset an agent's two-step sign-in, as when they have lost their phone and their recovery codes, and end their
-    /// sessions: the password alone signs them in until they set it up again. It changes no password, and needs no
-    /// installation key.
+    /// sessions and known browsers: the password, if they have a local one, alone signs them in until they set it up
+    /// again. It changes no password, and does not need the installation's key.
     ResetTwoStep {
         /// The agent's e-mail address.
         email: String,
@@ -737,11 +737,18 @@ pub async fn agent(db: &PgPool, command: AgentCommand, out: &mut impl Write) -> 
             let reset = agents::reset_two_step_sign_in(db, recording, agent)
                 .await
                 .map_err(fail)?;
-            let said = if reset {
-                "two-step sign-in reset, and the agent's sessions ended: their password alone signs them in until \
-                 they set it up again"
-            } else {
-                "the agent has no two-step sign-in: there was nothing to reset, and nothing was changed"
+            let said = match reset {
+                Some(reset) if reset.has_local_password => {
+                    "two-step sign-in reset, and the agent's sessions and known browsers ended: their password \
+                     alone signs them in until they set it up again"
+                }
+                Some(_) => {
+                    "two-step sign-in reset, and the agent's sessions and known browsers ended: they have no local \
+                     password, and sign in as they did"
+                }
+                None => {
+                    "the agent has no two-step sign-in: there was nothing to reset, and nothing was changed"
+                }
             };
             writeln!(out, "{said}")?;
         }

@@ -801,15 +801,21 @@ pub async fn reset_password(
     Ok(generated)
 }
 
+/// An agent's two-step sign-in, taken away.
+pub struct TwoStepReset {
+    /// Whether they have a local password, which alone signs them in from then on.
+    pub has_local_password: bool,
+}
+
 /// Takes another agent's two-step sign-in away, so that they sign in with the password alone until they set it up
 /// again, and ends their sessions, their sign-ins under way and their known browsers; their password stays. It reads
 /// nothing of the app, and so needs no installation's key. An agent changes or removes their own from their
-/// account, with a code; the command line resets anyone's. False, and nothing changes, when they have none.
+/// account, with a code; the command line resets anyone's. `None`, and nothing changes, when they have none.
 pub async fn reset_two_step_sign_in(
     db: &PgPool,
     recording: Recording<'_>,
     agent: Uuid,
-) -> Result<bool> {
+) -> Result<Option<TwoStepReset>> {
     let by = recording.by;
     by.grant().require(Permission::ManageAgents)?;
     if by.is(agent) {
@@ -823,11 +829,13 @@ pub async fn reset_two_step_sign_in(
     let what = "reset the two-step sign-in of this agent";
     lock_for_change(&mut tx, &allowed, agent, what).await?;
     if !two_step_sign_in::standing(&mut *tx, agent).await?.on() {
-        return Ok(false);
+        return Ok(None);
     }
+    let (has_local_password, _) = ways_to_sign_in(&mut tx, agent).await?;
     for of_agent in [
         "DELETE FROM agent_known_browsers WHERE agent_id = $1",
         "DELETE FROM agent_sign_ins_under_way WHERE agent_id = $1",
+        "DELETE FROM agent_sign_in_tries WHERE agent_id = $1",
         // With what was being set up in them.
         "DELETE FROM agent_sessions WHERE agent_id = $1",
     ] {
@@ -837,7 +845,7 @@ pub async fn reset_two_step_sign_in(
     let entry = write_entry_of_agent(&mut tx, recording, What::AgentTwoStepReset, agent).await?;
     tx.commit().await?;
     entry.log();
-    Ok(true)
+    Ok(Some(TwoStepReset { has_local_password }))
 }
 
 /// The refusal of changing one's own password by an agent who has no local password.

@@ -19,10 +19,11 @@ not closed lose their assignee.
 
 ### Two-step sign-in of the agents
 
-The list says which agents have [two-step sign-in](two-step-sign-in.md): only who manages agents reads it. Each agent
+The list says which agents have [two-step sign-in](two-step-sign-in.md): only who manages agents reads it there. The
+[activity record](#of-security), for whoever may read it, has when each set it up, changed it or lost it. Each agent
 sets it up for themselves. When one has lost their app and has no recovery code left, press **Reset two-step sign-in**
 in their row. Make sure first that it is really them who ask: whoever has their password gets in with it alone from
-then on.
+then on. An agent without a local password goes on signing in through the identity provider.
 
 A reset ends the agent's sessions, and the browsers they always use are no longer [known
 ones](README.md#when-a-password-is-wrong). It does not change their password, which alone signs them in until they set
@@ -225,7 +226,7 @@ Each entry says when it happened, who did it, what it concerns and the address i
 - **Wrong sign-in code**: somebody gave the right password of an agent who has [two-step
   sign-in](two-step-sign-in.md), and then a wrong code. The entry says whose account it was. If the agent knows
   nothing of it, somebody else has their password: have it changed. It is there too for a wrong code given in **Your
-  account**, to change two-step sign-in, and then says that the agent did it.
+  account** to ask for a change of two-step sign-in, and then says that the agent did it.
 - **Recovery code used**: an agent signed in, or changed their two-step sign-in, with one of their recovery codes in
   place of the app, and how many they have left.
 - **Retention time changed**: an Administrator changed how long the entries of security, or the others, are

@@ -340,7 +340,7 @@ async fn reset_two_step_sign_in(
     let reset = state.to_its_end(async move {
         agents::reset_two_step_sign_in(&core.db, core.recording(&actor), id).await
     });
-    if !reset.await?? {
+    if reset.await??.is_none() {
         let why = "this agent has no two-step sign-in: there was nothing to reset";
         return Err(crate::error::Error::Rule(why.into()).into());
     }

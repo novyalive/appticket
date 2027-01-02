@@ -21,7 +21,7 @@ use crate::security_record::{self, Recording, What, Written};
 
 /// How long setting up an app may take, from its password to the confirmation, and so moving to another and making
 /// new recovery codes, from their code.
-const SETUP_LASTS: Duration = Duration::minutes(30);
+const CHANGE_LASTS: Duration = Duration::minutes(30);
 
 /// How many recovery codes an agent is given.
 const RECOVERY_CODES: usize = 10;
@@ -40,7 +40,8 @@ pub enum TwoStepRefused {
     NotOn,
     /// The core has not the installation's key, which the app's is encrypted with.
     NoWorkingKey,
-    /// The one being set up is no longer there: its time has passed, or another was begun after it.
+    /// The one being set up is no longer there: its time has passed, or another was begun after it, or the recovery
+    /// code given for it was used since.
     SetupEnded,
     /// The recovery codes just made are no longer there, for the same reasons: those before them still hold.
     NewCodesEnded,
@@ -60,12 +61,13 @@ impl fmt::Display for TwoStepRefused {
                  tell whoever runs the help desk"
             }
             TwoStepRefused::SetupEnded => {
-                "this setup has ended, as it does after 30 minutes or when another is begun: nothing was \
-                 changed; begin again"
+                "this setup has ended, as it does after 30 minutes, when another is begun or when the recovery \
+                 code given for it was used since: nothing was changed; begin again"
             }
             TwoStepRefused::NewCodesEnded => {
-                "these recovery codes are void, as they are after 30 minutes or when others are made: those you \
-                 had before still work; make others"
+                "these recovery codes are void, as they are after 30 minutes, when others are made or when the \
+                 recovery code given for them was used since: those you had before and have not used still \
+                 work; make others"
             }
             TwoStepRefused::WrongCode => "the code is wrong, or was used already",
             TwoStepRefused::AppCodesNotChecked => {
@@ -146,6 +148,15 @@ pub async fn require_can_set_up(db: &PgPool, key: &InstallationKey) -> Result<()
     Ok(())
 }
 
+/// What an agent asks of their own two-step sign-in, by `recording`, with the key that the core has.
+#[derive(Clone, Copy)]
+pub struct Asked<'a> {
+    pub recording: Recording<'a>,
+    pub key: &'a InstallationKey,
+    /// When: a code is judged by it, also when the request then waits.
+    pub now: OffsetDateTime,
+}
+
 /// An app being set up, shown once.
 pub struct Setup {
     pub id: Uuid,
@@ -183,12 +194,13 @@ fn session_of(recording: Recording<'_>) -> Result<&[u8]> {
 pub async fn begin(
     db: &PgPool,
     turn: Turn,
-    recording: Recording<'_>,
-    key: &InstallationKey,
+    asked: Asked<'_>,
     password: &str,
-    now: OffsetDateTime,
 ) -> Result<Option<Setup>> {
-    let agent = recording.by.require_agent("set up two-step sign-in")?;
+    let agent = asked
+        .recording
+        .by
+        .require_agent("set up two-step sign-in")?;
     let kept: Option<String> = sqlx::query_scalar("SELECT password_hash FROM agents WHERE id = $1")
         .bind(agent)
         .fetch_one(db)
@@ -203,36 +215,33 @@ pub async fn begin(
     }
 
     let mut tx = db.begin().await?;
-    let (_, password_now) = hold(&mut tx, recording).await?;
+    let (_, password_now) = hold(&mut tx, asked.recording).await?;
     if password_now != kept {
         return Ok(None);
     }
     if standing(&mut *tx, agent).await?.on() {
         return Err(TwoStepRefused::AlreadyOn.into());
     }
-    let setup = add_setup(&mut tx, recording, key, agent, Setting::Up, now).await?;
+    let setup = add_setup(&mut tx, asked, agent, SetupFor::TurningOn).await?;
     tx.commit().await?;
     Ok(Some(setup))
 }
 
 /// What an app is set up for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Setting {
+enum SetupFor {
     /// To turn two-step sign-in on.
-    Up,
-    /// To take the place of the one that the agent has.
-    InPlace,
+    TurningOn,
+    /// To take the place of the one that the agent has, with the code they asked for it with.
+    Moving(GivenCode),
 }
 
 /// Makes an app for `agent`, whom `tx` holds, to be proved in the session they ask from, in place of the one they
 /// had begun there.
 async fn add_setup(
     tx: &mut Transaction<'_, Postgres>,
-    recording: Recording<'_>,
-    key: &InstallationKey,
+    asked: Asked<'_>,
     agent: Uuid,
-    setting: Setting,
-    now: OffsetDateTime,
+    what_for: SetupFor,
 ) -> Result<Setup> {
     let email: String = sqlx::query_scalar("SELECT email FROM agents WHERE id = $1")
         .bind(agent)
@@ -242,7 +251,7 @@ async fn add_setup(
         sqlx::query_scalar("SELECT name FROM customers WHERE is_help_desk")
             .fetch_optional(&mut **tx)
             .await?;
-    let session = session_of(recording)?;
+    let session = session_of(asked.recording)?;
     sqlx::query("DELETE FROM agent_app_setups WHERE session_token_hash = $1")
         .bind(session)
         .execute(&mut **tx)
@@ -253,16 +262,22 @@ async fn add_setup(
         address: app.address(issuer.as_deref().unwrap_or(NAMELESS_HELP_DESK), &email),
         key: app,
     };
-    let encrypted = encrypt(tx, key, agent, &setup.key).await?;
+    let (in_place, given) = match what_for {
+        SetupFor::TurningOn => (false, None),
+        SetupFor::Moving(given) => (true, given.recovery_code()),
+    };
+    let encrypted = encrypt(tx, asked.key, agent, &setup.key).await?;
     sqlx::query(
-        "INSERT INTO agent_app_setups (session_token_hash, id, app_key, began_at, in_place)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO agent_app_setups (session_token_hash, id, app_key, began_at, in_place,
+                                       given_code_hash)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(session)
     .bind(setup.id)
     .bind(encrypted)
-    .bind(now)
-    .bind(setting == Setting::InPlace)
+    .bind(asked.now)
+    .bind(in_place)
+    .bind(given)
     .execute(&mut **tx)
     .await?;
     Ok(setup)
@@ -289,24 +304,17 @@ fn decrypt(key: &InstallationKey, agent: Uuid, encrypted: &[u8]) -> Option<AppKe
 
 /// Proves the app of the setup `id` with the `code` it shows, and gives the recovery codes to keep, which are
 /// not shown again. Another code of the app gives others, in place of those before. Nothing is on yet.
-pub async fn prove(
-    db: &PgPool,
-    recording: Recording<'_>,
-    key: &InstallationKey,
-    id: Uuid,
-    code: &str,
-    now: OffsetDateTime,
-) -> Result<Vec<String>> {
+pub async fn prove(db: &PgPool, asked: Asked<'_>, id: Uuid, code: &str) -> Result<Vec<String>> {
     let mut tx = db.begin().await?;
-    let (agent, _) = hold(&mut tx, recording).await?;
-    let (_, step) = prove_app(&mut tx, recording, key, agent, id, Setting::Up, code, now).await?;
+    let (agent, _) = hold(&mut tx, asked.recording).await?;
+    let app = prove_app(&mut tx, asked, agent, id, false, code).await?;
     let (codes, hashes) = random_recovery_codes()?;
     sqlx::query(
         "UPDATE agent_app_setups SET last_step = $2, recovery_code_hashes = $3
          WHERE session_token_hash = $1",
     )
-    .bind(session_of(recording)?)
-    .bind(step)
+    .bind(session_of(asked.recording)?)
+    .bind(app.step)
     .bind(hashes)
     .execute(&mut *tx)
     .await?;
@@ -314,35 +322,53 @@ pub async fn prove(
     Ok(codes)
 }
 
-/// The app of the setup `id`, which is for `setting`, and the step of the `code` that proves it, one the app shows
-/// now and that was not given for it before. `tx` holds `agent`, whose session has it.
-#[allow(clippy::too_many_arguments)]
+/// A setup as it is kept.
+#[derive(sqlx::FromRow)]
+struct BegunSetup {
+    app_key: Vec<u8>,
+    last_step: Option<i64>,
+    given_code_hash: Option<Vec<u8>>,
+}
+
+/// An app that showed a right code.
+struct ProvedApp {
+    key: AppKey,
+    /// The step of the code.
+    step: i64,
+    /// The recovery code that the setup was asked for with, if it was one.
+    given: Option<Vec<u8>>,
+}
+
+/// The app of the setup `id`, which is for a move when it is `in_place`, once `code` proves it: one it shows now and
+/// that was not given for it before. `tx` holds `agent`, whose session has the setup.
 async fn prove_app(
     tx: &mut Transaction<'_, Postgres>,
-    recording: Recording<'_>,
-    key: &InstallationKey,
+    asked: Asked<'_>,
     agent: Uuid,
     id: Uuid,
-    setting: Setting,
+    in_place: bool,
     code: &str,
-    now: OffsetDateTime,
-) -> Result<(AppKey, i64)> {
-    let setup: Option<(Vec<u8>, Option<i64>)> = sqlx::query_as(
-        "SELECT app_key, last_step FROM agent_app_setups
+) -> Result<ProvedApp> {
+    let setup: Option<BegunSetup> = sqlx::query_as(
+        "SELECT app_key, last_step, given_code_hash FROM agent_app_setups
          WHERE session_token_hash = $1 AND id = $2 AND began_at > $3 AND in_place = $4",
     )
-    .bind(session_of(recording)?)
+    .bind(session_of(asked.recording)?)
     .bind(id)
-    .bind(now - SETUP_LASTS)
-    .bind(setting == Setting::InPlace)
+    .bind(asked.now - CHANGE_LASTS)
+    .bind(in_place)
     .fetch_optional(&mut **tx)
     .await?;
-    let (encrypted, last) = setup.ok_or(TwoStepRefused::SetupEnded)?;
-    let app = decrypt(key, agent, &encrypted).ok_or(TwoStepRefused::NoWorkingKey)?;
+    let setup = setup.ok_or(TwoStepRefused::SetupEnded)?;
+    let key = decrypt(asked.key, agent, &setup.app_key).ok_or(TwoStepRefused::NoWorkingKey)?;
     let step = authenticator_app::typed(code)
-        .and_then(|code| app.step_of(code, now, last))
+        .and_then(|code| key.step_of(code, asked.now, setup.last_step))
         .ok_or(TwoStepRefused::WrongCode)?;
-    Ok((app, step))
+    Ok(ProvedApp {
+        key,
+        step,
+        given: setup.given_code_hash,
+    })
 }
 
 /// Recovery codes as they are shown, and their hashes.
@@ -398,13 +424,12 @@ async fn end_the_rest(tx: &mut PgConnection, agent: Uuid, session: &[u8]) -> sql
 
 /// Turns two-step sign-in on with the app of the setup `id`, once the agent has proved it and says that they
 /// have the recovery codes. Their other sessions end, and their sign-ins under way, which began without it.
-pub async fn confirm(
-    db: &PgPool,
-    recording: Recording<'_>,
-    key: &InstallationKey,
-    id: Uuid,
-    now: OffsetDateTime,
-) -> Result<()> {
+pub async fn confirm(db: &PgPool, asked: Asked<'_>, id: Uuid) -> Result<()> {
+    let Asked {
+        recording,
+        key,
+        now,
+    } = asked;
     let mut tx = db.begin().await?;
     let (agent, password) = hold(&mut tx, recording).await?;
     if password.is_none() {
@@ -420,7 +445,7 @@ pub async fn confirm(
     )
     .bind(session)
     .bind(id)
-    .bind(now - SETUP_LASTS)
+    .bind(now - CHANGE_LASTS)
     .fetch_optional(&mut *tx)
     .await?;
     let (encrypted, last_step, recovery_codes) = setup.ok_or(TwoStepRefused::SetupEnded)?;
@@ -461,76 +486,124 @@ pub async fn require_to_change(
     require_checkable(db, key, agent, code).await
 }
 
-/// Holds the agent who asks, and takes the `code` that a change they make to their two-step sign-in asks for, as
-/// [`take_code`] does. `None` when it is not one to take.
-async fn take_own_code(
+/// Holds the agent who asks for a change, which is for who has two-step sign-in alone.
+async fn hold_to_change(
     tx: &mut Transaction<'_, Postgres>,
     recording: Recording<'_>,
-    key: &InstallationKey,
-    code: &str,
-    now: OffsetDateTime,
-) -> Result<Option<(Uuid, Option<Written>)>> {
+) -> Result<Uuid> {
     let (agent, _) = hold(tx, recording).await?;
     if !standing(&mut **tx, agent).await?.on() {
         return Err(TwoStepRefused::NotOn.into());
     }
-    let taken = take_code(tx, recording, key, agent, code, now).await?;
-    Ok(taken.map(|taken| (agent, taken.entry)))
+    Ok(agent)
+}
+
+/// The right code that a change with a step after it was asked for with.
+enum GivenCode {
+    /// Of the app, and taken.
+    OfTheApp,
+    /// The hash of a recovery code, which the last step takes ([`use_up`]): a change left half-way leaves the agent
+    /// what may be their last one.
+    Recovery(Vec<u8>),
+}
+
+impl GivenCode {
+    /// What is kept of it with the change.
+    fn recovery_code(self) -> Option<Vec<u8>> {
+        match self {
+            GivenCode::OfTheApp => None,
+            GivenCode::Recovery(hash) => Some(hash),
+        }
+    }
+}
+
+/// The `code` that `agent`, whom `tx` holds, asks with for a change that has a step after it. `None` when it is not
+/// one to take.
+async fn given_code(
+    tx: &mut Transaction<'_, Postgres>,
+    asked: Asked<'_>,
+    agent: Uuid,
+    code: &str,
+) -> Result<Option<GivenCode>> {
+    if authenticator_app::typed(code).is_some() {
+        let taken = take_code(tx, asked, agent, code).await?;
+        return Ok(taken.map(|_| GivenCode::OfTheApp));
+    }
+    let hash = recovery_code_hash(code);
+    let theirs: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM agent_recovery_codes WHERE agent_id = $1 AND code_hash = $2)",
+    )
+    .bind(agent)
+    .bind(&hash)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(theirs.then_some(GivenCode::Recovery(hash)))
+}
+
+/// Takes the recovery code that a change was `given`, if it was one, now that `agent`, whom `tx` holds, makes the
+/// change: its entry. Refused as `ended` when it was used since, as one code makes one change or one sign-in.
+async fn use_up(
+    tx: &mut Transaction<'_, Postgres>,
+    recording: Recording<'_>,
+    agent: Uuid,
+    given: Option<Vec<u8>>,
+    ended: TwoStepRefused,
+) -> Result<Option<Written>> {
+    let Some(hash) = given else { return Ok(None) };
+    let used = take_recovery_code(tx, recording, agent, &hash).await?;
+    let (_, entry) = used.ok_or(ended)?;
+    Ok(Some(entry))
 }
 
 /// Begins to move the agent who asks to another app, in place of the move or the setup they had begun in this
 /// session. The one they have works until the other is proved ([`finish_move`]), and their recovery codes stay.
 /// `None` when `code` is not one to take.
-pub async fn begin_move(
-    db: &PgPool,
-    recording: Recording<'_>,
-    key: &InstallationKey,
-    code: &str,
-    now: OffsetDateTime,
-) -> Result<Option<Setup>> {
+pub async fn begin_move(db: &PgPool, asked: Asked<'_>, code: &str) -> Result<Option<Setup>> {
     let mut tx = db.begin().await?;
-    let Some((agent, used)) = take_own_code(&mut tx, recording, key, code, now).await? else {
+    let agent = hold_to_change(&mut tx, asked.recording).await?;
+    let Some(given) = given_code(&mut tx, asked, agent, code).await? else {
         return Ok(None);
     };
-    let setup = add_setup(&mut tx, recording, key, agent, Setting::InPlace, now).await?;
+    let setup = add_setup(&mut tx, asked, agent, SetupFor::Moving(given)).await?;
     tx.commit().await?;
-    security_record::log(used);
     Ok(Some(setup))
 }
 
 /// Puts the app of the move `id` in the place of the one that the agent has, once the `code` it shows proves it.
 /// It happens with the proof, as from then on nobody keeps the old one. What else they have open ends, as it does
 /// when they set it up.
-pub async fn finish_move(
-    db: &PgPool,
-    recording: Recording<'_>,
-    key: &InstallationKey,
-    id: Uuid,
-    code: &str,
-    now: OffsetDateTime,
-) -> Result<()> {
+pub async fn finish_move(db: &PgPool, asked: Asked<'_>, id: Uuid, code: &str) -> Result<()> {
+    let recording = asked.recording;
     let mut tx = db.begin().await?;
     let (agent, _) = hold(&mut tx, recording).await?;
-    let setting = Setting::InPlace;
-    let (app, step) = prove_app(&mut tx, recording, key, agent, id, setting, code, now).await?;
+    let app = prove_app(&mut tx, asked, agent, id, true, code).await?;
     end_the_rest(&mut tx, agent, session_of(recording)?).await?;
+    let ended = TwoStepRefused::SetupEnded;
+    let used = use_up(&mut tx, recording, agent, app.given, ended).await?;
     let what = What::AgentTwoStepAppChanged;
-    let entry = write_entry_of_agent(&mut tx, recording, what, agent).await?;
+    let changed = write_entry_of_agent(&mut tx, recording, what, agent).await?;
     // Encrypted anew, as in `confirm`.
-    let encrypted = encrypt(&mut tx, key, agent, &app).await?;
+    let encrypted = encrypt(&mut tx, asked.key, agent, &app.key).await?;
     sqlx::query(
         "UPDATE agent_sign_in_methods SET app_key = $2, last_step = $3, set_up_at = $4
          WHERE agent_id = $1 AND method = 'authenticator_app'",
     )
     .bind(agent)
     .bind(encrypted)
-    .bind(step)
-    .bind(now)
+    .bind(app.step)
+    .bind(asked.now)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    entry.log();
+    security_record::log(used.into_iter().chain([changed]));
     Ok(())
+}
+
+/// Recovery codes just made, as they are kept until the agent keeps them.
+#[derive(sqlx::FromRow)]
+struct MadeCodes {
+    code_hashes: Vec<Vec<u8>>,
+    given_code_hash: Option<Vec<u8>>,
 }
 
 /// Recovery codes just made, shown once.
@@ -544,31 +617,32 @@ pub struct NewRecoveryCodes {
 /// codes lost on the way leave nobody without. `None` when `code` is not one to take.
 pub async fn make_recovery_codes(
     db: &PgPool,
-    recording: Recording<'_>,
-    key: &InstallationKey,
+    asked: Asked<'_>,
     code: &str,
-    now: OffsetDateTime,
 ) -> Result<Option<NewRecoveryCodes>> {
     let mut tx = db.begin().await?;
-    let Some((_, used)) = take_own_code(&mut tx, recording, key, code, now).await? else {
+    let agent = hold_to_change(&mut tx, asked.recording).await?;
+    let Some(given) = given_code(&mut tx, asked, agent, code).await? else {
         return Ok(None);
     };
     let (codes, hashes) = random_recovery_codes()?;
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO agent_new_recovery_codes (session_token_hash, id, code_hashes, made_at)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO agent_new_recovery_codes (session_token_hash, id, code_hashes, made_at,
+                                               given_code_hash)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (session_token_hash) DO UPDATE
-         SET id = excluded.id, code_hashes = excluded.code_hashes, made_at = excluded.made_at",
+         SET id = excluded.id, code_hashes = excluded.code_hashes, made_at = excluded.made_at,
+             given_code_hash = excluded.given_code_hash",
     )
-    .bind(session_of(recording)?)
+    .bind(session_of(asked.recording)?)
     .bind(id)
     .bind(hashes)
-    .bind(now)
+    .bind(asked.now)
+    .bind(given.recovery_code())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    security_record::log(used);
     Ok(Some(NewRecoveryCodes { id, codes }))
 }
 
@@ -583,36 +657,34 @@ pub async fn keep_recovery_codes(
     let mut tx = db.begin().await?;
     let (agent, _) = hold(&mut tx, recording).await?;
     let session = session_of(recording)?;
-    let made: Option<Vec<Vec<u8>>> = sqlx::query_scalar(
-        "SELECT code_hashes FROM agent_new_recovery_codes
+    let made: Option<MadeCodes> = sqlx::query_as(
+        "SELECT code_hashes, given_code_hash FROM agent_new_recovery_codes
          WHERE session_token_hash = $1 AND id = $2 AND made_at > $3",
     )
     .bind(session)
     .bind(id)
-    .bind(now - SETUP_LASTS)
+    .bind(now - CHANGE_LASTS)
     .fetch_optional(&mut *tx)
     .await?;
-    let made = made.ok_or(TwoStepRefused::NewCodesEnded)?;
+    let ended = TwoStepRefused::NewCodesEnded;
+    let made = made.ok_or(ended)?;
     end_the_rest(&mut tx, agent, session).await?;
-    replace_recovery_codes(&mut tx, agent, made).await?;
+    let used = use_up(&mut tx, recording, agent, made.given_code_hash, ended).await?;
+    replace_recovery_codes(&mut tx, agent, made.code_hashes).await?;
     let entry =
         write_entry_of_agent(&mut tx, recording, What::AgentRecoveryCodesMade, agent).await?;
     tx.commit().await?;
-    entry.log();
+    security_record::log(used.into_iter().chain([entry]));
     Ok(())
 }
 
 /// Removes the two-step sign-in of the agent who asks: from then on their password is enough. What else they have
 /// open ends, as it does when they set it up. `None` when `code` is not one to take.
-pub async fn remove(
-    db: &PgPool,
-    recording: Recording<'_>,
-    key: &InstallationKey,
-    code: &str,
-    now: OffsetDateTime,
-) -> Result<Option<()>> {
+pub async fn remove(db: &PgPool, asked: Asked<'_>, code: &str) -> Result<Option<()>> {
+    let recording = asked.recording;
     let mut tx = db.begin().await?;
-    let Some((agent, used)) = take_own_code(&mut tx, recording, key, code, now).await? else {
+    let agent = hold_to_change(&mut tx, recording).await?;
+    let Some(taken) = take_code(&mut tx, asked, agent, code).await? else {
         return Ok(None);
     };
     end_the_rest(&mut tx, agent, session_of(recording)?).await?;
@@ -620,7 +692,7 @@ pub async fn remove(
     let removed =
         write_entry_of_agent(&mut tx, recording, What::AgentTwoStepRemoved, agent).await?;
     tx.commit().await?;
-    security_record::log(used.into_iter().chain([removed]));
+    security_record::log(taken.entry.into_iter().chain([removed]));
     Ok(Some(()))
 }
 
@@ -662,15 +734,13 @@ pub struct Taken {
 }
 
 /// Takes `code`, of the app of `agent`, whom `tx` holds, or a recovery code of theirs: neither is taken again
-/// once `tx` is committed. `None` when it is not one to take. `recording` is by the agent, as they sign in or
-/// change their two-step sign-in.
+/// once `tx` is committed. `None` when it is not one to take. It is asked by the agent, as they sign in or change their
+/// two-step sign-in.
 pub async fn take_code(
     tx: &mut Transaction<'_, Postgres>,
-    recording: Recording<'_>,
-    key: &InstallationKey,
+    asked: Asked<'_>,
     agent: Uuid,
     code: &str,
-    now: OffsetDateTime,
 ) -> Result<Option<Taken>> {
     let app: Option<(Uuid, Vec<u8>, i64)> = sqlx::query_as(
         "SELECT id, app_key, last_step FROM agent_sign_in_methods
@@ -682,12 +752,18 @@ pub async fn take_code(
     let Some((method, encrypted, last)) = app else {
         return Ok(None);
     };
-    let app = decrypt(key, agent, &encrypted);
+    let app = decrypt(asked.key, agent, &encrypted);
     let Some(code_of_app) = authenticator_app::typed(code) else {
-        return take_recovery_code(tx, recording, agent, code, app.is_some()).await;
+        let used =
+            take_recovery_code(tx, asked.recording, agent, &recovery_code_hash(code)).await?;
+        return Ok(used.map(|(left, entry)| Taken {
+            recovery_codes_left: Some(left),
+            key_works: app.is_some(),
+            entry: Some(entry),
+        }));
     };
     let app = app.ok_or(TwoStepRefused::AppCodesNotChecked)?;
-    let Some(step) = app.step_of(code_of_app, now, Some(last)) else {
+    let Some(step) = app.step_of(code_of_app, asked.now, Some(last)) else {
         return Ok(None);
     };
     sqlx::query("UPDATE agent_sign_in_methods SET last_step = $2 WHERE id = $1")
@@ -702,21 +778,26 @@ pub async fn take_code(
     }))
 }
 
+/// The hash that a recovery code is kept as, however its groups are parted, and in small letters too.
+fn recovery_code_hash(code: &str) -> Vec<u8> {
+    let code: String = (code.chars().filter(char::is_ascii_alphanumeric))
+        .map(|letter| letter.to_ascii_uppercase())
+        .collect();
+    token_hash(&code)
+}
+
+/// Takes the recovery code of `agent` that has this hash: how many are left, and its entry. `None` when they have it
+/// not, or no more.
 async fn take_recovery_code(
     tx: &mut Transaction<'_, Postgres>,
     recording: Recording<'_>,
     agent: Uuid,
-    code: &str,
-    key_works: bool,
-) -> Result<Option<Taken>> {
-    // However its groups are parted, and in small letters too.
-    let code: String = (code.chars().filter(char::is_ascii_alphanumeric))
-        .map(|letter| letter.to_ascii_uppercase())
-        .collect();
+    hash: &[u8],
+) -> Result<Option<(i64, Written)>> {
     let used =
         sqlx::query("DELETE FROM agent_recovery_codes WHERE agent_id = $1 AND code_hash = $2")
             .bind(agent)
-            .bind(token_hash(&code))
+            .bind(hash)
             .execute(&mut **tx)
             .await?;
     if used.rows_affected() == 0 {
@@ -725,11 +806,7 @@ async fn take_recovery_code(
     let left = standing(&mut **tx, agent).await?.recovery_codes_left;
     let what = What::AgentRecoveryCodeUsed { left };
     let entry = write_entry_of_agent(tx, recording, what, agent).await?;
-    Ok(Some(Taken {
-        recovery_codes_left: Some(left),
-        key_works,
-        entry: Some(entry),
-    }))
+    Ok(Some((left, entry)))
 }
 
 /// A recovery code as it is shown: four letters at a time, which is how whoever copies it by hand reads it.
@@ -741,7 +818,7 @@ fn in_groups(code: &str) -> String {
 
 /// Deletes the setups and the new recovery codes whose time has passed; rows another request holds go with a later
 /// call. A failure is only logged.
-pub async fn forget_ended_setups(db: &PgPool, now: OffsetDateTime) {
+pub async fn forget_ended_changes(db: &PgPool, now: OffsetDateTime) {
     for (ended, what) in [
         (
             "DELETE FROM agent_app_setups WHERE session_token_hash IN (
@@ -756,7 +833,10 @@ pub async fn forget_ended_setups(db: &PgPool, now: OffsetDateTime) {
             "deleting recovery codes that no agent kept",
         ),
     ] {
-        let deleted = sqlx::query(ended).bind(now - SETUP_LASTS).execute(db).await;
+        let deleted = sqlx::query(ended)
+            .bind(now - CHANGE_LASTS)
+            .execute(db)
+            .await;
         if let Err(error) = deleted {
             tracing::warn!(%error, "{what}");
         }

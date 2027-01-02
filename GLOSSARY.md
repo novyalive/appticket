@@ -106,8 +106,8 @@ _Avoid_: Backup code, emergency code, scratch code
 **Known browser**:
 A browser where an agent has signed in with a password within the last 90 days, until that password changes
 elsewhere, their two-step sign-in is reset or the agent is deactivated: their failed sign-ins there are counted apart
-from those of browsers they never used. It is asked for the password and for everything else as any other is. _Avoid_:
-Trusted browser, trusted device, remembered browser
+from those of browsers they never used. It is asked for the password and for everything else as any other is.
+_Avoid_: Trusted browser, trusted device, remembered browser
 
 **Deactivated**:
 Said of an agent who no longer works at the help desk; their history stays, but they cannot sign in

@@ -218,7 +218,7 @@ async fn new_recovery_codes_void_the_old_ones(db: PgPool) {
         "recovery_codes_ended",
         "elsewhere",
     );
-    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 7);
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 9);
     let another = Browser::new(&state);
     another.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     assert_wrong(another.gives(&new[0]).await, "not kept yet");
@@ -294,17 +294,44 @@ async fn a_change_without_a_right_code_is_a_failed_sign_in(db: PgPool) {
         (&now["on"], &now["recovery_codes_left"]),
         (&json!(true), &json!(9))
     );
+}
 
-    // A right one, once the limits let it by, clears them: nine more are looked at.
-    a_window_later(&state);
-    for code in ["000000", &recovery[0]] {
-        ada.asks(RECOVERY_CODES, code).await;
-    }
+/// A right code clears the failures of the account only when it makes the change. One that begins it clears none,
+/// those of the current password included, as a recovery code is not used up by it.
+#[sqlx::test]
+async fn a_change_begun_clears_no_failures(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    let guesses = async || {
+        let guess = json!({"current_password": "a guess", "new_password": CHOSEN});
+        let from = another_address();
+        ada.sends(&from, "PUT", "/api/session/password", guess)
+            .await
+            .0
+    };
     for n in 1..=9 {
+        assert_eq!(guesses().await, StatusCode::FORBIDDEN, "{n}");
+        if n < 8 {
+            let (change, code) = match n {
+                1 => (MOVE, app.shows_next()),
+                2 => (RECOVERY_CODES, app.shows_next()),
+                _ => ([MOVE, RECOVERY_CODES][n % 2], recovery[0].clone()),
+            };
+            let (status, body) = ada.asks(change, &code).await;
+            assert_eq!(status, StatusCode::OK, "{n}: {body}");
+        }
+    }
+    assert_eq!(guesses().await, StatusCode::TOO_MANY_REQUESTS);
+
+    a_window_later(&state);
+    for n in 1..=8 {
         assert_wrong(ada.asks(REMOVAL, "000000").await, &n.to_string());
     }
-    let (status, _) = ada.asks(REMOVAL, "000000").await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(ada.asks(REMOVAL, &recovery[0]).await.0.is_success());
+    for n in 1..=9 {
+        assert_eq!(guesses().await, StatusCode::FORBIDDEN, "{n}");
+    }
+    assert_eq!(guesses().await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 /// They count from the address as well, over several accounts.
@@ -400,24 +427,82 @@ async fn without_the_key_a_recovery_code_is_enough(db: PgPool) {
     without.signs_in(ADA, ADAS_PASSWORD).await;
 }
 
-/// A code is taken once, whatever it is given for, and of two requests at once one has it.
+/// A code of the app is taken once, whatever it is given for, and of two requests at once one has it.
 #[sqlx::test]
-async fn a_code_serves_for_one_change(db: PgPool) {
+async fn a_code_of_the_app_serves_for_one_change(db: PgPool) {
     let (state, ada) = core_with_ada(&db).await;
-    let (app, recovery) = ada.sets_up(&state).await;
-    for code in [app.shows_next(), recovery[0].clone()] {
-        let (one, two) = tokio::join!(ada.asks(MOVE, &code), ada.asks(RECOVERY_CODES, &code));
-        let mut answers = [one.0, two.0];
-        answers.sort();
-        assert_eq!(answers, [StatusCode::OK, StatusCode::FORBIDDEN]);
-        for change in CHANGES {
-            assert_wrong(ada.asks(change, &code).await, change);
-        }
-        let elsewhere = Browser::new(&state);
-        elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
-        assert_wrong(elsewhere.gives(&code).await, "taken for a change");
-        a_window_later(&state);
+    let (app, _) = ada.sets_up(&state).await;
+    let code = app.shows_next();
+    let (one, two) = tokio::join!(ada.asks(MOVE, &code), ada.asks(RECOVERY_CODES, &code));
+    let mut answers = [one.0, two.0];
+    answers.sort();
+    assert_eq!(answers, [StatusCode::OK, StatusCode::FORBIDDEN]);
+    for change in CHANGES {
+        assert_wrong(ada.asks(change, &code).await, change);
     }
+    let elsewhere = Browser::new(&state);
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(elsewhere.gives(&code).await, "taken for a change");
+}
+
+/// A recovery code is used up by the change it was given for, when that is made, and by one alone: what else was
+/// begun with it ends. Used to sign in meanwhile, it makes no change.
+#[sqlx::test]
+async fn a_recovery_code_serves_for_one_change(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    let (app, moving) = ada.begins_to_move(&state, &recovery[0]).await;
+    let (_, codes) = ada.makes_codes(&recovery[0]).await;
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 10);
+    let elsewhere = Browser::new(&state);
+    elsewhere.signs_in_with(&recovery[0]).await;
+    let refused = ada.moves(&moving, &app.shows()).await;
+    assert_conflict(refused, "app_setup_ended", "used to sign in");
+    let refused = ada.keeps(&codes).await;
+    assert_conflict(refused, "recovery_codes_ended", "used to sign in");
+
+    let (app, moving) = ada.begins_to_move(&state, &recovery[1]).await;
+    let (_, codes) = ada.makes_codes(&recovery[1]).await;
+    let (_, others) = elsewhere.makes_codes(&recovery[1]).await;
+    let proof = app.shows();
+    let (moved, kept, kept_elsewhere) = tokio::join!(
+        ada.moves(&moving, &proof),
+        ada.keeps(&codes),
+        elsewhere.keeps(&others)
+    );
+    let made = [&moved, &kept, &kept_elsewhere]
+        .iter()
+        .filter(|(status, _)| status.is_success())
+        .count();
+    assert_eq!(made, 1, "{moved:?} {kept:?} {kept_elsewhere:?}");
+    let another = Browser::new(&state);
+    another.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(another.gives(&recovery[1]).await, "used for a change");
+}
+
+/// The last recovery code stays the agent's until the change they gave it for is made, so that one left half-way
+/// leaves them a way in.
+#[sqlx::test]
+async fn a_change_left_half_way_leaves_the_last_recovery_code(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    for used in &recovery[1..] {
+        ada.signs_in_with(used).await;
+    }
+    let last = &recovery[0];
+    let (_, moving) = ada.begins_to_move(&state, last).await;
+    assert_wrong(ada.moves(&moving, "000000").await, "the new app's");
+    ada.makes_codes(last).await;
+    later(&state, Duration::from_secs(30 * 60));
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 1);
+
+    let (new, id) = ada.makes_codes(last).await;
+    assert_eq!(ada.keeps(&id).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 10);
+    let (app, moving) = ada.begins_to_move(&state, &new[0]).await;
+    assert!(ada.moves(&moving, &app.shows()).await.0.is_success());
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 9);
+    ada.signs_in_with(&app.shows_next()).await;
 }
 
 /// Confirmed twice at once a change is made once, and two changes at once leave either of them whole: never
@@ -486,7 +571,7 @@ async fn a_change_begun_ends_with_its_time_and_with_another_change(db: PgPool) {
         "30 minutes passed",
     );
     let now = state.session_limits.now();
-    crate::two_step_sign_in::forget_ended_setups(&db, now).await;
+    crate::two_step_sign_in::forget_ended_changes(&db, now).await;
     assert_eq!(how_many_begun(&db).await, 0);
 
     let (new, id) = ada.begins_to_move(&state, &old.shows_next()).await;
@@ -497,7 +582,7 @@ async fn a_change_begun_ends_with_its_time_and_with_another_change(db: PgPool) {
         "recovery_codes_ended",
         "moved since",
     );
-    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 6);
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 9);
 
     let (newer, id) = ada.begins_to_move(&state, &new.shows_next()).await;
     assert!(ada.asks(REMOVAL, &new.shows_next()).await.0.is_success());
@@ -602,6 +687,28 @@ async fn a_reset_ends_a_sign_in_past_its_code(db: PgPool) {
     assert_eq!(ada.tries(ADA, GIVEN).await, StatusCode::OK);
     assert_eq!(choose().await, StatusCode::NO_CONTENT);
     assert!(ada.is_signed_in().await);
+}
+
+/// The tries at the code go with two-step sign-in: set up again, they begin anew.
+#[sqlx::test]
+async fn a_reset_forgets_the_tries(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let api = Client::new(&db).await.in_state(state.clone());
+    ada.sets_up(&state).await;
+    let elsewhere = Browser::new(&state);
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    for n in 0..20 {
+        if n % 9 == 0 {
+            a_window_later(&state);
+        }
+        assert_wrong(elsewhere.gives("000000").await, &n.to_string());
+    }
+    let id = id_of(&db, ADA).await;
+    assert_eq!(reset(&api, id).await.0, StatusCode::NO_CONTENT);
+    ada.signs_in(ADA, ADAS_PASSWORD).await;
+    let (app, _) = ada.sets_up(&state).await;
+    a_window_later(&state);
+    elsewhere.signs_in_with(&app.shows_next()).await;
 }
 
 /// Whichever comes first, a reset and a code, or a change, at the same moment leave no session that was open
@@ -733,6 +840,7 @@ async fn the_command_line_resets_anyone_s(db: PgPool) {
             .await
             .unwrap();
         assert!(said.starts_with("two-step sign-in reset"), "{said}");
+        assert!(said.contains("known browsers") && said.contains("alone signs them in"));
         assert!(!without.is_signed_in().await);
         without.signs_in(ADA, ADAS_PASSWORD).await;
         assert_eq!(printed(&db, &command).await.unwrap(), nothing);
@@ -752,6 +860,28 @@ async fn the_command_line_resets_anyone_s(db: PgPool) {
     assert_eq!(unknown.unwrap_err().to_string(), "agent not found");
 }
 
+/// Of an agent who has no local password the command does not say that it signs them in.
+#[sqlx::test]
+async fn the_command_line_says_what_is_true_without_a_password(db: PgPool) {
+    let bo = agent_with(
+        &db,
+        "bo@northgate.test",
+        &[Permission::Reply],
+        &CustomerAccess::All,
+    );
+    let bo = bo.await.agent;
+    sqlx::query("UPDATE agents SET password_hash = NULL WHERE id = $1")
+        .bind(bo)
+        .execute(&db)
+        .await
+        .unwrap();
+    give_two_step_sign_in(&db, bo).await;
+    let said = printed(&db, &["agent", "reset-two-step", "bo@northgate.test"]).await;
+    let said = said.unwrap();
+    assert!(said.contains("they have no local password"), "{said}");
+    assert!(!said.contains("alone signs them in"), "{said}");
+}
+
 /// Each change is in the record with who did it, in the same transaction: without its entry it is not made.
 #[sqlx::test]
 async fn the_record_tells_who_changed_it(db: PgPool) {
@@ -767,7 +897,7 @@ async fn the_record_tells_who_changed_it(db: PgPool) {
     let id = id_of(&db, ADA).await;
     refuse_entries(&db, true).await;
     for (status, body) in [
-        ada.asks(MOVE, &recovery[1]).await,
+        ada.asks(REMOVAL, &recovery[1]).await,
         ada.asks(MOVE, "000000").await,
         ada.keeps(&codes).await,
         ada.moves(&moving, &proof).await,
@@ -781,7 +911,7 @@ async fn the_record_tells_who_changed_it(db: PgPool) {
     let now = ada.reads(OWN).await.1;
     assert_eq!(
         (&now["on"], &now["recovery_codes_left"]),
-        (&json!(true), &json!(9))
+        (&json!(true), &json!(10))
     );
 
     assert!(ada.keeps(&codes).await.0.is_success());
@@ -798,8 +928,8 @@ async fn the_record_tells_who_changed_it(db: PgPool) {
     assert_eq!(
         told(&entries),
         [
-            ("agent.recovery_code_used", "Ada", "Ada"),
             ("agent.sign_in_code_failed", "Ada", "Ada"),
+            ("agent.recovery_code_used", "Ada", "Ada"),
             ("agent.recovery_codes_made", "Ada", "Ada"),
             ("agent.two_step_app_changed", "Ada", "Ada"),
             ("agent.two_step_removed", "Ada", "Ada"),

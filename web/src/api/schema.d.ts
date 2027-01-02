@@ -3121,7 +3121,8 @@ export interface paths {
         /**
          * Begins to move the signed-in agent to another authenticator app, as on a new phone, with a code of the one they
          *     have or a recovery code: an app to add to, as when setting it up. The one they have works until a code of the
-         *     other proves it, which has 30 minutes. One begun before in the same session ends.
+         *     other proves it, which has 30 minutes. One begun before in the same session ends. A recovery code is used up only
+         *     when the move is made, and no longer serves for it if it was used elsewhere meanwhile.
          * @description A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, and
          *     failed sign-ins count here: past the limits it is refused for a while (429, `Retry-After` says how long)
          *     without being checked. Refused (409), which counts for nothing, for an agent without two-step sign-in
@@ -3193,7 +3194,8 @@ export interface paths {
         /**
          * Puts the recovery codes just made in the place of those the signed-in agent had, all of which are void from then
          *     on: the agent says with it that they have the new ones. Their other sessions end; this one stays.
-         * @description Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes or when others were made.
+         * @description Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes, when others were
+         *     made or when the recovery code given for them was used since.
          */
         post: operations["keep_recovery_codes"];
         delete?: never;

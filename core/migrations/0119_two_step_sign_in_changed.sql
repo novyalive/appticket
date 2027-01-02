@@ -2,7 +2,11 @@
 -- manages agents resets a colleague's (docs/domain-rules.md, "Signing in").
 
 -- Whether the app being set up takes the place of the one that the agent has, once it is proved.
-ALTER TABLE agent_app_setups ADD COLUMN in_place boolean NOT NULL DEFAULT false;
+ALTER TABLE agent_app_setups
+    ADD COLUMN in_place boolean NOT NULL DEFAULT false,
+    -- The recovery code that the change was asked for with, as in agent_recovery_codes: it is used up when the
+    -- change is made, so that one left half-way leaves it to the agent. None when it was a code of the app.
+    ADD COLUMN given_code_hash bytea;
 
 -- Recovery codes just made, which count for nothing until the agent says that they keep them: until then those
 -- they had before hold. They are of the session they are made in, and end with it. How long they last is the core's
@@ -13,6 +17,7 @@ CREATE TABLE agent_new_recovery_codes (
     id                  uuid NOT NULL,
     -- SHA-256 of each, as in agent_recovery_codes.
     code_hashes         bytea[] NOT NULL,
+    given_code_hash     bytea,
     made_at             timestamptz NOT NULL
 );
 

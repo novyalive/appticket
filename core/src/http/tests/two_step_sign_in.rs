@@ -285,7 +285,7 @@ async fn a_setup_ends_with_its_time_and_when_another_begins(db: PgPool) {
 
     let count = "SELECT count(*) FROM agent_app_setups";
     let now = state.session_limits.now();
-    crate::two_step_sign_in::forget_ended_setups(&db, now).await;
+    crate::two_step_sign_in::forget_ended_changes(&db, now).await;
     let left: i64 = sqlx::query_scalar(count).fetch_one(&db).await.unwrap();
     assert_eq!(left, 0);
 }
