@@ -71,6 +71,7 @@ const subjects = {
   'sla.retired': 'slas',
   'sla_settings.changed': 'slas',
   'inbox_time_limit.changed': 'settings',
+  'new_ticket_limit.changed': 'settings',
   'topic.created': 'topics',
   'topic.renamed': 'topics',
   'topic.moved': 'topics',
@@ -473,7 +474,7 @@ export const byWhom = Object.keys({
 export const concerned = Object.keys({
   agent: true, unknown_account: true, role: true, new_agents: true, addon: true, local_sign_in: true,
   portal_email_link: true, figures_per_agent: true, ticket_work_recording: true, security_record: true, statistics: true, syslog_server: true,
-  sla: true, sla_settings: true, inbox_time_limit: true, topic: true, asset_kind: true, live_details_order: true,
+  sla: true, sla_settings: true, inbox_time_limit: true, new_ticket_limit: true, topic: true, asset_kind: true, live_details_order: true,
   core: true, database: true, mail_reading: true, mail_sending: true, setting: true,
   ticket: true, customer: true, requester: true, site: true, asset: true, service: true, personal_data: true, import: true,
 } satisfies Record<Schemas['Concerns'], true>) as Schemas['Concerns'][]

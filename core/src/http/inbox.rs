@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::acting_agent::ActingAgent;
 use super::{ApiError, AppState, Problem, given, next_page, page_end, page_limit, unknown_cursor};
 use crate::auth::SignedIn;
+use crate::catalog::CustomerRef;
 use crate::customer_access::CustomerAccess;
 use crate::error::Error;
 use crate::inbox_time_limit::{self, Standing};
@@ -36,6 +37,23 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(inbox_time_limit, set_inbox_time_limit))
 }
 
+/// Why a message that would have opened a ticket waits in the inbox.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldBackReason {
+    /// Its address had opened as many tickets by mail in the hour before as the help desk allows one address
+    /// (`GET /api/admin/mail/new-ticket-limit`).
+    ManyFromAddress,
+}
+
+/// That a message would have opened a ticket, and whose.
+#[derive(Serialize, ToSchema)]
+pub struct HeldBack {
+    reason: HeldBackReason,
+    /// The customer whose ticket it would have opened.
+    customer: CustomerRef,
+}
+
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct InboxMessage {
     id: Uuid,
@@ -56,6 +74,10 @@ pub struct InboxMessage {
     /// A mail system wrote it by itself, such as an out-of-office reply: it waits here rather than
     /// open a ticket, whoever its sender is.
     automatic: bool,
+    /// Set when the message would have opened a ticket and was held back; empty when it waits for any other
+    /// reason. It opens none by itself later.
+    #[sqlx(skip)]
+    held_back: Option<HeldBack>,
     /// Only an agent with access to all customers can open a ticket from the message, by hand or by
     /// accepting a proposal: nobody knows its sender, whose address the signed-in agent may register
     /// with none of the customers they can open tickets for. Do not offer it then. Never set for an
@@ -126,7 +148,8 @@ pub struct InboxFilter {
 
 /// Messages waiting in the inbox, a page at a time, oldest first. An agent limited to some customers gets
 /// only the messages whose sender leads to one of them for certain: a departed requester, or an address or
-/// domain of an offboarded customer, with nothing about the sender leading to another customer.
+/// domain of an offboarded customer, with nothing about the sender leading to another customer. They get as
+/// well the messages held back in place of a ticket of one of them (`held_back`).
 ///
 /// A page that is not the last answers with the header `hd-next-cursor`: asked again with it as `cursor`, and
 /// the same `sender`, the inbox goes on from there. Every page is of the customer access of its own request. A
@@ -285,6 +308,14 @@ async fn waiting(
     for (message, proposal) in crate::proposals::open_on_messages(db, &ids, access).await? {
         if let Some(m) = messages.iter_mut().find(|m| m.id == message) {
             m.proposal = Some(proposal);
+        }
+    }
+    for held in triage::held_back(db, &ids).await? {
+        if let Some(m) = messages.iter_mut().find(|m| m.id == held.message) {
+            m.held_back = Some(HeldBack {
+                reason: HeldBackReason::ManyFromAddress,
+                customer: held.customer,
+            });
         }
     }
     for closed in triage::answered_closed(db, &ids, access).await? {

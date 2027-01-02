@@ -1,7 +1,8 @@
-// The inbox time limit, for who manages SLAs to set; and how reading and sending mail goes, what
-// waits in the outbox, how agents sign in, how requesters sign in to the portal and whether the core has
-// the installation's key: a card each, with every state as a mark with its word. These are only shown:
-// their settings live in the server's configuration and the command line, not here.
+// The inbox time limit, for who manages SLAs to set; how many new tickets one address opens by mail, for an
+// Administrator to set; and how reading and sending mail goes, what waits in the outbox, how agents sign in,
+// how requesters sign in to the portal and whether the core has the installation's key: a card each, with
+// every state as a mark with its word. These last are only shown: their settings live in the server's
+// configuration and the command line, not here.
 import { useCallback, type ReactNode } from 'react'
 import {
   getIdentityProviderState,
@@ -18,6 +19,7 @@ import { Card } from './Card'
 import { useI18n } from './i18n/context'
 import { InboxTimeLimitCard } from './InboxTimeLimit'
 import { activityState, emailLinkState, localSignInState, mailActivityState, outboxState } from './mailStates'
+import { NewTicketLimitCard } from './NewTicketLimit'
 import { Problem } from './Problem'
 import { ticketHref } from './route'
 import { useSession } from './session'
@@ -34,6 +36,7 @@ export function AdminMail({ onChanged, onSignedOut }: { onChanged: () => void; o
   return (
     <>
       <InboxTimeLimitCard onChanged={onChanged} onSignedOut={onSignedOut} />
+      {can('mail.view') && <NewTicketLimitCard onSignedOut={onSignedOut} />}
       {can('mail.view') && <MailAndSignIn onSignedOut={onSignedOut} />}
     </>
   )

@@ -62,7 +62,8 @@ customers on the role.
   whose sender leads to one of their customers for certain: a departed requester, or an address or
   domain of an offboarded customer. Messages from unidentified senders wait for agents with access
   to all customers; when one of them registers the customer's domain, its new messages become
-  tickets of the customer instead.
+  tickets of the customer instead. A message held back in place of a ticket, as its address
+  opened too many, has the customer of that ticket, and is shown as the ticket would be.
 - A limited agent registers a requester, or one more address, at a mail domain already registered on
   the customer, or passes to them the address of a requester who departed from another customer
   within the agent's access. This holds wherever an agent gives an address: on the customer's and

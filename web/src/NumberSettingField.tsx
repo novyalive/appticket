@@ -1,5 +1,5 @@
-// A retention time in months, or in days, where it is set: a sentence with the number in it and a button to save it. What
-// saving a time asks first is of whoever shows it.
+// A setting that is a number, where it is set: a sentence with the number in it and a button to save it. What saving it
+// asks first, as of a shorter retention time, is of whoever shows it.
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Problem } from './Problem'
 import { useI18n } from './i18n/context'
@@ -7,12 +7,12 @@ import { useToast } from './toastContext'
 import { useAction } from './useAction'
 import { focusFirstInput } from './useKeyboardPlace'
 
-export function RetentionTimeField({ now, shortest, longest, sentence, label, saveLabel, saved, save, reload, onChanged, onSignedOut }: {
-  /** The time there is. */
+export function NumberSettingField({ now, least, most, sentence, label, saveLabel, saved, save, reload, onChanged, onSignedOut }: {
+  /** The number there is. */
   now: number
   /** The limits that the core and its database hold. */
-  shortest: number
-  longest: number
+  least: number
+  most: number
   /** The sentence around the field. */
   sentence: (field: ReactNode) => ReactNode
   /** Of the field and of the button, for who does not see what they are in. */
@@ -20,8 +20,8 @@ export function RetentionTimeField({ now, shortest, longest, sentence, label, sa
   saveLabel: string
   /** Told once it is saved. */
   saved: string
-  /** Sets the time; false when the agent, asked to confirm it, did not. */
-  save: (time: number) => Promise<boolean>
+  /** Sets the number; false when the agent, asked to confirm it, did not. */
+  save: (number: number) => Promise<boolean>
   reload: () => Promise<unknown>
   onChanged?: () => void
   onSignedOut: () => void
@@ -29,14 +29,14 @@ export function RetentionTimeField({ now, shortest, longest, sentence, label, sa
   const { t } = useI18n()
   const action = useAction(onSignedOut)
   const toast = useToast()
-  // What was edited and not saved yet; null follows the time there is.
+  // What was edited and not saved yet; null follows the number there is.
   const [draft, setDraft] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
 
-  function edit(time: string) {
+  function edit(number: string) {
     action.clear()
     // Put back to what is set, it is no longer edited.
-    setDraft(time === String(now) ? null : time)
+    setDraft(number === String(now) ? null : number)
   }
 
   async function submit(event: FormEvent) {
@@ -49,7 +49,7 @@ export function RetentionTimeField({ now, shortest, longest, sentence, label, sa
       confirmed = await save(Number(draft))
     })
     if (!confirmed) return
-    // Also when it was refused: the time may no longer be the one shown.
+    // Also when it was refused: the number may no longer be the one shown.
     await reload()
     if (!ok) return
     setDraft(null)
@@ -64,7 +64,7 @@ export function RetentionTimeField({ now, shortest, longest, sentence, label, sa
       <form ref={form} className="setting-form" onSubmit={(event) => void submit(event)}>
         <div>
           {sentence(
-            <input type="number" required min={shortest} max={longest} step={1} inputMode="numeric" aria-label={label}
+            <input type="number" required min={least} max={most} step={1} inputMode="numeric" aria-label={label}
               readOnly={action.busy} value={draft ?? String(now)} onChange={(e) => edit(e.target.value)} />,
           )}
         </div>

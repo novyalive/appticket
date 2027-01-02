@@ -59,6 +59,7 @@ mod mail;
 mod mail_status;
 mod migrations;
 mod name_lists;
+mod new_ticket_limit;
 mod oidc;
 mod outbound;
 mod pages;

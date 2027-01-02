@@ -1,6 +1,6 @@
 // How an entry of the record says what a setting of the installation was before and after: an SLA, a topic,
-// an asset kind, the inbox time limit, the add-ons' display names and their order for live details. The core
-// gives what is new whole, and of a change only the values that changed.
+// an asset kind, the inbox time limit, how many new tickets one address opens by mail, the add-ons' display names
+// and their order for live details. The core gives what is new whole, and of a change only the values that changed.
 import type { AssetKindIcon, Priority, SecurityRecordEntry, SlaContent, SlaSettings, SlaTime } from './api/client'
 import { countryName } from './countries'
 import { languages, locales, type Locale } from './i18n/locale'
@@ -21,6 +21,7 @@ interface Values extends Partial<SlaSettings> {
   closed_days?: string[]
   times?: Times
   limit?: SlaTime | null
+  new_tickets_an_hour?: number
   names?: Partial<Record<Locale, string>>
   /** The topic it is under, by its place in the list in English; null at the top. */
   parent_path?: string | null
@@ -77,6 +78,7 @@ export function settingWords(words: Pick<I18n, 't' | 'locale'>, { category, befo
   value('deadlines_to_respect_percent', t('securityRecord.setting.toRespect'), percent)
   value('at_risk_below_percent', t('securityRecord.setting.atRisk'), percent)
   value('limit', t('securityRecord.setting.limit'), (limit) => (limit ? timeWords(limit, words) : none))
+  value('new_tickets_an_hour', t('securityRecord.setting.newTicketsAnHour'), String)
 
   for (const language of locales) {
     lines.push(...valueWords(t, t('topics.nameIn', { language: languages[language].name }), old.names?.[language], now.names?.[language]))

@@ -164,7 +164,8 @@ key](../deploy.md#the-installations-key), which the secrets of agents' apps are 
 not, what to do: whoever runs the help desk does it, on the server. The [activity record](#of-operation) tells of
 each time that reading or sending mail stopped working; **The last attempt failed** is a failure that may still
 pass. The settings themselves are on the server. The [inbox time limit](inbox.md#the-time-limit) is set here
-too.
+too, and so is how many new tickets [one address opens by mail](inbox.md#many-messages-from-one-address) within an
+hour, which only an agent with the Administrator role changes.
 
 ## Remote sessions
 
@@ -185,7 +186,7 @@ syslog server gets it, and has a **severity**, by what happened alone:
 | Category | What it has |
 |---|---|
 | **Security** | [Who signed in and who tried to](#of-security); who changed agents, roles, customer access, add-ons, how people sign in, whether there are figures per agent, whether the work on tickets is recorded, how long the record itself is kept or where it is sent; who exported data; who removed a passage from a message or a note, who anonymised a requester or a customer, and [what is anonymised by itself](personal-data.md#anonymising-by-itself) |
-| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
+| **Configuration** | [Every change to the other settings](#of-configuration): SLAs, the inbox time limit, how many new tickets one address opens by mail, topics, asset kinds, the add-ons' display names and their order for live details; and [customers, requesters, sites, assets and services](#of-customers-requesters-sites-assets-and-services), with imports |
 | **Operation** | [How the product runs](#of-operation): the core's starts, stops and upgrades, what stops working and works again, what was removed at the end of its time, the settings that are missing |
 | **Tickets** | [The work on tickets](#the-work-on-tickets), act by act, only while the help desk has it recorded: at first it has not |
 
@@ -286,6 +287,7 @@ Each change to a setting has an entry, with who made it, from where, and the val
   what changed of its coverage, its closed days and its times.
 - **The SLA settings**: the country, the time zone, the share of deadlines to respect and the threshold for
   at risk; and the **inbox time limit**.
+- **New tickets from one address**: how many one address opens by mail within an hour.
 - **Topics**: added, renamed in either language, moved, shown to requesters or hidden, retired, brought
   back. A topic is written with the ones above it, by the English names of that moment. The entry of one
   retired has the topics under it that were retired with it: the first 20, and how many they are in all.

@@ -1033,7 +1033,8 @@ pub(crate) async fn lock_for_move(
 /// closed ones included; links that do not fit the new customer are removed. Their site is one of
 /// the old customer's, so they leave it, they stop being a key requester, the assets they hold
 /// stay with the old customer without a holder, and their portal sessions end. Their tickets that
-/// are not closed lose an assignee who has no access to the new customer. The move is in the
+/// are not closed lose an assignee who has no access to the new customer. Their messages held back in the inbox in
+/// place of a ticket go to the new customer as the ticket would. The move is in the
 /// history of each of them, made by `mover`. Each takes the SLA of the new customer, or none, and the
 /// times of those that are not closed start again (`ticket_deadlines::start_again`). Called with
 /// [`lock_for_move`] held. A parent ticket stays with the help desk's own organization, so a requester
@@ -1093,6 +1094,7 @@ pub(crate) async fn move_requester(
         }
     }
     crate::tickets::unassign_without_access(tx, &tickets, mover, at).await?;
+    crate::triage::move_held_back(tx, requester, left, customer).await?;
     let went = What::RequesterMoved {
         before: left,
         after: customer,

@@ -140,8 +140,9 @@ async fn changes_to_slas_say_what_they_were_before_and_after(db: PgPool) {
     );
 }
 
-/// What the installation says for every SLA and the time within which the inbox should be sorted: only
-/// what changed of the first, and no limit before and after the second.
+/// What the installation says for every SLA, the time within which the inbox should be sorted and how many
+/// new tickets one address opens by mail: only what changed of the first, and no limit before and after the
+/// second.
 #[sqlx::test]
 async fn changes_to_the_settings_of_slas_and_of_the_inbox_say_the_values(db: PgPool) {
     let api = Client::new(&db).await;
@@ -161,6 +162,11 @@ async fn changes_to_the_settings_of_slas_and_of_the_inbox_say_the_values(db: PgP
         done(&api, "PUT", "/api/inbox-time-limit", limit.clone()).await;
     }
 
+    for limit in [20, 50, 50] {
+        let uri = "/api/admin/mail/new-ticket-limit";
+        done(&api, "PUT", uri, json!({ "limit": limit })).await;
+    }
+
     let entries = settings_changed(&api).await;
     assert_eq!(
         changes(&entries),
@@ -172,10 +178,16 @@ async fn changes_to_the_settings_of_slas_and_of_the_inbox_say_the_values(db: PgP
             ),
             ("inbox_time_limit.changed", &none, &limit),
             ("inbox_time_limit.changed", &limit, &none),
+            (
+                "new_ticket_limit.changed",
+                &json!({"new_tickets_an_hour": 20}),
+                &json!({"new_tickets_an_hour": 50})
+            ),
         ]
     );
     assert_eq!(entries[0]["concerns"], "sla_settings");
     assert_eq!(entries[1]["concerns"], "inbox_time_limit");
+    assert_eq!(entries[3]["concerns"], "new_ticket_limit");
 }
 
 /// A topic is named by its place in the list as it was, and its entries say where it was and is, by the

@@ -25,8 +25,14 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         (_, path) if path.starts_with("/api/admin/addons") => Some("manage add-ons"),
         (
             "GET",
-            "/api/admin/mail" | "/api/admin/identity-provider" | "/api/admin/installation-key",
+            "/api/admin/mail"
+            | "/api/admin/mail/new-ticket-limit"
+            | "/api/admin/identity-provider"
+            | "/api/admin/installation-key",
         ) => Some("view the state of the mail and of signing in"),
+        ("PUT", "/api/admin/mail/new-ticket-limit") => {
+            Some("change how many new tickets one address opens by mail within an hour")
+        }
         ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
         ("GET", path) if path.starts_with("/api/admin/security-record") => {
             Some("read the activity record")
@@ -82,8 +88,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 
 /// What the installation-wide functions read and change, as an agent with access to all customers
 /// reads it.
-async fn installation(admin: &Client) -> [Value; 13] {
+async fn installation(admin: &Client) -> [Value; 14] {
     [
+        admin.get("/api/admin/mail/new-ticket-limit").await,
         admin.get("/api/admin/addons").await,
         admin.get("/api/asset-kinds").await,
         admin.get("/api/topics").await,
@@ -252,6 +259,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "GET /api/admin/identity-provider",
             "GET /api/admin/installation-key",
             "GET /api/admin/mail",
+            "GET /api/admin/mail/new-ticket-limit",
             "GET /api/admin/personal-data/discarded-messages/{days}",
             "GET /api/admin/personal-data/retention",
             "GET /api/admin/personal-data/retention/{months}",
@@ -289,6 +297,7 @@ async fn a_limited_agent_is_refused_on_every_installation_wide_function(db: PgPo
             "PUT /api/admin/addons/live-details-order",
             "PUT /api/admin/addons/{name}/enabled",
             "PUT /api/admin/addons/{name}/url",
+            "PUT /api/admin/mail/new-ticket-limit",
             "PUT /api/admin/personal-data/discarded-messages",
             "PUT /api/admin/personal-data/retention",
             "PUT /api/admin/security-record/retention",

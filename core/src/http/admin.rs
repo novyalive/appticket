@@ -25,6 +25,7 @@ use crate::auth::SignedIn;
 use crate::customer_access::{CustomerAccessChange, DefaultCustomerAccess};
 use crate::faults::{self, Attempted};
 use crate::mail_status::Activity;
+use crate::new_ticket_limit;
 use crate::roles::{self, Permission, Role};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -50,6 +51,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_addon_url))
         .routes(routes!(live_details_order, set_live_details_order))
         .routes(routes!(mail_state))
+        .routes(routes!(new_ticket_limit, set_new_ticket_limit))
         .routes(routes!(identity_provider_state))
         .routes(routes!(installation_key_state))
 }
@@ -773,6 +775,56 @@ async fn identity_provider_state(
         local_sign_in: crate::local_sign_in::is_on(&state.db).await?,
         portal,
     }))
+}
+
+/// How many new tickets one address opens by mail within an hour.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewTicketLimit {
+    /// From 1 to 1000.
+    #[schema(minimum = 1, maximum = 1000)]
+    limit: i32,
+}
+
+/// How many new tickets one address opens by mail within an hour. Past it, its messages that would open one
+/// wait in the inbox instead, with `held_back`. Needs the permission to view the state of the mail.
+#[utoipa::path(get, path = "/api/admin/mail/new-ticket-limit", tag = "admin",
+    responses((status = OK, body = NewTicketLimit), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn new_ticket_limit(
+    State(state): State<AppState>,
+    agent: SignedIn,
+) -> Result<Json<NewTicketLimit>, ApiError> {
+    agent
+        .customer_access
+        .require_all("view the state of the mail and of signing in")?;
+    agent.grant.require(Permission::ViewMail)?;
+    let limit = new_ticket_limit::limit(&state.db).await?;
+    Ok(Json(NewTicketLimit { limit }))
+}
+
+/// Changes how many new tickets one address opens by mail within an hour, from the next message read on, and
+/// records it with the number before and after. Only an Administrator can. The same number as now changes
+/// nothing, and is not recorded. The messages held back until then stay in the inbox.
+#[utoipa::path(put, path = "/api/admin/mail/new-ticket-limit", tag = "admin", request_body = NewTicketLimit,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn set_new_ticket_limit(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Json(NewTicketLimit { limit }): Json<NewTicketLimit>,
+) -> Result<StatusCode, ApiError> {
+    agent
+        .customer_access
+        .require_all(new_ticket_limit::CHANGE)?;
+    agent
+        .grant
+        .require_administrator(new_ticket_limit::CHANGE)?;
+    let core = state.clone();
+    let set = state.to_its_end(async move {
+        new_ticket_limit::set_limit(&core.db, core.recording(&actor), limit).await
+    });
+    set.await??;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// How the key that encrypts the secrets of agents' apps is.

@@ -22,10 +22,24 @@ use crate::testing;
 const STEP: &str = "/api/admin/personal-data/upgrade-step";
 const DISCARDED: &str = "/api/admin/personal-data/discarded-messages";
 
+/// Today's core reads and sorts the mail of before the upgrade, and needs the columns that later migrations add: they
+/// are `there` only while it does.
+async fn todays_columns(db: &PgPool, there: bool) {
+    let change = if there {
+        "ALTER TABLE installation_settings ADD COLUMN new_tickets_per_address integer DEFAULT 20;
+         ALTER TABLE messages ADD COLUMN opened_ticket_by_itself boolean, ADD COLUMN held_for_customer_id uuid;"
+    } else {
+        "ALTER TABLE installation_settings DROP COLUMN new_tickets_per_address;
+         ALTER TABLE messages DROP COLUMN opened_ticket_by_itself, DROP COLUMN held_for_customer_id;"
+    };
+    sqlx::raw_sql(change).execute(db).await.unwrap();
+}
+
 /// An installation of before the upgrade: a closed ticket of Ada's, who departed, a ticket of Bo's still open and a
 /// message discarded, all from 2020 and with the originals of their e-mails.
 async fn of_before(db: &PgPool) -> (Desk, i64, Uuid) {
     before_the_upgrade(db, "guided step after an upgrade").await;
+    todays_columns(db, true).await;
     let mut desk = Desk::new(db).await;
     desk.marco.state.clock = clock_at("2020-01-02T09:00:00Z");
     let closed = desk.opens(ADA, "one").await;
@@ -37,6 +51,7 @@ async fn of_before(db: &PgPool) -> (Desk, i64, Uuid) {
     let stored =
         "UPDATE messages SET raw = convert_to(body_text, 'UTF8') WHERE direction = 'inbound'";
     sqlx::query(stored).execute(db).await.unwrap();
+    todays_columns(db, false).await;
     desk.goes_to("2022-01-01T09:00:00Z");
     (desk, closed, message)
 }
@@ -137,8 +152,10 @@ async fn a_customer_goes_by_hand_while_the_step_is_to_be_done(db: PgPool) {
     let (desk, closed, message) = of_before(&db).await;
     desk.closes(closed + 1).await;
     desk.offboards(desk.brightfield).await;
+    todays_columns(&db, true).await;
     let its = desk.waits_now("eve@brightfield.test", "four").await;
     desk.discards(its).await;
+    todays_columns(&db, false).await;
     sqlx::query("UPDATE messages SET raw = convert_to(body_text, 'UTF8') WHERE id = $1")
         .bind(its)
         .execute(&db)

@@ -50,6 +50,8 @@ it.each<[string, SecurityRecordEntry, string[]]>([
     { time_zone: 'Europe/Rome', at_risk_below_percent: 25 }, { time_zone: 'Europe/Lisbon', at_risk_below_percent: 0 }),
   ['Time zone: from Europe/Rome to Europe/Lisbon', 'Threshold for at risk: from 25% to 0%']],
   ['the inbox time limit removed', entry('inbox_time_limit.changed', { limit: hours(4) }, { limit: null }), ['Limit: from 4 hours to none']],
+  ['how many new tickets one address opens', entry('new_ticket_limit.changed', { new_tickets_an_hour: 20 }, { new_tickets_an_hour: 1000 }),
+    ['New tickets within an hour: from 20 to 1000']],
   ['a topic made', entry('topic.created', null,
     { names: { en: 'Unlock', it: 'Sblocco' }, parent_id: 'p', parent_path: 'Account', seen_by_requesters: true }),
   ['Name (English): Unlock', 'Name (Italiano): Sblocco', 'Under: Account', 'Visible to requesters']],

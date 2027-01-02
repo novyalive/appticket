@@ -7,6 +7,7 @@ use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::catalog::CustomerRef;
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result, rule};
@@ -23,7 +24,9 @@ macro_rules! sender_domain {
     };
 }
 
-/// The SQL expression for the customer an inbound message `m` is attributed to, for certain: its
+/// The SQL expression for the customer an inbound message `m` is attributed to, for certain: the one whose
+/// ticket it would have opened, when it was held back as its address was at the limit (`new_ticket_limit`),
+/// since whoever would see that ticket sees the message in its place; or its
 /// sender's address belongs to a departed requester or to a requester of an offboarded customer,
 /// or its domain to an offboarded customer, and nothing about the sender leads to another
 /// customer. Null for every other sender, whom only agents with access to all customers see: the
@@ -38,6 +41,7 @@ macro_rules! sender_domain {
 macro_rules! attributed_customer {
     () => {
         concat!("(SELECT CASE WHEN m.anonymised_at IS NOT NULL OR m.anonymised_customer_id IS NOT NULL THEN m.anonymised_customer_id
+                      WHEN m.held_for_customer_id IS NOT NULL THEN m.held_for_customer_id
                       WHEN (sender_requester.departed_at IS NOT NULL
                             OR sender_requester_customer.offboarded_at IS NOT NULL
                             OR sender_domain_customer.offboarded_at IS NOT NULL)
@@ -144,6 +148,26 @@ pub async fn answered_closed(
     ))
     .bind(messages)
     .bind(access.narrowing())
+    .fetch_all(db)
+    .await
+}
+
+/// A message held back in place of a ticket, as its address was at the limit (`new_ticket_limit`).
+#[derive(sqlx::FromRow)]
+pub struct HeldBack {
+    pub message: Uuid,
+    /// The customer whose ticket it would have opened, whom it is attributed to.
+    #[sqlx(flatten)]
+    pub customer: CustomerRef,
+}
+
+/// Those of `messages`, which wait in the inbox, that were held back in place of a ticket.
+pub async fn held_back(db: impl PgExecutor<'_>, messages: &[Uuid]) -> sqlx::Result<Vec<HeldBack>> {
+    sqlx::query_as(
+        "SELECT m.id AS message, c.id, c.name, c.is_help_desk FROM messages m
+         JOIN customers c ON c.id = m.held_for_customer_id WHERE m.id = ANY($1)",
+    )
+    .bind(messages)
     .fetch_all(db)
     .await
 }
@@ -435,6 +459,27 @@ pub async fn discard(
     let waiting = lock_waiting(&mut tx, message, access).await?;
     leave_inbox(&mut tx, &[waiting], Sorted::Discarded, clock.now()).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Moves to the customer `to` the messages from the addresses of `requester`, past ones included, that wait in
+/// the inbox in place of a ticket of the customer `from`: with the requester, who moves, as the tickets do.
+pub(crate) async fn move_held_back(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+    from: Uuid,
+    to: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE messages SET held_for_customer_id = $3
+         WHERE ticket_id IS NULL AND discarded_at IS NULL AND held_for_customer_id = $2
+           AND from_address IN (SELECT address FROM requester_address_periods WHERE requester_id = $1)",
+    )
+    .bind(requester)
+    .bind(from)
+    .bind(to)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
