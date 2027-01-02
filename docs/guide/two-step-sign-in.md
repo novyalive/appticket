@@ -3,9 +3,10 @@
 With two-step sign-in, your password alone does not open the help desk: each time you sign in with it, you
 also give a code that an app shows, new every 30 seconds. Whoever learns your password still does not get in.
 
-It is off until you set it up, and nobody sets it up for you. If you have lost your phone, go to [without the
-phone](#without-the-phone). You need it only if you sign in with a password of the
+It is off until you set it up, and nobody sets it up for you. You need it only if you sign in with a password of the
 help desk's: a sign-in through the identity provider asks for no code here, as the provider has its own.
+
+If you have lost your phone, go to [without the phone](#without-the-phone).
 
 ## What you need
 
@@ -48,8 +49,9 @@ While you still have the old app:
 From then on the help desk takes the codes of the new app only; until then it takes those of the old one, so that
 stopping half-way changes nothing. Remove the help desk from the old app. Your recovery codes stay as they are.
 
-Without the old app, give a recovery code in its place. If you needed another one to sign in, that makes two: with
-only one left, ask for a [reset](#without-the-phone).
+Without the old app, give a recovery code in its place: it is used up once the new app has shown a right code. If you
+needed another one to sign in, that makes two: with only one left, and signed out, ask for a
+[reset](#without-the-phone).
 
 ## Removing it
 
@@ -57,7 +59,8 @@ Press **Remove two-step sign-in** in **Your account** and give a code of the app
 password alone signs you in. To have it again, set it up anew: the app and the recovery codes of before are void.
 
 Changing app, making new recovery codes and removing two-step sign-in each end your other sessions; the one you do it in
-stays. A page left half-way has 30 minutes. A wrong code there counts as one given [when you sign in](#signing-in).
+stays. A page left half-way has 30 minutes, and a recovery code given to begin is then still yours. A wrong code given
+to ask for a change counts as one given [when you sign in](#signing-in); one of the new app does not.
 
 ## Without the phone
 
@@ -111,6 +114,6 @@ key](../deploy.md#the-installations-key). Until they do, nobody can set up two-s
 key was lost and another has taken its place, **Your account** says that the codes of your app are no longer taken: press
 **Change app or phone** there and give a recovery code.
 
-Each wrong code given after your right password, or in your account, is in the [activity
+Each wrong code given after your right password, or to ask for a change in your account, is in the [activity
 record](administration.md#of-security), with the address it came from. If you think that somebody else knows your
 password, change it, and ask an Administrator, or whoever else may read the record, to look there.

@@ -435,7 +435,7 @@ pub async fn forget_ended_every(db: PgPool, limits: SessionLimits, every: std::t
         forget_ended_sessions(&db, &limits).await;
         sign_in_under_way::forget_ended(&db, limits.now()).await;
         known_browsers::forget_ended(&db, limits.now()).await;
-        two_step_sign_in::forget_ended_setups(&db, limits.now()).await;
+        two_step_sign_in::forget_ended_changes(&db, limits.now()).await;
         crate::portal::forget_ended_links(&db, limits.now()).await;
         tokio::time::sleep(every).await;
     }

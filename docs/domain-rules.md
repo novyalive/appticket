@@ -332,13 +332,15 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   they had begun of these; the session it is made in stays, and so do the known browsers.
 - The app there is works until the other one has shown a right code, which puts it in its place at once; the recovery
   codes stay as they are. New recovery codes void all those before when the agent confirms that they have them, and
-  until then the ones before hold, so that none is without. Both have 30 minutes, as setting up has, and are of the
-  session they began in.
+  until then the ones before hold. A recovery code given to begin either is used up when the change is made, and by one
+  change alone: left half-way it stays the agent's, so that none is without. Both have 30 minutes, as setting up has,
+  and are of the session they began in.
 - An agent who manages agents resets a colleague's two-step sign-in by the rules for acting on an agent, and nobody their
   own; the command line resets anyone's, and says when there is none. A reset takes away the app and the recovery codes,
-  ends the agent's sessions, their sign-ins under way and their known browsers, and leaves the password, which is enough
-  from then on, until they set it up again. It needs no installation's key. Only who manages agents reads which agents
-  have two-step sign-in.
+  ends the agent's sessions, their sign-ins under way, the tries at these and their known browsers, and leaves the
+  password, which is enough from then on for who has one, until they set it up again. It needs no installation's key.
+  In the list of agents only who manages agents reads which have two-step sign-in; the activity record, for whoever
+  may read it, has when it was set up, changed or taken away.
 - The app's codes are those of RFC 6238 with HMAC-SHA-1, 6 digits and steps of 30 seconds, by the core's clock. The
   code of the current step is taken, and that of the step before or after; each once, and none older than the last
   taken, the one that proved the app included. Of two requests at once with the same code one is taken.
@@ -347,11 +349,12 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - With its key the app is given the name of the help desk and the agent's e-mail address, no longer than these limits,
   cut at a whole character, so that they always fit the code to scan: the name 40 characters, and 120 as a web address
   writes it, where a letter other than a to z takes from 6 to 12; the e-mail address 362, written so too.
-- A wrong code, at a sign-in or for a change of two-step sign-in, is a failed sign-in of the agent's account, in the
-  count of the browser it comes from, and of the address, and is held back by the limits below as a password is: past
-  them the right one is refused too, without being checked, and counts as none of the 20 tries, which are of the sign-ins
-  under way alone. A right one for a change clears the account's failures of that count, as the current password does
-  when it is changed.
+- A wrong code, at a sign-in or to ask for a change of two-step sign-in, is a failed sign-in of the agent's account,
+  in the count of the browser it comes from, and of the address, and is held back by the limits below as a password
+  is: past them the right one is refused too, without being checked, and counts as none of the 20 tries, which are of
+  the sign-ins under way alone. A right one that removes it clears the account's failures of that count, as the
+  current password does when it is changed; one that only begins a change clears none. A wrong code of an app being
+  set up, or moved to, is none: the agent has its key already.
 - The app's key is encrypted with the installation's key, and a recovery code is kept only as a hash. While the core has
   not the key that the app's was encrypted with, the app's codes are refused, saying so, which is no failure and none
   of the 20 tries; a recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up, or

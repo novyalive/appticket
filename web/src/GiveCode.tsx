@@ -1,7 +1,7 @@
 // The step of a sign-in of an agent who has two-step sign-in: the password was right, and a code of their
 // authenticator app, or one of their recovery codes, is asked for.
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { giveCode, Refused, type CodeTaken } from './api/client'
+import { useEffect, useId, useRef, type FormEvent } from 'react'
+import { giveCode, type CodeTaken } from './api/client'
 import { CodeField } from './CodeField'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
@@ -9,6 +9,7 @@ import { NoAppCodes } from './NoAppCodes'
 import { StepProblem } from './StepProblem'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { useAction } from './useAction'
+import { useCodeField } from './useCodeField'
 import { WaitingButton } from './WaitingButton'
 
 export function GiveCode({ email, onDone, onEnded, onBack }: {
@@ -22,21 +23,16 @@ export function GiveCode({ email, onDone, onEnded, onBack }: {
 }) {
   const { t } = useI18n()
   const action = useAction(onEnded)
-  const [recovery, setRecovery] = useState(false)
-  const [code, setCode] = useState('')
+  const { field, recovery, code, wrongRecovery, switchKind, typeAgain } = useCodeField(action)
   const id = useId()
-  const field = useRef<HTMLInputElement>(null)
 
   // The page before had the keyboard, and is gone; what is asked now is read out with the field.
-  useEffect(() => field.current?.focus(), [recovery])
+  useEffect(() => field.ref.current?.focus(), [field.ref])
 
   function submit(event: FormEvent) {
     event.preventDefault()
     void action.run(async () => onDone(await giveCode(code))).then((ok) => {
-      if (ok) return
-      // The next one is typed in its place.
-      field.current?.focus()
-      field.current?.select()
+      if (!ok) typeAgain()
     })
   }
 
@@ -48,16 +44,12 @@ export function GiveCode({ email, onDone, onEnded, onBack }: {
         {t('signIn.email')}
         <input type="email" autoComplete="username" readOnly value={email} />
       </label>
-      <CodeField ref={field} recovery={recovery} code={code} onCode={setCode} describedBy={`${id}-what`} />
-      {recovery && action.error instanceof Refused && action.error.code === 'wrong_code'
+      <CodeField {...field} describedBy={`${id}-what`} />
+      {wrongRecovery
         ? <p className="error" role="alert">{t('signIn.code.wrongRecovery')}</p>
         : <StepProblem error={action.error} />}
       <WaitingButton type="submit" busy={action.busy}>{t('signIn.submit')}</WaitingButton>
-      <button type="button" className="quiet" onClick={() => {
-        setRecovery(!recovery)
-        setCode('')
-        action.clear()
-      }}>
+      <button type="button" className="quiet" onClick={switchKind}>
         {t(recovery ? 'signIn.code.useApp' : 'signIn.code.useRecovery')}
       </button>
       <button type="button" className="quiet" onClick={onBack}>{t('signIn.choose.back')}</button>

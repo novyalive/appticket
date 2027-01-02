@@ -299,12 +299,17 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
             ("addon_runs", &["address"]),
             (
                 "agent_app_setups",
-                &["session_token_hash", "app_key", "recovery_code_hashes"],
+                &[
+                    "session_token_hash",
+                    "app_key",
+                    "recovery_code_hashes",
+                    "given_code_hash",
+                ],
             ),
             ("agent_known_browsers", &["mark_hash"]),
             (
                 "agent_new_recovery_codes",
-                &["session_token_hash", "code_hashes"],
+                &["session_token_hash", "code_hashes", "given_code_hash"],
             ),
             ("agent_recovery_codes", &["code_hash"]),
             ("agent_sign_in_methods", &["method", "app_key"]),

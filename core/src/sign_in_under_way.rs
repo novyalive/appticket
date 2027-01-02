@@ -15,7 +15,7 @@ use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
 use crate::passwords::{Owner, Turn};
 use crate::security_record::{self, Recording, SignInMethod, Written};
-use crate::two_step_sign_in;
+use crate::two_step_sign_in::{self, Asked};
 
 /// Name of the cookie that carries the token of a sign-in under way.
 pub const COOKIE: &str = "hd_sign_in";
@@ -289,8 +289,12 @@ pub async fn give_code(
     let held = hold(&mut tx, agent, token, SignInStep::GiveCode, now).await?;
     let taken = {
         let by = &recording.by.as_agent(agent);
-        let recording = Recording { by, ..recording };
-        two_step_sign_in::take_code(&mut tx, recording, key, agent, code, now).await?
+        let asked = Asked {
+            recording: Recording { by, ..recording },
+            key,
+            now,
+        };
+        two_step_sign_in::take_code(&mut tx, asked, agent, code).await?
     };
     let Some(taken) = taken else {
         return Ok(None);

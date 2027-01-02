@@ -1916,6 +1916,7 @@ export interface Messages {
   "twoStep.change.removeWhat": { plural: false; placeholders: never; tags: never }
   "twoStep.change.withApp": { plural: false; placeholders: never; tags: never }
   "twoStep.change.withRecovery": { plural: false; placeholders: never; tags: never }
+  "twoStep.change.withRecoveryToBegin": { plural: false; placeholders: never; tags: never }
   "twoStep.keyNotWorkingOn": { plural: false; placeholders: never; tags: never }
   "twoStep.keyNotWorkingNoneLeft": { plural: false; placeholders: never; tags: never }
   "twoStep.keyNotWorkingOff": { plural: false; placeholders: never; tags: never }
@@ -2559,9 +2560,11 @@ export interface Messages {
   "agents.confirmRemovePassword": { plural: false; placeholders: "name"; tags: never }
   "agents.confirmUnlink": { plural: false; placeholders: "name"; tags: never }
   "agents.confirmResetTwoStep": { plural: false; placeholders: "name"; tags: never }
+  "agents.confirmResetTwoStepNoPassword": { plural: false; placeholders: "name"; tags: never }
   "agents.passwordRemoved": { plural: false; placeholders: "name"; tags: never }
   "agents.unlinked": { plural: false; placeholders: "name"; tags: never }
   "agents.twoStepReset": { plural: false; placeholders: "name"; tags: never }
+  "agents.twoStepResetNoPassword": { plural: false; placeholders: "name"; tags: never }
   "agents.customerAccess": { plural: false; placeholders: never; tags: never }
   "agents.customerAccessOf": { plural: false; placeholders: "name"; tags: never }
   "agents.allCustomers": { plural: false; placeholders: never; tags: never }

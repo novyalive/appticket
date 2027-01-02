@@ -65,7 +65,8 @@ pub enum Checked<T> {
     /// The password was right, and the code given after it is wrong: a failure as well.
     WrongCode,
     /// The password is right, but the sign-in has steps left: no failure, and nothing that clears those
-    /// there, which the last step does ([`SignInLimits::clear_failures_in_unknown_browsers`]).
+    /// there, which the last step does ([`SignInLimits::clear_failures_in_unknown_browsers`]). So it is for the
+    /// code that begins a change of two-step sign-in, whose last step clears none.
     StepsLeft(T),
     /// All that was asked for is done.
     Completed(T),

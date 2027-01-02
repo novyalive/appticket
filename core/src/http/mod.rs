@@ -1307,9 +1307,11 @@ pub enum ProblemCode {
     TwoStepNotOn,
     /// Two-step sign-in set up, or moved to another app, while the core has not the installation's key.
     InstallationKeyNotWorking,
-    /// An app being set up that is no longer there: its time has passed, or another was begun after it.
+    /// An app being set up that is no longer there: its time has passed, another was begun after it, or the recovery
+    /// code given for it was used since.
     AppSetupEnded,
-    /// Recovery codes just made that are no longer there, for the same reasons: those before them hold.
+    /// Recovery codes just made that are no longer there, for the same reasons: those before them that
+    /// were not used hold.
     RecoveryCodesEnded,
     /// A code that the app does not show now, or that was taken already, or no recovery code left.
     WrongCode,

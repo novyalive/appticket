@@ -72,8 +72,8 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &["DELETE /api/session/under-way"],
     ),
     (
-        "what comes before an app or recovery codes take effect: nothing asks for them yet. A recovery code given \
-         for it has its entry: `the_record_tells_who_changed_it`",
+        "what comes before an app or recovery codes take effect: nothing asks for them yet, and a recovery code \
+         given for it is used up, with its entry, when they do",
         &[
             "POST /api/session/two-step-sign-in/move",
             "POST /api/session/two-step-sign-in/recovery-codes",
@@ -570,7 +570,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                 "POST /api/session/two-step-sign-in/move/{id}/code",
                 moving.uri.clone(),
                 Some(json!({"code": moving.code})),
-                &["agent.two_step_app_changed"],
+                &["agent.recovery_code_used", "agent.two_step_app_changed"],
             )
         }),
         once(Change {
@@ -579,7 +579,7 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                 "POST /api/session/two-step-sign-in/recovery-codes/{id}/confirmation",
                 making.uri.clone(),
                 None,
-                &["agent.recovery_codes_made"],
+                &["agent.recovery_code_used", "agent.recovery_codes_made"],
             )
         }),
         once(Change {

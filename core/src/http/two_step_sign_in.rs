@@ -19,9 +19,8 @@ use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem, marks_of, refused_or_internal};
 use crate::actor::Actor;
 use crate::auth::SignedIn;
-use crate::security_record::Recording;
-use crate::sign_in_limits::Checked;
-use crate::two_step_sign_in::{self, TwoStepRefused};
+use crate::sign_in_limits::{Attempt, Checked};
+use crate::two_step_sign_in::{self, Asked, TwoStepRefused};
 
 /// For the answers that show what is not shown again: no cache keeps them.
 const SHOWN_ONCE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
@@ -128,26 +127,41 @@ async fn begin_setup(
     let marks = marks_of(&jar);
     let attempt = state.attempt(&actor, &agent.email, &marks, address);
     let (attempt, turn) = attempt.await?;
+    let (core, by) = (state.clone(), actor.clone());
+    let begun = checked(&state, actor, attempt, async move {
+        let begun = two_step_sign_in::begin(&core.db, turn, asked(&core, &by), &current_password);
+        Ok((begun.await?).map_or(Checked::Wrong, Checked::Completed))
+    });
+    let setup = (begun.await?)
+        .ok_or_else(|| ApiError::Forbidden("the current password is wrong".into()))?;
+    Ok((SHOWN_ONCE, Json(TwoStepSetup::from(setup))))
+}
+
+/// What the agent of `actor` asks now of their two-step sign-in.
+fn asked<'a>(state: &'a AppState, actor: &'a Actor) -> Asked<'a> {
+    Asked {
+        recording: state.recording(actor),
+        key: &state.installation_key,
+        now: state.session_limits.now(),
+    }
+}
+
+/// Brings `check` to its end, and `attempt` with it, which counts as a failure by what it says: what was asked for, or
+/// none when the password or the code was wrong.
+async fn checked<T: Send + 'static>(
+    state: &AppState,
+    actor: Actor,
+    attempt: Attempt,
+    check: impl Future<Output = crate::error::Result<Checked<T>>> + Send + 'static,
+) -> Result<Option<T>, ApiError> {
     let core = state.clone();
-    let begun = state.to_its_end(async move {
-        let recording = core.recording(&actor);
-        let (key, now) = (&core.installation_key, core.session_limits.now());
-        let check = async {
-            let password = &current_password;
-            two_step_sign_in::begin(&core.db, turn, recording, key, password, now)
-                .await
-                .map(|begun| begun.map_or(Checked::Wrong, Checked::Completed))
-                .map_err(anyhow::Error::msg)
-        };
+    let concluded = state.to_its_end(async move {
+        let check = async { check.await.map_err(anyhow::Error::msg) };
         core.sign_in_limits
-            .conclude(&core.db, recording, attempt, check)
+            .conclude(&core.db, core.recording(&actor), attempt, check)
             .await
     });
-    match begun.await? {
-        Ok(Some(setup)) => Ok((SHOWN_ONCE, Json(TwoStepSetup::from(setup)))),
-        Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
-        Err(error) => Err(refused_or_internal(error)),
-    }
+    concluded.await?.map_err(refused_or_internal)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -177,9 +191,8 @@ async fn prove_app(
     Path(id): Path<Uuid>,
     Json(AppCode { code }): Json<AppCode>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let (key, now) = (&state.installation_key, state.session_limits.now());
-    let recording = state.recording(&actor);
-    let recovery_codes = two_step_sign_in::prove(&state.db, recording, key, id, &code, now).await?;
+    let recovery_codes =
+        two_step_sign_in::prove(&state.db, asked(&state, &actor), id, &code).await?;
     Ok((SHOWN_ONCE, Json(RecoveryCodes { recovery_codes })))
 }
 
@@ -196,9 +209,7 @@ async fn confirm_setup(
     ActingAgent { actor, .. }: ActingAgent,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let (key, now) = (&state.installation_key, state.session_limits.now());
-    let recording = state.recording(&actor);
-    two_step_sign_in::confirm(&state.db, recording, key, id, now).await?;
+    two_step_sign_in::confirm(&state.db, asked(&state, &actor), id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -218,14 +229,17 @@ struct AskedWithCode {
 }
 
 impl AskedWithCode {
-    fn recording(&self) -> Recording<'_> {
-        self.core.recording(&self.actor)
+    fn asked(&self) -> Asked<'_> {
+        Asked {
+            now: self.at,
+            ..asked(&self.core, &self.actor)
+        }
     }
 }
 
-/// Makes `change`, which takes `code` or answers none when it is wrong. A wrong one is a failed sign-in of the
-/// agent's account and from the address, as a wrong current password is, under the same limits; a right one clears
-/// the account's failures in that browser.
+/// Makes or begins `change` with `code`. A wrong one is a failed sign-in of the agent's account and from the address,
+/// as a wrong current password is, under the same limits. A right one clears the account's failures in that browser
+/// only when it makes the change: one that begins it has steps left, and a recovery code is not used up by it.
 async fn with_code<T, F>(
     state: &AppState,
     ActingAgent { agent, actor }: ActingAgent,
@@ -236,7 +250,7 @@ async fn with_code<T, F>(
 ) -> Result<T, ApiError>
 where
     T: Send + 'static,
-    F: Future<Output = crate::error::Result<Option<T>>> + Send,
+    F: Future<Output = crate::error::Result<Checked<T>>> + Send,
 {
     let at = state.session_limits.now();
     let key = &state.installation_key;
@@ -245,33 +259,20 @@ where
     let marks = marks_of(jar);
     let attempt = state.count_attempt(&actor, &agent.email, &marks, address);
     let attempt = attempt.await?;
-    let core = state.clone();
-    let changed = state.to_its_end(async move {
-        let asked = AskedWithCode {
-            core: core.clone(),
-            actor: actor.clone(),
-            code,
-            at,
-        };
-        let check = async {
-            (change(asked).await)
-                .map(|changed| changed.map_or(Checked::WrongCode, Checked::Completed))
-                .map_err(anyhow::Error::msg)
-        };
-        core.sign_in_limits
-            .conclude(&core.db, core.recording(&actor), attempt, check)
-            .await
-    });
-    match changed.await? {
-        Ok(Some(changed)) => Ok(changed),
-        Ok(None) => Err(ApiError::TwoStep(TwoStepRefused::WrongCode)),
-        Err(error) => Err(refused_or_internal(error)),
-    }
+    let with_it = AskedWithCode {
+        core: state.clone(),
+        actor: actor.clone(),
+        code,
+        at,
+    };
+    let changed = checked(state, actor, attempt, async move { change(with_it).await });
+    (changed.await?).ok_or(ApiError::TwoStep(TwoStepRefused::WrongCode))
 }
 
 /// Begins to move the signed-in agent to another authenticator app, as on a new phone, with a code of the one they
 /// have or a recovery code: an app to add to, as when setting it up. The one they have works until a code of the
-/// other proves it, which has 30 minutes. One begun before in the same session ends.
+/// other proves it, which has 30 minutes. One begun before in the same session ends. A recovery code is used up only
+/// when the move is made, and no longer serves for it if it was used elsewhere meanwhile.
 ///
 /// A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, and
 /// failed sign-ins count here: past the limits it is refused for a while (429, `Retry-After` says how long)
@@ -292,9 +293,9 @@ async fn begin_move(
     Json(CodeForChange { code }): Json<CodeForChange>,
 ) -> Result<impl IntoResponse, ApiError> {
     two_step_sign_in::require_can_set_up(&state.db, &state.installation_key).await?;
-    let begun = with_code(&state, acting, address, &jar, code, |asked| async move {
-        let (db, key) = (&asked.core.db, &asked.core.installation_key);
-        two_step_sign_in::begin_move(db, asked.recording(), key, &asked.code, asked.at).await
+    let begun = with_code(&state, acting, address, &jar, code, |it| async move {
+        let begun = two_step_sign_in::begin_move(&it.core.db, it.asked(), &it.code).await?;
+        Ok(begun.map_or(Checked::WrongCode, Checked::StepsLeft))
     });
     Ok((SHOWN_ONCE, Json(TwoStepSetup::from(begun.await?))))
 }
@@ -315,9 +316,7 @@ async fn finish_move(
     Path(id): Path<Uuid>,
     Json(AppCode { code }): Json<AppCode>,
 ) -> Result<StatusCode, ApiError> {
-    let (key, now) = (&state.installation_key, state.session_limits.now());
-    let recording = state.recording(&actor);
-    two_step_sign_in::finish_move(&state.db, recording, key, id, &code, now).await?;
+    two_step_sign_in::finish_move(&state.db, asked(&state, &actor), id, &code).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -348,10 +347,9 @@ async fn make_recovery_codes(
     jar: CookieJar,
     Json(CodeForChange { code }): Json<CodeForChange>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let made = with_code(&state, acting, address, &jar, code, |asked| async move {
-        let (db, key) = (&asked.core.db, &asked.core.installation_key);
-        two_step_sign_in::make_recovery_codes(db, asked.recording(), key, &asked.code, asked.at)
-            .await
+    let made = with_code(&state, acting, address, &jar, code, |it| async move {
+        let made = two_step_sign_in::make_recovery_codes(&it.core.db, it.asked(), &it.code).await?;
+        Ok(made.map_or(Checked::WrongCode, Checked::StepsLeft))
     });
     let two_step_sign_in::NewRecoveryCodes { id, codes } = made.await?;
     let made = NewRecoveryCodes {
@@ -364,7 +362,8 @@ async fn make_recovery_codes(
 /// Puts the recovery codes just made in the place of those the signed-in agent had, all of which are void from then
 /// on: the agent says with it that they have the new ones. Their other sessions end; this one stays.
 ///
-/// Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes or when others were made.
+/// Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes, when others were
+/// made or when the recovery code given for them was used since.
 #[utoipa::path(post, path = "/api/session/two-step-sign-in/recovery-codes/{id}/confirmation", tag = "session",
     params(("id" = Uuid, Path)),
     responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
@@ -397,9 +396,9 @@ async fn remove(
     jar: CookieJar,
     Json(CodeForChange { code }): Json<CodeForChange>,
 ) -> Result<StatusCode, ApiError> {
-    let removed = with_code(&state, acting, address, &jar, code, |asked| async move {
-        let (db, key) = (&asked.core.db, &asked.core.installation_key);
-        two_step_sign_in::remove(db, asked.recording(), key, &asked.code, asked.at).await
+    let removed = with_code(&state, acting, address, &jar, code, |it| async move {
+        let removed = two_step_sign_in::remove(&it.core.db, it.asked(), &it.code).await?;
+        Ok(removed.map_or(Checked::WrongCode, Checked::Completed))
     });
     removed.await?;
     Ok(StatusCode::NO_CONTENT)
