@@ -662,6 +662,11 @@ const MAIL_IS_SENT: &str = "this help desk sends mail: send the solution to the 
 #[derive(Debug)]
 pub enum ApiError {
     Unauthorized,
+    /// A call with an add-on's token that ended.
+    AddonTokenEnded {
+        addon: String,
+        ended_at: time::OffsetDateTime,
+    },
     /// The request itself is malformed; the text says how.
     BadRequest(String),
     NotFound(&'static str),
@@ -754,6 +759,17 @@ impl IntoResponse for ApiError {
         let mut field = None;
         let (status, error) = match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "not signed in".to_owned()),
+            ApiError::AddonTokenEnded { addon, ended_at } => {
+                code = Some(ProblemCode::AddonTokenEnded);
+                let ended_at = crate::addons::token::in_words(ended_at);
+                (
+                    StatusCode::UNAUTHORIZED,
+                    format!(
+                        "the add-on's token ended at {ended_at}: `hd addon new-token {addon}` makes a new \
+                         one, with a new event secret, and the add-on needs both"
+                    ),
+                )
+            }
             ApiError::BadRequest(why) => (StatusCode::BAD_REQUEST, why),
             ApiError::NotFound(what) => (StatusCode::NOT_FOUND, format!("{what} not found")),
             ApiError::Conflict(why) => (StatusCode::CONFLICT, why),
@@ -1289,6 +1305,8 @@ pub enum ProblemCode {
     WhatIfTooLong,
     /// A syslog server to be tried while others are.
     TooManySyslogTries,
+    /// A call of an add-on with its own token, which has ended.
+    AddonTokenEnded,
 }
 
 /// The header with which the UI says that a request is one it makes on its own, such as a

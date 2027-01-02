@@ -252,6 +252,7 @@ mod tests {
             "http://127.0.0.1:9",
             &[],
             &[crate::addons::TICKETS_WRITE.into()],
+            None,
         )
         .await
         .unwrap()

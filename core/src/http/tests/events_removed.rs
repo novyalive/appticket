@@ -104,7 +104,7 @@ impl Taker {
         );
         let url = testing::serve(app).await;
         let kinds: Vec<String> = kinds.iter().map(|&kind| kind.into()).collect();
-        crate::addons::register(db, Recording::command_line(), name, &url, &kinds, &[])
+        crate::addons::register(db, Recording::command_line(), name, &url, &kinds, &[], None)
             .await
             .unwrap();
         taker

@@ -484,7 +484,8 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the provider gives another name or address, from the address of the sign-in.
 - Every change to add-ons and to how people sign in has an entry too, and so has figures per agent
   turned on or off, beside its own record (see Statistics). For add-ons: registered, switched on or
-  off, given another URL, issued a new token and event secret. For how people sign in: local sign-in
+  off, given another URL, issued a new token and event secret, and a token that has ended, which the core records
+  once, by itself, also when the add-on does not call. For how people sign in: local sign-in
   and the portal's e-mail link switched on or off.
 - The core itself never switches local sign-in or the e-mail link. When it starts while one is
   off, it ends the sessions still open that were opened that way: the entry says that the core did it
@@ -562,7 +563,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   those under it that were retired with it, the first 20 of the list, and how many they are in all. An entry
   of a password says only whether the agent had one before and after, and one of an identity which identity
   providers the agent is linked to, by issuer, without the provider's identifier of the person. A new token
-  and a new event secret are only said to be issued. An add-on's URL is there without the user name, password,
+  and a new event secret are only said to be issued, with the token's end if it has one. An add-on's URL is there without the user name, password,
   query and fragment it may hold: when only those change, the entry has the same URL before and after. Nothing
   is there of one with an `@` after its host, where a part of a password written wrong may be; the core takes
   no such URL.
@@ -1819,6 +1820,15 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   before the rule keep their names.
 - The core calls an add-on only at the URL it is registered at: it follows no redirect, and an event
   answered with one is not delivered.
+- An add-on's token has no end unless one is given when it is made, later than that moment. From its end on the
+  add-on is refused as with a wrong token, but the core says to it, and to nobody else, that its token has ended, so
+  that its own log says so. Nothing else changes: its events go on going to it until somebody switches it off.
+- The core keeps when a token was made and the hour in which it was last used, a refused call aside. Of a token from
+  before the upgrade that began to keep them, the age counts from that upgrade and Administration says so; it has no
+  end. Administration points out a token from 12 months after it was made, by the calendar in UTC, from 14 days before
+  its end, and from its end on. Of two reasons it gives the nearer: the end before the age.
+- A new token replaces the one before at once, with an end of its own or none, and is counted anew. No page and no
+  route makes one: the command line does.
 - The core stores an event only for the add-ons that receive its kind when it is made, those switched
   off included: with none, nothing of it is stored, and an add-on registered later gets nothing from
   before. It removes the event once it is delivered to all of them.

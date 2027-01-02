@@ -389,6 +389,7 @@ async fn an_addon_built_on_the_sdk_supplies_hardware_uuids_and_reads_back_what_t
         "http://127.0.0.1:9",
         &[],
         &scopes,
+        None,
     )
     .await
     .unwrap();

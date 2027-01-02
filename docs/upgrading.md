@@ -157,6 +157,11 @@ the one before may not run on the database they leave: going back then means res
   on: it stops until then. In a new installation both are on from the start. A backup of this one restored there
   brings its own settings with it. If you load only its data, nothing is anonymised until somebody confirms it in
   Administration. `hd personal-data retention` says how it is set.
+- Administration says when each [add-on's token](guide/administration.md#an-add-ons-token) was made and last used, and
+  points out one that is 12 months old. Of the tokens there already nobody kept when they were made: their age counts
+  from the upgrade, and the page says so. None of them ends, and the add-ons go on working as they are. Who wants a
+  token with an end, such as for a trial, gives `--token-ends` to `hd addon add` or `hd addon new-token`. The end
+  of a token is in the activity record.
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
@@ -244,8 +249,12 @@ below before that too.
   for it have `made_by` of the `kind` `nobody` on that change of state in `GET /api/tickets/{number}/history`, where
   until now only a change of assignee could have it, and no `ticket.state_changed` is sent for them.
 - `GET /api/admin/addons` also gives, for each add-on, `ended_undelivered`, how many events ended undelivered,
-  and `ended_undelivered_since`, null while there is none; and `not_answering_since`, null while the add-on
-  answers.
+  and `ended_undelivered_since`, null while there is none; `not_answering_since`, null while the add-on
+  answers; and `token`, with `made_at`, `made_before_upgrade`, `last_used_at`, `ends_at` and `notice` (`old`,
+  `ends_soon`, `ended` or null).
+- A call of an add-on whose token ended is refused (401) as one with a wrong token, and has the `code`
+  `addon_token_ended`. `hd addon add` and `hd addon new-token` print the line `token ends:` after those there were,
+  only for a token that is given an end.
 - The messages of a ticket and of the inbox also give `text_not_kept`, null but for a received e-mail whose text
   was not kept: `{"why": "too_large", "size": 32925286}`, with its size in bytes, `{"why": "not_given"}` or
   `{"why": "unreadable"}`. Of the e-mails received from now on, the text in its place, in English, no longer says

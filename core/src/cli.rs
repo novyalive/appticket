@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use clap::Subcommand;
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::addons::token::parse_end;
 use crate::agents;
 use crate::anonymising::Confirmed;
 use crate::anonymising::repeated::{self, Outcome, Whom};
@@ -1198,6 +1200,10 @@ pub enum AddonCommand {
         /// Something the add-on's token may do; repeat for several.
         #[arg(long = "scope")]
         scopes: Vec<String>,
+        /// When the token ends, with the difference from UTC, such as 2027-06-30T18:00:00+02:00, or
+        /// 2027-06-30T16:00:00Z for a time in UTC: from then on it is refused [default: it has no end].
+        #[arg(long, value_name = "WHEN", value_parser = parse_end)]
+        token_ends: Option<OffsetDateTime>,
     },
     /// List add-ons with their undelivered events.
     List,
@@ -1215,15 +1221,25 @@ pub enum AddonCommand {
     /// Issue an add-on a new token and event secret, printed once as `add` prints them: the old
     /// token is refused from then on, and its undelivered events, retried at once, go out signed
     /// with the new event secret. Disable the add-on first, and enable it once it has them.
-    NewToken { name: String },
+    NewToken {
+        name: String,
+        /// When the new token ends, with the difference from UTC, such as 2027-06-30T18:00:00+02:00, or
+        /// 2027-06-30T16:00:00Z for a time in UTC: from then on it is refused [default: it has no end, also
+        /// if the old one had].
+        #[arg(long, value_name = "WHEN", value_parser = parse_end)]
+        token_ends: Option<OffsetDateTime>,
+    },
 }
 
 /// The add-on's id, token and event secret, one per line: the lines the guides read the token and
-/// event secret from, the same after `add` and `new-token`.
-fn print_credentials(credentials: &crate::addons::Registered) {
+/// event secret from, the same after `add` and `new-token`. Then the token's end, if it has one.
+fn print_credentials(credentials: &crate::addons::Registered, token_ends: Option<OffsetDateTime>) {
     println!("{}", credentials.id);
     println!("token: {}", credentials.token);
     println!("event secret: {}", credentials.event_secret);
+    if let Some(end) = token_ends {
+        println!("token ends: {}", crate::addons::token::in_words(end));
+    }
 }
 
 pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
@@ -1245,14 +1261,19 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
             url,
             events,
             scopes,
+            token_ends,
         } => {
-            let added = crate::addons::register(db, recording, &name, &url, &events, &scopes)
-                .await
-                .map_err(fail)?;
-            print_credentials(&added);
+            let added =
+                crate::addons::register(db, recording, &name, &url, &events, &scopes, token_ends)
+                    .await
+                    .map_err(fail)?;
+            print_credentials(&added, token_ends);
         }
         AddonCommand::List => {
-            for a in crate::addons::list(db).await.map_err(fail)? {
+            for a in crate::addons::list(db, recording.clock.now())
+                .await
+                .map_err(fail)?
+            {
                 println!(
                     "{}  {}  {}  events: {}  scopes: {}  undelivered: {}",
                     a.name,
@@ -1273,11 +1294,11 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
         AddonCommand::SetUrl { name, url } => crate::addons::set_url(db, recording, &name, &url)
             .await
             .map_err(unknown(&name))?,
-        AddonCommand::NewToken { name } => {
-            let issued = crate::addons::new_token(db, recording, &name)
+        AddonCommand::NewToken { name, token_ends } => {
+            let issued = crate::addons::new_token(db, recording, &name, token_ends)
                 .await
                 .map_err(unknown(&name))?;
-            print_credentials(&issued);
+            print_credentials(&issued, token_ends);
         }
     }
     Ok(())

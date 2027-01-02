@@ -77,6 +77,7 @@ async fn an_event_answered_with_a_redirect_is_not_delivered_and_is_retried(db: P
         &url,
         &[TICKET_OPENED.into()],
         &[],
+        None,
     )
     .await
     .unwrap();

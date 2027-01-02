@@ -911,6 +911,7 @@ async fn an_addon_built_on_the_sdk_reads_a_proposal_by_hardware_uuid(db: PgPool)
         "http://127.0.0.1:9",
         &[],
         &[CATALOG_WRITE.to_owned()],
+        None,
     )
     .await
     .unwrap();

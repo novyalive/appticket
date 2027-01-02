@@ -203,10 +203,15 @@ pub enum Kind {
     #[serde(rename = "addon.url_changed")]
     #[sqlx(rename = "addon.url_changed")]
     AddonUrlChanged,
-    /// An add-on was issued a new token and a new event secret, in the place of those it had.
+    /// An add-on was issued a new token and a new event secret, in the place of those it had. `after` has the
+    /// token's end in `token_ends_at`, if it has one, and so has the entry of an add-on registered.
     #[serde(rename = "addon.secrets_issued")]
     #[sqlx(rename = "addon.secrets_issued")]
     AddonSecretsIssued,
+    /// An add-on's token reached the end it was given, which `after` has in `token_ends_at`, and is refused.
+    #[serde(rename = "addon.token_ended")]
+    #[sqlx(rename = "addon.token_ended")]
+    AddonTokenEnded,
     /// Local sign-in was switched on.
     #[serde(rename = "local_sign_in.switched_on")]
     #[sqlx(rename = "local_sign_in.switched_on")]
@@ -799,11 +804,13 @@ pub enum What<'a> {
         before: DefaultCustomerAccess,
         after: DefaultCustomerAccess,
     },
-    /// An add-on registered, switched on, with the event kinds it receives and what its token may do.
+    /// An add-on registered, switched on, with the event kinds it receives, what its token may do and the
+    /// token's end, if it has one.
     AddonRegistered {
         url: &'a str,
         events: &'a [String],
         scopes: &'a [String],
+        token_ends_at: Option<OffsetDateTime>,
     },
     AddonSwitched {
         on: bool,
@@ -812,7 +819,12 @@ pub enum What<'a> {
         before: &'a str,
         after: &'a str,
     },
-    AddonSecretsIssued,
+    AddonSecretsIssued {
+        token_ends_at: Option<OffsetDateTime>,
+    },
+    AddonTokenEnded {
+        ended_at: OffsetDateTime,
+    },
     LocalSignInSwitched {
         on: bool,
     },
@@ -1286,6 +1298,14 @@ fn instant(at: OffsetDateTime) -> Value {
     )
 }
 
+/// `values` with the end of an add-on's token, if it has one.
+fn with_end(mut values: Value, token_ends_at: Option<OffsetDateTime>) -> Value {
+    if let Some(end) = token_ends_at {
+        values["token_ends_at"] = instant(end);
+    }
+    values
+}
+
 /// The values `before` and `after` without those that are the same, as an entry of a change holds them; so
 /// too in the values that are objects, down to `levels`.
 fn only_changed(mut before: Value, mut after: Value, levels: u8) -> (Value, Value) {
@@ -1335,7 +1355,8 @@ impl What<'_> {
             What::AddonSwitched { on: true } => Kind::AddonSwitchedOn,
             What::AddonSwitched { on: false } => Kind::AddonSwitchedOff,
             What::AddonUrlChanged { .. } => Kind::AddonUrlChanged,
-            What::AddonSecretsIssued => Kind::AddonSecretsIssued,
+            What::AddonSecretsIssued { .. } => Kind::AddonSecretsIssued,
+            What::AddonTokenEnded { .. } => Kind::AddonTokenEnded,
             What::LocalSignInSwitched { on: true } => Kind::LocalSignInSwitchedOn,
             What::LocalSignInSwitched { on: false } => Kind::LocalSignInSwitchedOff,
             What::LocalSignInSessionsEnded(_) => Kind::LocalSignInSessionsEnded,
@@ -1596,21 +1617,26 @@ impl What<'_> {
                 url,
                 events,
                 scopes,
-            } => (
-                None,
-                Some(json!({
+                token_ends_at,
+            } => {
+                let registered = json!({
                     "url": without_secrets(url),
                     "events": events,
                     "scopes": scopes,
                     "enabled": true,
                     "token": ISSUED,
                     "event_secret": ISSUED,
-                })),
-            ),
+                });
+                (None, Some(with_end(registered, token_ends_at)))
+            }
             What::AddonSwitched { on } => both(json!({"enabled": !on}), json!({"enabled": on})),
             What::AddonUrlChanged { before, after } => both(url(before), url(after)),
-            What::AddonSecretsIssued => {
-                (None, Some(json!({"token": ISSUED, "event_secret": ISSUED})))
+            What::AddonSecretsIssued { token_ends_at } => {
+                let issued = json!({"token": ISSUED, "event_secret": ISSUED});
+                (None, Some(with_end(issued, token_ends_at)))
+            }
+            What::AddonTokenEnded { ended_at } => {
+                (None, Some(with_end(json!({}), Some(ended_at))))
             }
             What::LocalSignInSwitched { on }
             | What::PortalEmailLinkSwitched { on }

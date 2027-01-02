@@ -1973,6 +1973,7 @@ export interface Messages {
   "securityRecord.kind.addon.switched_off": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.addon.url_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.addon.secrets_issued": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.addon.token_ended": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.local_sign_in.switched_on": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.local_sign_in.switched_off": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.local_sign_in.sessions_ended": { plural: false; placeholders: never; tags: never }
@@ -2095,6 +2096,7 @@ export interface Messages {
   "securityRecord.noPermission": { plural: false; placeholders: never; tags: never }
   "securityRecord.url": { plural: false; placeholders: never; tags: never }
   "securityRecord.urlPartNotKept": { plural: false; placeholders: never; tags: never }
+  "securityRecord.tokenEnds": { plural: false; placeholders: never; tags: never }
   "securityRecord.sessionsEnded": { plural: true; placeholders: "count"; tags: never }
   "securityRecord.export.everyDay": { plural: false; placeholders: never; tags: never }
   "securityRecord.export.from": { plural: false; placeholders: "day"; tags: never }
@@ -2553,6 +2555,15 @@ export interface Messages {
   "addons.lastError": { plural: false; placeholders: "error"; tags: never }
   "addons.notAnswering": { plural: false; placeholders: "since"; tags: never }
   "addons.endedUndelivered": { plural: true; placeholders: "count" | "since"; tags: never }
+  "addons.token.made": { plural: false; placeholders: "time"; tags: never }
+  "addons.token.madeBefore": { plural: false; placeholders: "time"; tags: never }
+  "addons.token.lastUsed": { plural: false; placeholders: "time"; tags: never }
+  "addons.token.unused": { plural: false; placeholders: never; tags: never }
+  "addons.token.unusedSince": { plural: false; placeholders: never; tags: never }
+  "addons.token.ends": { plural: false; placeholders: "time"; tags: never }
+  "addons.token.old": { plural: false; placeholders: "command"; tags: "code" }
+  "addons.token.endsSoon": { plural: false; placeholders: "command" | "time"; tags: "code" }
+  "addons.token.ended": { plural: false; placeholders: "command" | "time"; tags: "code" }
   "addons.changeUrl": { plural: false; placeholders: never; tags: never }
   "addons.urlNamed": { plural: false; placeholders: "name"; tags: never }
   "addons.urlHint": { plural: false; placeholders: never; tags: never }

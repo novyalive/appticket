@@ -515,6 +515,7 @@ async fn add_ons_hear_whether_a_message_is_automatic(db: PgPool) {
         "http://127.0.0.1:9",
         &events,
         &[],
+        None,
     )
     .await
     .unwrap();

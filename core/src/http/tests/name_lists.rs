@@ -322,6 +322,7 @@ async fn an_addon_built_on_the_sdk_lists_its_names(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &[NAMES_WRITE.into()],
+        None,
     )
     .await
     .unwrap();

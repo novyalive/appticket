@@ -270,6 +270,7 @@ none does.
 | Customer access of new agents changed | `new_agents.customer_access_changed` | security | warning |
 | URL of the add-on changed | `addon.url_changed` | security | warning |
 | New token and event secret issued | `addon.secrets_issued` | security | warning |
+| The add-on's token ended | `addon.token_ended` | security | warning |
 | Local sign-in switched on | `local_sign_in.switched_on` | security | warning |
 | Local sign-in switched off | `local_sign_in.switched_off` | security | warning |
 | Portal's e-mail link switched on | `portal_email_link.switched_on` | security | warning |

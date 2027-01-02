@@ -361,6 +361,7 @@ async fn an_addon_built_on_the_sdk_reports_its_conflicts(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &[CONFLICTS_WRITE.into()],
+        None,
     )
     .await
     .unwrap();

@@ -399,6 +399,7 @@ async fn only_the_opener_receives_the_reference_in_ticket_state_changed(db: PgPo
                 &format!("{url}/{name}"),
                 &events,
                 &scopes,
+                None,
             )
             .await
             .unwrap()
@@ -522,6 +523,7 @@ async fn an_addon_built_on_the_sdk_opens_and_finds_its_tickets_by_reference(db: 
         "http://127.0.0.1:9",
         &[],
         &[TICKETS_READ.into(), TICKETS_WRITE.into()],
+        None,
     )
     .await
     .unwrap();

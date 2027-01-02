@@ -27,7 +27,7 @@ import { changeWords, concernedNowWords } from './recordedChangeWords'
 import { settingWords } from './recordedSettingWords'
 import {
   byWhom, byWhomWords, categories, concerned, concernsWords, detailWords, exportWords, kindNamed, kindWords, securityRecordKinds,
-  severities,
+  severities, tokenEndWords,
 } from './securityRecordWords'
 import { daysProblem } from './statisticsWords'
 import { SyslogServerCard } from './SyslogServer'
@@ -253,7 +253,7 @@ function Row({ entry }: { entry: SecurityRecordEntry }) {
       </td>
       <td className={refused ? 'what refused' : 'what'}>
         {kindWords(t, entry)}
-        {[...detailWords(t, entry), ...settingWords(i18n, entry), ...changeWords(i18n, entry), ...ticketWorkWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map(underneath)}
+        {[...detailWords(t, entry), ...tokenEndWords(i18n, entry), ...settingWords(i18n, entry), ...changeWords(i18n, entry), ...ticketWorkWords(i18n, entry), ...operationWords(i18n, entry), ...exportWords(i18n, entry)].map(underneath)}
       </td>
       <td className="name">{byWhomWords(t, entry)}</td>
       <td className="name">{now.name ?? concernsWords(t, entry)}{now.about.map(underneath)}</td>

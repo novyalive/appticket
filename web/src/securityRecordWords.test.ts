@@ -6,7 +6,7 @@ import type { SecurityRecordEntry } from './api/client'
 import en from './i18n/locales/en.json'
 import itCatalog from './i18n/locales/it.json'
 import { createI18n, type I18n } from './i18n/translate'
-import { byWhomWords, concernsWords, detailWords, exportWords, kindWords, securityRecordKinds } from './securityRecordWords'
+import { byWhomWords, concernsWords, detailWords, exportWords, kindWords, securityRecordKinds, tokenEndWords } from './securityRecordWords'
 
 let t: I18n['t']
 let tIt: I18n['t']
@@ -333,4 +333,14 @@ it('offers each kind of entry once to filter on', () => {
   expect(new Set(offered).size).toBe(offered.length)
   const named = Object.keys(en).filter((key) => key.startsWith('securityRecord.kind.')).map((key) => key.slice('securityRecord.kind.'.length))
   expect([...offered].sort()).toEqual(named.sort())
+})
+
+it('says the end of an add-on\'s token where the entry has one', () => {
+  const i18n = createI18n({ locale: 'en', catalog: en as Catalog }, () => {})
+  const after = { token: 'issued', event_secret: 'issued', token_ends_at: '2027-01-16T18:00:00Z' }
+  const end = `End of the token: ${i18n.formatTime(after.token_ends_at)}`
+  expect(tokenEndWords(i18n, entry('addon.secrets_issued', { after }))).toEqual([end])
+  expect(kindWords(t, entry('addon.token_ended'))).toBe("The add-on's token ended")
+  expect(tokenEndWords(i18n, entry('addon.secrets_issued', { after: { token: 'issued' } }))).toEqual([])
+  expect(tokenEndWords(i18n, entry('agent.signed_in'))).toEqual([])
 })

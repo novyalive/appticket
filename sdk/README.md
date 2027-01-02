@@ -67,6 +67,34 @@ secret, those whose delivery failed before retried at once. In this order:
 Until the add-on has them, the core refuses its calls, and the add-on refuses the core's events
 and reads, which are signed with a secret it does not know.
 
+### A token with an end
+
+A token works until a new one takes its place, unless it is given an end when it is made, such as for a trial:
+
+```sh
+hd addon new-token assistant --token-ends 2027-06-30T18:00:00+02:00
+```
+
+`hd addon add` takes `--token-ends` too. The end is a date with its time and its difference from UTC (`+02:00`, or
+`Z` for UTC), later than now. It is printed, in UTC, after the event secret: `token ends: 2027-06-30T16:00:00Z`. To
+change or remove it, make a new token, which has no end unless it is given one.
+
+From then on the core answers every call with that token as it answers a wrong one, 401, but says why:
+
+```json
+{
+  "error": "The add-on's token ended at 2027-06-30T16:00:00Z: `hd addon new-token assistant` makes a new one, with a new event secret, and the add-on needs both.",
+  "code": "addon_token_ended"
+}
+```
+
+An add-on puts the sentence of a refused call in its log, so that whoever runs it knows what to do; the Rust SDK has it
+in the error's words, in the versions before this too. A core from before tokens had an end answers `Not signed in.` to
+every token it refuses. The add-on's events go on going to it, and its live details are still asked for: the event
+secret does not end. An add-on that has to call the core for an event cannot handle it then, so switch it
+off before the end, or make the new token in time: Administration says so from 14 days before, and points out a token
+of 12 months or more ([the guide](../docs/guide/administration.md#an-add-ons-token)).
+
 ## Events: core to add-on
 
 The core sends each event as `POST <url>/events` with a JSON body:

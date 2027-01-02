@@ -893,6 +893,7 @@ async fn only_agents_read_live_details(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &everything,
+        None,
     )
     .await
     .unwrap();

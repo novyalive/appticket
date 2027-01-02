@@ -334,7 +334,8 @@ pub(super) fn once(change: Change<'_>) -> Change<'_> {
 
 /// What agents, roles, customer access, add-ons, the settings of the installation, the notes on tickets,
 /// customers, requesters, sites, assets and services are in the database, passwords, sessions and tokens
-/// included, which the API does not show.
+/// included, which the API does not show; but for when an add-on's token was last used, which every call
+/// with it may write.
 pub(super) async fn access(db: &PgPool) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_object(
@@ -344,7 +345,8 @@ pub(super) async fn access(db: &PgPool) -> Value {
                            FROM agent_customers c),
              'sessions', (SELECT count(*) FROM agent_sessions),
              'roles', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM roles r),
-             'addons', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM addons d),
+             'addons', (SELECT jsonb_agg(to_jsonb(d) - 'token_last_used_at' ORDER BY d.id)
+                        FROM addons d),
              'settings', (SELECT to_jsonb(s) FROM installation_settings s),
              'figures_per_agent', (SELECT count(*) FROM figures_per_agent_switches),
              'slas', (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM slas l),

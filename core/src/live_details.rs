@@ -1038,6 +1038,7 @@ mod tests {
             "http://127.0.0.1:9",
             &[],
             &[crate::addons::CATALOG_WRITE.into()],
+            None,
         )
         .await
         .unwrap();

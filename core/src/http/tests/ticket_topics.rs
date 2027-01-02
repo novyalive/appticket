@@ -277,6 +277,7 @@ async fn an_addon_opens_without_a_topic_and_setting_one_is_an_agents_work(db: Pg
             crate::addons::TICKETS_READ.into(),
             crate::addons::TICKETS_WRITE.into(),
         ],
+        None,
     )
     .await
     .unwrap();

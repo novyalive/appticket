@@ -852,10 +852,10 @@ mod tests {
             ("probe-monitor", "http://192.0.2.10:8091")
         );
         let cli = parse(&["hd", "addon", "new-token", "probe-monitor"]).unwrap();
-        let Command::Addon(AddonCommand::NewToken { name }) = cli.command else {
+        let Command::Addon(AddonCommand::NewToken { name, token_ends }) = cli.command else {
             panic!("not `addon new-token`");
         };
-        assert_eq!(name, "probe-monitor");
+        assert_eq!((name.as_str(), token_ends), ("probe-monitor", None));
     }
 
     /// Checks that the help of `command` and of every command under it lists each of `options`.

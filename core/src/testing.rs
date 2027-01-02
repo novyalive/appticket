@@ -71,6 +71,7 @@ pub async fn addon(db: &PgPool, name: &str) -> crate::addons::Registered {
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::CATALOG_WRITE.into()],
+        None,
     )
     .await
     .unwrap()
@@ -446,6 +447,7 @@ pub async fn listener(db: &PgPool) {
         "http://127.0.0.1:9",
         &kinds,
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -567,6 +569,7 @@ pub async fn addon_at(db: &PgPool, name: &str, url: &str) -> crate::addons::Regi
         url,
         &[],
         &[crate::addons::CATALOG_WRITE.into()],
+        None,
     )
     .await
     .unwrap()
