@@ -203,7 +203,7 @@ mod tests {
 
     /// The sentences of each add-on's state, by add-on, none for an add-on that reported none.
     async fn reported(db: &PgPool) -> Vec<(String, Option<Vec<Sentence>>)> {
-        crate::addons::states(db)
+        crate::addons::states(db, time::OffsetDateTime::now_utc())
             .await
             .unwrap()
             .into_iter()

@@ -16,7 +16,9 @@ use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem};
 use crate::actor::Actor;
 use crate::addon_tickets::{self, MAX_REFERENCE_LENGTH};
-use crate::addons::{self, Caller, DIRECTORY_READ, PROPOSALS_WRITE, TICKETS_READ, TICKETS_WRITE};
+use crate::addons::{
+    self, Called, Caller, DIRECTORY_READ, PROPOSALS_WRITE, TICKETS_READ, TICKETS_WRITE,
+};
 use crate::catalog::Asset;
 use crate::external_references::{self, NameInSystem};
 use crate::proposals::{self, Content, Target};
@@ -46,7 +48,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(super::addon_conflicts::routes())
 }
 
-/// Requires an enabled add-on's token.
+/// Requires an enabled add-on's token that has not ended. One that has is refused as any other, but for the
+/// words, which its add-on puts in its log.
 impl FromRequestParts<AppState> for Caller {
     type Rejection = ApiError;
 
@@ -60,9 +63,22 @@ impl FromRequestParts<AppState> for Caller {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(ApiError::Unauthorized)?;
-        addons::caller(&state.db, token.trim())
-            .await?
-            .ok_or(ApiError::Unauthorized)
+        let (token, now) = (token.trim(), state.clock.now());
+        match addons::caller(&state.db, token, now).await? {
+            Called::By { caller, to_be_kept } => {
+                if to_be_kept {
+                    // Beside the call, which neither waits for it nor fails with it.
+                    let hash = addons::token_hash(token);
+                    let kept = addons::token::used(state.db.clone(), caller.id, hash, now);
+                    state.after_answer.spawn(kept);
+                }
+                Ok(caller)
+            }
+            Called::WithAnEndedToken { addon, ended_at } => {
+                Err(ApiError::AddonTokenEnded { addon, ended_at })
+            }
+            Called::ByNobody => Err(ApiError::Unauthorized),
+        }
     }
 }
 

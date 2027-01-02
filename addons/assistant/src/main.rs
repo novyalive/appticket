@@ -41,7 +41,11 @@ async fn main() -> anyhow::Result<()> {
             ?languages,
             "connected to the core; rationales in these languages"
         ),
-        Err(e) => tracing::warn!(error = %e, "the core does not answer yet; events will wait"),
+        Err(e) if e.is_transient() => {
+            tracing::warn!(error = %e, "the core does not answer yet; events will wait");
+        }
+        // As when its token is wrong or has ended: waiting does not help.
+        Err(e) => tracing::error!(error = %e, "the core refuses the Assistant"),
     }
 
     let (sender, receiver) = server::queue();

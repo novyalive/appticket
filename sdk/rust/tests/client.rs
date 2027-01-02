@@ -23,6 +23,12 @@ fn authorized(headers: &HeaderMap) -> bool {
     headers.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {TOKEN}"))
 }
 
+/// The token of an add-on that has one with an end, which is past.
+const ENDED_TOKEN: &str = "token-that-ended";
+const ENDED: &str = "The add-on's token ended at 2027-01-16T18:00:00Z: `hd addon \
+                     new-token assistant` makes a new one, with a new event \
+                     secret, and the add-on needs both.";
+
 fn problem(status: StatusCode, sentence: &str) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "error": sentence })))
 }
@@ -35,6 +41,12 @@ async fn fake_core() -> (String, Posted) {
         .route(
             "/api/addon/whoami",
             get(|headers: HeaderMap| async move {
+                if headers["authorization"] == format!("Bearer {ENDED_TOKEN}") {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"error": ENDED, "code": "addon_token_ended"})),
+                    );
+                }
                 if !authorized(&headers) {
                     return problem(StatusCode::UNAUTHORIZED, "Not signed in.");
                 }
@@ -347,6 +359,22 @@ async fn errors_carry_the_core_sentence() {
 
     let unreachable = Client::new("http://127.0.0.1:9", TOKEN).unwrap();
     assert!(unreachable.whoami().await.unwrap_err().is_transient());
+}
+
+/// Of a token that has ended the core says so, and the error, which add-ons put in their log, has its words: a
+/// call with it is refused as with a wrong one, and trying again does not help. A core from before tokens had an
+/// end says "Not signed in." of every refusal, as above.
+#[tokio::test]
+async fn the_error_says_that_the_token_has_ended() {
+    let (url, _) = fake_core().await;
+    let refused = Client::new(&url, ENDED_TOKEN).unwrap().whoami().await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.status(), Some(401));
+    assert!(!refused.is_transient());
+    assert_eq!(
+        refused.to_string(),
+        format!("the core answered 401: {ENDED}")
+    );
 }
 
 /// No call follows a redirect: it ends as an error that says what to do, without the address the

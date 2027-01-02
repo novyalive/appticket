@@ -20,6 +20,7 @@ mod addon_catalog;
 mod addon_display_names;
 mod addon_redirects;
 mod addon_state;
+mod addon_tokens;
 mod addresses_in_the_log;
 mod agreed_dates;
 mod anonymised;
@@ -190,6 +191,7 @@ async fn addon(db: &PgPool, api: &Client, name: &str, scopes: &[&str]) -> Client
         "http://127.0.0.1:9",
         &[],
         &scopes,
+        None,
     )
     .await
     .unwrap();
@@ -1161,6 +1163,7 @@ async fn add_ons_read_an_asset_s_serial_number_and_site_but_not_its_holder(db: P
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::DIRECTORY_READ.into()],
+        None,
     )
     .await
     .unwrap();
@@ -1247,6 +1250,7 @@ async fn asset_kinds_are_managed_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::DIRECTORY_READ.into()],
+        None,
     )
     .await
     .unwrap();
@@ -1276,6 +1280,7 @@ async fn an_addon_calls_with_its_token_and_receives_messages(db: PgPool) {
         "http://127.0.0.1:9",
         &[crate::addons::MESSAGE_RECEIVED.into()],
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -1349,6 +1354,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
         &url,
         &[crate::addons::TICKET_STATE_CHANGED.into()],
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -1359,6 +1365,7 @@ async fn an_addon_receives_the_changes_of_a_ticket_s_state(db: PgPool) {
         &url,
         &[crate::addons::TICKET_OPENED.into()],
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -1448,6 +1455,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["tickets:read".into()],
+        None,
     )
     .await
     .unwrap();
@@ -1458,6 +1466,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["proposals:write".into(), "directory:read".into()],
+        None,
     )
     .await
     .unwrap();
@@ -1503,6 +1512,7 @@ async fn an_addon_proposes_and_an_agent_accepts(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["tickets:read".into()],
+        None,
     )
     .await
     .unwrap();
@@ -1705,6 +1715,7 @@ async fn an_agent_without_permissions_changes_nothing(db: PgPool) {
         "http://127.0.0.1:1",
         &[],
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -2064,6 +2075,7 @@ async fn a_requester_with_several_addresses_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["tickets:read".into()],
+        None,
     )
     .await
     .unwrap();
@@ -2207,6 +2219,7 @@ async fn a_requester_s_page_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["tickets:read".into(), "directory:read".into()],
+        None,
     )
     .await
     .unwrap();
@@ -2571,6 +2584,7 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::DIRECTORY_READ.into()],
+        None,
     )
     .await
     .unwrap();
@@ -2591,6 +2605,7 @@ async fn an_addon_reads_the_external_references_of_the_customers_it_sees(db: PgP
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::TICKETS_READ.into()],
+        None,
     )
     .await
     .unwrap();
@@ -2879,6 +2894,7 @@ async fn add_ons_do_not_read_key_requesters(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["tickets:read".into()],
+        None,
     )
     .await
     .unwrap();
@@ -2920,6 +2936,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::TICKETS_WRITE.into()],
+        None,
     )
     .await
     .unwrap();
@@ -2930,6 +2947,7 @@ async fn an_addon_opens_tickets_and_adds_notes_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::TICKETS_READ.into()],
+        None,
     )
     .await
     .unwrap();
@@ -3043,6 +3061,7 @@ async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
             crate::addons::TICKETS_READ.into(),
             crate::addons::TICKETS_WRITE.into(),
         ],
+        None,
     )
     .await
     .unwrap();
@@ -3053,6 +3072,7 @@ async fn an_addon_resolves_the_tickets_it_opened_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &[crate::addons::TICKETS_READ.into()],
+        None,
     )
     .await
     .unwrap();
@@ -3209,6 +3229,7 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &scopes,
+        None,
     )
     .await
     .unwrap();
@@ -3521,6 +3542,7 @@ async fn announcements_are_sent_and_listed_through_the_api(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &["tickets:read".into()],
+        None,
     )
     .await
     .unwrap();

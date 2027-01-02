@@ -465,7 +465,7 @@ pub(super) async fn history(desk: &Desk) -> [i64; 3] {
     let kinds = [crate::addons::MESSAGE_RECEIVED.to_owned()];
     let line = Recording::command_line();
     let nowhere = "http://127.0.0.1:9";
-    crate::addons::register(db, line, "watchtower", nowhere, &kinds, &[])
+    crate::addons::register(db, line, "watchtower", nowhere, &kinds, &[], None)
         .await
         .unwrap();
     let assistant = addon(db, marco, "assistant", &["proposals:write"]).await;

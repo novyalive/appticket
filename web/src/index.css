@@ -1710,6 +1710,8 @@ tr.row-error .error {
    external reference covers and the conflicts it reports. */
 tr.addon-state td { padding-top: 0; white-space: normal; }
 tr.addon-state p { margin: 0.2rem 0; }
+/* A sentence after a shape, and not one word: it wraps, the shape beside its first line. */
+tr.addon-state .asset-state { white-space: normal; align-items: baseline; }
 .data tr:has(+ tr.addon-state) td { border-bottom: 0; }
 .addon-state-list { margin: 0.2rem 0; }
 .addon-state-list summary { cursor: pointer; }

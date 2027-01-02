@@ -263,7 +263,7 @@ async fn an_event_on_its_way_is_not_sent_again(db: PgPool) {
     let url = testing::serve(app).await;
     let kinds = [crate::addons::MESSAGE_RECEIVED.to_owned()];
     let line = Recording::command_line();
-    crate::addons::register(&db, line, "watchtower", &url, &kinds, &[])
+    crate::addons::register(&db, line, "watchtower", &url, &kinds, &[], None)
         .await
         .unwrap();
     let number = desk.adas_ticket("one").await;

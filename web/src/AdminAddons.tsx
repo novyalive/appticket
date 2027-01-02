@@ -5,6 +5,7 @@
 // secrets are made.
 import { useId, useState, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { addonName, inLanguage } from './addon'
+import { newTokenCommand, tokenNotices, tokenWords } from './addonToken'
 import {
   listAddons, liveDetailsOrder, setAddonEnabled, setAddonUrl, setLiveDetailsOrder, type AddonState,
   type ConflictList, type NameListState, type OrderedAddon,
@@ -218,7 +219,7 @@ interface UrlChange {
 
 /**
  * An add-on's row, with its URL or, while it is being changed, the form that changes it, and below
- * it since when it does not answer, if it does not, why its last change was refused, if it was, and why its
+ * it the age of its token, why it needs a new one, if it does, since when it does not answer, if it does not, why its last change was refused, if it was, and why its
  * latest delivery failed, if one did.
  */
 function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: {
@@ -278,6 +279,9 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
           </label>
         </td>
       </tr>
+      <tr className="addon-state">
+        <td colSpan={6}><div><TokenState name={a.name} token={a.token} /></div></td>
+      </tr>
       {a.not_answering_since && (
         <tr className="addon-state">
           <td colSpan={6}>
@@ -313,6 +317,29 @@ function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: 
             </div>
           </td>
         </tr>
+      )}
+    </>
+  )
+}
+
+/** When the add-on's token was made and last used and, if it is old, ends soon or has ended, what to do about it. */
+function TokenState({ name, token }: { name: string; token: AddonState['token'] }) {
+  const i18n = useI18n()
+  return (
+    <>
+      <p className="muted small">{tokenWords(i18n, token).join(' ')}</p>
+      {token.notice && (
+        <p className="small">
+          <WorkingStateMark state={token.notice === 'ended' ? 'failing' : 'warning'}>
+            <span>
+              {i18n.rich(tokenNotices[token.notice], {
+                time: token.ends_at ? i18n.formatTime(token.ends_at) : '',
+                command: newTokenCommand(name),
+                code: (inner) => <code>{inner}</code>,
+              })}
+            </span>
+          </WorkingStateMark>
+        </p>
       )}
     </>
   )

@@ -439,7 +439,7 @@ async fn no_table_holds_the_passage_any_more(db: PgPool) {
     let kinds = [crate::addons::MESSAGE_RECEIVED.to_owned()];
     let watchtower = "http://127.0.0.1:9";
     let line = Recording::command_line();
-    crate::addons::register(&db, line, "watchtower", watchtower, &kinds, &[])
+    crate::addons::register(&db, line, "watchtower", watchtower, &kinds, &[], None)
         .await
         .unwrap();
     let assistant = addon(&db, &desk.marco, "assistant", &["proposals:write"]).await;
@@ -582,7 +582,7 @@ async fn an_event_still_to_be_delivered_has_the_mark(db: PgPool) {
     let kinds = [crate::addons::MESSAGE_RECEIVED.to_owned()];
     let read = [crate::addons::TICKETS_READ.to_owned()];
     let line = Recording::command_line();
-    let watchtower = crate::addons::register(&db, line, "watchtower", &url, &kinds, &read)
+    let watchtower = crate::addons::register(&db, line, "watchtower", &url, &kinds, &read, None)
         .await
         .unwrap();
     let number = desk
@@ -638,7 +638,7 @@ async fn an_event_on_its_way_is_sent_again_with_the_mark(db: PgPool) {
     let url = testing::serve(app).await;
     let kinds = [crate::addons::MESSAGE_RECEIVED.to_owned()];
     let line = Recording::command_line();
-    crate::addons::register(&db, line, "watchtower", &url, &kinds, &[])
+    crate::addons::register(&db, line, "watchtower", &url, &kinds, &[], None)
         .await
         .unwrap();
     let number = desk

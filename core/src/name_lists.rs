@@ -1031,24 +1031,25 @@ mod tests {
 
         /// The system, how many names the list holds and the names no reference covers.
         type State = (String, usize, Vec<(String, Option<String>, i32)>);
-        let states: Vec<(String, Option<State>)> = crate::addons::states(&db)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|a| {
-                let names = a.names.map(|n| {
-                    (
-                        n.system,
-                        n.name_count,
-                        n.uncovered
-                            .into_iter()
-                            .map(|u| (u.name, u.parent, u.depth))
-                            .collect(),
-                    )
-                });
-                (a.addon.name, names)
-            })
-            .collect();
+        let states: Vec<(String, Option<State>)> =
+            crate::addons::states(&db, time::OffsetDateTime::now_utc())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|a| {
+                    let names = a.names.map(|n| {
+                        (
+                            n.system,
+                            n.name_count,
+                            n.uncovered
+                                .into_iter()
+                                .map(|u| (u.name, u.parent, u.depth))
+                                .collect(),
+                        )
+                    });
+                    (a.addon.name, names)
+                })
+                .collect();
         let uncovered = |name: &str, parent: Option<&str>, depth: i32| {
             (name.to_owned(), parent.map(str::to_owned), depth)
         };

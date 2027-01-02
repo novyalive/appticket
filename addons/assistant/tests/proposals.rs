@@ -37,6 +37,8 @@ fn uuid(s: &str) -> Uuid {
 
 #[derive(Default)]
 struct Core {
+    /// What it says of the add-on's token, if it has ended.
+    token_ended: Option<String>,
     tickets: HashMap<i64, Value>,
     /// Open tickets by requester address.
     of_requester: HashMap<String, Value>,
@@ -74,6 +76,9 @@ async fn fake_core(core: SharedCore) -> String {
     ) -> (StatusCode, Json<Value>) {
         if !authorized(&headers) {
             return problem(StatusCode::UNAUTHORIZED, "Not signed in.");
+        }
+        if let Some(ended) = &core.lock().unwrap().token_ended {
+            return problem(StatusCode::UNAUTHORIZED, ended);
         }
         core.lock().unwrap().calls.push("customers".into());
         (
@@ -507,6 +512,26 @@ async fn a_follow_up_is_attached_to_the_senders_ticket() {
         )
         .await
         .is_empty()
+    );
+}
+
+/// An event met with a token that has ended fails for good, and the reason, which the log has, is the core's.
+#[tokio::test]
+async fn with_a_token_that_has_ended_an_event_fails_with_the_core_s_words() {
+    let w = world(Provider::Anthropic).await;
+    let ended = "The add-on's token ended at 2027-01-16T18:00:00Z: `hd addon \
+                 new-token assistant` makes a new one, with a new event \
+                 secret, and the add-on needs both.";
+    w.core.lock().unwrap().token_ended = Some(ended.into());
+    let message = inbox_message("ada@brightfield.test", "Printer jams", "It jams.");
+    let failed = w
+        .assistant
+        .process(&envelope("message.received", message))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&failed, hd_assistant::assistant::Failure::Permanent(why) if why.contains(ended)),
+        "{failed}"
     );
 }
 

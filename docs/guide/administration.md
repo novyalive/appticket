@@ -133,6 +133,27 @@ line: the permission to manage add-ons is not enough.
 When two add-ons give the same measure of an asset, such as its memory, agents see that of the first in
 **Order for live details**.
 
+### An add-on's token
+
+An add-on calls the help desk with a token of its own. Under each add-on the page says when its token was made and
+when the add-on last used it, to the hour. Three notices ask for a new one:
+
+| Notice | When | What happens |
+| --- | --- | --- |
+| The token is 12 months old or more | From the same day and hour 12 months after it was made | Nothing: it goes on working. Whoever has copied it over the years can use it too, so replace it. |
+| The token ends | From 14 days before its end | Nothing until then. |
+| The token ended | From its end on | The add-on's calls are refused, and its log says why. |
+
+A token has no end unless whoever makes it gives it one, such as for a trial. Of a token from before the upgrade to
+the version that brought this, nobody knows when it was made: its age counts from that upgrade, as the page says,
+and it never ends.
+
+The notice has the command that makes a new token, `hd addon new-token` with the add-on's name, for whoever
+installs the help desk. It makes a new event secret too, and the add-on needs both: follow the four steps of
+[Changing the URL or the secrets](../../sdk/README.md#changing-the-url-or-the-secrets), so that no event is lost. A
+new token has no end either, unless it is given one with
+[`--token-ends`](../../sdk/README.md#a-token-with-an-end).
+
 ## Mail and sign-in
 
 Whether reading and sending mail work, or since when they do not, the replies that wait or were given up, and
@@ -233,9 +254,10 @@ identity provider or as it starts. Under what happened, the entry says what it w
   new agents; removed.
 - **Customer access**: an agent's, and the one new agents get.
 - **Add-ons**: registered, with the events it receives and the scopes of its token; switched on or off;
-  given another URL; issued a new token and event secret. The entry never holds these two, and has the
-  URL without the user name, password, query and fragment it may hold: when only those changed, it says
-  that the part that changed is not kept. Of a URL with an `@` after its host, where a part of a password
+  given another URL; issued a new token and event secret, with the token's end if it has one; and a token that
+  ended, once, within seconds of its end or as the core next starts. The entry never holds the token or the
+  secret, and has the URL without the user name, password, query and fragment it may hold: when only those
+  changed, it says that the part that changed is not kept. Of a URL with an `@` after its host, where a part of a password
   may be, it has nothing.
 - **How people sign in**: local sign-in switched on or off, and the portal's e-mail link, both from the
   command line. When the core starts while one of the two is off, it ends the sessions still open that

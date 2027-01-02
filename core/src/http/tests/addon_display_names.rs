@@ -46,6 +46,7 @@ async fn addon_at(db: &PgPool, api: &Client, name: &str, url: &str, scopes: &[&s
         url,
         &[],
         &scopes,
+        None,
     )
     .await
     .unwrap();
@@ -404,6 +405,7 @@ async fn add(db: &PgPool, name: &str) -> Result<(), String> {
             url: "http://127.0.0.1:9".to_owned(),
             events: Vec::new(),
             scopes: Vec::new(),
+            token_ends: None,
         },
     )
     .await

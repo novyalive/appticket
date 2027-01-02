@@ -38,6 +38,7 @@ async fn changes_to_an_add_on_say_what_it_was_and_hold_no_secret(db: PgPool) {
         "https://core:first-secret@watchtower.example.com/hd/?key=second-secret",
         &["message.received".into()],
         &["tickets:read".into(), "tickets:write".into()],
+        None,
     )
     .await
     .unwrap();
@@ -52,6 +53,7 @@ async fn changes_to_an_add_on_say_what_it_was_and_hold_no_secret(db: PgPool) {
         &db,
         crate::security_record::Recording::command_line(),
         "watchtower",
+        None,
     )
     .await
     .unwrap();
@@ -542,6 +544,7 @@ async fn the_entries_there_before_the_upgrade_stay(db: PgPool) {
             url: "https://watchtower.example.com".into(),
             events: Vec::new(),
             scopes: Vec::new(),
+            token_ends: None,
         },
     )
     .await;

@@ -19,6 +19,7 @@ use crate::roles::Permission;
 use crate::security_record::{self, Concerned, Recording, What};
 
 pub mod removal;
+pub mod token;
 
 /// Event kinds the core records.
 pub const EVENT_KINDS: &[&str] = &[MESSAGE_RECEIVED, TICKET_OPENED, TICKET_STATE_CHANGED];
@@ -159,7 +160,8 @@ fn read_the_same(one: &str, other: &str) -> bool {
 }
 
 /// Registers an add-on, unless its name is that of another or reads as the display name another
-/// one shows. Only an Administrator does it, or the command line; no route reaches it.
+/// one shows. Its token is refused from `token_ends_at` on, if it has an end. Only an Administrator
+/// does it, or the command line; no route reaches it.
 pub async fn register(
     db: &PgPool,
     recording: Recording<'_>,
@@ -167,9 +169,12 @@ pub async fn register(
     url: &str,
     events: &[String],
     scopes: &[String],
+    token_ends_at: Option<OffsetDateTime>,
 ) -> Result<Registered> {
     let by = recording.by;
     by.grant().require_administrator("register an add-on")?;
+    let now = recording.clock.now();
+    token::check_end(token_ends_at, now)?;
     let url = addon_url(url)?;
     if let Some(kind) = events.iter().find(|k| !EVENT_KINDS.contains(&k.as_str())) {
         return rule(format!("unknown event kind {kind:?}"));
@@ -200,8 +205,9 @@ pub async fn register(
         event_secret: crate::secret::random(),
     };
     sqlx::query(
-        "INSERT INTO addons (id, name, url, event_secret, token_hash, events, scopes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO addons (id, name, url, event_secret, token_hash, events, scopes,
+                             token_made_at, token_made_before_upgrade, token_ends_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, $9)",
     )
     .bind(registered.id)
     .bind(name)
@@ -210,6 +216,8 @@ pub async fn register(
     .bind(token_hash(&registered.token))
     .bind(events)
     .bind(scopes)
+    .bind(now)
+    .bind(token_ends_at)
     .execute(&mut *tx)
     .await
     .map_err(|e| match e {
@@ -223,6 +231,7 @@ pub async fn register(
         url: &url,
         events,
         scopes,
+        token_ends_at,
     };
     let entry =
         security_record::write(&mut *tx, recording, what, &concerned(registered.id, name)).await?;
@@ -450,29 +459,57 @@ pub async fn read_shown_name<'e>(db: impl sqlx::PgExecutor<'e>, name: &str) -> R
 
 /// Issues an add-on a new token and a new event secret, shown once: its old token is refused
 /// from then on, and its undelivered events, retried at once, go out signed with the new event
-/// secret, as do the core's reads of its live details. Only an Administrator does it, or the command
+/// secret, as do the core's reads of its live details. The new token is refused from `token_ends_at`
+/// on, if it has an end, whatever that of the old one was. Only an Administrator does it, or the command
 /// line; no route reaches it.
-pub async fn new_token(db: &PgPool, recording: Recording<'_>, name: &str) -> Result<Registered> {
+pub async fn new_token(
+    db: &PgPool,
+    recording: Recording<'_>,
+    name: &str,
+    token_ends_at: Option<OffsetDateTime>,
+) -> Result<Registered> {
     let by = recording.by;
     by.grant()
         .require_administrator("issue an add-on a new token")?;
+    token::check_end(token_ends_at, recording.clock.now())?;
     let mut tx = db.begin().await?;
-    let token = crate::secret::random();
-    let event_secret = crate::secret::random();
-    let id: Uuid = sqlx::query_scalar(
-        "UPDATE addons SET token_hash = $2, event_secret = $3 WHERE name = $1 RETURNING id",
+    let (id, untold_end): (Uuid, Option<OffsetDateTime>) = sqlx::query_as(
+        "SELECT id, CASE WHEN NOT token_end_recorded THEN token_ends_at END
+         FROM addons WHERE name = $1 FOR NO KEY UPDATE",
     )
     .bind(name)
-    .bind(token_hash(&token))
-    .bind(&event_secret)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::NotFound("add-on"))?;
-    let what = What::AddonSecretsIssued;
+    // Read once the add-on is held, which can take a while.
+    let now = recording.clock.now();
+    // As when the core was stopped while the old one ended: nothing would say so once the new one is in its place.
+    let ended = match untold_end {
+        Some(at) if at <= now => {
+            Some(token::record_end(&mut tx, recording.clock, id, name.to_owned(), at).await?)
+        }
+        _ => None,
+    };
+    let token = crate::secret::random();
+    let event_secret = crate::secret::random();
+    sqlx::query(
+        "UPDATE addons SET token_hash = $2, event_secret = $3, token_made_at = $4,
+                token_made_before_upgrade = false, token_last_used_at = NULL, token_ends_at = $5,
+                token_end_recorded = false
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(token_hash(&token))
+    .bind(&event_secret)
+    .bind(now)
+    .bind(token_ends_at)
+    .execute(&mut *tx)
+    .await?;
+    let what = What::AddonSecretsIssued { token_ends_at };
     let entry = security_record::write(&mut *tx, recording, what, &concerned(id, name)).await?;
     retry_undelivered(&mut tx, id).await?;
     tx.commit().await?;
-    entry.log();
+    security_record::log(ended.into_iter().chain([entry]));
     Ok(Registered {
         id,
         token,
@@ -511,6 +548,9 @@ pub struct AddonRow {
     /// switched off.
     #[serde(with = "time::serde::rfc3339::option")]
     pub not_answering_since: Option<OffsetDateTime>,
+    /// The age of its token, and its end if it has one.
+    #[sqlx(flatten)]
+    pub token: token::Age,
 }
 
 /// An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its
@@ -526,8 +566,8 @@ pub struct AddonState {
     pub conflicts: Option<crate::conflicts::ConflictList>,
 }
 
-/// Every add-on with its deliveries.
-pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
+/// Every add-on with its deliveries and the age of its token, as it is at `now`.
+pub async fn list(db: &PgPool, now: OffsetDateTime) -> Result<Vec<AddonRow>> {
     Ok(sqlx::query_as(
         "SELECT a.name, a.display_name, a.url, a.events, a.scopes, a.enabled,
                 (SELECT count(*) FROM event_deliveries d
@@ -540,16 +580,24 @@ pub async fn list(db: &PgPool) -> Result<Vec<AddonRow>> {
                 a.ended_undelivered, a.ended_undelivered_since,
                 (SELECT min(f.failing_since) FROM faults f
                  WHERE (f.of, f.which) = ('addon', a.id::text) AND f.began_at IS NOT NULL)
-                    AS not_answering_since
+                    AS not_answering_since,
+                a.token_made_at AS made_at, a.token_made_before_upgrade AS made_before_upgrade,
+                a.token_last_used_at AS last_used_at, a.token_ends_at AS ends_at,
+                CASE WHEN a.token_ends_at <= $1 THEN 'ended'
+                     WHEN a.token_ends_at <= $2 THEN 'ends_soon'
+                     WHEN retention_passed(a.token_made_at, $3, $1) THEN 'old' END AS notice
          FROM addons a ORDER BY a.name",
     )
+    .bind(now)
+    .bind(now + token::ENDS_SOON)
+    .bind(token::OLD_AFTER_MONTHS)
     .fetch_all(db)
     .await?)
 }
 
 /// Every add-on with its deliveries and its state.
-pub async fn states(db: &PgPool) -> Result<Vec<AddonState>> {
-    let addons = list(db).await?;
+pub async fn states(db: &PgPool, now: OffsetDateTime) -> Result<Vec<AddonState>> {
+    let addons = list(db, now).await?;
     let mut names = crate::name_lists::states(db).await?;
     let mut conflicts = crate::conflicts::lists(db).await?;
     Ok(addons
@@ -1054,14 +1102,60 @@ impl Caller {
     }
 }
 
-/// The enabled add-on a token belongs to.
-pub async fn caller(db: &PgPool, token: &str) -> Result<Option<Caller>> {
-    let row: Option<(Uuid, String, Vec<String>)> =
-        sqlx::query_as("SELECT id, name, scopes FROM addons WHERE token_hash = $1 AND enabled")
-            .bind(token_hash(token))
-            .fetch_optional(db)
-            .await?;
-    Ok(row.map(|(id, name, scopes)| Caller { id, name, scopes }))
+/// What a token says of who calls with it.
+#[derive(Debug)]
+pub enum Called {
+    /// The enabled add-on it belongs to.
+    By {
+        caller: Caller,
+        /// Whether this use of the token is to be kept ([`token::used`]): the first of its hour.
+        to_be_kept: bool,
+    },
+    /// It is an enabled add-on's, and has ended.
+    WithAnEndedToken {
+        addon: String,
+        ended_at: OffsetDateTime,
+    },
+    /// It is nobody's, or of an add-on that is switched off.
+    ByNobody,
+}
+
+/// Who calls with `token` at `now`.
+pub async fn caller(db: &PgPool, token: &str, now: OffsetDateTime) -> Result<Called> {
+    #[derive(sqlx::FromRow)]
+    struct Found {
+        id: Uuid,
+        name: String,
+        scopes: Vec<String>,
+        token_last_used_at: Option<OffsetDateTime>,
+        token_ends_at: Option<OffsetDateTime>,
+    }
+    let found: Option<Found> = sqlx::query_as(
+        "SELECT id, name, scopes, token_last_used_at, token_ends_at FROM addons
+         WHERE token_hash = $1 AND enabled",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(db)
+    .await?;
+    Ok(match found {
+        None => Called::ByNobody,
+        Some(Found {
+            name,
+            token_ends_at: Some(ended_at),
+            ..
+        }) if ended_at <= now => Called::WithAnEndedToken {
+            addon: name,
+            ended_at,
+        },
+        Some(found) => Called::By {
+            to_be_kept: token::to_be_written(found.token_last_used_at, now),
+            caller: Caller {
+                id: found.id,
+                name: found.name,
+                scopes: found.scopes,
+            },
+        },
+    })
 }
 
 #[cfg(test)]
@@ -1069,6 +1163,19 @@ mod tests {
     use super::*;
     use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
     use std::sync::{Arc, Mutex};
+
+    /// Every add-on, as it is now.
+    async fn shown(db: &PgPool) -> Result<Vec<AddonRow>> {
+        list(db, OffsetDateTime::now_utc()).await
+    }
+
+    /// The add-on that `token` lets call now.
+    async fn calls_as(db: &PgPool, token: &str) -> Result<Option<Caller>> {
+        Ok(match caller(db, token, OffsetDateTime::now_utc()).await? {
+            Called::By { caller, .. } => Some(caller),
+            _ => None,
+        })
+    }
 
     #[test]
     fn the_signature_covers_timestamp_and_body() {
@@ -1089,7 +1196,8 @@ mod tests {
                 "Assistant",
                 "http://127.0.0.1:1",
                 &kinds,
-                &[]
+                &[],
+                None
             )
             .await
             .is_err()
@@ -1101,7 +1209,8 @@ mod tests {
                 "assistant",
                 "ftp://x.test",
                 &kinds,
-                &[]
+                &[],
+                None
             )
             .await
             .is_err()
@@ -1113,7 +1222,8 @@ mod tests {
                 "assistant",
                 "http://x.test",
                 &["ticket.eaten".into()],
-                &[]
+                &[],
+                None
             )
             .await
             .is_err()
@@ -1125,6 +1235,7 @@ mod tests {
             "http://x.test/",
             &kinds,
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -1135,12 +1246,13 @@ mod tests {
                 "assistant",
                 "http://y.test",
                 &kinds,
-                &[]
+                &[],
+                None
             )
             .await
             .is_err()
         );
-        assert_eq!(list(&db).await.unwrap()[0].url, "http://x.test");
+        assert_eq!(shown(&db).await.unwrap()[0].url, "http://x.test");
     }
 
     /// Runs a fake add-on on a local port, emits an event, and checks it arrives signed; then
@@ -1169,6 +1281,7 @@ mod tests {
             &url,
             &[MESSAGE_RECEIVED.into()],
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -1201,7 +1314,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            caller(&db, &addon.token).await.unwrap().is_none(),
+            calls_as(&db, &addon.token).await.unwrap().is_none(),
             "token refused while off"
         );
         let mut tx = db.begin().await.unwrap();
@@ -1213,7 +1326,7 @@ mod tests {
             deliver_due(&db, &client, &Clock::system()).await.unwrap(),
             0
         );
-        assert_eq!(list(&db).await.unwrap()[0].pending, 1, "the event waits");
+        assert_eq!(shown(&db).await.unwrap()[0].pending, 1, "the event waits");
         set_enabled(&db, Recording::command_line(), "assistant", true)
             .await
             .unwrap();
@@ -1221,7 +1334,7 @@ mod tests {
             deliver_due(&db, &client, &Clock::system()).await.unwrap(),
             1
         );
-        assert!(caller(&db, &addon.token).await.unwrap().is_some());
+        assert!(calls_as(&db, &addon.token).await.unwrap().is_some());
     }
 
     /// What a fake add-on received: each event delivery's headers and body, and the references
@@ -1282,6 +1395,7 @@ mod tests {
             &wrong,
             &[MESSAGE_RECEIVED.into()],
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -1294,7 +1408,7 @@ mod tests {
             deliver_due(&db, &client, &Clock::system()).await.unwrap(),
             0
         );
-        assert_eq!(list(&db).await.unwrap()[0].failing, 1);
+        assert_eq!(shown(&db).await.unwrap()[0].failing, 1);
 
         let (right, received) = fake_addon_taking_events().await;
         set_url(
@@ -1305,7 +1419,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let shown = &list(&db).await.unwrap()[0];
+        let shown = &shown(&db).await.unwrap()[0];
         assert_eq!(shown.url, right, "kept as add keeps it, without the slash");
         assert_eq!((shown.failing, shown.last_error.as_deref()), (0, None));
         assert_eq!(
@@ -1338,7 +1452,7 @@ mod tests {
             .await
             .expect("the event waits for the change");
         change.commit().await.unwrap();
-        assert_eq!(list(&db).await.unwrap()[0].pending, 1);
+        assert_eq!(shown(&db).await.unwrap()[0].pending, 1);
     }
 
     /// The URL is checked as at registration, and an unknown add-on is refused.
@@ -1351,6 +1465,7 @@ mod tests {
             "http://x.test",
             &[],
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -1358,13 +1473,13 @@ mod tests {
             let set = set_url(&db, Recording::command_line(), "watchtower", url).await;
             assert!(matches!(set, Err(Error::Rule(_))), "{url}");
         }
-        assert_eq!(list(&db).await.unwrap()[0].url, "http://x.test");
+        assert_eq!(shown(&db).await.unwrap()[0].url, "http://x.test");
         assert!(matches!(
             set_url(&db, Recording::command_line(), "nobody", "http://y.test").await,
             Err(Error::NotFound(_))
         ));
         assert!(matches!(
-            new_token(&db, Recording::command_line(), "nobody").await,
+            new_token(&db, Recording::command_line(), "nobody", None).await,
             Err(Error::NotFound(_))
         ));
     }
@@ -1384,6 +1499,7 @@ mod tests {
             &url,
             &[MESSAGE_RECEIVED.into()],
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -1395,7 +1511,7 @@ mod tests {
             .unwrap();
         emit_one(&db).await;
 
-        let new = new_token(&db, Recording::command_line(), "watchtower")
+        let new = new_token(&db, Recording::command_line(), "watchtower", None)
             .await
             .unwrap();
         assert_eq!(new.id, old.id);
@@ -1405,11 +1521,11 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            caller(&db, &old.token).await.unwrap().is_none(),
+            calls_as(&db, &old.token).await.unwrap().is_none(),
             "old token"
         );
         assert_eq!(
-            caller(&db, &new.token).await.unwrap().map(|c| c.name),
+            calls_as(&db, &new.token).await.unwrap().map(|c| c.name),
             Some("watchtower".to_owned())
         );
 
@@ -1447,6 +1563,7 @@ mod tests {
             &wrong,
             &[MESSAGE_RECEIVED.into()],
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -1470,7 +1587,7 @@ mod tests {
             "its delay"
         );
 
-        let new = new_token(&db, Recording::command_line(), "watchtower")
+        let new = new_token(&db, Recording::command_line(), "watchtower", None)
             .await
             .unwrap();
         assert_eq!(

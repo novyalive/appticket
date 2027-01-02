@@ -48,6 +48,7 @@ const subjects = {
   'addon.switched_off': 'addons',
   'addon.url_changed': 'addons',
   'addon.secrets_issued': 'addons',
+  'addon.token_ended': 'addons',
   'local_sign_in.switched_on': 'settings',
   'local_sign_in.switched_off': 'settings',
   'local_sign_in.sessions_ended': 'settings',
@@ -372,6 +373,12 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
   // The core changes an agent by itself only as they sign in through the identity provider.
   if (by_whom === 'core' && kind.startsWith('agent.')) lines.push(t('securityRecord.atSignIn'))
   return lines
+}
+
+/** The end of an add-on's token, in the entry that it was made with one and in the one that it ended. */
+export function tokenEndWords({ t, formatTime }: Pick<I18n, 't' | 'formatTime'>, { after }: Pick<SecurityRecordEntry, 'after'>): string[] {
+  const end = (after as { token_ends_at?: string } | null)?.token_ends_at
+  return valueWords(t, t('securityRecord.tokenEnds'), undefined, end && formatTime(end))
 }
 
 type Schemas = components['schemas']

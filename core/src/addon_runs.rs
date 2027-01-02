@@ -141,7 +141,8 @@ pub async fn tell_of_those_over(db: &PgPool, clock: &Clock) -> sqlx::Result<()> 
     Ok(())
 }
 
-/// Tells of the runs that are over every `interval`, for as long as the core runs.
+/// Tells of the runs that are over, and of the add-ons' tokens that have ended, every `interval`, for as long as
+/// the core runs.
 pub async fn tell_every(db: PgPool, clock: Clock, interval: std::time::Duration) {
     let mut turn = tokio::time::interval(interval);
     turn.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -149,6 +150,9 @@ pub async fn tell_every(db: PgPool, clock: Clock, interval: std::time::Duration)
         turn.tick().await;
         if let Err(error) = tell_of_those_over(&db, &clock).await {
             tracing::warn!(%error, "recording what add-ons changed failed: trying again later");
+        }
+        if let Err(error) = crate::addons::token::tell_of_the_ended(&db, &clock).await {
+            tracing::warn!(%error, "recording the add-ons' tokens that ended failed: trying again later");
         }
     }
 }

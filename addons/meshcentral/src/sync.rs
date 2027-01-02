@@ -557,4 +557,37 @@ mod tests {
         );
         assert_eq!(node_of(&reference), node);
     }
+
+    /// What a round stops with is what the log has of it: when the add-on's token has ended, the core's words.
+    #[tokio::test]
+    async fn a_round_with_a_token_that_has_ended_stops_with_the_core_s_words() {
+        const ENDED: &str = "The add-on's token ended at 2027-01-16T18:00:00Z: `hd addon \
+            new-token meshcentral` makes a new one, with a new event \
+            secret, and the add-on needs both.";
+        let core = axum::Router::new().fallback(|| async {
+            let refusal = serde_json::json!({"error": ENDED, "code": "addon_token_ended"});
+            (axum::http::StatusCode::UNAUTHORIZED, axum::Json(refusal))
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, core).await });
+        let login = crate::meshcentral::LoginToken {
+            user: "~t:user".into(),
+            password: "password".into(),
+        };
+        let timeout = std::time::Duration::from_secs(5);
+        let unasked = MeshCentral::new("https://127.0.0.1:9/", None, login, timeout);
+        let kinds = Kinds {
+            rules: Vec::new(),
+            default: "Computer".into(),
+        };
+        let syncer = Syncer::new(
+            Client::new(&url, "ended").unwrap(),
+            unasked.unwrap(),
+            "MeshCentral",
+            kinds,
+        );
+        let stopped = syncer.run().await.unwrap_err();
+        assert!(format!("{stopped:#}").ends_with(ENDED), "{stopped:#}");
+    }
 }

@@ -101,6 +101,7 @@ async fn a_text_over_1_mib_is_kept_cut_and_says_so(db: PgPool) {
         "http://127.0.0.1:9",
         &[crate::addons::MESSAGE_RECEIVED.into()],
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -156,6 +157,7 @@ async fn an_add_on_takes_the_event_of_the_longest_text(db: PgPool) {
         &url,
         &[crate::addons::MESSAGE_RECEIVED.into()],
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -613,6 +615,7 @@ async fn a_long_subject_and_sender_s_name_are_kept_cut_in_the_inbox(db: PgPool) 
         "http://127.0.0.1:9",
         &events,
         &[],
+        None,
     )
     .await
     .unwrap();
@@ -677,6 +680,7 @@ async fn a_ticket_opened_from_a_message_has_the_kept_subject_and_name(db: PgPool
         "http://127.0.0.1:9",
         &events,
         &[],
+        None,
     )
     .await
     .unwrap();

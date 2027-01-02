@@ -1185,7 +1185,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Every add-on with its deliveries and its state; never its token or event secret.",
+        "summary": "Every add-on with its deliveries, its state and the age of its token; never its token or event secret.",
         "operationId": "list_addons",
         "responses": {
           "200": {
@@ -3091,6 +3091,7 @@
                 "addon.switched_off",
                 "addon.url_changed",
                 "addon.secrets_issued",
+                "addon.token_ended",
                 "local_sign_in.switched_on",
                 "local_sign_in.switched_off",
                 "local_sign_in.sessions_ended",
@@ -3413,6 +3414,7 @@
                 "addon.switched_off",
                 "addon.url_changed",
                 "addon.secrets_issued",
+                "addon.token_ended",
                 "local_sign_in.switched_on",
                 "local_sign_in.switched_off",
                 "local_sign_in.sessions_ended",
@@ -14224,7 +14226,8 @@
           "enabled",
           "pending",
           "failing",
-          "ended_undelivered"
+          "ended_undelivered",
+          "token"
         ],
         "properties": {
           "display_name": {
@@ -14291,6 +14294,10 @@
               "type": "string"
             },
             "description": "What its token may do."
+          },
+          "token": {
+            "$ref": "#/components/schemas/AddonTokenAge",
+            "description": "The age of its token, and its end if it has one."
           },
           "url": {
             "type": "string"
@@ -14419,6 +14426,60 @@
             "format": "date-time"
           }
         }
+      },
+      "AddonTokenAge": {
+        "type": "object",
+        "description": "An add-on's token as those who manage add-ons see it; never the token itself.",
+        "required": [
+          "made_at",
+          "made_before_upgrade"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "From when on it is refused; none for a token without an end."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The start of the hour, in UTC, in which the add-on last called with it; none when it has not since it was\nmade or, for a token from before the upgrade, since then."
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was made. For a token from before the upgrade that made the help desk keep it, which\n`made_before_upgrade` says, the time of that upgrade: its age counts from then."
+          },
+          "made_before_upgrade": {
+            "type": "boolean"
+          },
+          "notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddonTokenNotice",
+                "description": "Why it asks for a new one, if it does; of an old token with an end, the end comes first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AddonTokenNotice": {
+        "type": "string",
+        "description": "Why a token asks for a new one.",
+        "enum": [
+          "old",
+          "ends_soon",
+          "ended"
+        ]
       },
       "AddonUrl": {
         "type": "object",
@@ -17969,6 +18030,7 @@
           "addon.switched_off",
           "addon.url_changed",
           "addon.secrets_issued",
+          "addon.token_ended",
           "local_sign_in.switched_on",
           "local_sign_in.switched_off",
           "local_sign_in.sessions_ended",
@@ -20071,7 +20133,8 @@
           "too_many_exports",
           "too_many_what_ifs",
           "what_if_too_long",
-          "too_many_syslog_tries"
+          "too_many_syslog_tries",
+          "addon_token_ended"
         ]
       },
       "ProblemCount": {

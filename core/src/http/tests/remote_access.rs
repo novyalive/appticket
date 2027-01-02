@@ -654,6 +654,7 @@ async fn a_link_the_core_refuses_keeps_the_addon_s_identifier_but_is_no_session(
         &stub.url,
         &[],
         &scope,
+        None,
     )
     .await
     .unwrap();
@@ -873,6 +874,7 @@ async fn a_remote_session_ends_by_the_addon_s_call_or_at_the_link_s_end(db: PgPo
         &stub.url,
         &[],
         &scope,
+        None,
     )
     .await
     .unwrap();
@@ -886,6 +888,7 @@ async fn a_remote_session_ends_by_the_addon_s_call_or_at_the_link_s_end(db: PgPo
         "http://127.0.0.1:9",
         &[],
         &scope,
+        None,
     )
     .await
     .unwrap();
@@ -1027,6 +1030,7 @@ async fn a_remote_session_opened_from_a_ticket_shows_in_its_history(db: PgPool) 
         &stub.url,
         &[],
         &scope,
+        None,
     )
     .await
     .unwrap();
@@ -1119,6 +1123,7 @@ async fn an_addon_built_on_the_sdk_opens_and_ends_remote_sessions(db: PgPool) {
         "http://127.0.0.1:9",
         &[],
         &scope,
+        None,
     )
     .await
     .unwrap();
@@ -1577,6 +1582,7 @@ async fn an_asset_s_page_reads_how_each_remote_session_went(db: PgPool) {
         &stub.url,
         &[],
         &scope,
+        None,
     )
     .await
     .unwrap();

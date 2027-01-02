@@ -18,7 +18,9 @@ The contract is the add-on API specification (OpenAPI) and the event schema in `
 its first user, and SDKs for other languages are generated from the same specification when needed.
 Registering an add-on creates two secrets: the core signs every event with a secret shared with that
 add-on, and the add-on calls the core with a token of its own, limited to what that add-on may do
-and revoked when the add-on is switched off.
+and revoked when the add-on is switched off. The token has no end unless it is given one: an add-on works by
+itself for years, and one that stopped on a date nobody chose would stop the help desk's work. Administration says how
+old it is instead.
 
 ## Considered options
 

@@ -2358,6 +2358,7 @@
   "securityRecord.kind.addon.switched_off": "Add-on disattivato",
   "securityRecord.kind.addon.url_changed": "URL dell'add-on cambiato",
   "securityRecord.kind.addon.secrets_issued": "Nuovi token e segreto degli eventi rilasciati",
+  "securityRecord.kind.addon.token_ended": "Token dell'add-on scaduto",
   "securityRecord.kind.local_sign_in.switched_on": "Accesso con password attivato",
   "securityRecord.kind.local_sign_in.switched_off": "Accesso con password disattivato",
   "securityRecord.kind.local_sign_in.sessions_ended": "Sessioni con password locale terminate",
@@ -2480,6 +2481,7 @@
   "securityRecord.noPermission": "Nessun permesso",
   "securityRecord.url": "URL",
   "securityRecord.urlPartNotKept": "La parte che è cambiata non è conservata nel registro",
+  "securityRecord.tokenEnds": "Scadenza del token",
   "securityRecord.sessionsEnded": {
     "one": "{count} sessione",
     "other": "{count} sessioni"
@@ -3034,6 +3036,15 @@
     "many": "{count} eventi rimasti senza consegna dal {since}: non hanno raggiunto l'add-on entro 30 giorni, e sono stati rimossi.",
     "other": "{count} eventi rimasti senza consegna dal {since}: non hanno raggiunto l'add-on entro 30 giorni, e sono stati rimossi."
   },
+  "addons.token.made": "Token creato il {time}.",
+  "addons.token.madeBefore": "Token precedente all'aggiornamento del {time}, da cui se ne conta l'età.",
+  "addons.token.lastUsed": "Ultimo uso il {time}, arrotondato all'ora.",
+  "addons.token.unused": "Mai usato finora.",
+  "addons.token.unusedSince": "Mai usato dall'aggiornamento.",
+  "addons.token.ends": "Scade il {time}.",
+  "addons.token.old": "Il token ha 12 mesi o più. Creane uno nuovo con <code>{command}</code>, che crea anche un nuovo segreto degli eventi, e dalli entrambi all'add-on.",
+  "addons.token.endsSoon": "Il token scade il {time}: da allora le chiamate dell'add-on vengono rifiutate. Creane uno nuovo con <code>{command}</code>, che crea anche un nuovo segreto degli eventi, e dalli entrambi all'add-on.",
+  "addons.token.ended": "Il token è scaduto il {time}: le chiamate dell'add-on vengono rifiutate. Creane uno nuovo con <code>{command}</code>, che crea anche un nuovo segreto degli eventi, e dalli entrambi all'add-on.",
   "addons.changeUrl": "Cambia URL",
   "addons.urlNamed": "URL di {name}",
   "addons.urlHint": "Da ora il core invia lì gli eventi e chiede lì i dettagli in tempo reale; gli eventi non consegnati vengono ritentati lì subito.",

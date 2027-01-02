@@ -2278,6 +2278,7 @@
   "securityRecord.kind.addon.switched_off": "Add-on switched off",
   "securityRecord.kind.addon.url_changed": "URL of the add-on changed",
   "securityRecord.kind.addon.secrets_issued": "New token and event secret issued",
+  "securityRecord.kind.addon.token_ended": "The add-on's token ended",
   "securityRecord.kind.local_sign_in.switched_on": "Local sign-in switched on",
   "securityRecord.kind.local_sign_in.switched_off": "Local sign-in switched off",
   "securityRecord.kind.local_sign_in.sessions_ended": "Sessions with a local password ended",
@@ -2400,6 +2401,7 @@
   "securityRecord.noPermission": "No permission",
   "securityRecord.url": "URL",
   "securityRecord.urlPartNotKept": "The part that changed is not kept in the record",
+  "securityRecord.tokenEnds": "End of the token",
   "securityRecord.sessionsEnded": {
     "one": "{count} session",
     "other": "{count} sessions"
@@ -2936,6 +2938,15 @@
     "one": "{count} event ended undelivered on {since}: it did not reach the add-on within 30 days, and was removed.",
     "other": "{count} events ended undelivered since {since}: they did not reach the add-on within 30 days, and were removed."
   },
+  "addons.token.made": "Token made {time}.",
+  "addons.token.madeBefore": "Token from before the upgrade of {time}, which its age is counted from.",
+  "addons.token.lastUsed": "Last used {time}, to the hour.",
+  "addons.token.unused": "Not used yet.",
+  "addons.token.unusedSince": "Not used since the upgrade.",
+  "addons.token.ends": "It ends {time}.",
+  "addons.token.old": "The token is 12 months old or more. Make a new one with <code>{command}</code>, which also makes a new event secret, and give both to the add-on.",
+  "addons.token.endsSoon": "The token ends {time}, and the add-on's calls are refused from then on. Make a new one with <code>{command}</code>, which also makes a new event secret, and give both to the add-on.",
+  "addons.token.ended": "The token ended {time}, and the add-on's calls are refused. Make a new one with <code>{command}</code>, which also makes a new event secret, and give both to the add-on.",
   "addons.changeUrl": "Change URL",
   "addons.urlNamed": "URL of {name}",
   "addons.urlHint": "The core sends the events and asks for the live details there from now on; undelivered events are retried there at once.",

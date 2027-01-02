@@ -477,7 +477,7 @@ async fn list_permissions(_agent: SignedIn) -> Json<Vec<Permission>> {
     Json(Permission::ALL.to_vec())
 }
 
-/// Every add-on with its deliveries and its state; never its token or event secret.
+/// Every add-on with its deliveries, its state and the age of its token; never its token or event secret.
 #[utoipa::path(get, path = "/api/admin/addons", tag = "admin",
     responses((status = OK, body = Vec<crate::addons::AddonState>), (status = FORBIDDEN, body = Problem),
         (status = UNAUTHORIZED, body = Problem)))]
@@ -487,7 +487,9 @@ async fn list_addons(
 ) -> Result<Json<Vec<crate::addons::AddonState>>, ApiError> {
     agent.customer_access.require_all("manage add-ons")?;
     agent.grant.require(Permission::ManageAddons)?;
-    Ok(Json(crate::addons::states(&state.db).await?))
+    Ok(Json(
+        crate::addons::states(&state.db, state.clock.now()).await?,
+    ))
 }
 
 #[derive(Deserialize, ToSchema)]

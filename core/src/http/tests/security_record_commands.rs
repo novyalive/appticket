@@ -255,7 +255,7 @@ const WALKED: &[Change] = &[
         &[("role.removed", "Unused")],
     )),
     once(change(
-        "addon add NAME --url --event --scope",
+        "addon add NAME --url --event --scope --token-ends",
         &["watchtower", "--url", "https://watchtower.example.com"],
         &[("addon.registered", "watchtower")],
     )),
@@ -275,7 +275,7 @@ const WALKED: &[Change] = &[
         &[("addon.url_changed", "watchtower")],
     ),
     once(change(
-        "addon new-token NAME",
+        "addon new-token NAME --token-ends",
         &["watchtower"],
         &[("addon.secrets_issued", "watchtower")],
     )),
