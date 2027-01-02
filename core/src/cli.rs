@@ -639,6 +639,13 @@ pub enum AgentCommand {
         #[command(flatten)]
         help_desk: HelpDeskName,
     },
+    /// Reset an agent's two-step sign-in, as when they have lost their phone and their recovery codes, and end their
+    /// sessions: the password alone signs them in until they set it up again. It changes no password, and needs no
+    /// installation key.
+    ResetTwoStep {
+        /// The agent's e-mail address.
+        email: String,
+    },
     /// Deactivate an agent who left the help desk: they can no longer sign in, and their tickets
     /// that are not closed lose their assignee.
     Deactivate {
@@ -654,7 +661,7 @@ pub enum AgentCommand {
 
 /// Runs an agent command. `add` and `set-password` generate and print a password when none is
 /// given.
-pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
+pub async fn agent(db: &PgPool, command: AgentCommand, out: &mut impl Write) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
     let recording = Recording::command_line();
     match command {
@@ -682,9 +689,9 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
             )
             .await
             .map_err(fail)?;
-            println!("{}", added.id);
+            writeln!(out, "{}", added.id)?;
             if let Some(password) = added.generated_password {
-                println!("password: {password}");
+                writeln!(out, "password: {password}")?;
             }
         }
         AgentCommand::List => {
@@ -694,7 +701,11 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
                 } else {
                     ""
                 };
-                println!("{}  {}  {}  {}{state}", a.id, a.name, a.email, a.role_name);
+                writeln!(
+                    out,
+                    "{}  {}  {}  {}{state}",
+                    a.id, a.name, a.email, a.role_name
+                )?;
             }
         }
         AgentCommand::SetRole { email, role } => {
@@ -717,15 +728,32 @@ pub async fn agent(db: &PgPool, command: AgentCommand) -> anyhow::Result<()> {
                 .await
                 .map_err(fail)?;
             if let Some(generated) = generated {
-                println!("password: {generated}");
+                writeln!(out, "password: {generated}")?;
             }
+        }
+        AgentCommand::ResetTwoStep { email } => {
+            let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
+            // No acting agent, as for the password.
+            let reset = agents::reset_two_step_sign_in(db, recording, agent)
+                .await
+                .map_err(fail)?;
+            let said = if reset {
+                "two-step sign-in reset, and the agent's sessions ended: their password alone signs them in until \
+                 they set it up again"
+            } else {
+                "the agent has no two-step sign-in: there was nothing to reset, and nothing was changed"
+            };
+            writeln!(out, "{said}")?;
         }
         AgentCommand::Deactivate { email } => {
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;
             let unassigned = agents::deactivate(db, recording, agent)
                 .await
                 .map_err(fail)?;
-            println!("deactivated; {unassigned} ticket(s) lost their assignee");
+            writeln!(
+                out,
+                "deactivated; {unassigned} ticket(s) lost their assignee"
+            )?;
         }
         AgentCommand::Reactivate { email } => {
             let agent = agents::id_by_email(db, &email).await.map_err(fail)?;

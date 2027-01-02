@@ -133,6 +133,7 @@ mod tickets_within_access;
 mod topic_proposals;
 mod topics;
 mod two_step_sign_in;
+mod two_step_sign_in_changes;
 mod unknown_proposals;
 mod upgrade_step;
 
@@ -841,7 +842,9 @@ async fn local_sign_in_off_and_an_unreachable_provider_are_recovered_with_the_co
         password: crate::secret::AgentPassword::given(password),
         help_desk: crate::cli::HelpDeskName::for_tests(),
     };
-    crate::cli::agent(&db, set_password).await.unwrap();
+    crate::cli::agent(&db, set_password, &mut std::io::sink())
+        .await
+        .unwrap();
     let signed_in = sign_in_from(&state, "192.0.2.1", &[], "marco@northgate.test", password).await;
     assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.body);
     assert_eq!(signed_in.body["next_step"], "choose_password");

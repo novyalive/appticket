@@ -8,6 +8,7 @@ use super::Client;
 use super::role_with;
 use super::security_record::{all_entries, refuse_entries, told};
 use super::security_record_changes::access;
+use super::two_step_sign_in::asked_for_a_code;
 use crate::Command;
 use crate::cli;
 use crate::clock::Clock;
@@ -103,8 +104,7 @@ pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
     printed(db, args).await.map(drop)
 }
 
-/// Runs `hd` with `args`, and gives what it prints, but for the commands of agents and roles, which print
-/// it by themselves.
+/// Runs `hd` with `args`, and gives what it prints, but for the commands of roles, which print it by themselves.
 pub(super) async fn printed(db: &PgPool, args: &[&str]) -> anyhow::Result<String> {
     let mut out = Vec::new();
     let args = [&["hd"], args].concat();
@@ -118,7 +118,7 @@ pub(super) async fn printed(db: &PgPool, args: &[&str]) -> anyhow::Result<String
         Command::PersonalData(command) => {
             cli::personal_data(db, command, &mut std::io::empty(), &mut out).await
         }
-        Command::Agent(command) => cli::agent(db, command).await,
+        Command::Agent(command) => cli::agent(db, command, &mut out).await,
         Command::Role(command) => cli::role(db, command).await,
         Command::Addon(command) => cli::addon(db, command, &mut out).await,
         Command::SignIn(command) => cli::sign_in(db, command, &mut out).await,
@@ -233,6 +233,11 @@ const WALKED: &[Change] = &[
         &[BO],
         &[("agent.password_reset", "Bo")],
     )),
+    change(
+        "agent reset-two-step EMAIL",
+        &["cleo@northgate.test"],
+        &[("agent.two_step_reset", "New")],
+    ),
     change(
         "agent deactivate EMAIL",
         &[BO],
@@ -354,6 +359,7 @@ async fn every_command_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) 
         .await
         .unwrap();
     role_with(&db, "Unused", &[]).await;
+    asked_for_a_code(&api, "cleo@northgate.test").await;
     let key = InstallationKey::for_tests();
     key.at_startup(&db, &Clock::system()).await.unwrap();
     let oakmont = testing::customer(&db, "Oakmont").await;

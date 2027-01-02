@@ -109,7 +109,7 @@ async fn next_step(
     agent: Uuid,
     progress: Progress,
 ) -> sqlx::Result<Option<SignInStep>> {
-    if !progress.code_given && two_step_sign_in::standing(&mut *db, agent).await?.on {
+    if !progress.code_given && two_step_sign_in::standing(&mut *db, agent).await?.on() {
         return Ok(Some(SignInStep::GiveCode));
     }
     let to_replace: bool =

@@ -1472,6 +1472,11 @@ customer=$(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$work/answer.json")
 [ -n "$customer" ] || fail "the new customer has no id: $(cat "$work/answer.json")"
 customer_reads_back
 ok "the customer Brightfield Lighting added through the API, by the agent added with hd agent add"
+# As the guide has it for whoever lost their phone; this agent never set two-step sign-in up.
+hd_compose exec -T core hd agent reset-two-step ada.agent@example.com > "$work/reset.txt"
+grep "there was nothing to reset" "$work/reset.txt" > /dev/null \
+  || fail "hd agent reset-two-step does not say that there was nothing to reset: $(cat "$work/reset.txt")"
+ok "hd agent reset-two-step runs in the core's container, and says that there was nothing to reset"
 # Two that the dumps hold as they are now, and that are anonymised after the last.
 api "$session" POST "/api/customers/$customer/requesters" 201 \
   '{"email":"zoe.larkin@brightfield.example.com","name":"Zoe Larkin"}'

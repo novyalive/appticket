@@ -40,6 +40,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_customer_access))
         .routes(routes!(reset_password, remove_password))
         .routes(routes!(unlink_identity))
+        .routes(routes!(reset_two_step_sign_in))
         .routes(routes!(deactivate))
         .routes(routes!(reactivate))
         .routes(routes!(list_roles, create_role))
@@ -318,6 +319,31 @@ async fn unlink_identity(
         agents::unlink_identity(&core.db, core.recording(&actor), id).await
     });
     unlinked.await??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Resets the two-step sign-in of an agent who has lost their app: their password, which stays, signs them in alone
+/// until they set it up again. Their sessions end, and so do their known browsers. Refused (409) for an agent who has
+/// none, and for one's own, which an agent changes or removes in their account, with a code.
+#[utoipa::path(delete, path = "/api/admin/agents/{id}/two-step-sign-in", tag = "admin",
+    params(("id" = Uuid, Path, description = "The agent")),
+    responses((status = NO_CONTENT), (status = NOT_FOUND, body = Problem),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn reset_two_step_sign_in(
+    State(state): State<AppState>,
+    ActingAgent { agent, actor }: ActingAgent,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    agent.customer_access.require_all("manage agents")?;
+    let core = state.clone();
+    let reset = state.to_its_end(async move {
+        agents::reset_two_step_sign_in(&core.db, core.recording(&actor), id).await
+    });
+    if !reset.await?? {
+        let why = "this agent has no two-step sign-in: there was nothing to reset";
+        return Err(crate::error::Error::Rule(why.into()).into());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

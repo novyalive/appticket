@@ -302,6 +302,10 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
                 &["session_token_hash", "app_key", "recovery_code_hashes"],
             ),
             ("agent_known_browsers", &["mark_hash"]),
+            (
+                "agent_new_recovery_codes",
+                &["session_token_hash", "code_hashes"],
+            ),
             ("agent_recovery_codes", &["code_hash"]),
             ("agent_sign_in_methods", &["method", "app_key"]),
             ("agent_sign_ins_under_way", &["token_hash"]),

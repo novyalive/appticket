@@ -2,6 +2,7 @@
 // authenticator app, or one of their recovery codes, is asked for.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { giveCode, Refused, type CodeTaken } from './api/client'
+import { CodeField } from './CodeField'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { NoAppCodes } from './NoAppCodes'
@@ -47,20 +48,7 @@ export function GiveCode({ email, onDone, onEnded, onBack }: {
         {t('signIn.email')}
         <input type="email" autoComplete="username" readOnly value={email} />
       </label>
-      {/* Two fields, not one that changes: a password manager and a phone's keyboard go by what each is. */}
-      {recovery ? (
-        <label key="recovery">
-          {t('signIn.code.recovery')}
-          <input ref={field} className="code-typed" type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} required
-            aria-describedby={`${id}-what`} value={code} onChange={(e) => setCode(e.target.value)} />
-        </label>
-      ) : (
-        <label key="app">
-          {t('signIn.code.app')}
-          <input ref={field} className="code-typed" type="text" name="one-time-code" autoComplete="one-time-code" inputMode="numeric" required
-            aria-describedby={`${id}-what`} value={code} onChange={(e) => setCode(e.target.value)} />
-        </label>
-      )}
+      <CodeField ref={field} recovery={recovery} code={code} onCode={setCode} describedBy={`${id}-what`} />
       {recovery && action.error instanceof Refused && action.error.code === 'wrong_code'
         ? <p className="error" role="alert">{t('signIn.code.wrongRecovery')}</p>
         : <StepProblem error={action.error} />}

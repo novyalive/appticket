@@ -64,16 +64,18 @@ impl Kind {
             Kind::SyslogServerRemoved => (Security, Critical),
             // Someone keeps failing to sign in.
             Kind::SignInRefused => (Security, Error),
-            // A sign-in that failed, or made without the app that whoever it is should have; what someone may
-            // do or see, by another's hand; where an add-on's data goes and what it proves itself with, or no
-            // longer does; how people sign in, and whether agents are followed one by one; what is kept of
-            // the record and where it goes.
+            // A sign-in that failed, or made without the app that whoever it is should have, or one that asks for
+            // its code no more; what someone may do or see, by another's hand; where an add-on's data goes
+            // and what it proves itself with, or no longer does; how people sign in, and whether agents are
+            // followed one by one; what is kept of the record and where it goes.
             Kind::SignInFailed
             | Kind::SignInCodeFailed
             | Kind::AgentRecoveryCodeUsed
             | Kind::AgentRoleChanged
             | Kind::AgentCustomerAccessChanged
             | Kind::AgentPasswordReset
+            | Kind::AgentTwoStepRemoved
+            | Kind::AgentTwoStepReset
             | Kind::RolePermissionsChanged
             | Kind::RoleMadeDefault
             | Kind::NewAgentsCustomerAccessChanged
@@ -100,6 +102,8 @@ impl Kind {
             | Kind::AgentPasswordChanged
             | Kind::AgentPasswordRemoved
             | Kind::AgentTwoStepSetUp
+            | Kind::AgentTwoStepAppChanged
+            | Kind::AgentRecoveryCodesMade
             | Kind::AgentIdentityLinked
             | Kind::AgentIdentityUnlinked
             | Kind::AgentDeactivated
@@ -240,6 +244,10 @@ impl Kind {
         Kind::AgentPasswordReset,
         Kind::AgentPasswordRemoved,
         Kind::AgentTwoStepSetUp,
+        Kind::AgentTwoStepAppChanged,
+        Kind::AgentRecoveryCodesMade,
+        Kind::AgentTwoStepRemoved,
+        Kind::AgentTwoStepReset,
         Kind::SignInCodeFailed,
         Kind::AgentRecoveryCodeUsed,
         Kind::AgentIdentityLinked,

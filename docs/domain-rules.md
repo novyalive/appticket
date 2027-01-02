@@ -148,8 +148,8 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
   would leave none is refused. The command line can always give an agent the Administrator role.
 - An agent cannot hand out more than they hold: a role can be given to an agent, created or changed
   only by an agent who holds every permission it has (before and after the change), and an agent's
-  role can be changed, their password reset or the agent deactivated only by an agent who holds
-  every permission of that agent's role. Only an Administrator acts on Administrators.
+  role can be changed, their password or their two-step sign-in reset or the agent deactivated only by an
+  agent who holds every permission of that agent's role. Only an Administrator acts on Administrators.
 - One role, not the Administrator, is the default for new agents. Making a role the default gives it
   to them, so only an agent who holds every permission it has does it. The first agent of an
   installation gets the Administrator role.
@@ -299,9 +299,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   cookie of its own, which serves only for what is left: no other route takes it. The answer says which step
   is next, and the session opens when nothing is left. It ends 10 minutes after the password, when it is
   used, when whoever began it leaves it, when another sign-in of the same browser gets as far or further,
-  when the password changes again, when the agent is deactivated and when local sign-in is switched off; then
-  the agent signs in again. Used twice at once, it opens one session. The steps are looked for again after
-  each one and when the session opens, so that none is skipped.
+  when the password changes again, when the agent's two-step sign-in is set up, changed, removed or reset, when the
+  agent is deactivated and when local sign-in is switched off; then the agent signs in again. Used twice at once, it
+  opens one session. The steps are looked for again after each one and when the session opens, so that none is
+  skipped.
 - One browser has either a session or a sign-in under way. One that gets under way where an agent is signed
   in signs that agent out, with its entry in the security record. Leaving it signs nobody out.
 - An agent's steps are tried at most 20 times within 10 minutes from the first try, over all the agent's
@@ -325,6 +326,19 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   that nothing is on, and nothing changes for who stops half-way. It has 30 minutes, belongs to the session it began
   in and ends with it; one begun again takes the place of the one before, and a code proved again gives other recovery
   codes. Turning it on ends the agent's other sessions and their sign-ins under way.
+- From their account an agent with two-step sign-in moves to another app, makes new recovery codes or removes it, each
+  with a code of their app or a recovery code, which is taken once as at a sign-in. They read there when the app was set
+  up and how many recovery codes are left. Each change ends their other sessions, their sign-ins under way and what else
+  they had begun of these; the session it is made in stays, and so do the known browsers.
+- The app there is works until the other one has shown a right code, which puts it in its place at once; the recovery
+  codes stay as they are. New recovery codes void all those before when the agent confirms that they have them, and
+  until then the ones before hold, so that none is without. Both have 30 minutes, as setting up has, and are of the
+  session they began in.
+- An agent who manages agents resets a colleague's two-step sign-in by the rules for acting on an agent, and nobody their
+  own; the command line resets anyone's, and says when there is none. A reset takes away the app and the recovery codes,
+  ends the agent's sessions, their sign-ins under way and their known browsers, and leaves the password, which is enough
+  from then on, until they set it up again. It needs no installation's key. Only who manages agents reads which agents
+  have two-step sign-in.
 - The app's codes are those of RFC 6238 with HMAC-SHA-1, 6 digits and steps of 30 seconds, by the core's clock. The
   code of the current step is taken, and that of the step before or after; each once, and none older than the last
   taken, the one that proved the app included. Of two requests at once with the same code one is taken.
@@ -333,13 +347,15 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
 - With its key the app is given the name of the help desk and the agent's e-mail address, no longer than these limits,
   cut at a whole character, so that they always fit the code to scan: the name 40 characters, and 120 as a web address
   writes it, where a letter other than a to z takes from 6 to 12; the e-mail address 362, written so too.
-- A wrong code is a failed sign-in of the agent's account, in the count of the browser it comes from, and of the
-  address, and is held back by the limits below as a password is: past them the right one is refused too, without
-  being checked, and counts as none of the 20 tries.
+- A wrong code, at a sign-in or for a change of two-step sign-in, is a failed sign-in of the agent's account, in the
+  count of the browser it comes from, and of the address, and is held back by the limits below as a password is: past
+  them the right one is refused too, without being checked, and counts as none of the 20 tries, which are of the sign-ins
+  under way alone. A right one for a change clears the account's failures of that count, as the current password does
+  when it is changed.
 - The app's key is encrypted with the installation's key, and a recovery code is kept only as a hash. While the core has
   not the key that the app's was encrypted with, the app's codes are refused, saying so, which is no failure and none
-  of the 20 tries; a recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up only with the
-  installation's key in use.
+  of the 20 tries; a recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up, or
+  moved to another app, only with the installation's key in use.
 - A request with a session, an agent's or a requester's, or with a sign-in under way, that changes
   something is taken only from the installation's own pages: one that the browser says another site
   started is refused before anything is read or changed. A client that says nothing, as a command-line
@@ -376,7 +392,7 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   asked as anywhere. It is another one after each sign-in and after the agent changes their password there,
   which starts no 90 days anew; none is given by a sign-in with steps left or one through the identity
   provider. It ends when the agent's password changes or is removed, whoever does it, unless the agent
-  changes it in that same browser, and when the agent is deactivated.
+  changes it in that same browser, when their two-step sign-in is reset and when the agent is deactivated.
 - Agents who share a browser have a mark each there, the ten who signed in last. An agent has at most fifty
   known browsers: one more ends first those signed in from only once, the oldest first, then the others in
   the same order. A browser without a mark, or with one of another agent, one that has ended or one made
@@ -507,8 +523,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   before the upgrade that brings it is in it.
 - A sign-in with steps left has its entry when the session opens, after those of the recovery code used and of the
   password chosen in it; the right password before has none.
-- Two-step sign-in set up has an entry, and so have a wrong code, which nobody known gave for the agent whose
-  password was right, and a recovery code used, with how many are left. A code refused because it could not be
+- Two-step sign-in set up, moved to another app, given new recovery codes, removed by the agent or reset by someone else
+  has an entry, and so have a wrong code, which nobody known gave for the agent whose password was right, unless it was
+  given in their session, and a recovery code used, with how many are left. A code refused because it could not be
   checked has none. No entry has a code or the app's key, nor has the core's log.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs or sets up two-step sign-in, a wrong code of two-step

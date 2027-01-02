@@ -11,10 +11,26 @@ reactivates them. The first password, and one that is reset, is generated and sh
 agent then has to choose their own [at the first sign-in with it](README.md#your-first-sign-in), by
 [the rule for passwords](README.md#your-password). You act only on agents whose role
 allows nothing beyond your own, and only an Administrator acts on Administrators. You do not reset
-your own password: you change it in **Your account**, giving the current one.
+your own password: you change it in **Your account**, giving the current one. The same rules hold for resetting
+[two-step sign-in](#two-step-sign-in-of-the-agents).
 
 A deactivated agent is signed out and cannot sign in. Their history stays, and their tickets that are
 not closed lose their assignee.
+
+### Two-step sign-in of the agents
+
+The list says which agents have [two-step sign-in](two-step-sign-in.md): only who manages agents reads it. Each agent
+sets it up for themselves. When one has lost their app and has no recovery code left, press **Reset two-step sign-in**
+in their row. Make sure first that it is really them who ask: whoever has their password gets in with it alone from
+then on.
+
+A reset ends the agent's sessions, and the browsers they always use are no longer [known
+ones](README.md#when-a-password-is-wrong). It does not change their password, which alone signs them in until they set
+two-step sign-in up again. If that may be known to somebody else, reset it too.
+
+Nobody resets their own: with a code, an agent [changes app or removes it](two-step-sign-in.md#changing-phone-or-app) in
+**Your account**. Where no other agent may act on the one who is locked out, as with the only Administrator, whoever
+runs the help desk does it from the [command line](two-step-sign-in.md#without-the-phone).
 
 ### Customer access
 
@@ -208,9 +224,10 @@ Each entry says when it happened, who did it, what it concerns and the address i
   unless an agent was already signed in; the entry says whose account was tried.
 - **Wrong sign-in code**: somebody gave the right password of an agent who has [two-step
   sign-in](two-step-sign-in.md), and then a wrong code. The entry says whose account it was. If the agent knows
-  nothing of it, somebody else has their password: have it changed.
-- **Recovery code used**: an agent signed in with one of their recovery codes in place of the app, and how many
-  they have left.
+  nothing of it, somebody else has their password: have it changed. It is there too for a wrong code given in **Your
+  account**, to change two-step sign-in, and then says that the agent did it.
+- **Recovery code used**: an agent signed in, or changed their two-step sign-in, with one of their recovery codes in
+  place of the app, and how many they have left.
 - **Retention time changed**: an Administrator changed how long the entries of security, or the others, are
   kept, from how many months to how many.
 - **Syslog server set up, changed or removed**: an Administrator changed
@@ -257,7 +274,8 @@ identity provider or as it starts. Under what happened, the entry says what it w
   name or e-mail address, also when they come from the identity provider; given another role;
   deactivated and reactivated.
 - **How agents sign in**: password changed by the agent, also at their first sign-in, reset by
-  someone else, or removed; two-step sign-in set up; identity
+  someone else, or removed; two-step sign-in set up, moved to another app, given new recovery codes or removed by
+  the agent, or reset by someone else; identity
   linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password, a code or
   the app's key.
 - **Roles**: added; renamed; given other permissions, with those added and removed; made the default for

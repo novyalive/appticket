@@ -54,6 +54,14 @@ impl Browser {
         }
     }
 
+    /// This browser, as another core that serves it has it.
+    pub(super) fn in_state(&self, state: &AppState) -> Browser {
+        Browser {
+            state: state.clone(),
+            cookies: self.cookies.clone(),
+        }
+    }
+
     /// One where the agent with `email` has signed in with `password`.
     pub(super) async fn known(state: &AppState, email: &str, password: &str) -> Browser {
         let browser = Browser::new(state);

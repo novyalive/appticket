@@ -15,6 +15,7 @@ use super::security_record::{
 };
 use super::sign_in_under_way::at_the_first_sign_in;
 use super::two_step_sign_in::{asked_for_a_code, with_an_app_proved};
+use super::two_step_sign_in_changes::{moving_to_another_app, with_recovery_codes_made};
 use super::{Client, Logs, before_the_upgrade, role_with, with_identity_provider};
 use crate::actor::Actor;
 use crate::customer_access::CustomerAccess;
@@ -71,8 +72,11 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
         &["DELETE /api/session/under-way"],
     ),
     (
-        "what comes before two-step sign-in is turned on: nothing asks for its codes yet",
+        "what comes before an app or recovery codes take effect: nothing asks for them yet. A recovery code given \
+         for it has its entry: `the_record_tells_who_changed_it`",
         &[
+            "POST /api/session/two-step-sign-in/move",
+            "POST /api/session/two-step-sign-in/recovery-codes",
             "POST /api/session/two-step-sign-in/setup",
             "POST /api/session/two-step-sign-in/setup/{id}/code",
         ],
@@ -411,6 +415,8 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let (lena, first_sign_in) = at_the_first_sign_in(&api, "lena@northgate.test").await;
     let (cleo, proved, confirmation, _) = with_an_app_proved(&api, "cleo@northgate.test").await;
     let (dora, asked, recovery_code) = asked_for_a_code(&api, "dora@northgate.test").await;
+    let moving = moving_to_another_app(&api, "elsa@northgate.test").await;
+    let making = with_recovery_codes_made(&api, "finn@northgate.test").await;
     // Linked, she is not edited by hand.
     let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
@@ -558,6 +564,39 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                 &["agent.recovery_code_used", "agent.signed_in"],
             )
         }),
+        once(Change {
+            by: Some((&moving.session, moving.agent)),
+            ..change(
+                "POST /api/session/two-step-sign-in/move/{id}/code",
+                moving.uri.clone(),
+                Some(json!({"code": moving.code})),
+                &["agent.two_step_app_changed"],
+            )
+        }),
+        once(Change {
+            by: Some((&making.session, making.agent)),
+            ..change(
+                "POST /api/session/two-step-sign-in/recovery-codes/{id}/confirmation",
+                making.uri.clone(),
+                None,
+                &["agent.recovery_codes_made"],
+            )
+        }),
+        once(Change {
+            by: Some((&making.session, making.agent)),
+            ..change(
+                "POST /api/session/two-step-sign-in/removal",
+                "/api/session/two-step-sign-in/removal".to_owned(),
+                Some(json!({"code": making.code})),
+                &["agent.recovery_code_used", "agent.two_step_removed"],
+            )
+        }),
+        once(change(
+            "DELETE /api/admin/agents/{id}/two-step-sign-in",
+            of(moving.agent, "/two-step-sign-in"),
+            None,
+            &["agent.two_step_reset"],
+        )),
         once(change(
             "POST /api/admin/agents/{id}/password",
             of(ada, "/password"),

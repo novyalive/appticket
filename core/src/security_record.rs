@@ -150,12 +150,29 @@ pub enum Kind {
     #[serde(rename = "agent.two_step_set_up")]
     #[sqlx(rename = "agent.two_step_set_up")]
     AgentTwoStepSetUp,
-    /// Someone gave an agent's right password, then a wrong code of two-step sign-in.
+    /// An agent moved their two-step sign-in to another authenticator app.
+    #[serde(rename = "agent.two_step_app_changed")]
+    #[sqlx(rename = "agent.two_step_app_changed")]
+    AgentTwoStepAppChanged,
+    /// An agent made new recovery codes, which void those before.
+    #[serde(rename = "agent.recovery_codes_made")]
+    #[sqlx(rename = "agent.recovery_codes_made")]
+    AgentRecoveryCodesMade,
+    /// An agent removed their own two-step sign-in.
+    #[serde(rename = "agent.two_step_removed")]
+    #[sqlx(rename = "agent.two_step_removed")]
+    AgentTwoStepRemoved,
+    /// An agent's two-step sign-in was taken away by someone else, for them to set up again.
+    #[serde(rename = "agent.two_step_reset")]
+    #[sqlx(rename = "agent.two_step_reset")]
+    AgentTwoStepReset,
+    /// Someone gave an agent's right password, then a wrong code of two-step sign-in; or gave a wrong code in the
+    /// agent's session, to change their two-step sign-in.
     #[serde(rename = "agent.sign_in_code_failed")]
     #[sqlx(rename = "agent.sign_in_code_failed")]
     SignInCodeFailed,
-    /// An agent signed in with one of their recovery codes, in place of a code of the app: `after` has how many
-    /// are left, in `recovery_codes_left`.
+    /// An agent signed in, or changed their two-step sign-in, with one of their recovery codes, in place of a code
+    /// of the app: `after` has how many are left, in `recovery_codes_left`.
     #[serde(rename = "agent.recovery_code_used")]
     #[sqlx(rename = "agent.recovery_code_used")]
     AgentRecoveryCodeUsed,
@@ -790,6 +807,10 @@ pub enum What<'a> {
     },
     AgentPasswordRemoved,
     AgentTwoStepSetUp,
+    AgentTwoStepAppChanged,
+    AgentRecoveryCodesMade,
+    AgentTwoStepRemoved,
+    AgentTwoStepReset,
     SignInCodeFailed,
     AgentRecoveryCodeUsed {
         left: i64,
@@ -1369,6 +1390,10 @@ impl What<'_> {
             What::AgentPasswordReset { .. } => Kind::AgentPasswordReset,
             What::AgentPasswordRemoved => Kind::AgentPasswordRemoved,
             What::AgentTwoStepSetUp => Kind::AgentTwoStepSetUp,
+            What::AgentTwoStepAppChanged => Kind::AgentTwoStepAppChanged,
+            What::AgentRecoveryCodesMade => Kind::AgentRecoveryCodesMade,
+            What::AgentTwoStepRemoved => Kind::AgentTwoStepRemoved,
+            What::AgentTwoStepReset => Kind::AgentTwoStepReset,
             What::SignInCodeFailed => Kind::SignInCodeFailed,
             What::AgentRecoveryCodeUsed { .. } => Kind::AgentRecoveryCodeUsed,
             What::AgentIdentityLinked { .. } => Kind::AgentIdentityLinked,
@@ -1575,6 +1600,10 @@ impl What<'_> {
             | What::SignedOut
             // Their kind says it all.
             | What::AgentTwoStepSetUp
+            | What::AgentTwoStepAppChanged
+            | What::AgentRecoveryCodesMade
+            | What::AgentTwoStepRemoved
+            | What::AgentTwoStepReset
             | What::SignInCodeFailed
             | What::CustomerDomainAdded
             | What::CustomerDomainRemoved

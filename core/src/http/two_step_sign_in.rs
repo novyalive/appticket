@@ -1,11 +1,15 @@
-//! An agent's own two-step sign-in (docs/domain-rules.md, "Signing in"; ADR 0024): how it is, and setting it
-//! up. The code it then asks for at each sign-in is a step of the sign-in under way.
+//! An agent's own two-step sign-in (docs/domain-rules.md, "Signing in"; ADR 0024): how it is, setting it up,
+//! and, with a code, moving to another app, making new recovery codes and removing it. The code it then asks for
+//! at each sign-in is a step of the sign-in under way; resetting a colleague's is with the other changes of agents.
+
+use std::net::IpAddr;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderName, StatusCode, header};
 use axum::{Json, response::IntoResponse};
 use axum_extra::extract::cookie::CookieJar;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
@@ -13,9 +17,11 @@ use uuid::Uuid;
 use super::acting_agent::ActingAgent;
 use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem, marks_of, refused_or_internal};
+use crate::actor::Actor;
 use crate::auth::SignedIn;
+use crate::security_record::Recording;
 use crate::sign_in_limits::Checked;
-use crate::two_step_sign_in;
+use crate::two_step_sign_in::{self, TwoStepRefused};
 
 /// For the answers that show what is not shown again: no cache keeps them.
 const SHOWN_ONCE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
@@ -26,18 +32,29 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(begin_setup))
         .routes(routes!(prove_app))
         .routes(routes!(confirm_setup))
+        .routes(routes!(begin_move))
+        .routes(routes!(finish_move))
+        .routes(routes!(make_recovery_codes))
+        .routes(routes!(keep_recovery_codes))
+        .routes(routes!(remove))
 }
 
 #[derive(Serialize, ToSchema)]
 struct TwoStepSignIn {
     /// Whether the agent has set it up: each sign-in with the password then asks for a code too.
     on: bool,
+    /// When the app that the agent has was set up; null when it is off.
+    #[serde(with = "time::serde::rfc3339::option")]
+    set_up_at: Option<OffsetDateTime>,
     /// How many recovery codes are left; none when it is off.
     recovery_codes_left: i64,
     /// Whether the core has the key it needs: the installation's, without which nobody sets it up; once it is on,
     /// the one that the agent's app was set up with, without which its codes are refused: a recovery code is
     /// taken still.
     key_works: bool,
+    /// Whether the core has the installation's key, without which no app is set up, in place of another either.
+    /// With `key_works` it differs once another key has taken the place of the one the agent's app was set up with.
+    app_can_be_set_up: bool,
 }
 
 /// How two-step sign-in is for the signed-in agent. Only an agent with a local password sets it up.
@@ -47,12 +64,14 @@ async fn own_two_step_sign_in(
     State(state): State<AppState>,
     agent: SignedIn,
 ) -> Result<Json<TwoStepSignIn>, ApiError> {
-    let standing = two_step_sign_in::standing(&state.db, agent.id).await?;
+    let (db, key) = (&state.db, &state.installation_key);
+    let standing = two_step_sign_in::standing(db, agent.id).await?;
     Ok(Json(TwoStepSignIn {
-        on: standing.on,
+        on: standing.on(),
+        set_up_at: standing.set_up_at,
         recovery_codes_left: standing.recovery_codes_left,
-        key_works: two_step_sign_in::key_works(&state.db, &state.installation_key, agent.id)
-            .await?,
+        key_works: two_step_sign_in::key_works(db, key, agent.id).await?,
+        app_can_be_set_up: two_step_sign_in::can_set_up(db, key).await?,
     }))
 }
 
@@ -69,6 +88,16 @@ struct TwoStepSetup {
     key: String,
     /// What the QR code to scan says, which holds the same key: an `otpauth://` address.
     address: String,
+}
+
+impl From<two_step_sign_in::Setup> for TwoStepSetup {
+    fn from(setup: two_step_sign_in::Setup) -> TwoStepSetup {
+        TwoStepSetup {
+            id: setup.id,
+            key: setup.key.written(),
+            address: setup.address,
+        }
+    }
 }
 
 /// Begins to set up two-step sign-in for the signed-in agent: an app to add to, which nothing asks for yet. It
@@ -115,14 +144,7 @@ async fn begin_setup(
             .await
     });
     match begun.await? {
-        Ok(Some(setup)) => {
-            let setup = TwoStepSetup {
-                id: setup.id,
-                key: setup.key.written(),
-                address: setup.address,
-            };
-            Ok((SHOWN_ONCE, Json(setup)))
-        }
+        Ok(Some(setup)) => Ok((SHOWN_ONCE, Json(TwoStepSetup::from(setup)))),
         Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
         Err(error) => Err(refused_or_internal(error)),
     }
@@ -177,5 +199,208 @@ async fn confirm_setup(
     let (key, now) = (&state.installation_key, state.session_limits.now());
     let recording = state.recording(&actor);
     two_step_sign_in::confirm(&state.db, recording, key, id, now).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CodeForChange {
+    /// The six digits the authenticator app shows, or a recovery code.
+    code: String,
+}
+
+/// A change of their two-step sign-in that an agent asks for with a code, which the change itself takes.
+struct AskedWithCode {
+    core: AppState,
+    actor: Actor,
+    code: String,
+    /// When it came: a code is judged by it, also when it then waits.
+    at: OffsetDateTime,
+}
+
+impl AskedWithCode {
+    fn recording(&self) -> Recording<'_> {
+        self.core.recording(&self.actor)
+    }
+}
+
+/// Makes `change`, which takes `code` or answers none when it is wrong. A wrong one is a failed sign-in of the
+/// agent's account and from the address, as a wrong current password is, under the same limits; a right one clears
+/// the account's failures in that browser.
+async fn with_code<T, F>(
+    state: &AppState,
+    ActingAgent { agent, actor }: ActingAgent,
+    address: IpAddr,
+    jar: &CookieJar,
+    code: String,
+    change: impl FnOnce(AskedWithCode) -> F + Send + 'static,
+) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = crate::error::Result<Option<T>>> + Send,
+{
+    let at = state.session_limits.now();
+    let key = &state.installation_key;
+    // Before the limits: what would not be looked at is no guess, so nothing is counted.
+    two_step_sign_in::require_to_change(&state.db, key, agent.id, &code).await?;
+    let marks = marks_of(jar);
+    let attempt = state.count_attempt(&actor, &agent.email, &marks, address);
+    let attempt = attempt.await?;
+    let core = state.clone();
+    let changed = state.to_its_end(async move {
+        let asked = AskedWithCode {
+            core: core.clone(),
+            actor: actor.clone(),
+            code,
+            at,
+        };
+        let check = async {
+            (change(asked).await)
+                .map(|changed| changed.map_or(Checked::WrongCode, Checked::Completed))
+                .map_err(anyhow::Error::msg)
+        };
+        core.sign_in_limits
+            .conclude(&core.db, core.recording(&actor), attempt, check)
+            .await
+    });
+    match changed.await? {
+        Ok(Some(changed)) => Ok(changed),
+        Ok(None) => Err(ApiError::TwoStep(TwoStepRefused::WrongCode)),
+        Err(error) => Err(refused_or_internal(error)),
+    }
+}
+
+/// Begins to move the signed-in agent to another authenticator app, as on a new phone, with a code of the one they
+/// have or a recovery code: an app to add to, as when setting it up. The one they have works until a code of the
+/// other proves it, which has 30 minutes. One begun before in the same session ends.
+///
+/// A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, and
+/// failed sign-ins count here: past the limits it is refused for a while (429, `Retry-After` says how long)
+/// without being checked. Refused (409), which counts for nothing, for an agent without two-step sign-in
+/// (`two_step_not_on`), for a code of the app while the core has not the key its codes are checked with
+/// (`app_codes_not_checked`), and while it has not the installation's key (`installation_key_not_working`).
+#[utoipa::path(post, path = "/api/session/two-step-sign-in/move", tag = "session",
+    request_body = CodeForChange,
+    responses((status = OK, body = TwoStepSetup), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until codes are accepted again")))))]
+async fn begin_move(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    acting: ActingAgent,
+    jar: CookieJar,
+    Json(CodeForChange { code }): Json<CodeForChange>,
+) -> Result<impl IntoResponse, ApiError> {
+    two_step_sign_in::require_can_set_up(&state.db, &state.installation_key).await?;
+    let begun = with_code(&state, acting, address, &jar, code, |asked| async move {
+        let (db, key) = (&asked.core.db, &asked.core.installation_key);
+        two_step_sign_in::begin_move(db, asked.recording(), key, &asked.code, asked.at).await
+    });
+    Ok((SHOWN_ONCE, Json(TwoStepSetup::from(begun.await?))))
+}
+
+/// Proves the app that the signed-in agent moves to with a code it shows, and puts it in the place of the one they
+/// had, whose codes are refused from then on. Their recovery codes stay as they are; their other sessions end, and
+/// this one stays.
+///
+/// Refused for a code the app does not show now, or given already (403, `wrong_code`), and when the move has ended
+/// (409, `app_setup_ended`). Neither counts as a failed sign-in: the agent has the app's key already.
+#[utoipa::path(post, path = "/api/session/two-step-sign-in/move/{id}/code", tag = "session",
+    params(("id" = Uuid, Path)), request_body = AppCode,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem)))]
+async fn finish_move(
+    State(state): State<AppState>,
+    ActingAgent { actor, .. }: ActingAgent,
+    Path(id): Path<Uuid>,
+    Json(AppCode { code }): Json<AppCode>,
+) -> Result<StatusCode, ApiError> {
+    let (key, now) = (&state.installation_key, state.session_limits.now());
+    let recording = state.recording(&actor);
+    two_step_sign_in::finish_move(&state.db, recording, key, id, &code, now).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Recovery codes just made, shown this once.
+#[derive(Serialize, ToSchema)]
+struct NewRecoveryCodes {
+    id: Uuid,
+    /// As when two-step sign-in is set up. They work once the agent confirms that they have them.
+    recovery_codes: Vec<String>,
+}
+
+/// Makes ten new recovery codes for the signed-in agent, with a code of their app or a recovery code. Those they had
+/// hold until the agent confirms that they have the new ones, which has 30 minutes; others made before in the same
+/// session, and not confirmed, are void.
+///
+/// The code is taken, counted and refused as for `POST /api/session/two-step-sign-in/move`, but the installation's
+/// key is needed only for a code of the app.
+#[utoipa::path(post, path = "/api/session/two-step-sign-in/recovery-codes", tag = "session",
+    request_body = CodeForChange,
+    responses((status = OK, body = NewRecoveryCodes), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until codes are accepted again")))))]
+async fn make_recovery_codes(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    acting: ActingAgent,
+    jar: CookieJar,
+    Json(CodeForChange { code }): Json<CodeForChange>,
+) -> Result<impl IntoResponse, ApiError> {
+    let made = with_code(&state, acting, address, &jar, code, |asked| async move {
+        let (db, key) = (&asked.core.db, &asked.core.installation_key);
+        two_step_sign_in::make_recovery_codes(db, asked.recording(), key, &asked.code, asked.at)
+            .await
+    });
+    let two_step_sign_in::NewRecoveryCodes { id, codes } = made.await?;
+    let made = NewRecoveryCodes {
+        id,
+        recovery_codes: codes,
+    };
+    Ok((SHOWN_ONCE, Json(made)))
+}
+
+/// Puts the recovery codes just made in the place of those the signed-in agent had, all of which are void from then
+/// on: the agent says with it that they have the new ones. Their other sessions end; this one stays.
+///
+/// Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes or when others were made.
+#[utoipa::path(post, path = "/api/session/two-step-sign-in/recovery-codes/{id}/confirmation", tag = "session",
+    params(("id" = Uuid, Path)),
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = UNAUTHORIZED, body = Problem)))]
+async fn keep_recovery_codes(
+    State(state): State<AppState>,
+    ActingAgent { actor, .. }: ActingAgent,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let (recording, now) = (state.recording(&actor), state.session_limits.now());
+    two_step_sign_in::keep_recovery_codes(&state.db, recording, id, now).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Removes the two-step sign-in of the signed-in agent, with a code of their app or a recovery code: from then on
+/// their password alone signs them in. Their other sessions end; this one stays.
+///
+/// The code is taken, counted and refused as for `POST /api/session/two-step-sign-in/move`, but the installation's
+/// key is needed only for a code of the app.
+#[utoipa::path(post, path = "/api/session/two-step-sign-in/removal", tag = "session",
+    request_body = CodeForChange,
+    responses((status = NO_CONTENT), (status = CONFLICT, body = Problem),
+        (status = FORBIDDEN, body = Problem), (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until codes are accepted again")))))]
+async fn remove(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    acting: ActingAgent,
+    jar: CookieJar,
+    Json(CodeForChange { code }): Json<CodeForChange>,
+) -> Result<StatusCode, ApiError> {
+    let removed = with_code(&state, acting, address, &jar, code, |asked| async move {
+        let (db, key) = (&asked.core.db, &asked.core.installation_key);
+        two_step_sign_in::remove(db, asked.recording(), key, &asked.code, asked.at).await
+    });
+    removed.await?;
     Ok(StatusCode::NO_CONTENT)
 }

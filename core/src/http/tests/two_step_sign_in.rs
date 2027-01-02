@@ -19,43 +19,43 @@ use crate::http::AppState;
 use crate::installation_key::InstallationKey;
 use crate::secret;
 
-const OWN: &str = "/api/session/two-step-sign-in";
+pub(super) const OWN: &str = "/api/session/two-step-sign-in";
 const SETUP: &str = "/api/session/two-step-sign-in/setup";
 const CODE: &str = "/api/session/under-way/code";
-const PASSWORD: &str = "/api/session/under-way/password";
-const STEP: Duration = Duration::from_secs(30);
+pub(super) const PASSWORD: &str = "/api/session/under-way/password";
+pub(super) const STEP: Duration = Duration::from_secs(30);
 
 /// An agent's authenticator app, which makes its codes by the clock of the core's sessions.
-struct App {
-    key: AppKey,
-    state: AppState,
+pub(super) struct App {
+    pub(super) key: AppKey,
+    pub(super) state: AppState,
 }
 
 impl App {
     /// The code it shows now.
-    fn shows(&self) -> String {
+    pub(super) fn shows(&self) -> String {
         self.key.code_at(self.state.session_limits.now())
     }
 
     /// The code it shows once the one of now has gone.
-    fn shows_next(&self) -> String {
+    pub(super) fn shows_next(&self) -> String {
         later(&self.state, STEP);
         self.shows()
     }
 }
 
 /// Moves on the clock that codes, sessions and sign-ins under way go by.
-fn later(state: &AppState, by: Duration) {
+pub(super) fn later(state: &AppState, by: Duration) {
     state.session_limits.clock().advance(by);
 }
 
 /// Moves on the clock of the limits past their window, after which no failure counts.
-fn a_window_later(state: &AppState) {
+pub(super) fn a_window_later(state: &AppState) {
     (state.sign_in_limits.clock()).advance(Duration::from_secs(15 * 60));
 }
 
 /// A core with Ada, and the browser she is signed in with.
-async fn core_with_ada(db: &PgPool) -> (AppState, Browser) {
+pub(super) async fn core_with_ada(db: &PgPool) -> (AppState, Browser) {
     add_ada(db).await;
     let state = AppState::for_tests(db);
     let ada = Browser::known(&state, ADA, ADAS_PASSWORD).await;
@@ -64,22 +64,22 @@ async fn core_with_ada(db: &PgPool) -> (AppState, Browser) {
 
 impl Browser {
     /// Sends `body` with a POST from an address that nothing else comes from.
-    async fn posts(&self, uri: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn posts(&self, uri: &str, body: Value) -> (StatusCode, Value) {
         let (status, _, body) = self.sends(&another_address(), "POST", uri, body).await;
         (status, body)
     }
 
-    async fn reads(&self, uri: &str) -> (StatusCode, Value) {
+    pub(super) async fn reads(&self, uri: &str) -> (StatusCode, Value) {
         let (status, _, body) = self.sends(OFFICE, "GET", uri, Value::Null).await;
         (status, body)
     }
 
-    async fn is_signed_in(&self) -> bool {
+    pub(super) async fn is_signed_in(&self) -> bool {
         self.reads("/api/session").await.0 == StatusCode::OK
     }
 
     /// Begins to set up an app: what it answers, which has the app's key.
-    async fn begins(&self, state: &AppState) -> (App, String) {
+    pub(super) async fn begins(&self, state: &AppState) -> (App, String) {
         let body = json!({"current_password": ADAS_PASSWORD});
         let (status, setup) = self.posts(SETUP, body).await;
         assert_eq!(status, StatusCode::OK, "{setup}");
@@ -90,18 +90,18 @@ impl Browser {
         (app, setup["id"].as_str().unwrap().to_owned())
     }
 
-    async fn proves(&self, setup: &str, code: &str) -> (StatusCode, Value) {
+    pub(super) async fn proves(&self, setup: &str, code: &str) -> (StatusCode, Value) {
         let uri = format!("{SETUP}/{setup}/code");
         self.posts(&uri, json!({"code": code})).await
     }
 
-    async fn confirms(&self, setup: &str) -> (StatusCode, Value) {
+    pub(super) async fn confirms(&self, setup: &str) -> (StatusCode, Value) {
         self.posts(&format!("{SETUP}/{setup}/confirmation"), Value::Null)
             .await
     }
 
     /// Sets up two-step sign-in: the app, and the recovery codes.
-    async fn sets_up(&self, state: &AppState) -> (App, Vec<String>) {
+    pub(super) async fn sets_up(&self, state: &AppState) -> (App, Vec<String>) {
         let (app, setup) = self.begins(state).await;
         let codes = proved(self.proves(&setup, &app.shows()).await);
         assert_eq!(self.confirms(&setup).await.0, StatusCode::NO_CONTENT);
@@ -109,7 +109,7 @@ impl Browser {
     }
 
     /// Gives the right password of `email`, after which a code is asked for and nobody is signed in.
-    async fn is_asked_for_a_code(&self, email: &str, password: &str) {
+    pub(super) async fn is_asked_for_a_code(&self, email: &str, password: &str) {
         let body = json!({"email": email, "password": password});
         let (status, answer) = self.posts("/api/session", body).await;
         let asked = json!({"next_step": "give_code"});
@@ -117,7 +117,7 @@ impl Browser {
         assert!(!self.is_signed_in().await, "the password alone");
     }
 
-    async fn gives(&self, code: &str) -> (StatusCode, Value) {
+    pub(super) async fn gives(&self, code: &str) -> (StatusCode, Value) {
         self.posts(CODE, json!({"code": code})).await
     }
 }
@@ -161,7 +161,7 @@ pub(super) async fn asked_for_a_code(api: &Client, email: &str) -> (Uuid, Client
 }
 
 /// The recovery codes that proving an app answered with.
-fn proved((status, body): (StatusCode, Value)) -> Vec<String> {
+pub(super) fn proved((status, body): (StatusCode, Value)) -> Vec<String> {
     assert_eq!(status, StatusCode::OK, "{body}");
     let codes = body["recovery_codes"].as_array().unwrap();
     (codes.iter())
@@ -170,12 +170,12 @@ fn proved((status, body): (StatusCode, Value)) -> Vec<String> {
 }
 
 /// Asserts that an answer is the refusal of a wrong code.
-fn assert_wrong((status, body): (StatusCode, Value), why: &str) {
+pub(super) fn assert_wrong((status, body): (StatusCode, Value), why: &str) {
     assert_eq!(status, StatusCode::FORBIDDEN, "{why}: {body}");
     assert_eq!(body["code"], "wrong_code", "{why}");
 }
 
-fn key(digits: &str) -> InstallationKey {
+pub(super) fn key(digits: &str) -> InstallationKey {
     InstallationKey::read(secret::InstallationKey::given(digits)).unwrap()
 }
 
@@ -183,10 +183,18 @@ fn key(digits: &str) -> InstallationKey {
 #[sqlx::test]
 async fn a_sign_in_asks_for_a_code_once_the_app_is_set_up(db: PgPool) {
     let (state, ada) = core_with_ada(&db).await;
-    let off = json!({"on": false, "recovery_codes_left": 0, "key_works": true});
+    let off = json!({
+        "on": false, "set_up_at": null, "recovery_codes_left": 0, "key_works": true,
+        "app_can_be_set_up": true,
+    });
     assert_eq!(ada.reads(OWN).await, (StatusCode::OK, off));
     let (app, codes) = ada.sets_up(&state).await;
-    let on = json!({"on": true, "recovery_codes_left": 10, "key_works": true});
+    let now = state.session_limits.now();
+    let now = now.format(&time::format_description::well_known::Rfc3339);
+    let on = json!({
+        "on": true, "set_up_at": now.unwrap(), "recovery_codes_left": 10, "key_works": true,
+        "app_can_be_set_up": true,
+    });
     assert_eq!(ada.reads(OWN).await, (StatusCode::OK, on));
     let mut different = codes.clone();
     different.sort();
@@ -364,7 +372,7 @@ async fn a_code_brought_twice_at_once_opens_one_session(db: PgPool) {
     assert_eq!(how_many_sessions(&db).await, sessions + 1);
 }
 
-async fn how_many_sessions(db: &PgPool) -> i64 {
+pub(super) async fn how_many_sessions(db: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM agent_sessions")
         .fetch_one(db)
         .await
@@ -869,6 +877,13 @@ async fn neither_the_app_s_key_nor_the_codes_are_told_again(db: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the last was wrong");
     ada.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
     ada.gives(&recovery[1]).await;
+    // What is shown to move to another app, and the recovery codes made anew, before they are kept and after.
+    let move_to = format!("{OWN}/move");
+    let (_, moving) = ada.posts(&move_to, json!({"code": recovery[2]})).await;
+    let make = format!("{OWN}/recovery-codes");
+    let (_, unkept) = ada.posts(&make, json!({"code": recovery[3]})).await;
+    let other = AppKey::read(moving["key"].as_str().unwrap());
+    let others = proved((StatusCode::OK, unkept));
     for uri in [OWN, "/api/session"] {
         told[uri] = ada.reads(uri).await.1;
     }
@@ -879,6 +894,7 @@ async fn neither_the_app_s_key_nor_the_codes_are_told_again(db: PgPool) {
         "agent_sign_in_methods",
         "agent_recovery_codes",
         "agent_app_setups",
+        "agent_new_recovery_codes",
         "security_record",
     ] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -893,10 +909,13 @@ async fn neither_the_app_s_key_nor_the_codes_are_told_again(db: PgPool) {
     let plain = [
         written.clone(),
         hex::encode(app.key.bytes()),
+        other.written(),
+        hex::encode(other.bytes()),
         codes[0].clone(),
         "987654".to_owned(),
     ];
-    let recovery = (recovery.iter()).flat_map(|code| [code.clone(), code.replace('-', "")]);
+    let recovery =
+        (recovery.iter().chain(&others)).flat_map(|code| [code.clone(), code.replace('-', "")]);
     for secret in plain.into_iter().chain(recovery) {
         for text in &kept {
             assert!(!text.contains(&secret), "{secret} in {text}");

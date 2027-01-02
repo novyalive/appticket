@@ -122,8 +122,11 @@ the one before may not run on the database they leave: going back then means res
   sign in through the identity provider are asked for nothing.
 - **Agents can set up two-step sign-in,** in **Your account**: each sign-in with their password then asks for a code
   of an authenticator app, or a recovery code ([the guide](guide/two-step-sign-in.md)). The upgrade turns it on for
-  nobody, and nobody has to. It needs the [installation's key](deploy.md#the-installations-key). Nothing turns it off
-  or gives new recovery codes yet, so each agent keeps the ten they get.
+  nobody, and nobody has to. It needs the [installation's key](deploy.md#the-installations-key). In their account, with a
+  code, an agent changes app or phone, makes new recovery codes or removes it. For one who has lost the app and the codes,
+  whoever manages agents resets it in Administration, where the list of agents says who has it, or whoever runs the help
+  desk does with `hd agent reset-two-step` ([without the phone](guide/two-step-sign-in.md#without-the-phone)). No role
+  changes for it: it takes the permission to manage agents, and the rules for resetting a password.
 - **A script that signs in with an agent's e-mail and password** (`POST /api/session`) gets a step to do in place of a
   session, `give_code`, once that agent has set it up: give the code with `POST /api/session/under-way/code`, or use
   an agent who has not set it up. The answer to a right code is 200, and its `next_step` is null once the session is
