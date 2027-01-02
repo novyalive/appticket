@@ -297,7 +297,13 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
         "hashes and secrets made at random, and network addresses that ten minutes or a day remove",
         &[
             ("addon_runs", &["address"]),
+            (
+                "agent_app_setups",
+                &["session_token_hash", "app_key", "recovery_code_hashes"],
+            ),
             ("agent_known_browsers", &["mark_hash"]),
+            ("agent_recovery_codes", &["code_hash"]),
+            ("agent_sign_in_methods", &["method", "app_key"]),
             ("agent_sign_ins_under_way", &["token_hash"]),
             (
                 "identity_provider_sign_ins",

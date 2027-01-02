@@ -6,6 +6,7 @@ use crate::passwords::PasswordRefused;
 use crate::security_record::retention::RetentionNotConfirmed;
 use crate::slas::SlaRefused;
 use crate::solution::SolutionRefused;
+use crate::two_step_sign_in::TwoStepRefused;
 use crate::waiting::WaitingRefused;
 
 #[derive(Debug)]
@@ -33,6 +34,8 @@ pub enum Error {
     Sla(SlaRefused),
     /// The password set for an agent is not one the rule takes: a rule as `Rule`, with a code in the API.
     Password(PasswordRefused),
+    /// Two-step sign-in is not set up, or a code of it not taken: a rule as `Rule`, with a code in the API.
+    TwoStep(TwoStepRefused),
     /// A shorter retention time of the activity record, sent without saying that it removes as many
     /// entries as it does: a rule as `Rule`, with a code in the API.
     RetentionNotConfirmed(RetentionNotConfirmed),
@@ -117,6 +120,7 @@ impl fmt::Display for Error {
             Error::Solution(why) => write!(f, "{why}"),
             Error::Sla(why) => write!(f, "{why}"),
             Error::Password(why) => write!(f, "{why}"),
+            Error::TwoStep(why) => write!(f, "{why}"),
             Error::RetentionNotConfirmed(why) => write!(f, "{why}"),
             Error::AnonymisingNotConfirmed(why) => f.write_str(why),
             Error::UpgradeStepDue => f.write_str(

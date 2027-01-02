@@ -10,6 +10,7 @@ import {
   leaveSignIn,
   listTickets,
   notFromOwnPages,
+  ownTwoStepSignIn,
   Refused,
   signIn,
   signInOptions,
@@ -17,6 +18,8 @@ import {
   Unauthorized,
   type Agent,
   type OwnRefresh,
+  type SignInOutcome,
+  type SignInStep,
   type TicketSummary,
 } from './api/client'
 import { AssetList } from './AssetList'
@@ -27,6 +30,7 @@ import { ChoosePassword } from './ChoosePassword'
 import { CustomerPage, Customers } from './Customers'
 import type { FindOpen } from './Find'
 import type { Action } from './findRules'
+import { GiveCode, RecoveryCodeUsed } from './GiveCode'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { Import } from './Import'
@@ -181,7 +185,8 @@ const endedMessages = {
 /** Why a sign-in that had a step left starts again. */
 const startsAgainMessages = {
   left: 'signIn.startsAgain.left',
-  ended: 'signIn.startsAgain.ended',
+  give_code: 'signIn.startsAgain.ended',
+  choose_password: 'signIn.startsAgain.endedChoosing',
 } as const
 
 function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (agent: Agent) => void }) {
@@ -190,10 +195,13 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   const [password, setPassword] = useState('')
   const [failed, setFailed] = useState<'wrong' | 'tooManyFailures' | 'localSignInOff' | 'notFromOwnPages' | 'unreachable' | null>(null)
   const [busy, setBusy] = useState(false)
-  // Whether the password was right and another is to be chosen first.
-  const [choosing, setChoosing] = useState(false)
-  // Why a sign-in with a step left starts again: the page was left, or the core ended it.
-  const [startsAgain, setStartsAgain] = useState<'left' | 'ended' | null>(() => stepWasLeft() ? 'left' : null)
+  // What is left to do, after the password was right, before the session opens.
+  const [step, setStep] = useState<SignInStep | null>(null)
+  // The agent signed in with a recovery code, who is told how many are left before going on.
+  const [usedRecoveryCode, setUsedRecoveryCode] = useState<{ agent: Agent; left: number } | null>(null)
+  const withRecoveryCode = useRef(false)
+  // Why a sign-in with a step left starts again: the page was left, or the core ended it at that step.
+  const [startsAgain, setStartsAgain] = useState<keyof typeof startsAgainMessages | null>(() => stepWasLeft() ? 'left' : null)
   const passwordField = useRef<HTMLInputElement>(null)
   // Read while the address still has it: React may call this twice, which reads the same.
   const [providerError] = useState(providerErrorInAddress)
@@ -215,23 +223,36 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   async function enter() {
     const agent = await currentAgent()
     noteStep(false)
-    if (agent) onSignedIn(agent)
+    if (!agent) return
+    // Signed in all the same when it cannot be told: the account tells it too.
+    const own = withRecoveryCode.current ? await ownTwoStepSignIn().catch(() => null) : null
+    if (own) setUsedRecoveryCode({ agent, left: own.recovery_codes_left })
+    else onSignedIn(agent)
+  }
+
+  /** Goes on to the step that is next, or to the desk. */
+  async function goOn(outcome: SignInOutcome) {
+    if (outcome === 'signedIn') return enter()
+    setPassword('')
+    noteStep(true)
+    setStep(outcome)
   }
 
   /** Goes back from a step to the e-mail, which stays, and the password, where the keyboard goes. */
-  function startAgain(why: 'ended' | null) {
+  function startAgain(endedAt: SignInStep | null) {
     noteStep(false)
-    setStartsAgain(why)
-    setChoosing(false)
-    if (why) void askOptions()
+    withRecoveryCode.current = false
+    setStartsAgain(endedAt)
+    setStep(null)
+    if (endedAt) void askOptions()
   }
 
   // Back from a step: the page is new, and the keyboard with it.
-  const wasChoosing = useRef(false)
+  const hadStep = useRef(false)
   useEffect(() => {
-    if (wasChoosing.current && !choosing) passwordField.current?.focus()
-    wasChoosing.current = choosing
-  }, [choosing])
+    if (hadStep.current && !step) passwordField.current?.focus()
+    hadStep.current = step !== null
+  }, [step])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -241,12 +262,8 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
     setStartsAgain(null)
     try {
       const outcome = await signIn(email, password)
-      if (outcome === 'signedIn') {
-        await enter()
-      } else if (outcome === 'choose_password') {
-        setPassword('')
-        noteStep(true)
-        setChoosing(true)
+      if (outcome !== 'wrong' && outcome !== 'tooManyFailures' && outcome !== 'localSignInOff') {
+        await goOn(outcome)
       } else {
         setFailed(outcome)
         // Switched off since the page asked: it now offers what is left, and the keyboard, which was
@@ -260,15 +277,28 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
     }
   }
 
-  if (choosing) {
+  if (usedRecoveryCode) {
     return (
       <main className="center">
-        <ChoosePassword email={email} onDone={enter} onEnded={() => startAgain('ended')}
-          onBack={() => {
-            // What is left of it ends on its own where the core cannot be reached.
-            void leaveSignIn().catch(() => undefined)
-            startAgain(null)
-          }} />
+        <RecoveryCodeUsed left={usedRecoveryCode.left} onGoOn={() => onSignedIn(usedRecoveryCode.agent)} />
+      </main>
+    )
+  }
+  if (step) {
+    const onBack = () => {
+      // What is left of it ends on its own where the core cannot be reached.
+      void leaveSignIn().catch(() => undefined)
+      startAgain(null)
+    }
+    return (
+      <main className="center">
+        {step === 'give_code'
+          ? <GiveCode email={email} onEnded={() => startAgain(step)} onBack={onBack}
+            onDone={(outcome, recovery) => {
+              withRecoveryCode.current = recovery
+              return goOn(outcome)
+            }} />
+          : <ChoosePassword email={email} onDone={enter} onEnded={() => startAgain(step)} onBack={onBack} />}
       </main>
     )
   }

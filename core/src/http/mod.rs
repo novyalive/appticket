@@ -37,6 +37,7 @@ use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::spreadsheet::Language;
 use crate::ticket_deadlines::Kind;
+use crate::two_step_sign_in::TwoStepRefused;
 use crate::waiting::WaitingRefused;
 use crate::working_time::NoAnswer;
 use acting_agent::ActingAgent;
@@ -69,6 +70,7 @@ mod statistics;
 mod ticket_work_recording;
 mod tickets;
 mod topics;
+mod two_step_sign_in;
 mod web;
 pub mod what_ifs;
 
@@ -447,6 +449,18 @@ impl AppState {
         marks: &Marks,
         address: IpAddr,
     ) -> Result<(Attempt, Turn), ApiError> {
+        let attempt = self.count_attempt(actor, account, marks, address).await?;
+        Ok((attempt, self.passwords.turn().await?))
+    }
+
+    /// As [`AppState::attempt`], for what is checked without working out a password.
+    async fn count_attempt(
+        &self,
+        actor: &Actor,
+        account: &str,
+        marks: &Marks,
+        address: IpAddr,
+    ) -> Result<Attempt, ApiError> {
         let (core, actor, account) = (self.clone(), actor.clone(), account.to_owned());
         let marks = marks.clone();
         let counted = self.to_its_end(async move {
@@ -461,7 +475,7 @@ impl AppState {
             }
         };
         self.sign_in_limits.wait(&attempt).await;
-        Ok((attempt, self.passwords.turn().await?))
+        Ok(attempt)
     }
 }
 
@@ -612,6 +626,8 @@ fn api_router() -> OpenApiRouter<AppState> {
                 .routes(routes!(change_password))
                 .routes(routes!(leave_sign_in))
                 .routes(routes!(choose_password))
+                .routes(routes!(give_code))
+                .merge(two_step_sign_in::routes())
                 .layer(DefaultBodyLimit::max(PASSWORD_BODY_LIMIT)),
         )
         .routes(routes!(time_left))
@@ -696,6 +712,8 @@ pub enum ApiError {
     Sla(SlaRefused),
     /// A password for an agent that the rule does not take.
     Password(PasswordRefused),
+    /// Two-step sign-in not set up, or a code of it not taken.
+    TwoStep(TwoStepRefused),
     /// A shorter retention time of the activity record that does not say how many entries it removes,
     /// or says fewer.
     RetentionNotConfirmed(RetentionNotConfirmed),
@@ -827,6 +845,25 @@ impl IntoResponse for ApiError {
                     PasswordRefused::SameAsGiven => ProblemCode::PasswordSameAsGiven,
                 });
                 (StatusCode::CONFLICT, why.to_string())
+            }
+            ApiError::TwoStep(why) => {
+                let (status, its_code) = match why {
+                    TwoStepRefused::AlreadyOn => {
+                        (StatusCode::CONFLICT, ProblemCode::TwoStepAlreadyOn)
+                    }
+                    TwoStepRefused::NoWorkingKey => {
+                        (StatusCode::CONFLICT, ProblemCode::InstallationKeyNotWorking)
+                    }
+                    TwoStepRefused::SetupEnded => {
+                        (StatusCode::CONFLICT, ProblemCode::AppSetupEnded)
+                    }
+                    TwoStepRefused::WrongCode => (StatusCode::FORBIDDEN, ProblemCode::WrongCode),
+                    TwoStepRefused::AppCodesNotChecked => {
+                        (StatusCode::CONFLICT, ProblemCode::AppCodesNotChecked)
+                    }
+                };
+                code = Some(its_code);
+                (status, why.to_string())
             }
             ApiError::RetentionNotConfirmed(why) => {
                 code = Some(ProblemCode::RetentionNotConfirmed);
@@ -1260,6 +1297,16 @@ pub enum ProblemCode {
     PasswordEasilyGuessed,
     /// A password that an agent was given by someone else, chosen in its own place.
     PasswordSameAsGiven,
+    /// Two-step sign-in set up by an agent who has it already.
+    TwoStepAlreadyOn,
+    /// Two-step sign-in set up while the core has not the installation's key.
+    InstallationKeyNotWorking,
+    /// An app being set up that is no longer there: its time has passed, or another was begun after it.
+    AppSetupEnded,
+    /// A code that the app does not show now, or that was taken already, or no recovery code left.
+    WrongCode,
+    /// A code of the app while the core has not the key its codes are checked with: a recovery code is taken.
+    AppCodesNotChecked,
     /// A shorter retention time of the activity record sent without the number of entries it removes,
     /// or with a smaller one.
     RetentionNotConfirmed,
@@ -1545,10 +1592,7 @@ async fn change_password(
         }
         Ok(None) => Err(ApiError::Forbidden("the current password is wrong".into())),
         // Refused for something else than the current password, which is no failure.
-        Err(error) => Err(match error.downcast::<crate::error::Error>() {
-            Ok(refused) => refused.into(),
-            Err(error) => ApiError::Internal(error),
-        }),
+        Err(error) => Err(refused_or_internal(error)),
     }
 }
 
@@ -1575,7 +1619,8 @@ async fn switch_single_key_shortcuts(
 /// A sign-in whose password was right and that has steps left: the agent is not signed in yet.
 #[derive(Serialize, ToSchema)]
 struct SignInUnderWay {
-    /// What to do next: `choose_password` with `PUT /api/session/under-way/password`.
+    /// What to do next: `give_code` with `POST /api/session/under-way/code`, `choose_password` with
+    /// `PUT /api/session/under-way/password`.
     next_step: SignInStep,
 }
 
@@ -1652,10 +1697,10 @@ async fn end_what_it_replaces(
     Ok(())
 }
 
-/// Signs an agent in and sets the session cookie. With something left to do before, such as choosing a
-/// password in place of one given by someone else, the agent is not signed in yet: the answer is 200 with
-/// the step that is next, and the cookie is that of the sign-in under way, `hd_sign_in`, which opens
-/// nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of
+/// Signs an agent in and sets the session cookie. With something left to do before, such as giving a code of
+/// two-step sign-in or choosing a password in place of one given by someone else, the agent is not signed in
+/// yet: the answer is 200 with the step that is next, and the cookie is that of the sign-in under way,
+/// `hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of
 /// the two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose
 /// session it had.
 ///
@@ -1718,6 +1763,88 @@ async fn sign_in(
         // Switched off while the password was being checked.
         Err(error) if error.is::<crate::local_sign_in::Off>() => Err(ApiError::LocalSignInOff),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+struct GivenCode {
+    /// The six digits the authenticator app shows, or a recovery code.
+    code: String,
+}
+
+/// Gives a code of the agent's authenticator app, or one of their recovery codes, the step of a sign-in under way
+/// that `give_code` names, and signs them in when nothing is left. A code is taken once, and one of the app
+/// while it is shown and for 30 seconds before and after.
+///
+/// A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, as a
+/// wrong password does, and failed sign-ins count here: past the limits the code is refused for a while
+/// (429, `Retry-After` says how long) without being checked. So it is after 20 tries in 10 minutes, over all
+/// the sign-ins under way of an agent. Refused (409, `app_codes_not_checked`) for a code of the app while the
+/// core has not the key its codes are checked with, which counts as no failure: a recovery code is taken still.
+/// Without a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`.
+#[utoipa::path(post, path = "/api/session/under-way/code", tag = "session", request_body = GivenCode,
+    responses((status = NO_CONTENT, description = "Signed in"),
+        (status = OK, body = SignInUnderWay, description = "The code is right, and a step is left"),
+        (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
+        (status = UNAUTHORIZED, body = Problem),
+        (status = TOO_MANY_REQUESTS, body = Problem,
+            headers(("Retry-After" = u64, description = "Seconds until codes are accepted again")))))]
+async fn give_code(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    jar: CookieJar,
+    Json(GivenCode { code }): Json<GivenCode>,
+) -> Result<Response, ApiError> {
+    let token = under_way_of(&jar).ok_or(ApiError::Unauthorized)?;
+    // A code is judged by when it came, also when it then waits.
+    let now = state.session_limits.now();
+    let whose = sign_in_under_way::whose(&state.db, &token, now).await?;
+    let (_, account) = whose.ok_or(ApiError::Unauthorized)?;
+    let actor = Actor::nobody(address);
+    let marks = marks_of(&jar);
+    // Before the try: one refused here takes none of the agent's, who may be giving theirs elsewhere.
+    let attempt = state
+        .count_attempt(&actor, &account, &marks, address)
+        .await?;
+    let core = state.clone();
+    let given = state.to_its_end(async move {
+        let recording = core.recording(&actor);
+        let check = async {
+            match sign_in_under_way::count_try(&core.db, &token, now).await? {
+                Try::Counted => {}
+                Try::Ended => return Err(crate::error::Error::SessionEnded),
+                // The code was not looked at: no failure.
+                Try::TooMany { retry_after } => return Ok(Checked::StepsLeft(Err(retry_after))),
+            }
+            let key = &core.installation_key;
+            let given =
+                sign_in_under_way::give_code(&core.db, key, recording, &token, &marks, &code, now);
+            Ok(match given.await? {
+                None => Checked::WrongCode,
+                Some(sign_in @ SignIn::Completed { .. }) => Checked::Completed(Ok(sign_in)),
+                Some(sign_in @ SignIn::UnderWay { .. }) => Checked::StepsLeft(Ok(sign_in)),
+            })
+        };
+        // As in `change_password`: which refusal it is decides the answer.
+        let check = async { check.await.map_err(anyhow::Error::msg) };
+        core.sign_in_limits
+            .conclude(&core.db, recording, attempt, check)
+            .await
+    });
+    match given.await? {
+        Ok(Some(Ok(sign_in))) => Ok(signed_in_or_next_step(jar, sign_in)),
+        Ok(Some(Err(retry_after))) => Err(ApiError::TooManyTries { retry_after }),
+        Ok(None) => Err(ApiError::TwoStep(TwoStepRefused::WrongCode)),
+        Err(error) => Err(refused_or_internal(error)),
+    }
+}
+
+/// The answer to `error`, which a check of a password or a code ended with: the refusal it was, which is no
+/// failure, or an internal error.
+fn refused_or_internal(error: anyhow::Error) -> ApiError {
+    match error.downcast::<crate::error::Error>() {
+        Ok(refused) => refused.into(),
+        Err(error) => ApiError::Internal(error),
     }
 }
 
@@ -1863,6 +1990,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::Solution(why) => ApiError::Solution(why),
             crate::error::Error::Sla(why) => ApiError::Sla(why),
             crate::error::Error::Password(why) => ApiError::Password(why),
+            crate::error::Error::TwoStep(why) => ApiError::TwoStep(why),
             crate::error::Error::RetentionNotConfirmed(why) => ApiError::RetentionNotConfirmed(why),
             crate::error::Error::AnonymisingNotConfirmed(why) => {
                 ApiError::AnonymisingNotConfirmed(why)

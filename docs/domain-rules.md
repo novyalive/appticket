@@ -295,6 +295,29 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   do those there when this rule came. Signing in through the identity provider asks for nothing, also of an
   agent who was given a local password. The new one ends the agent's other sessions, as any change of their
   own password does.
+- An agent with a local password can set up **two-step sign-in** for themselves, which is off until then
+  ([ADR 0024](adr/0024-two-step-sign-in-starts-from-an-authenticator-app-and-is-off-until-turned-on.md)). From
+  then on each sign-in with the password, in a known browser too, asks for a code of their authenticator app or for a
+  recovery code, before anything else that is left to do, on every route that opens a session. A password changed,
+  reset from Administration or from the command line leaves it on. A sign-in through the identity provider asks
+  for no code, and an agent without a local password is not offered it.
+- Setting it up takes the current password, as changing it does and under the same limits; then a code that
+  proves the app; then the agent's confirmation that they have the ten recovery codes, which are shown once. Before
+  that nothing is on, and nothing changes for who stops half-way. It has 30 minutes, belongs to the session it began
+  in and ends with it; one begun again takes the place of the one before, and a code proved again gives other recovery
+  codes. Turning it on ends the agent's other sessions and their sign-ins under way.
+- The app's codes are those of RFC 6238 with HMAC-SHA-1, 6 digits and steps of 30 seconds, by the core's clock. The
+  code of the current step is taken, and that of the step before or after; each once, and none older than the last
+  taken, the one that proved the app included. Of two requests at once with the same code one is taken.
+- A recovery code is made by the core, from 80 random bits, and works once. Whoever signs in with one is told how many
+  are left.
+- A wrong code is a failed sign-in of the agent's account, in the count of the browser it comes from, and of the
+  address, and is held back by the limits below as a password is: past them the right one is refused too, without
+  being checked, and counts as none of the 20 tries.
+- The app's key is encrypted with the installation's key, and a recovery code is kept only as a hash. While the core has
+  not the key that the app's was encrypted with, the app's codes are refused, saying so, which is no failure; a
+  recovery code is taken still. The step is never skipped for it. Two-step sign-in is set up only with the
+  installation's key in use.
 - A request with a session, an agent's or a requester's, or with a sign-in under way, that changes
   something is taken only from the installation's own pages: one that the browser says another site
   started is refused before anything is read or changed. A client that says nothing, as a command-line
@@ -459,8 +482,11 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   record itself is kept and of the syslog server it is sent to. A session that ends on its own is no
   sign-out. Requesters' sign-ins to the portal are no part of it. The record starts empty: nothing from
   before the upgrade that brings it is in it.
-- A sign-in with steps left has its entry when the session opens, after that of the password chosen in it; the
-  right password before has none.
+- A sign-in with steps left has its entry when the session opens, after those of the recovery code used and of the
+  password chosen in it; the right password before has none.
+- Two-step sign-in set up has an entry, and so have a wrong code, which nobody known gave for the agent whose
+  password was right, and a recovery code used, with how many are left. A code refused because it could not be
+  checked has none. No entry has a code or the app's key, nor has the core's log.
 - A failed sign-in is a wrong password, an account with no local password or deactivated, a wrong
   current password when an agent changes theirs, or a person the identity provider names whom the
   help desk refuses. Three things are none: a password while local sign-in is off, which is not

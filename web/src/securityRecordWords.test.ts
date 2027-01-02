@@ -153,6 +153,10 @@ describe('an entry of a change', () => {
     ['a password removed', entry('agent.password_removed', {
       before: { has_local_password: true }, after: { has_local_password: false },
     }), 'Local password removed', []],
+    ['two-step sign-in set up', entry('agent.two_step_set_up', {}), 'Two-step sign-in set up', []],
+    ['a wrong code', entry('agent.sign_in_code_failed', { by_whom: 'nobody', by_name: null }), 'Wrong sign-in code', []],
+    ['a recovery code used', entry('agent.recovery_code_used', { after: { recovery_codes_left: 1 } }),
+      'Recovery code used', ['1 recovery code left']],
     ['an identity linked', entry('agent.identity_linked', {
       by_whom: 'core', by_name: null,
       before: { identity_providers: ['https://old.example.com'] },

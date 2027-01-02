@@ -4,6 +4,7 @@ How to work with the help desk, one page per task:
 
 | | |
 |---|---|
+| [Two-step sign-in](two-step-sign-in.md) | A code from an app at each sign-in, beside the password: setting it up, the recovery codes, what to do without the phone |
 | [The inbox](inbox.md) | Messages that belong to no ticket yet: open a ticket, attach them to one, discard them |
 | [Tickets](tickets.md) | The bench, replies and notes, waiting, resolving and closing, one failure that affects several customers |
 | [Customers and assets](customers-and-assets.md) | Customers, sites, requesters, assets with their live details, remote access, services |
@@ -27,7 +28,7 @@ any page, and runs commands such as opening a ticket. **?** lists the keyboard s
 Those that are a single key can be [switched off](#your-single-key-shortcuts).
 
 Your menu, at the end of the bar, has the language, **Your account**, where you change your
-password, switch the single-key shortcuts and read whether the help desk records what you do on tickets,
+password, set up [two-step sign-in](two-step-sign-in.md), switch the single-key shortcuts and read whether the help desk records what you do on tickets,
 this guide, and **Sign out**.
 
 ## What you see and what you may do
@@ -54,6 +55,8 @@ A password that someone else gave you, when they added you, reset yours or set i
 serves only until you choose your own. When you sign in with it, the help desk asks you to **Choose your
 own password**, which follows [the rule below](#your-password) and is not the one you were given, and
 signs you in. From then on you sign in with yours.
+
+If you have [two-step sign-in](two-step-sign-in.md), the page asks for its code first.
 
 You have 10 minutes from the password to the new one. After that, or if you reload the page meanwhile, you
 start again from your e-mail and the password you were given. If your password is reset again in the
@@ -87,8 +90,8 @@ rule goes on working until you change it.
 
 After five wrong passwords in a quarter of an hour the help desk makes you wait before it checks the next
 ones, and after nine it refuses them for a while, the right one too: the page says for how long. Whoever runs
-the help desk may have set other numbers. The current password, asked when you change it, counts in the same
-way.
+the help desk may have set other numbers. The current password, asked when you change it or set up two-step
+sign-in, counts in the same way, and so does a wrong code of [two-step sign-in](two-step-sign-in.md).
 
 The browsers you sign in with are counted apart from all others. If somebody elsewhere keeps getting the
 password of your e-mail address wrong, you still sign in from the browser you always use. It stays known for

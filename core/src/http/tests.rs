@@ -131,6 +131,7 @@ mod tickets_opened_with_a_priority;
 mod tickets_within_access;
 mod topic_proposals;
 mod topics;
+mod two_step_sign_in;
 mod unknown_proposals;
 mod upgrade_step;
 

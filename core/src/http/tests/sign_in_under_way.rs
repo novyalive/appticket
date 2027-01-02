@@ -18,7 +18,7 @@ use crate::http::AppState;
 use crate::security_record::Recording;
 use crate::testing;
 
-const GIVEN: &str = "seven plain chairs by noon";
+pub(super) const GIVEN: &str = "seven plain chairs by noon";
 pub(in crate::http) const CHOSEN: &str = "a green ladder over the river";
 const STEP: &str = "/api/session/under-way/password";
 
@@ -51,11 +51,13 @@ fn under_way_set_cookie(headers: &HeaderMap) -> Option<String> {
 
 /// The browser of an agent who has given the right password, and is asked to choose another.
 async fn under_way(state: &AppState, email: &str, password: &str) -> Client {
+    asked_for(state, "choose_password", email, password).await
+}
+
+/// The browser of an agent who has given the right password, and is asked for `step` next.
+pub(super) async fn asked_for(state: &AppState, step: &str, email: &str, password: &str) -> Client {
     let (status, headers, body) = sign_in(state, email, password).await;
-    assert_eq!(
-        (status, body),
-        (StatusCode::OK, json!({"next_step": "choose_password"}))
-    );
+    assert_eq!((status, body), (StatusCode::OK, json!({"next_step": step})));
     assert_eq!(
         session_set_cookie(&headers),
         None,
@@ -375,7 +377,10 @@ const OPEN: &[&str] = &[
 const ENDING: &[&str] = &["DELETE /api/session", "DELETE /api/session/under-way"];
 
 /// The steps, the only routes that a sign-in under way opens.
-const STEPS: &[&str] = &["PUT /api/session/under-way/password"];
+const STEPS: &[&str] = &[
+    "POST /api/session/under-way/code",
+    "PUT /api/session/under-way/password",
+];
 
 /// Every route of the specification, so that one added later is walked here, refuses a sign-in under way as
 /// it refuses whoever is not signed in, wherever its token is put: in its own cookie, in an agent's or a

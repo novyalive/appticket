@@ -1,5 +1,5 @@
 // The signed-in agent's own account: who they are, their role, changing their password if they have
-// a local one, whether their work on tickets is recorded, and the switch of the single-key shortcuts.
+// a local one and two-step sign-in with it, whether their work on tickets is recorded, and the switch of the single-key shortcuts.
 import { useState, type FormEvent } from 'react'
 import { changeOwnPassword, notFromOwnPages, Refused } from './api/client'
 import { Avatar } from './Avatar'
@@ -13,6 +13,7 @@ import { useSession } from './session'
 import { SingleKeysSwitch } from './SingleKeysSwitch'
 import { OwnTicketWork } from './TicketWorkRecording'
 import { useToast } from './toastContext'
+import { TwoStepSignInCard } from './TwoStepSignIn'
 import { useAction } from './useAction'
 
 export function Account({ toShortcuts, onSignedOut }: {
@@ -37,7 +38,12 @@ export function Account({ toShortcuts, onSignedOut }: {
         </dl>
       </Card>
       {agent.has_local_password
-        ? <ChangePassword onSignedOut={onSignedOut} />
+        ? (
+          <>
+            <ChangePassword onSignedOut={onSignedOut} />
+            <TwoStepSignInCard onSignedOut={onSignedOut} />
+          </>
+        )
         : <p className="hint">{t('account.noLocalPassword')}</p>}
       <OwnTicketWork onSignedOut={onSignedOut} />
       <SingleKeysSwitch ledTo={toShortcuts} onSignedOut={onSignedOut} />

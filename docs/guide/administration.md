@@ -196,14 +196,19 @@ syslog server gets it, and has a **severity**, by what happened alone:
 Each entry says when it happened, who did it, what it concerns and the address it came from:
 
 - **Signed in**, with a local password or through the identity provider, and **Signed out**. An agent who
-  has to choose a password first has signed in once they have: until then there is no entry. **Signed out**
-  is also there, as done by the agent whose session it was, when someone else signs in from the same browser
-  and has a password to choose first. A session that ends on its own, after a time without activity or at
+  has to give a code or choose a password first has signed in once they have: until then there is no entry.
+  **Signed out** is also there, as done by the agent whose session it was, when someone else signs in from the
+  same browser and has one of these to do first. A session that ends on its own, after a time without activity or at
   its maximum, has no entry.
 - **Sign-in failed**: the password was wrong, the agent has no local password or is deactivated, or the
   identity provider said who it was and the help desk did not let them in. A wrong current password, when
   an agent changes theirs, is one too. Nobody is known to have done it, unless an agent was already
   signed in; the entry says whose account was tried.
+- **Wrong sign-in code**: somebody gave the right password of an agent who has [two-step
+  sign-in](two-step-sign-in.md), and then a wrong code. The entry says whose account it was. If the agent knows
+  nothing of it, somebody else has their password: have it changed.
+- **Recovery code used**: an agent signed in with one of their recovery codes in place of the app, and how many
+  they have left.
 - **Retention time changed**: an Administrator changed how long the entries of security, or the others, are
   kept, from how many months to how many.
 - **Syslog server set up, changed or removed**: an Administrator changed
@@ -250,8 +255,9 @@ identity provider or as it starts. Under what happened, the entry says what it w
   name or e-mail address, also when they come from the identity provider; given another role;
   deactivated and reactivated.
 - **How agents sign in**: password changed by the agent, also at their first sign-in, reset by
-  someone else, or removed; identity
-  linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password.
+  someone else, or removed; two-step sign-in set up; identity
+  linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password, a code or
+  the app's key.
 - **Roles**: added; renamed; given other permissions, with those added and removed; made the default for
   new agents; removed.
 - **Customer access**: an agent's, and the one new agents get.

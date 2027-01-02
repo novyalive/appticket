@@ -62,6 +62,9 @@
   Podman. Agents sign in with e-mail and password managed by the core; OpenID Connect and LDAP
   are planned, with the identity provider authenticating and the product authorizing
   ([ADR 0008](docs/adr/0008-identity-providers-authenticate-the-product-authorizes.md)).
+- **Two-step sign-in** is an agent's own choice, off until they turn it on, with an authenticator app first and
+  other methods beside it later; no sign-in with a password skips it
+  ([ADR 0024](docs/adr/0024-two-step-sign-in-starts-from-an-authenticator-app-and-is-off-until-turned-on.md)).
 
 ## Clean repository
 

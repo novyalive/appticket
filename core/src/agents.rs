@@ -397,7 +397,7 @@ async fn lock_for_change(
 
 /// Fails when `agent`'s session with this hash of its token has ended. A statement of its own, which sees
 /// what whoever had the agent locked before the caller has done.
-async fn require_session(
+pub(crate) async fn require_session(
     tx: &mut Transaction<'_, Postgres>,
     agent: Uuid,
     token_hash: &[u8],

@@ -13,6 +13,7 @@ use crate::passwords::Turn;
 use crate::roles::Grant;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
 use crate::sign_in_under_way::{self, SignIn};
+use crate::two_step_sign_in;
 
 /// Name of the cookie that carries an agent's session token.
 pub const SESSION_COOKIE: &str = "hd_session";
@@ -427,13 +428,14 @@ pub async fn forget_ended_sessions(db: &PgPool, limits: &SessionLimits) {
     }
 }
 
-/// Deletes the sessions, the sign-ins under way, the known browsers and the portal's sign-in links that have
-/// ended, again and again, `every` so often.
+/// Deletes the sessions, the sign-ins under way, the known browsers, the setups of agents' apps and the portal's
+/// sign-in links that have ended, again and again, `every` so often.
 pub async fn forget_ended_every(db: PgPool, limits: SessionLimits, every: std::time::Duration) {
     loop {
         forget_ended_sessions(&db, &limits).await;
         sign_in_under_way::forget_ended(&db, limits.now()).await;
         known_browsers::forget_ended(&db, limits.now()).await;
+        two_step_sign_in::forget_ended_setups(&db, limits.now()).await;
         crate::portal::forget_ended_links(&db, limits.now()).await;
         tokio::time::sleep(every).await;
     }
@@ -486,7 +488,7 @@ pub async fn sign_in(
         return Ok(None);
     }
     let (sign_in, entry) =
-        sign_in_under_way::go_on(&mut tx, recording, agent_id, marks, now, now).await?;
+        sign_in_under_way::go_on(&mut tx, recording, agent_id, marks, now, false, now).await?;
     tx.commit().await?;
     security_record::log(entry);
     Ok(Some(sign_in))

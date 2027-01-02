@@ -146,6 +146,19 @@ pub enum Kind {
     #[serde(rename = "agent.password_removed")]
     #[sqlx(rename = "agent.password_removed")]
     AgentPasswordRemoved,
+    /// An agent set up two-step sign-in, with an authenticator app.
+    #[serde(rename = "agent.two_step_set_up")]
+    #[sqlx(rename = "agent.two_step_set_up")]
+    AgentTwoStepSetUp,
+    /// Someone gave an agent's right password, then a wrong code of two-step sign-in.
+    #[serde(rename = "agent.sign_in_code_failed")]
+    #[sqlx(rename = "agent.sign_in_code_failed")]
+    SignInCodeFailed,
+    /// An agent signed in with one of their recovery codes, in place of a code of the app: `after` has how many
+    /// are left, in `recovery_codes_left`.
+    #[serde(rename = "agent.recovery_code_used")]
+    #[sqlx(rename = "agent.recovery_code_used")]
+    AgentRecoveryCodeUsed,
     /// An identity of the identity provider was linked to an agent, at a sign-in through it.
     #[serde(rename = "agent.identity_linked")]
     #[sqlx(rename = "agent.identity_linked")]
@@ -772,6 +785,11 @@ pub enum What<'a> {
         had_one: bool,
     },
     AgentPasswordRemoved,
+    AgentTwoStepSetUp,
+    SignInCodeFailed,
+    AgentRecoveryCodeUsed {
+        left: i64,
+    },
     /// The identity providers, by issuer, whose identities the agent has linked. Not the provider's
     /// identifier of the person, which tells more of them than an entry needs to.
     AgentIdentityLinked {
@@ -1341,6 +1359,9 @@ impl What<'_> {
             What::AgentPasswordChanged => Kind::AgentPasswordChanged,
             What::AgentPasswordReset { .. } => Kind::AgentPasswordReset,
             What::AgentPasswordRemoved => Kind::AgentPasswordRemoved,
+            What::AgentTwoStepSetUp => Kind::AgentTwoStepSetUp,
+            What::SignInCodeFailed => Kind::SignInCodeFailed,
+            What::AgentRecoveryCodeUsed { .. } => Kind::AgentRecoveryCodeUsed,
             What::AgentIdentityLinked { .. } => Kind::AgentIdentityLinked,
             What::AgentIdentityUnlinked { .. } => Kind::AgentIdentityUnlinked,
             What::AgentDeactivated => Kind::AgentDeactivated,
@@ -1543,6 +1564,8 @@ impl What<'_> {
             | What::SignInRefused { .. }
             | What::SignedOut
             // Their kind says it all.
+            | What::AgentTwoStepSetUp
+            | What::SignInCodeFailed
             | What::CustomerDomainAdded
             | What::CustomerDomainRemoved
             | What::CustomerReferenceAdded
@@ -1592,6 +1615,9 @@ impl What<'_> {
             What::AgentPasswordChanged => password(true, true),
             What::AgentPasswordReset { had_one } => password(had_one, true),
             What::AgentPasswordRemoved => password(true, false),
+            What::AgentRecoveryCodeUsed { left } => {
+                (None, Some(json!({"recovery_codes_left": left})))
+            }
             What::AgentIdentityLinked { before, after } => {
                 both(providers(before), providers(after))
             }

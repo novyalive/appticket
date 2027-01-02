@@ -262,6 +262,8 @@ none does.
 | The syslog server stopped taking entries | `syslog_server.fault_began` | operation | error |
 | The installation's key is not the one used before | `installation_key.mismatch_began` | operation | error |
 | Sign-in failed | `agent.sign_in_failed` | security | warning |
+| Wrong sign-in code | `agent.sign_in_code_failed` | security | warning |
+| Recovery code used | `agent.recovery_code_used` | security | warning |
 | Role of the agent changed | `agent.role_changed` | security | warning |
 | Customer access changed | `agent.customer_access_changed` | security | warning |
 | Password reset | `agent.password_reset` | security | warning |
@@ -289,6 +291,7 @@ none does.
 | Agent edited | `agent.edited` | security | notice |
 | Password changed | `agent.password_changed` | security | notice |
 | Local password removed | `agent.password_removed` | security | notice |
+| Two-step sign-in set up | `agent.two_step_set_up` | security | notice |
 | Identity linked | `agent.identity_linked` | security | notice |
 | Identity unlinked | `agent.identity_unlinked` | security | notice |
 | Agent deactivated | `agent.deactivated` | security | notice |
