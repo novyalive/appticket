@@ -79,7 +79,8 @@ hd addon new-token assistant --token-ends 2027-06-30T18:00:00+02:00
 `Z` for UTC), later than now. It is printed, in UTC, after the event secret: `token ends: 2027-06-30T16:00:00Z`. To
 change or remove it, make a new token, which has no end unless it is given one.
 
-From then on the core answers every call with that token as it answers a wrong one, 401, but says why:
+From then on the core answers every call with that token as it answers a wrong one, 401, but says why, unless the
+add-on is switched off:
 
 ```json
 {

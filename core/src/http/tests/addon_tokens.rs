@@ -13,6 +13,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::security_record::{all_entries, refuse_entries, told};
 use super::security_record_changes::changes;
+use super::security_record_commands::printed;
 use super::{Client, Logs, before_the_upgrade};
 use crate::addons::{Registered, token};
 use crate::clock::Clock;
@@ -524,4 +525,130 @@ async fn the_log_never_has_a_token(db: PgPool) {
     let log = logs.text();
     assert!(log.contains("addon.token_ended"), "{log}");
     assert!(!log.contains(&addon.token), "{log}");
+}
+
+/// The end given to `hd addon add` and `hd addon new-token` is the token's: printed after the lines there were,
+/// in the entry, and shown in Administration. Without it the token has none, and nothing more is printed.
+#[sqlx::test]
+async fn an_end_given_to_a_command_is_printed_recorded_and_shown(db: PgPool) {
+    let core = Core::new(&db).await;
+    let add = "addon add watchtower --url http://127.0.0.1:9";
+    let walked = [
+        (
+            add,
+            Some(("2099-06-30T18:00:00+02:00", "2099-06-30T16:00:00Z")),
+        ),
+        ("addon new-token watchtower", None),
+        (
+            "addon new-token watchtower",
+            Some(("2099-12-31T23:59:59Z", "2099-12-31T23:59:59Z")),
+        ),
+    ];
+    for (n, (command, end)) in walked.into_iter().enumerate() {
+        let mut args: Vec<&str> = command.split(' ').collect();
+        args.extend(end.iter().flat_map(|(given, _)| ["--token-ends", given]));
+        let told = printed(&db, &args).await.unwrap();
+        let lines: Vec<&str> = told.lines().collect();
+        let ends = end.map(|(_, in_utc)| in_utc);
+        let last = ends.map(|end| format!("token ends: {end}"));
+        assert_eq!(lines.get(3).copied(), last.as_deref(), "{args:?}");
+        assert_eq!(lines.len(), 3 + usize::from(end.is_some()), "{args:?}");
+
+        assert_eq!(core.token().await["ends_at"], json!(ends), "{args:?}");
+        let token = lines[1].strip_prefix("token: ").unwrap();
+        assert_eq!(core.uses(token).await.0, StatusCode::OK, "{args:?}");
+        let entries = core.entries().await;
+        assert_eq!(entries.len(), n + 1, "{args:?}");
+        assert_eq!(
+            entries[n]["after"].get("token_ends_at"),
+            ends.map(Value::from).as_ref(),
+            "{args:?}"
+        );
+    }
+    let refused = printed(
+        &db,
+        &[
+            "addon",
+            "new-token",
+            "watchtower",
+            "--token-ends",
+            "2026-01-01T00:00:00Z",
+        ],
+    );
+    let refused = refused.await.unwrap_err().to_string();
+    assert!(
+        refused.contains("2026-01-01T00:00:00Z is past"),
+        "{refused}"
+    );
+}
+
+/// What the core does by itself every few seconds tells of the tokens that ended.
+#[sqlx::test]
+async fn the_core_tells_by_itself_of_a_token_that_ended(db: PgPool) {
+    let core = Core::new(&db).await;
+    core.register(Some(at("2026-03-02T10:00:00Z"))).await;
+    core.clock.advance(HOUR);
+    let often = Duration::from_millis(20);
+    let goes_on = tokio::spawn(crate::addon_runs::tell_every(
+        db.clone(),
+        core.clock.clone(),
+        often,
+    ));
+    let told_of = async {
+        while core.entries().await.len() < 2 {
+            tokio::time::sleep(often).await;
+        }
+    };
+    let in_time = tokio::time::timeout(Duration::from_secs(20), told_of).await;
+    goes_on.abort();
+    in_time.expect("nothing tells of it");
+    assert_eq!(
+        told(&core.entries().await)[1],
+        ("addon.token_ended", "core", "watchtower")
+    );
+}
+
+/// A call accepted with the token before is no use of the one that took its place meanwhile.
+#[sqlx::test]
+async fn a_use_of_the_token_before_is_not_one_of_the_new_one(db: PgPool) {
+    let core = Core::new(&db).await;
+    let before = core.register(None).await;
+    core.new_token(None).await;
+    let hash = crate::addons::token_hash(&before.token);
+    token::used(db.clone(), before.id, hash, core.clock.now()).await;
+    assert_eq!(core.token().await["last_used_at"], Value::Null);
+}
+
+/// While the whole table cannot be written, as during some maintenance of the database, the calls are
+/// answered, one write at most waits for it, and not for long.
+#[sqlx::test]
+async fn while_the_last_use_cannot_be_written_one_write_waits_and_not_for_long(db: PgPool) {
+    let core = Core::new(&db).await;
+    let addon = core.register(None).await;
+    let mut maintenance = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE addons IN SHARE MODE")
+        .execute(&mut *maintenance)
+        .await
+        .unwrap();
+    let client = core.addon(&addon.token);
+    let limit = Duration::from_secs(20);
+    let calls = (0..20).map(|_| client.call("GET", WHOAMI, None));
+    let calls = tokio::time::timeout(limit, futures_util::future::join_all(calls)).await;
+    for (status, answer) in calls.expect("the calls wait for the writes") {
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks WHERE relation = 'addons'::regclass AND NOT granted",
+    )
+    .fetch_one(&mut *maintenance)
+    .await
+    .unwrap();
+    assert!(waiting <= 1, "{waiting} writes wait");
+    tokio::time::timeout(limit, core.admin.state.settle())
+        .await
+        .expect("a write waits for as long as the table is held");
+    maintenance.rollback().await.unwrap();
+    assert_eq!(core.token().await["last_used_at"], Value::Null);
+    core.uses(&addon.token).await;
+    assert_eq!(core.token().await["last_used_at"], "2026-03-02T09:00:00Z");
 }

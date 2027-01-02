@@ -66,11 +66,14 @@ impl FromRequestParts<AppState> for Caller {
         let (token, now) = (token.trim(), state.clock.now());
         match addons::caller(&state.db, token, now).await? {
             Called::By { caller, to_be_kept } => {
-                if to_be_kept {
+                if to_be_kept && let Some(turn) = state.token_uses.turn(caller.id) {
                     // Beside the call, which neither waits for it nor fails with it.
                     let hash = addons::token_hash(token);
                     let kept = addons::token::used(state.db.clone(), caller.id, hash, now);
-                    state.after_answer.spawn(kept);
+                    state.after_answer.spawn(async move {
+                        kept.await;
+                        drop(turn);
+                    });
                 }
                 Ok(caller)
             }

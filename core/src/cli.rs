@@ -1233,16 +1233,25 @@ pub enum AddonCommand {
 
 /// The add-on's id, token and event secret, one per line: the lines the guides read the token and
 /// event secret from, the same after `add` and `new-token`. Then the token's end, if it has one.
-fn print_credentials(credentials: &crate::addons::Registered, token_ends: Option<OffsetDateTime>) {
-    println!("{}", credentials.id);
-    println!("token: {}", credentials.token);
-    println!("event secret: {}", credentials.event_secret);
+fn print_credentials(
+    out: &mut impl Write,
+    credentials: &crate::addons::Registered,
+    token_ends: Option<OffsetDateTime>,
+) -> std::io::Result<()> {
+    writeln!(out, "{}", credentials.id)?;
+    writeln!(out, "token: {}", credentials.token)?;
+    writeln!(out, "event secret: {}", credentials.event_secret)?;
     if let Some(end) = token_ends {
-        println!("token ends: {}", crate::addons::token::in_words(end));
+        writeln!(
+            out,
+            "token ends: {}",
+            crate::addons::token::rfc3339_utc(end)
+        )?;
     }
+    Ok(())
 }
 
-pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
+pub async fn addon(db: &PgPool, command: AddonCommand, out: &mut impl Write) -> anyhow::Result<()> {
     let fail = |e: crate::error::Error| anyhow::anyhow!("{e}");
     let recording = Recording::command_line();
     // The refusal of a name no add-on has, with the name and where the names are.
@@ -1267,14 +1276,15 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
                 crate::addons::register(db, recording, &name, &url, &events, &scopes, token_ends)
                     .await
                     .map_err(fail)?;
-            print_credentials(&added, token_ends);
+            print_credentials(out, &added, token_ends)?;
         }
         AddonCommand::List => {
             for a in crate::addons::list(db, recording.clock.now())
                 .await
                 .map_err(fail)?
             {
-                println!(
+                writeln!(
+                    out,
                     "{}  {}  {}  events: {}  scopes: {}  undelivered: {}",
                     a.name,
                     if a.enabled { "on" } else { "off" },
@@ -1282,7 +1292,7 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
                     a.events.join(","),
                     a.scopes.join(","),
                     a.pending
-                );
+                )?;
             }
         }
         AddonCommand::Enable { name } => crate::addons::set_enabled(db, recording, &name, true)
@@ -1298,7 +1308,7 @@ pub async fn addon(db: &PgPool, command: AddonCommand) -> anyhow::Result<()> {
             let issued = crate::addons::new_token(db, recording, &name, token_ends)
                 .await
                 .map_err(unknown(&name))?;
-            print_credentials(&issued, token_ends);
+            print_credentials(out, &issued, token_ends)?;
         }
     }
     Ok(())

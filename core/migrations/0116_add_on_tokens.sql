@@ -1,7 +1,7 @@
 -- An add-on's token says when it was made and last used, and can have an end (docs/domain-rules.md, "Add-ons").
 ALTER TABLE addons
     -- Of the tokens there nobody kept when they were made: their age counts from this upgrade. The defaults stay
-    -- for a core of the version before, still at work during the upgrade, that registers an add-on.
+    -- for the add-ons of a backup from before it whose data alone is loaded here: their age counts from then.
     ADD COLUMN token_made_at timestamptz NOT NULL DEFAULT now(),
     ADD COLUMN token_made_before_upgrade boolean NOT NULL DEFAULT true,
     -- The hour in which it was last used: the first call of each hour writes it, and the others only read it.

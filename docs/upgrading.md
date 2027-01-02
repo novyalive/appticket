@@ -159,9 +159,9 @@ the one before may not run on the database they leave: going back then means res
   Administration. `hd personal-data retention` says how it is set.
 - Administration says when each [add-on's token](guide/administration.md#an-add-ons-token) was made and last used, and
   points out one that is 12 months old. Of the tokens there already nobody kept when they were made: their age counts
-  from the upgrade, and the page says so. None of them ends, and the add-ons go on working as they are. Who wants a
-  token with an end, such as for a trial, gives `--token-ends` to `hd addon add` or `hd addon new-token`. The end
-  of a token is in the activity record.
+  from the upgrade, and the page says so. None of them ends, and the add-ons go on working as they are. To give a
+  token an end, such as for a trial, pass `--token-ends` to `hd addon add` or `hd addon new-token`. The end of a token
+  is in the activity record.
 - The core stores an event only when an add-on receives its kind, and removes it once it is delivered to all
   of them, or 30 days after it was made. When it starts it removes, a few hundred at a time while it works,
   the events from before the upgrade that were delivered to all, those no add-on receives and those older than
