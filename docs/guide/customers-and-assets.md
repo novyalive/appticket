@@ -15,7 +15,8 @@ Customers are added by hand with **Add a customer** or, many at once, with **Imp
 ([Importing](../importing.md)). Both need access to all customers.
 
 - **Mail domains** decide whose mail opens tickets: a message from an unknown sender at one of the
-  domains opens a ticket for the customer and registers the sender as its requester. Only an agent
+  domains opens a ticket for the customer and registers the sender as its requester, unless the address
+  [opened many within the hour](inbox.md#many-messages-from-one-address). Only an agent
   with access to all customers adds one.
 - **External references** are the names other systems give the customer, such as a host group in
   Zabbix. Add-ons bring in the assets of the groups named here, and imports recognise the customer by
@@ -50,7 +51,8 @@ in to the portal.
   customer becomes a new requester there, and can keep their address.
 - **Merge**, for two requesters of a customer who are one person. It cannot be undone.
 - **Wrong customer** moves a requester who was given to the wrong one, with all their tickets, closed
-  ones included. The assets they hold stay with their customer.
+  ones included, and the messages they wrote that are [held back](inbox.md#many-messages-from-one-address) in the
+  inbox. The assets they hold stay with their customer.
 
 Removing an address ends at once the portal sessions opened with it. The database still keeps who had it and
 when, which no page shows: it tells whose a message is if the requester is

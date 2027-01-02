@@ -961,7 +961,8 @@ pub async fn move_to_customer(
 }
 
 /// Locks what moving `requester` to `customer` changes, in the order of locks (`advisory_locks`):
-/// both customers, by id, which must exist and not be offboarded, then the requester, then their
+/// the messages held back in the inbox in place of a ticket of theirs, by id, then both customers, by
+/// id, which must exist and not be offboarded, then the requester, then their
 /// row as a key requester, if any, then the assets they hold, before any ticket, as linking an
 /// asset to a ticket takes them. The assets are locked only against changes (`FOR NO KEY UPDATE`),
 /// which still lets what is written meanwhile refer to them. Then the assignees of their tickets
@@ -988,6 +989,7 @@ pub(crate) async fn lock_for_move(
     if current == customer {
         return rule("the requester already belongs to this customer");
     }
+    let held_back = crate::triage::lock_held_back_from(tx, requester, current).await?;
     let both = [current.min(customer), current.max(customer)];
     crate::customers::before_several(tx, &both).await?;
     for c in both {
@@ -1001,7 +1003,11 @@ pub(crate) async fn lock_for_move(
             return crate::anonymising::nothing_is_changed();
         }
     }
-    if now.map(|(customer, _)| customer) != Some(current) {
+    // A message held back while this move waited is not among those locked: it is taken in its order when the move is
+    // asked again. None comes from here on, as an e-mail takes the requester before it is stored.
+    if now.map(|(customer, _)| customer) != Some(current)
+        || crate::triage::held_back_from(tx, requester, current).await? != held_back
+    {
         return rule("the requester has just changed; reload and try again");
     }
     // A key requester stops being one when moved; their row is taken now, before any ticket.

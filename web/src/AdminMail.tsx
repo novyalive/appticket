@@ -1,4 +1,4 @@
-// The inbox time limit, for who manages SLAs to set; how many new tickets one address opens by mail, for an
+// The inbox time limit, for who manages SLAs to set; how many new tickets one address opens by e-mail, for an
 // Administrator to set; and how reading and sending mail goes, what waits in the outbox, how agents sign in,
 // how requesters sign in to the portal and whether the core has the installation's key: a card each, with
 // every state as a mark with its word. These last are only shown: their settings live in the server's

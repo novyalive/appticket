@@ -462,19 +462,72 @@ pub async fn discard(
     Ok(())
 }
 
-/// Moves to the customer `to` the messages from the addresses of `requester`, past ones included, that wait in
-/// the inbox in place of a ticket of the customer `from`: with the requester, who moves, as the tickets do.
+/// The SQL condition that the message `m` waits in the inbox in place of a ticket of the customer `$2`, and is from
+/// the requester `$1`: they had its sender's address when it came (`had_address`), which may be somebody else's
+/// before or since. One that came while the address was nobody's is of none of those who had it, unless the only one
+/// who ever did has it again. It stays with the customer, whose mail domain brought it there: the ticket in its place
+/// would have been of a requester made for it, who does not move with another. Expands to a literal, to put into
+/// `concat!`.
+macro_rules! held_back_from {
+    () => {
+        concat!(
+            "m.ticket_id IS NULL AND m.discarded_at IS NULL AND m.held_for_customer_id = $2 AND ",
+            $crate::anonymising::their_address!(),
+            " IN (SELECT address FROM requester_address_periods WHERE requester_id = $1)
+             AND had_address(m.from_address, m.created_at) = $1"
+        )
+    };
+}
+
+/// The messages that wait in the inbox in place of a ticket of `requester`, who is of `customer`, by id.
+pub(crate) async fn held_back_from(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+    customer: Uuid,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(concat!(
+        "SELECT m.id FROM messages m WHERE ",
+        held_back_from!(),
+        " ORDER BY m.id"
+    ))
+    .bind(requester)
+    .bind(customer)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// [`held_back_from`], each locked by id, as whoever takes several messages of the inbox does.
+pub(crate) async fn lock_held_back_from(
+    tx: &mut Transaction<'_, Postgres>,
+    requester: Uuid,
+    customer: Uuid,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(concat!(
+        "SELECT m.id FROM messages m WHERE ",
+        held_back_from!(),
+        " ORDER BY m.id FOR UPDATE"
+    ))
+    .bind(requester)
+    .bind(customer)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// Moves the messages held back from `requester` from the customer `from` to the customer `to`, with the requester, who
+/// moves, as the tickets do: with [`lock_held_back_from`] held. One that kept the customer it was attributed to, as
+/// its address was lost, is attributed to the new one in the same way.
 pub(crate) async fn move_held_back(
     tx: &mut Transaction<'_, Postgres>,
     requester: Uuid,
     from: Uuid,
     to: Uuid,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE messages SET held_for_customer_id = $3
-         WHERE ticket_id IS NULL AND discarded_at IS NULL AND held_for_customer_id = $2
-           AND from_address IN (SELECT address FROM requester_address_periods WHERE requester_id = $1)",
-    )
+    sqlx::query(concat!(
+        "UPDATE messages m SET held_for_customer_id = $3,
+                anonymised_customer_id = CASE WHEN m.anonymised_customer_id IS NOT NULL THEN $3 END
+         WHERE ",
+        held_back_from!()
+    ))
     .bind(requester)
     .bind(from)
     .bind(to)

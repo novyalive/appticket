@@ -1816,7 +1816,7 @@ export interface Messages {
   "newTicketLimit.loading": { plural: false; placeholders: never; tags: never }
   "newTicketLimit.hint": { plural: false; placeholders: never; tags: never }
   "newTicketLimit.field": { plural: false; placeholders: "number"; tags: never }
-  "newTicketLimit.set": { plural: false; placeholders: "number"; tags: never }
+  "newTicketLimit.set": { plural: true; placeholders: "count"; tags: "strong" }
   "newTicketLimit.number": { plural: false; placeholders: never; tags: never }
   "newTicketLimit.save": { plural: false; placeholders: never; tags: never }
   "newTicketLimit.saved": { plural: false; placeholders: never; tags: never }

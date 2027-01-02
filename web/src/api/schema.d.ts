@@ -789,12 +789,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How many new tickets one address opens by mail within an hour. Past it, its messages that would open one
+         * How many new tickets one address opens by e-mail within an hour. Past it, its messages that would open one
          *     wait in the inbox instead, with `held_back`. Needs the permission to view the state of the mail.
          */
         get: operations["new_ticket_limit"];
         /**
-         * Changes how many new tickets one address opens by mail within an hour, from the next message read on, and
+         * Changes how many new tickets one address opens by e-mail within an hour, from the next message read on, and
          *     records it with the number before and after. Only an Administrator can. The same number as now changes
          *     nothing, and is not recorded. The messages held back until then stay in the inbox.
          */
@@ -6026,17 +6026,14 @@ export interface components {
         Health: {
             status: string;
         };
-        /** @description That a message would have opened a ticket, and whose. */
+        /**
+         * @description That a message would have opened a ticket, and whose, had its address not opened as many by e-mail in the hour before
+         *     as the help desk allows one address (`GET /api/admin/mail/new-ticket-limit`).
+         */
         HeldBack: {
             /** @description The customer whose ticket it would have opened. */
             customer: components["schemas"]["CustomerRef"];
-            reason: components["schemas"]["HeldBackReason"];
         };
-        /**
-         * @description Why a message that would have opened a ticket waits in the inbox.
-         * @enum {string}
-         */
-        HeldBackReason: "many_from_address";
         /** @description The requester an asset has been given to. */
         Holder: {
             /** @description The first of their addresses. */
@@ -6132,7 +6129,7 @@ export interface components {
             automatic: boolean;
             /**
              * @description When the sender is a departed requester, the customer they left: their messages wait here
-             *     and no ticket is opened for them there.
+             *     and no ticket is opened for them there. Empty as well when the agent has no access to that customer.
              */
             departed_from?: string | null;
             from_address: string;
@@ -6650,7 +6647,7 @@ export interface components {
              */
             topic_id?: string | null;
         };
-        /** @description How many new tickets one address opens by mail within an hour. */
+        /** @description How many new tickets one address opens by e-mail within an hour. */
         NewTicketLimit: {
             /**
              * Format: int32

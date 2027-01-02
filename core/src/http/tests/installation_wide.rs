@@ -31,7 +31,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             | "/api/admin/installation-key",
         ) => Some("view the state of the mail and of signing in"),
         ("PUT", "/api/admin/mail/new-ticket-limit") => {
-            Some("change how many new tickets one address opens by mail within an hour")
+            Some("change how many new tickets one address opens by e-mail within an hour")
         }
         ("GET", "/api/admin/remote-sessions") => Some("read the record of remote sessions"),
         ("GET", path) if path.starts_with("/api/admin/security-record") => {

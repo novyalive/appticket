@@ -24,7 +24,8 @@ and its notes say what an upgrade to it needs.
 **Mail becomes tickets.** The core reads a mailbox over IMAP. A message from a customer's
 requester, or from an address at one of the customer's mail domains, opens a ticket; an answer
 joins the ticket it answers; a message from a sender nobody knows waits in the inbox, where an
-agent opens a ticket from it, attaches it to one or discards it. Agents reply from the ticket and
+agent opens a ticket from it, attaches it to one or discards it, and so do the further ones of an address that
+[opened many within the hour](docs/guide/inbox.md#many-messages-from-one-address). Agents reply from the ticket and
 the reply leaves as e-mail, tried again when the mail server does not take it. Out-of-office
 replies and other automatic messages are kept without reopening a ticket or opening one.
 

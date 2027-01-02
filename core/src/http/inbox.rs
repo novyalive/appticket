@@ -37,19 +37,10 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(inbox_time_limit, set_inbox_time_limit))
 }
 
-/// Why a message that would have opened a ticket waits in the inbox.
-#[derive(Clone, Copy, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HeldBackReason {
-    /// Its address had opened as many tickets by mail in the hour before as the help desk allows one address
-    /// (`GET /api/admin/mail/new-ticket-limit`).
-    ManyFromAddress,
-}
-
-/// That a message would have opened a ticket, and whose.
+/// That a message would have opened a ticket, and whose, had its address not opened as many by e-mail in the hour before
+/// as the help desk allows one address (`GET /api/admin/mail/new-ticket-limit`).
 #[derive(Serialize, ToSchema)]
 pub struct HeldBack {
-    reason: HeldBackReason,
     /// The customer whose ticket it would have opened.
     customer: CustomerRef,
 }
@@ -65,7 +56,7 @@ pub struct InboxMessage {
     from_address: String,
     from_name: Option<String>,
     /// When the sender is a departed requester, the customer they left: their messages wait here
-    /// and no ticket is opened for them there.
+    /// and no ticket is opened for them there. Empty as well when the agent has no access to that customer.
     departed_from: Option<String>,
     /// The closed ticket the message answers, which a ticket opened from the message follows;
     /// empty when it answers a ticket that is not closed, or none.
@@ -276,7 +267,7 @@ async fn waiting(
          FROM messages m
          LEFT JOIN requester_addresses a ON a.address = m.from_address
          LEFT JOIN requesters r ON r.id = a.requester_id AND r.departed_at IS NOT NULL
-         LEFT JOIN customers c ON c.id = r.customer_id
+         LEFT JOIN customers c ON c.id = r.customer_id AND ($1::uuid[] IS NULL OR c.id = ANY($1))
          WHERE ",
         triage::shown_in_the_inbox!(),
         " AND ($2::uuid IS NULL OR m.id = $2)
@@ -313,7 +304,6 @@ async fn waiting(
     for held in triage::held_back(db, &ids).await? {
         if let Some(m) = messages.iter_mut().find(|m| m.id == held.message) {
             m.held_back = Some(HeldBack {
-                reason: HeldBackReason::ManyFromAddress,
                 customer: held.customer,
             });
         }

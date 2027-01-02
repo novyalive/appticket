@@ -1,4 +1,4 @@
-//! How many new tickets one address opens by mail within an hour (docs/domain-rules.md, "Incoming messages").
+//! How many new tickets one address opens by e-mail within an hour (docs/domain-rules.md, "Incoming messages").
 //! Past that its messages that would open one are held back: they wait in the inbox, marked with the customer
 //! whose ticket each would have opened, which is whom the inbox attributes them to (`triage`). An agent
 //! sorts them as any other; none becomes a ticket by itself later.
@@ -15,12 +15,12 @@ use crate::error::{Result, rule};
 use crate::security_record::{self, Concerned, Recording, What};
 
 /// What only an Administrator does, as its refusals say it.
-pub const CHANGE: &str = "change how many new tickets one address opens by mail within an hour";
+pub const CHANGE: &str = "change how many new tickets one address opens by e-mail within an hour";
 
 /// The time within which the tickets are counted, back from the message that would open another.
 const WITHIN: Duration = Duration::HOUR;
 
-/// How many new tickets one address opens by mail within an hour.
+/// How many new tickets one address opens by e-mail within an hour.
 pub async fn limit(db: impl PgExecutor<'_>) -> Result<i32> {
     Ok(
         sqlx::query_scalar("SELECT new_tickets_per_address FROM installation_settings")
@@ -32,7 +32,7 @@ pub async fn limit(db: impl PgExecutor<'_>) -> Result<i32> {
 /// Sets the limit, for the messages read from then on. The limit there is changes nothing.
 pub async fn set_limit(db: &PgPool, recording: Recording<'_>, after: i32) -> Result<()> {
     if !(1..=1000).contains(&after) {
-        return rule("one address opens from 1 to 1000 new tickets by mail within an hour");
+        return rule("one address opens from 1 to 1000 new tickets by e-mail within an hour");
     }
     let mut tx = db.begin().await?;
     sqlx::query("SELECT FROM installation_settings FOR UPDATE")

@@ -1,4 +1,4 @@
-//! How many new tickets one address opens by mail within an hour (docs/domain-rules.md, "Incoming messages"):
+//! How many new tickets one address opens by e-mail within an hour (docs/domain-rules.md, "Incoming messages"):
 //! its further messages that would open one are held back in the inbox, which says why, for the agents who would
 //! see the tickets. Replies never are, and no message is lost or read twice.
 //!
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::inbound_mail_limits::{ScriptedServer, read_once_at};
 use super::ticket_origin::{opened, proposed};
-use super::{Client, addon, agent_with};
+use super::{Client, addon, agent_with, crossed};
 use crate::addons::{PROPOSALS_WRITE, TICKETS_WRITE};
 use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
@@ -131,6 +131,59 @@ impl Desk {
         agent.in_state(self.admin.state.clone())
     }
 
+    /// A new requester of `customer` with the address.
+    async fn registers(&self, customer: Uuid, address: &str) -> Uuid {
+        let (uri, email) = (
+            format!("/api/customers/{customer}/requesters"),
+            json!({"email": address}),
+        );
+        let made = StatusCode::CREATED;
+        let requester = self.admin.does("POST", &uri, email, made).await;
+        requester["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    async fn gives(&self, requester: Uuid, address: &str) {
+        let uri = format!("/api/requesters/{requester}/addresses");
+        let address = json!({"address": address});
+        self.admin.does("POST", &uri, address, DONE).await;
+    }
+
+    /// What is asked with no body is done, with no answer.
+    async fn done(&self, method: &str, uri: &str) {
+        let (status, answer) = self.admin.call(method, uri, None).await;
+        assert_eq!(status, DONE, "{method} {uri}: {answer}");
+    }
+
+    async fn removes(&self, requester: Uuid, address: &str) {
+        let uri = format!("/api/requesters/{requester}/addresses/{address}");
+        self.done("DELETE", &uri).await;
+    }
+
+    async fn departs(&self, requester: Uuid) {
+        let uri = format!("/api/requesters/{requester}/depart");
+        self.done("POST", &uri).await;
+    }
+
+    async fn moves(&self, requester: Uuid, customer: Uuid) {
+        let uri = format!("/api/requesters/{requester}/move");
+        let to = json!({"customer_id": customer});
+        self.admin.does("POST", &uri, to, StatusCode::OK).await;
+    }
+
+    /// Offboards the customer, whose tickets are closed, and anonymises it.
+    async fn anonymises(&self, customer: Uuid) {
+        use crate::anonymising::customers::{UnderWay, go_on};
+        let uri = format!("/api/customers/{customer}");
+        self.done("POST", &format!("{uri}/offboard")).await;
+        let shown = self.admin.get(&format!("{uri}/anonymising-preview")).await;
+        let confirmed = json!({"name": shown["name"], "concerns": shown["concerns"]});
+        let (asked, accepted) = (format!("{uri}/anonymise"), StatusCode::ACCEPTED);
+        self.admin.does("POST", &asked, confirmed, accepted).await;
+        go_on(&self.db, &Clock::system(), &mut UnderWay::new()).await;
+        let page = self.admin.get(&uri).await;
+        assert!(page["anonymised_at"].is_string(), "{page}");
+    }
+
     async fn requester(&self, address: &str) -> Uuid {
         let page = self
             .admin
@@ -143,10 +196,18 @@ impl Desk {
     }
 }
 
+/// The messages in `agent`'s inbox, in its order.
+async fn ids(agent: &Client) -> Vec<String> {
+    inbox(agent).await.iter().map(id).collect()
+}
+
+fn id(message: &Value) -> String {
+    message["id"].as_str().unwrap().to_owned()
+}
+
 /// What the inbox says of a message that would have opened a ticket of the customer `name`.
 fn held_for(customer: Uuid, name: &str) -> Value {
-    let customer = json!({"id": customer, "name": name, "is_help_desk": false});
-    json!({"reason": "many_from_address", "customer": customer})
+    json!({"customer": {"id": customer, "name": name, "is_help_desk": false}})
 }
 
 async fn inbox(agent: &Client) -> Vec<Value> {
@@ -245,7 +306,7 @@ async fn replies_are_never_held_back(db: PgPool) {
 }
 
 /// Tickets opened for Ada by an agent, by herself in the portal, by an add-on and from a message of hers in the
-/// inbox leave her address all that it may open by mail, and so does one opened from a message held back.
+/// inbox leave her address all that it may open by e-mail, and so does one opened from a message held back.
 #[sqlx::test]
 async fn only_tickets_that_messages_open_by_themselves_count(db: PgPool) {
     let desk = Desk::new(&db).await;
@@ -411,10 +472,11 @@ async fn held_back_messages_are_seen_as_the_tickets_would_be(db: PgPool) {
 }
 
 /// A requester moved to another customer, as one identified with the wrong one, takes the messages held back along
-/// with the tickets. One whose address passes to somebody of another customer leaves them where they were.
+/// with the tickets. One whose address passes to somebody of another customer leaves them where they were, and who
+/// departed from that one is told only to who has access to it.
 #[sqlx::test]
 async fn held_back_messages_go_where_the_tickets_go(db: PgPool) {
-    let desk = Desk::new(&db).await;
+    let desk = Desk::by(&db, Clock::system()).await;
     desk.limits(1).await;
     let lena = desk.limited_to("lena", desk.brightfield).await;
     let omar = desk.limited_to("omar", desk.oakmont).await;
@@ -423,25 +485,144 @@ async fn held_back_messages_go_where_the_tickets_go(db: PgPool) {
         desk.waits(address, "").await;
     }
     let (device, ada) = (desk.requester(DEVICE).await, desk.requester(ADA).await);
-    let to = json!({"customer_id": desk.oakmont});
-    let uri = format!("/api/requesters/{device}/move");
-    desk.admin.does("POST", &uri, to, StatusCode::OK).await;
+    desk.moves(device, desk.oakmont).await;
     assert_eq!(senders(&lena).await, [ADA]);
     assert_eq!(senders(&omar).await, [DEVICE]);
     let held = &inbox(&omar).await[0]["held_back"];
     assert_eq!(*held, held_for(desk.oakmont, "Oakmont"));
 
-    crate::requesters::depart(&db, testing::cli(), ada)
-        .await
-        .unwrap();
+    desk.departs(ada).await;
     assert_eq!(senders(&lena).await, [ADA], "departed");
-    let again = json!({"email": ADA});
-    let uri = format!("/api/customers/{}/requesters", desk.oakmont);
-    desk.admin
-        .does("POST", &uri, again, StatusCode::CREATED)
-        .await;
+    assert_eq!(inbox(&lena).await[0]["departed_from"], "Brightfield");
+    let again = desk.registers(desk.oakmont, ADA).await;
     assert_eq!(senders(&lena).await, [ADA], "the address passed");
     assert_eq!(senders(&omar).await, [DEVICE]);
+
+    desk.departs(again).await;
+    let assistant = addon(&db, &desk.admin, "assistant", &[PROPOSALS_WRITE]).await;
+    let held = inbox(&lena).await.remove(0);
+    let proposal = json!({
+        "message_id": held["id"], "rationale": "The sender works there.",
+        "content": {"kind": "triage", "action": "open_ticket", "customer_id": desk.oakmont},
+    });
+    let made = StatusCode::CREATED;
+    assistant
+        .does("POST", "/api/addon/proposals", proposal, made)
+        .await;
+    for uri in ["/api/inbox".to_owned(), at(&held, "")] {
+        let (read, whole) = (lena.get(&uri).await, desk.admin.get(&uri).await);
+        assert!(!read.to_string().contains("Oakmont"), "{uri}: {read}");
+        assert!(whole.to_string().contains(r#""departed_from":"Oakmont""#));
+    }
+    let to = Some(json!({"customer_id": desk.brightfield}));
+    let (status, answer) = lena.call("POST", &at(&held, "/ticket"), to).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert!(!answer.to_string().contains("Oakmont"), "{answer}");
+}
+
+/// Of two requesters who had one address, each takes along the messages they wrote, and not those that came while it was
+/// nobody's, which stay with the customer that has the mail domain.
+#[sqlx::test]
+async fn a_requester_who_moves_takes_the_messages_they_wrote(db: PgPool) {
+    const PRESS: &str = "press@brightfield.test";
+    let desk = Desk::by(&db, Clock::system()).await;
+    desk.limits(1).await;
+    let lena = desk.limited_to("lena", desk.brightfield).await;
+    let omar = desk.limited_to("omar", desk.oakmont).await;
+    let ada = desk.registers(desk.brightfield, ADA).await;
+    let bo = desk
+        .registers(desk.brightfield, "bo@brightfield.test")
+        .await;
+    let held = async || id(&desk.waits(PRESS, "").await);
+    desk.gives(ada, PRESS).await;
+    desk.opens(1, PRESS).await;
+    let of_ada = held().await;
+    desk.removes(ada, PRESS).await;
+    let of_nobody = held().await;
+    desk.gives(bo, PRESS).await;
+    let of_bo = held().await;
+
+    desk.moves(ada, desk.oakmont).await;
+    assert_eq!(ids(&omar).await, [of_ada.as_str()]);
+    assert_eq!(ids(&lena).await, [of_nobody.as_str(), of_bo.as_str()]);
+    desk.moves(bo, desk.oakmont).await;
+    assert_eq!(ids(&omar).await, [of_ada.as_str(), of_bo.as_str()]);
+    assert_eq!(ids(&lena).await, [of_nobody.as_str()]);
+}
+
+/// A message keeps its customer when the customer who has the sender's address by then is anonymised, and goes along
+/// with who wrote it after that too: the inbox shows it to the agents of the customer it names.
+#[sqlx::test]
+async fn a_message_that_kept_its_customer_goes_along_too(db: PgPool) {
+    const PRESS: &str = "press@brightfield.test";
+    let desk = Desk::by(&db, Clock::system()).await;
+    desk.limits(1).await;
+    let harbor = testing::customer(&db, "Harbor").await;
+    let lena = desk.limited_to("lena", desk.brightfield).await;
+    let hanna = desk.limited_to("hanna", harbor).await;
+    let ada = desk.registers(desk.brightfield, ADA).await;
+    desk.gives(ada, PRESS).await;
+    desk.opens(1, PRESS).await;
+    let held = id(&desk.waits(PRESS, "").await);
+    desk.removes(ada, PRESS).await;
+    desk.registers(desk.oakmont, PRESS).await;
+    desk.anonymises(desk.oakmont).await;
+    assert_eq!(ids(&lena).await, [held.as_str()]);
+
+    desk.moves(ada, harbor).await;
+    assert!(inbox(&lena).await.is_empty());
+    let shown = inbox(&hanna).await;
+    assert_eq!(ids(&hanna).await, [held.as_str()]);
+    assert_eq!(shown[0]["held_back"], held_for(harbor, "Harbor"));
+}
+
+/// A message from the device is read as it is moved to Oakmont, and both wait for the device, or for its customer when
+/// the message goes first: how the move is answered, and how the message is held back.
+async fn read_during_a_move(desk: &Desk, move_first: bool) -> (StatusCode, Value) {
+    desk.limits(1).await;
+    desk.opens(1, DEVICE).await;
+    let device = desk.requester(DEVICE).await;
+    let both_wait_for = if move_first {
+        ("SELECT 1 FROM requesters WHERE id = $1 FOR UPDATE", device)
+    } else {
+        (
+            "SELECT 1 FROM customers WHERE id = $1 FOR UPDATE",
+            desk.brightfield,
+        )
+    };
+    let uri = format!("/api/requesters/{device}/move");
+    let to = Some(json!({"customer_id": desk.oakmont}));
+    let (moved, held) = crossed(
+        &desk.db,
+        both_wait_for,
+        move_first,
+        desk.admin.call("POST", &uri, to),
+        async { (StatusCode::OK, desk.waits(DEVICE, "").await) },
+    )
+    .await;
+    (moved.0, held.1["held_back"].clone())
+}
+
+/// A message that waited for its sender to be moved is held back for the customer they are of by then.
+#[sqlx::test]
+async fn a_message_read_after_a_move_goes_where_the_requester_is(db: PgPool) {
+    let desk = Desk::by(&db, Clock::system()).await;
+    let (moved, held) = read_during_a_move(&desk, true).await;
+    assert_eq!(moved, StatusCode::OK);
+    assert_eq!(held, held_for(desk.oakmont, "Oakmont"));
+}
+
+/// A move that waited for a message of the requester to be held back is asked again, and then takes it along.
+#[sqlx::test]
+async fn a_move_during_which_a_message_came_is_asked_again(db: PgPool) {
+    let desk = Desk::by(&db, Clock::system()).await;
+    let (moved, held) = read_during_a_move(&desk, false).await;
+    assert_eq!(moved, StatusCode::CONFLICT);
+    assert_eq!(held, held_for(desk.brightfield, "Brightfield"));
+    let device = desk.requester(DEVICE).await;
+    desk.moves(device, desk.oakmont).await;
+    let held = &inbox(&desk.admin).await[0]["held_back"];
+    assert_eq!(*held, held_for(desk.oakmont, "Oakmont"));
 }
 
 /// Once the requester is anonymised the message held back leaves the inbox emptied, as any other of theirs, and who
@@ -476,44 +657,25 @@ async fn nothing_is_counted_for_an_anonymised_requester(db: PgPool) {
 /// requester, and goes with the customer once it is anonymised, though its mail domain was removed before.
 #[sqlx::test]
 async fn an_anonymised_customer_takes_its_held_back_messages_along(db: PgPool) {
-    use crate::anonymising::customers::{UnderWay, go_on};
     let desk = Desk::by(&db, Clock::system()).await;
     desk.limits(1).await;
     desk.opens(1, DEVICE).await;
     let device = desk.requester(DEVICE).await;
-    let uri = format!("/api/requesters/{device}/addresses");
-    let other = json!({"address": "press@brightfield.test"});
-    desk.admin.does("POST", &uri, other, DONE).await;
-    let customer = format!("/api/customers/{}", desk.brightfield);
-    let removed = format!("{uri}/{DEVICE}");
-    let (status, answer) = desk.admin.call("DELETE", &removed, None).await;
-    assert_eq!(status, DONE, "{answer}");
+    desk.gives(device, "press@brightfield.test").await;
+    desk.removes(device, DEVICE).await;
     let held = desk.waits(DEVICE, "").await;
     assert_eq!(held["held_back"], held_for(desk.brightfield, "Brightfield"));
+    let customer = format!("/api/customers/{}", desk.brightfield);
     let page = desk.admin.get(&customer).await;
     assert_eq!(page["requester_list"].as_array().unwrap().len(), 1);
 
     let tickets = desk.admin.get("/api/tickets").await;
     let ticket = tickets[0]["number"].as_i64().unwrap();
     desk.admin.moves(ticket, "closed").await;
-    let removed = format!("{customer}/domains/brightfield.test");
-    let (status, answer) = desk.admin.call("DELETE", &removed, None).await;
-    assert_eq!(status, DONE, "{answer}");
-    let uri = format!("{customer}/offboard");
-    let (status, answer) = desk.admin.call("POST", &uri, None).await;
-    assert_eq!(status, DONE, "{answer}");
-    let shown = desk
-        .admin
-        .get(&format!("{customer}/anonymising-preview"))
+    desk.done("DELETE", &format!("{customer}/domains/brightfield.test"))
         .await;
-    let confirmed = json!({"name": shown["name"], "concerns": shown["concerns"]});
-    let uri = format!("{customer}/anonymise");
-    let accepted = StatusCode::ACCEPTED;
-    desk.admin.does("POST", &uri, confirmed, accepted).await;
-    go_on(&db, &Clock::system(), &mut UnderWay::new()).await;
+    desk.anonymises(desk.brightfield).await;
     assert!(inbox(&desk.admin).await.is_empty());
-    let page = desk.admin.get(&customer).await;
-    assert!(page["anonymised_at"].is_string(), "{page}");
 }
 
 /// Add-ons hear of a message held back as of any other that waits in the inbox: on no ticket.
@@ -664,7 +826,7 @@ async fn an_administrator_changes_the_limit_from_the_next_message(db: PgPool) {
             .admin
             .does("PUT", LIMIT, refused, StatusCode::CONFLICT)
             .await;
-        let said = "One address opens from 1 to 1000 new tickets by mail within an hour.";
+        let said = "One address opens from 1 to 1000 new tickets by e-mail within an hour.";
         assert_eq!(why["error"], said);
     }
 
@@ -675,7 +837,7 @@ async fn an_administrator_changes_the_limit_from_the_next_message(db: PgPool) {
     let refused = viewer
         .does("PUT", LIMIT, other, StatusCode::FORBIDDEN)
         .await;
-    let why = "Only an Administrator can change how many new tickets one address opens by mail within an hour.";
+    let why = "Only an Administrator can change how many new tickets one address opens by e-mail within an hour.";
     assert_eq!(refused["error"], why);
     let sorts = [Permission::SortInbox];
     let sorter = agent_with(&db, "rita@northgate.test", &sorts, &CustomerAccess::All).await;

@@ -250,7 +250,7 @@ _Avoid_: Queue, triage
 
 **Held back**:
 Said of a message that would have opened a ticket and waits in the inbox instead, because its address opened as
-many by mail within the last hour as the help desk allows one address.
+many by e-mail within the last hour as the help desk allows one address.
 _Avoid_: Blocked, spam, quarantined, suspended
 
 **Inbox time limit**:

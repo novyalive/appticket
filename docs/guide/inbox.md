@@ -21,7 +21,7 @@ send the link to a colleague. **Show all** ends it.
 
 ## Many messages from one address
 
-A faulty device can write every minute. One address opens up to 20 new tickets by mail within an hour; its next
+A faulty device can write every minute. One address opens up to 20 new tickets by e-mail within an hour; its next
 messages that would open one wait here, marked **Many from this address**, and each says which customer it would have
 opened a ticket for. An hour after the first of those tickets, a new message opens one again.
 

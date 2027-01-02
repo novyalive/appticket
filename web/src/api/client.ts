@@ -883,7 +883,7 @@ export async function setInboxTimeLimit(limit: SlaTime | null): Promise<void> {
   await call('PUT', '/api/inbox-time-limit', request)
 }
 
-/** How many new tickets one address opens by mail within an hour. */
+/** How many new tickets one address opens by e-mail within an hour. */
 export function getNewTicketLimit(): Promise<NewTicketLimit> {
   return json('GET', '/api/admin/mail/new-ticket-limit')
 }

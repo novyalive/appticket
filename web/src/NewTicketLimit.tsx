@@ -1,4 +1,4 @@
-// How many new tickets one address opens by mail within an hour, past which its messages wait in the inbox:
+// How many new tickets one address opens by e-mail within an hour, past which its messages wait in the inbox:
 // read by who views the state of the mail, changed by the Administrator role alone.
 import { getNewTicketLimit, setNewTicketLimit } from './api/client'
 import { Card } from './Card'
@@ -9,7 +9,7 @@ import { useSession } from './session'
 import { useLoad } from './useAction'
 
 export function NewTicketLimitCard({ onSignedOut }: { onSignedOut: () => void }) {
-  const { t, rich, formatNumber } = useI18n()
+  const { t, rich } = useI18n()
   const { agent, allCustomers } = useSession()
   const changes = agent.administrator && allCustomers
   const { data, error, reload } = useLoad(getNewTicketLimit, onSignedOut)
@@ -34,7 +34,7 @@ export function NewTicketLimitCard({ onSignedOut }: { onSignedOut: () => void })
                 save={save} reload={reload} onSignedOut={onSignedOut} />
             ) : (
               <>
-                <p>{rich('newTicketLimit.set', { number: <strong>{formatNumber(data.limit)}</strong> })}</p>
+                <p>{rich('newTicketLimit.set', { count: data.limit, strong: (inner) => <strong>{inner}</strong> })}</p>
                 <p className="hint">{t('newTicketLimit.whoChanges')}</p>
               </>
             )}
