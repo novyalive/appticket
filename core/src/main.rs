@@ -291,7 +291,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Agent(command) => cli::agent(&db, command).await,
         Command::Role(command) => cli::role(&db, command).await,
-        Command::Addon(command) => cli::addon(&db, command).await,
+        Command::Addon(command) => cli::addon(&db, command, &mut std::io::stdout()).await,
         Command::SignIn(command) => cli::sign_in(&db, command, &mut std::io::stdout()).await,
         Command::InstallationKey(args) => {
             cli::installation_key(&db, args, &mut std::io::stdout()).await
@@ -531,6 +531,7 @@ async fn main() -> anyhow::Result<()> {
                 exports: Default::default(),
                 what_ifs: Default::default(),
                 syslog_tries: Default::default(),
+                token_uses: Default::default(),
             };
             let served = http::serve(state, listener, web_dir, frame_ancestors).await;
             // One that ends for an error has not stopped, as the next one then tells.

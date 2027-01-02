@@ -14296,7 +14296,7 @@
             "description": "What its token may do."
           },
           "token": {
-            "$ref": "#/components/schemas/AddonTokenAge",
+            "$ref": "#/components/schemas/AddonTokenState",
             "description": "The age of its token, and its end if it has one."
           },
           "url": {
@@ -14427,7 +14427,16 @@
           }
         }
       },
-      "AddonTokenAge": {
+      "AddonTokenNotice": {
+        "type": "string",
+        "description": "Why a token asks for a new one.",
+        "enum": [
+          "old",
+          "ends_soon",
+          "ended"
+        ]
+      },
+      "AddonTokenState": {
         "type": "object",
         "description": "An add-on's token as those who manage add-ons see it; never the token itself.",
         "required": [
@@ -14454,7 +14463,7 @@
           "made_at": {
             "type": "string",
             "format": "date-time",
-            "description": "When it was made. For a token from before the upgrade that made the help desk keep it, which\n`made_before_upgrade` says, the time of that upgrade: its age counts from then."
+            "description": "When it was made. For a token from before the upgrade that made the core keep it, which\n`made_before_upgrade` says, the time of that upgrade: its age counts from then."
           },
           "made_before_upgrade": {
             "type": "boolean"
@@ -14471,15 +14480,6 @@
             ]
           }
         }
-      },
-      "AddonTokenNotice": {
-        "type": "string",
-        "description": "Why a token asks for a new one.",
-        "enum": [
-          "old",
-          "ends_soon",
-          "ended"
-        ]
       },
       "AddonUrl": {
         "type": "object",

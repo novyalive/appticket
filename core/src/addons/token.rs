@@ -1,6 +1,9 @@
 //! The age and the end of an add-on's token (docs/domain-rules.md, "Add-ons"): when it was made and last used,
 //! from when on it is refused, and what Administration points out of it.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use sqlx::{PgPool, Postgres, Transaction};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, UtcOffset};
@@ -19,9 +22,9 @@ pub(super) const ENDS_SOON: Duration = Duration::days(14);
 
 /// An add-on's token as those who manage add-ons see it; never the token itself.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema, sqlx::FromRow)]
-#[schema(as = AddonTokenAge)]
-pub struct Age {
-    /// When it was made. For a token from before the upgrade that made the help desk keep it, which
+#[schema(as = AddonTokenState)]
+pub struct State {
+    /// When it was made. For a token from before the upgrade that made the core keep it, which
     /// `made_before_upgrade` says, the time of that upgrade: its age counts from then.
     #[serde(with = "time::serde::rfc3339")]
     pub made_at: OffsetDateTime,
@@ -61,8 +64,8 @@ pub enum Notice {
     Ended,
 }
 
-/// An instant as people and add-ons read it here, to the second, such as `2026-06-30T16:00:00Z`.
-pub fn in_words(at: OffsetDateTime) -> String {
+/// An instant as the commands and the refusals have it, in UTC and to the second, such as `2026-06-30T16:00:00Z`.
+pub fn rfc3339_utc(at: OffsetDateTime) -> String {
     let at = at.to_offset(UtcOffset::UTC);
     let at = at - Duration::nanoseconds(at.nanosecond().into());
     at.format(&Rfc3339).unwrap_or_else(|_| at.to_string())
@@ -87,8 +90,8 @@ pub(super) fn check_end(ends_at: Option<OffsetDateTime>, now: OffsetDateTime) ->
     match ends_at {
         Some(end) if end <= now => rule(format!(
             "a token can only end later than now: {} is past, as it is {} now",
-            in_words(end),
-            in_words(now)
+            rfc3339_utc(end),
+            rfc3339_utc(now)
         )),
         _ => Ok(()),
     }
@@ -107,12 +110,58 @@ pub(super) fn to_be_written(last_used_at: Option<OffsetDateTime>, now: OffsetDat
     last_used_at.is_none_or(|last| last < hour_of(now))
 }
 
+/// The add-ons whose use of their token this core is writing: one write at a time for each. While the database
+/// does not take it, every call finds it still to be written, and would otherwise hold a connection for it.
+#[derive(Clone, Default)]
+pub struct UsesBeingWritten(Arc<Mutex<HashSet<Uuid>>>);
+
+impl UsesBeingWritten {
+    /// The turn to write for `addon`, until it is dropped; none while another has it.
+    pub fn turn(&self, addon: Uuid) -> Option<Turn> {
+        self.addons().insert(addon).then(|| Turn {
+            of: self.clone(),
+            addon,
+        })
+    }
+
+    fn addons(&self) -> MutexGuard<'_, HashSet<Uuid>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub struct Turn {
+    of: UsesBeingWritten,
+    addon: Uuid,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.of.addons().remove(&self.addon);
+    }
+}
+
+/// How long writing a use waits for whoever holds the whole table.
+const WAIT_FOR_THE_TABLE: &str = "SET LOCAL lock_timeout = '1s'";
+
 /// Keeps that `addon` used the token with the hash `token_hash` at `now`, to the hour. The statement itself
 /// looks at whether that is written already, so that of many calls at the same moment, to any core, one
-/// writes it. It waits for nobody: while the add-on is being changed, the next call writes it. A failure is
-/// only logged, as the call it is of is answered all the same.
+/// writes it. It does not wait for a change of the add-on, and only shortly for the table: a later call writes
+/// it then. A failure is only logged, as the call it is of is answered all the same.
 pub async fn used(db: PgPool, addon: Uuid, token_hash: Vec<u8>, now: OffsetDateTime) {
-    let written = sqlx::query(
+    if let Err(error) = write_use(&db, addon, &token_hash, now).await {
+        tracing::warn!(%addon, %error, "keeping when an add-on's token was last used failed: a later call tries again");
+    }
+}
+
+async fn write_use(
+    db: &PgPool,
+    addon: Uuid,
+    token_hash: &[u8],
+    now: OffsetDateTime,
+) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query(WAIT_FOR_THE_TABLE).execute(&mut *tx).await?;
+    sqlx::query(
         "UPDATE addons SET token_last_used_at = $3
          WHERE id = (SELECT id FROM addons
                      WHERE id = $1 AND token_hash = $2
@@ -122,11 +171,9 @@ pub async fn used(db: PgPool, addon: Uuid, token_hash: Vec<u8>, now: OffsetDateT
     .bind(addon)
     .bind(token_hash)
     .bind(hour_of(now))
-    .execute(&db)
-    .await;
-    if let Err(error) = written {
-        tracing::warn!(%addon, %error, "keeping when an add-on's token was last used failed: its next call tries again");
-    }
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
 }
 
 /// Writes the entry of the end of `addon`'s token, and that it is written, in the transaction that holds the
@@ -178,6 +225,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_use_at_a_time_is_written_for_each_add_on() {
+        let uses = UsesBeingWritten::default();
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let turn = uses.turn(one);
+        assert!(turn.is_some());
+        assert!(uses.clone().turn(one).is_none());
+        assert!(uses.turn(other).is_some());
+        drop(turn);
+        assert!(uses.turn(one).is_some());
+    }
+
+    #[test]
     fn an_end_is_typed_with_its_time_and_its_difference_from_utc() {
         for typed in [
             "2027-06-30T18:00:00+02:00",
@@ -185,7 +244,7 @@ mod tests {
             "2027-06-30T11:30:00-04:30",
         ] {
             let end = parse_end(typed).unwrap();
-            assert_eq!(in_words(end), "2027-06-30T16:00:00Z", "{typed}");
+            assert_eq!(rfc3339_utc(end), "2027-06-30T16:00:00Z", "{typed}");
         }
         for typed in [
             "",

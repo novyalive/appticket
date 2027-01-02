@@ -563,10 +563,10 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   those under it that were retired with it, the first 20 of the list, and how many they are in all. An entry
   of a password says only whether the agent had one before and after, and one of an identity which identity
   providers the agent is linked to, by issuer, without the provider's identifier of the person. A new token
-  and a new event secret are only said to be issued, with the token's end if it has one. An add-on's URL is there without the user name, password,
-  query and fragment it may hold: when only those change, the entry has the same URL before and after. Nothing
-  is there of one with an `@` after its host, where a part of a password written wrong may be; the core takes
-  no such URL.
+  and a new event secret are said to be issued, with the token's end if it has one and nothing else of them. An
+  add-on's URL is there without the user name, password, query and fragment it may hold: when only those change,
+  the entry has the same URL before and after. Nothing is there of one with an `@` after its host, where a part of
+  a password written wrong may be; the core takes no such URL.
 - An entry holds a customer, a requester, a site, an asset or a service by its internal identifier, and so
   does its line in the core's own log: the name is looked up as the entry is read, so it is the name of that
   day, and what is no longer there has none. Entries never change, while a name may.
@@ -1822,7 +1822,9 @@ Decided in [ADR 0017](adr/0017-requesters-sign-in-to-the-portal-with-an-e-mail-l
   answered with one is not delivered.
 - An add-on's token has no end unless one is given when it is made, later than that moment. From its end on the
   add-on is refused as with a wrong token, but the core says to it, and to nobody else, that its token has ended, so
-  that its own log says so. Nothing else changes: its events go on going to it until somebody switches it off.
+  that its own log says so. A call the core accepted before the end goes on to its own end, as one accepted before the
+  add-on is switched off or its token replaced. Nothing else changes: its events go on going to it until somebody
+  switches it off, and it works none that it needs the core for.
 - The core keeps when a token was made and the hour in which it was last used, a refused call aside. Of a token from
   before the upgrade that began to keep them, the age counts from that upgrade and Administration says so; it has no
   end. Administration points out a token from 12 months after it was made, by the calendar in UTC, from 14 days before

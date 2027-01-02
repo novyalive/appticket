@@ -4518,7 +4518,7 @@ export interface components {
             /** @description What its token may do. */
             scopes: string[];
             /** @description The age of its token, and its end if it has one. */
-            token: components["schemas"]["AddonTokenAge"];
+            token: components["schemas"]["AddonTokenState"];
             url: string;
         };
         /**
@@ -4569,8 +4569,13 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description Why a token asks for a new one.
+         * @enum {string}
+         */
+        AddonTokenNotice: "old" | "ends_soon" | "ended";
         /** @description An add-on's token as those who manage add-ons see it; never the token itself. */
-        AddonTokenAge: {
+        AddonTokenState: {
             /**
              * Format: date-time
              * @description From when on it is refused; none for a token without an end.
@@ -4584,18 +4589,13 @@ export interface components {
             last_used_at?: string | null;
             /**
              * Format: date-time
-             * @description When it was made. For a token from before the upgrade that made the help desk keep it, which
+             * @description When it was made. For a token from before the upgrade that made the core keep it, which
              *     `made_before_upgrade` says, the time of that upgrade: its age counts from then.
              */
             made_at: string;
             made_before_upgrade: boolean;
             notice?: components["schemas"]["AddonTokenNotice"] | null;
         };
-        /**
-         * @description Why a token asks for a new one.
-         * @enum {string}
-         */
-        AddonTokenNotice: "old" | "ends_soon" | "ended";
         AddonUrl: {
             /** @description The add-on's base URL, http or https; events are sent to <url>/events. */
             url: string;

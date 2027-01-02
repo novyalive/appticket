@@ -219,7 +219,8 @@ interface UrlChange {
 
 /**
  * An add-on's row, with its URL or, while it is being changed, the form that changes it, and below
- * it the age of its token, why it needs a new one, if it does, since when it does not answer, if it does not, why its last change was refused, if it was, and why its
+ * it what there is to say of it: the age of its token and why it needs a new one, if it does, since
+ * when it does not answer, if it does not, why its last change was refused, if it was, and why its
  * latest delivery failed, if one did.
  */
 function AddonRows({ addon: a, busy, switching, refusal, list, onToggle, url }: {

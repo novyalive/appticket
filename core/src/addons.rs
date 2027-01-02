@@ -550,7 +550,7 @@ pub struct AddonRow {
     pub not_answering_since: Option<OffsetDateTime>,
     /// The age of its token, and its end if it has one.
     #[sqlx(flatten)]
-    pub token: token::Age,
+    pub token: token::State,
 }
 
 /// An add-on with its state, as those who manage add-ons see it: its deliveries, the names of its

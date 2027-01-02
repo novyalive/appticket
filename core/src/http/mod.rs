@@ -405,6 +405,8 @@ pub struct AppState {
     /// The turns that the what-ifs of the SLAs being edited take.
     pub what_ifs: what_ifs::WhatIfs,
     pub syslog_tries: security_record::SyslogTries,
+    /// The turns to write when add-ons last used their tokens.
+    pub token_uses: crate::addons::token::UsesBeingWritten,
 }
 
 impl AppState {
@@ -491,6 +493,7 @@ impl AppState {
             exports: Default::default(),
             what_ifs: Default::default(),
             syslog_tries: Default::default(),
+            token_uses: Default::default(),
         }
     }
 
@@ -761,7 +764,7 @@ impl IntoResponse for ApiError {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "not signed in".to_owned()),
             ApiError::AddonTokenEnded { addon, ended_at } => {
                 code = Some(ProblemCode::AddonTokenEnded);
-                let ended_at = crate::addons::token::in_words(ended_at);
+                let ended_at = crate::addons::token::rfc3339_utc(ended_at);
                 (
                     StatusCode::UNAUTHORIZED,
                     format!(

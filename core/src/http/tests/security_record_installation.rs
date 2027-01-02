@@ -20,7 +20,9 @@ use crate::testing;
 const OK: StatusCode = StatusCode::NO_CONTENT;
 
 async fn command(db: &PgPool, command: AddonCommand) {
-    crate::cli::addon(db, command).await.unwrap();
+    crate::cli::addon(db, command, &mut std::io::sink())
+        .await
+        .unwrap();
 }
 
 /// An add-on registered, given another URL, switched off and on and issued new secrets, with what it was

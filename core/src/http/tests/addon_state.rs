@@ -300,7 +300,9 @@ async fn managing_addons_does_not_change_an_addon_s_url(db: PgPool) {
         name: "watchtower".into(),
         url: "http://192.0.2.21:8091".into(),
     };
-    crate::cli::addon(&db, command).await.unwrap();
+    crate::cli::addon(&db, command, &mut std::io::sink())
+        .await
+        .unwrap();
     assert_eq!(
         state(&api, "watchtower").await["url"],
         "http://192.0.2.21:8091"

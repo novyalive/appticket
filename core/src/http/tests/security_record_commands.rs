@@ -100,27 +100,36 @@ fn commands(command: &clap::Command, path: &str) -> Vec<String> {
 
 /// Runs `hd` with `args`, as its own `main` does once it has the database.
 pub(super) async fn run(db: &PgPool, args: &[&str]) -> anyhow::Result<()> {
+    printed(db, args).await.map(drop)
+}
+
+/// Runs `hd` with `args`, and gives what it prints, but for the commands of agents and roles, which print
+/// it by themselves.
+pub(super) async fn printed(db: &PgPool, args: &[&str]) -> anyhow::Result<String> {
+    let mut out = Vec::new();
     let args = [&["hd"], args].concat();
     match crate::tests::parse(&args)?.command {
         Command::Customer(command) => {
-            cli::customer(db, command, &mut std::io::empty(), &mut std::io::sink()).await
+            cli::customer(db, command, &mut std::io::empty(), &mut out).await
         }
         Command::Requester(command) => {
-            cli::requester(db, command, &mut std::io::empty(), &mut Vec::new()).await
+            cli::requester(db, command, &mut std::io::empty(), &mut out).await
         }
         Command::PersonalData(command) => {
-            cli::personal_data(db, command, &mut std::io::empty(), &mut Vec::new()).await
+            cli::personal_data(db, command, &mut std::io::empty(), &mut out).await
         }
         Command::Agent(command) => cli::agent(db, command).await,
         Command::Role(command) => cli::role(db, command).await,
-        Command::Addon(command) => cli::addon(db, command).await,
-        Command::SignIn(command) => cli::sign_in(db, command, &mut Vec::new()).await,
-        Command::InstallationKey(args) => cli::installation_key(db, args, &mut Vec::new()).await,
-        Command::Import(command) => cli::import(db, command, &mut Vec::new()).await,
+        Command::Addon(command) => cli::addon(db, command, &mut out).await,
+        Command::SignIn(command) => cli::sign_in(db, command, &mut out).await,
+        Command::InstallationKey(args) => cli::installation_key(db, args, &mut out).await,
+        Command::Import(command) => cli::import(db, command, &mut out).await,
         Command::Serve { .. } | Command::Migrate | Command::Openapi => {
             unreachable!("it is not walked")
         }
-    }
+    }?;
+    // Not all of it is text: an export is a ZIP file.
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// A command that leaves entries.
@@ -256,7 +265,13 @@ const WALKED: &[Change] = &[
     )),
     once(change(
         "addon add NAME --url --event --scope --token-ends",
-        &["watchtower", "--url", "https://watchtower.example.com"],
+        &[
+            "watchtower",
+            "--url",
+            "https://watchtower.example.com",
+            "--token-ends",
+            "2099-06-30T18:00:00+02:00",
+        ],
         &[("addon.registered", "watchtower")],
     )),
     change(
@@ -276,7 +291,7 @@ const WALKED: &[Change] = &[
     ),
     once(change(
         "addon new-token NAME --token-ends",
-        &["watchtower"],
+        &["watchtower", "--token-ends", "2099-12-31T23:59:59Z"],
         &[("addon.secrets_issued", "watchtower")],
     )),
     change(

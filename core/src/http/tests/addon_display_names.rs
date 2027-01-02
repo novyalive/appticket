@@ -407,6 +407,7 @@ async fn add(db: &PgPool, name: &str) -> Result<(), String> {
             scopes: Vec::new(),
             token_ends: None,
         },
+        &mut std::io::sink(),
     )
     .await
     .map_err(|e| e.to_string())

@@ -65,8 +65,8 @@ impl Kind {
             // Someone keeps failing to sign in.
             Kind::SignInRefused => (Security, Error),
             // A sign-in that failed; what someone may do or see, by another's hand; where an add-on's data
-            // goes and what it proves itself with, or no longer does; how people sign in, and whether agents are followed one
-            // by one; what is kept of the record and where it goes.
+            // goes and what it proves itself with, or no longer does; how people sign in, and whether
+            // agents are followed one by one; what is kept of the record and where it goes.
             Kind::SignInFailed
             | Kind::AgentRoleChanged
             | Kind::AgentCustomerAccessChanged

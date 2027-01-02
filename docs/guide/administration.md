@@ -135,18 +135,20 @@ When two add-ons give the same measure of an asset, such as its memory, agents s
 
 ### An add-on's token
 
-An add-on calls the help desk with a token of its own. Under each add-on the page says when its token was made and
-when the add-on last used it, to the hour. Three notices ask for a new one:
+An add-on calls the core with a token of its own. Under each add-on the page says when its token was made and in
+which hour the add-on last used it. Three notices ask for a new one:
 
 | Notice | When | What happens |
 | --- | --- | --- |
 | The token is 12 months old or more | From the same day and hour 12 months after it was made | Nothing: it goes on working. Whoever has copied it over the years can use it too, so replace it. |
 | The token ends | From 14 days before its end | Nothing until then. |
-| The token ended | From its end on | The add-on's calls are refused, and its log says why. |
+| The token ended | From its end on | The add-on's calls are refused, and its log says why. Events still reach it while it is switched on, and it does not work them. |
 
 A token has no end unless whoever makes it gives it one, such as for a trial. Of a token from before the upgrade to
 the version that brought this, nobody knows when it was made: its age counts from that upgrade, as the page says,
 and it never ends.
+
+Before a token ends, switch the add-on off, so that its events wait, or replace the token.
 
 The notice has the command that makes a new token, `hd addon new-token` with the add-on's name, for whoever
 installs the help desk. It makes a new event secret too, and the add-on needs both: follow the four steps of
