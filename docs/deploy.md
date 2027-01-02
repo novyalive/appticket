@@ -269,13 +269,16 @@ hd role default "Front desk"             # the role new agents get
 hd agent add bo@example.com --name "Bo" --role "Front desk"
 hd agent set-role bo@example.com Administrator
 hd agent set-password bo@example.com     # generated and printed, or from HD_AGENT_PASSWORD(_FILE)
+hd agent reset-two-step bo@example.com   # the password alone signs in, until they set it up again
 hd agent deactivate bo@example.com       # cannot sign in; their open tickets are unassigned
 hd agent reactivate bo@example.com
 ```
 
 A password set here, with `hd agent add` or `hd agent set-password`, is replaced by the agent at their first
 sign-in with it, as is one given in Administration. An agent who has set up [two-step
-sign-in](guide/two-step-sign-in.md) is asked for its code with that password too: no command turns it off.
+sign-in](guide/two-step-sign-in.md) is asked for its code with that password too. `hd agent reset-two-step` takes it
+away from whoever has lost both the app and the recovery codes, the only Administrator among them: it ends their
+sessions, leaves their password as it is, and says when there was nothing to reset.
 
 The core always keeps one active agent with the Administrator role. If nobody who can still sign
 in has it, `hd agent set-role <e-mail> Administrator` gives it back; the command line is not
@@ -461,8 +464,10 @@ kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
 
 It works at once, without a restart, and leaves an entry in the activity record. The secrets encrypted
 with the lost key stay unreadable: the agents who had two-step sign-in go on having it, with their recovery codes
-alone, and nothing gives them an app or codes again yet. So look well for the lost key first. Should the lost key turn up before that, the
-same command, with the core restarted with that key, puts it back.
+alone. With one of those each [sets up the app again](guide/two-step-sign-in.md#changing-phone-or-app) in **Your
+account**; whoever has none left is [reset](guide/two-step-sign-in.md#without-the-phone), which needs no key. Should the
+lost key turn up, the same command, with the core restarted with that key, puts it back, and the apps set up
+with the other one are then the unreadable ones.
 
 To give up a key that is not lost, see first that there is a copy of it for as long as a dump may need it,
 then give the core another one and restart it, and run the same command. The Secret that the chart generated
@@ -868,7 +873,8 @@ the provider cannot be reached, or its settings were removed, while local sign-i
    ```
 
 2. That agent signs in with the password, and chooses one of their own. One who has [two-step
-   sign-in](guide/two-step-sign-in.md) needs the code of the app, or a recovery code, too: choose an agent who can.
+   sign-in](guide/two-step-sign-in.md) needs the code of the app, or a recovery code, too: should they have neither,
+   `hd agent reset-two-step`, with their e-mail address, takes it away.
 
 The core starts even with local sign-in off and no identity provider configured, so that `hd` can
 be run in its container; it then logs an error, and the sign-in page says that nobody can sign in
@@ -1053,7 +1059,8 @@ backup has: if they were turned on, or the guided step after an upgrade was done
 goes until that is done again. Look at **Personal data** in Administration once the core runs.
 
 [Two-step sign-in](guide/two-step-sign-in.md) too is as the backup has it: on for the agents who had it then, with the
-recovery codes that they had left. Once the core runs, ask the agents to look at it in **Your account**.
+recovery codes that they had left. Once the core runs, ask the agents to look at it in **Your account**, and
+[reset](guide/two-step-sign-in.md#without-the-phone) whoever has changed app since and is locked out.
 
 #### The list of whom to anonymise again
 

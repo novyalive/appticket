@@ -19,6 +19,7 @@ use crate::passwords::{Owner, PasswordRefused, Turn};
 use crate::roles::{self, Grant, Permission};
 use crate::security_record::{self, Concerned, NameAndEmail, NamedRole, Recording, What, Written};
 use crate::ticket_history::NewAssignee;
+use crate::two_step_sign_in;
 
 /// An agent as those who manage agents see them.
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
@@ -37,6 +38,8 @@ pub struct AgentAccount {
     pub has_local_password: bool,
     /// Whether the agent has an identity of an identity provider linked to them.
     pub has_linked_identity: bool,
+    /// Whether the agent has set up two-step sign-in.
+    pub has_two_step_sign_in: bool,
     /// When the agent last signed in, with a local password or through the identity provider;
     /// empty if they never did.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -54,6 +57,8 @@ pub async fn list(db: &PgPool) -> Result<Vec<AgentAccount>> {
                 a.password_hash IS NOT NULL AS has_local_password,
                 EXISTS (SELECT 1 FROM agent_identities i WHERE i.agent_id = a.id)
                     AS has_linked_identity,
+                EXISTS (SELECT 1 FROM agent_sign_in_methods m WHERE m.agent_id = a.id)
+                    AS has_two_step_sign_in,
                 a.last_signed_in_at,
                 CASE WHEN a.all_customers THEN jsonb_build_object('kind', 'all')
                 ELSE jsonb_build_object('kind', 'list', 'customers', coalesce(
@@ -794,6 +799,45 @@ pub async fn reset_password(
     tx.commit().await?;
     entry.log();
     Ok(generated)
+}
+
+/// Takes another agent's two-step sign-in away, so that they sign in with the password alone until they set it up
+/// again, and ends their sessions, their sign-ins under way and their known browsers; their password stays. It reads
+/// nothing of the app, and so needs no installation's key. An agent changes or removes their own from their
+/// account, with a code; the command line resets anyone's. False, and nothing changes, when they have none.
+pub async fn reset_two_step_sign_in(
+    db: &PgPool,
+    recording: Recording<'_>,
+    agent: Uuid,
+) -> Result<bool> {
+    let by = recording.by;
+    by.grant().require(Permission::ManageAgents)?;
+    if by.is(agent) {
+        return rule(
+            "you cannot reset your own two-step sign-in: move it to another app or remove it from your \
+             account, giving a code, or another agent who manages agents can reset it",
+        );
+    }
+    let mut tx = db.begin().await?;
+    let allowed = still_managing_agents(&mut tx, by, Some(agent)).await?;
+    let what = "reset the two-step sign-in of this agent";
+    lock_for_change(&mut tx, &allowed, agent, what).await?;
+    if !two_step_sign_in::standing(&mut *tx, agent).await?.on() {
+        return Ok(false);
+    }
+    for of_agent in [
+        "DELETE FROM agent_known_browsers WHERE agent_id = $1",
+        "DELETE FROM agent_sign_ins_under_way WHERE agent_id = $1",
+        // With what was being set up in them.
+        "DELETE FROM agent_sessions WHERE agent_id = $1",
+    ] {
+        sqlx::query(of_agent).bind(agent).execute(&mut *tx).await?;
+    }
+    two_step_sign_in::turn_off(&mut tx, agent).await?;
+    let entry = write_entry_of_agent(&mut tx, recording, What::AgentTwoStepReset, agent).await?;
+    tx.commit().await?;
+    entry.log();
+    Ok(true)
 }
 
 /// The refusal of changing one's own password by an agent who has no local password.

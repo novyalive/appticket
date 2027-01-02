@@ -590,7 +590,7 @@ directory once agents sign in through it. After `core.signIn.failures` failures
 checking it until a window has passed since the last failure. The sign-in page then says to try
 again later. An agent who changes their own password, or sets up two-step sign-in, gives the
 current one within the same limits, and a wrong one counts as a failed sign-in. So does a wrong code
-of two-step sign-in.
+of two-step sign-in, given to sign in or to change it.
 
 A browser where the agent has signed in with a password of the help desk's within the last 90 days has a
 count of its own, with the same limits, so that failures elsewhere do not hold the agent back there

@@ -332,6 +332,40 @@ export async function confirmTwoStepSetup(setup: string): Promise<void> {
   await call('POST', `/api/session/two-step-sign-in/setup/${setup}/confirmation`)
 }
 
+export type NewRecoveryCodes = Schemas['NewRecoveryCodes']
+
+/**
+ * Begins to move to another app, with a code of the one there is or a recovery code: the new app's key is in the
+ * answer, this once. A wrong code is refused as a wrong password is by `changeOwnPassword`, and so below.
+ */
+export function beginMoveToApp(code: string): Promise<TwoStepSetup> {
+  const request: Schemas['CodeForChange'] = { code }
+  return json('POST', '/api/session/two-step-sign-in/move', request)
+}
+
+/** Proves the new app with a code it shows, and puts it in the place of the old one; the other sessions end. */
+export async function finishMoveToApp(move: string, code: string): Promise<void> {
+  const request: Schemas['AppCode'] = { code }
+  await call('POST', `/api/session/two-step-sign-in/move/${move}/code`, request)
+}
+
+/** Makes new recovery codes, in the answer this once. Those before hold until `keepRecoveryCodes`. */
+export function makeRecoveryCodes(code: string): Promise<NewRecoveryCodes> {
+  const request: Schemas['CodeForChange'] = { code }
+  return json('POST', '/api/session/two-step-sign-in/recovery-codes', request)
+}
+
+/** Voids the recovery codes before, now that the agent has the new ones; their other sessions end. */
+export async function keepRecoveryCodes(made: string): Promise<void> {
+  await call('POST', `/api/session/two-step-sign-in/recovery-codes/${made}/confirmation`)
+}
+
+/** Removes the agent's own two-step sign-in; their other sessions end. */
+export async function removeTwoStepSignIn(code: string): Promise<void> {
+  const request: Schemas['CodeForChange'] = { code }
+  await call('POST', '/api/session/two-step-sign-in/removal', request)
+}
+
 /** How agents can sign in: asked before anyone is signed in. */
 export function signInOptions(): Promise<Schemas['SignInOptions']> {
   return json('GET', '/api/session/options')
@@ -1382,6 +1416,11 @@ export async function removeAgentPassword(id: string): Promise<void> {
 /** Unlinks the agent's identity; the sessions opened through the identity provider end. */
 export async function unlinkAgentIdentity(id: string): Promise<void> {
   await call('DELETE', `${adminAgentPath(id)}/identity`)
+}
+
+/** Resets the agent's two-step sign-in: their sessions end, and their password alone signs them in. */
+export async function resetAgentTwoStepSignIn(id: string): Promise<void> {
+  await call('DELETE', `${adminAgentPath(id)}/two-step-sign-in`)
 }
 
 /** Every role, the Administrator first. */

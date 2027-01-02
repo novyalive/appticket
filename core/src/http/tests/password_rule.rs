@@ -236,7 +236,7 @@ async fn the_command_line_refuses_by_the_same_rule(db: PgPool) {
         help_desk: HelpDeskName::for_tests(),
     };
     let said = async |command| {
-        let refused = crate::cli::agent(&db, command).await;
+        let refused = crate::cli::agent(&db, command, &mut std::io::sink()).await;
         refused.map_err(|why| why.to_string())
     };
     let easily_guessed = Err(

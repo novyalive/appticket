@@ -205,6 +205,7 @@ async fn the_administrator_always_has_access_to_all_customers(db: PgPool) {
             email: "cy@northgate.test".into(),
             role: "Administrator".into(),
         },
+        &mut std::io::sink(),
     )
     .await
     .unwrap();
@@ -319,6 +320,7 @@ async fn every_new_agent_has_access_to_all_customers(db: PgPool) {
             password: crate::secret::AgentPassword::given("the bakery on the corner"),
             help_desk: crate::cli::HelpDeskName::for_tests(),
         },
+        &mut std::io::sink(),
     )
     .await
     .unwrap();
@@ -415,6 +417,7 @@ async fn a_limited_agent_is_refused_on_every_endpoint_of_agents_and_roles(db: Pg
         [
             "DELETE /api/admin/agents/{id}/identity",
             "DELETE /api/admin/agents/{id}/password",
+            "DELETE /api/admin/agents/{id}/two-step-sign-in",
             "DELETE /api/admin/roles/{id}",
             "GET /api/admin/agents",
             "GET /api/admin/agents/default-customer-access",
@@ -526,6 +529,7 @@ async fn omar_added_with_the_command_line(db: &PgPool, role: Option<&str>) -> Uu
             password: crate::secret::AgentPassword::given("the bakery on the corner"),
             help_desk: crate::cli::HelpDeskName::for_tests(),
         },
+        &mut std::io::sink(),
     )
     .await
     .unwrap();

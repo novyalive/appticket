@@ -722,6 +722,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/{id}/two-step-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Resets the two-step sign-in of an agent who has lost their app: their password, which stays, signs them in alone
+         *     until they set it up again. Their sessions end, and so do their known browsers. Refused (409) for an agent who has
+         *     none, and for one's own, which an agent changes or removes in their account, with a code.
+         */
+        delete: operations["reset_two_step_sign_in"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/identity-provider": {
         parameters: {
             query?: never;
@@ -3088,6 +3109,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/two-step-sign-in/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begins to move the signed-in agent to another authenticator app, as on a new phone, with a code of the one they
+         *     have or a recovery code: an app to add to, as when setting it up. The one they have works until a code of the
+         *     other proves it, which has 30 minutes. One begun before in the same session ends.
+         * @description A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, and
+         *     failed sign-ins count here: past the limits it is refused for a while (429, `Retry-After` says how long)
+         *     without being checked. Refused (409), which counts for nothing, for an agent without two-step sign-in
+         *     (`two_step_not_on`), for a code of the app while the core has not the key its codes are checked with
+         *     (`app_codes_not_checked`), and while it has not the installation's key (`installation_key_not_working`).
+         */
+        post: operations["begin_move"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/two-step-sign-in/move/{id}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Proves the app that the signed-in agent moves to with a code it shows, and puts it in the place of the one they
+         *     had, whose codes are refused from then on. Their recovery codes stay as they are; their other sessions end, and
+         *     this one stays.
+         * @description Refused for a code the app does not show now, or given already (403, `wrong_code`), and when the move has ended
+         *     (409, `app_setup_ended`). Neither counts as a failed sign-in: the agent has the app's key already.
+         */
+        post: operations["finish_move"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/two-step-sign-in/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes ten new recovery codes for the signed-in agent, with a code of their app or a recovery code. Those they had
+         *     hold until the agent confirms that they have the new ones, which has 30 minutes; others made before in the same
+         *     session, and not confirmed, are void.
+         * @description The code is taken, counted and refused as for `POST /api/session/two-step-sign-in/move`, but the installation's
+         *     key is needed only for a code of the app.
+         */
+        post: operations["make_recovery_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/two-step-sign-in/recovery-codes/{id}/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Puts the recovery codes just made in the place of those the signed-in agent had, all of which are void from then
+         *     on: the agent says with it that they have the new ones. Their other sessions end; this one stays.
+         * @description Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes or when others were made.
+         */
+        post: operations["keep_recovery_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session/two-step-sign-in/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Removes the two-step sign-in of the signed-in agent, with a code of their app or a recovery code: from then on
+         *     their password alone signs them in. Their other sessions end; this one stays.
+         * @description The code is taken, counted and refused as for `POST /api/session/two-step-sign-in/move`, but the installation's
+         *     key is needed only for a code of the app.
+         */
+        post: operations["remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session/two-step-sign-in/setup": {
         parameters: {
             query?: never;
@@ -4778,6 +4914,8 @@ export interface components {
             has_linked_identity: boolean;
             /** @description Whether the agent has a local password. */
             has_local_password: boolean;
+            /** @description Whether the agent has set up two-step sign-in. */
+            has_two_step_sign_in: boolean;
             /** Format: uuid */
             id: string;
             /**
@@ -5307,6 +5445,10 @@ export interface components {
         } | {
             /** @enum {string} */
             choice: "none";
+        };
+        CodeForChange: {
+            /** @description The six digits the authenticator app shows, or a recovery code. */
+            code: string;
         };
         /** @description What a code that was taken came to. */
         CodeTaken: {
@@ -6216,7 +6358,7 @@ export interface components {
          *     and are never given another meaning.
          * @enum {string}
          */
-        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.two_step_set_up" | "agent.sign_in_code_failed" | "agent.recovery_code_used" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "addon.token_ended" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "new_ticket_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+        Kind: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.two_step_set_up" | "agent.two_step_app_changed" | "agent.recovery_codes_made" | "agent.two_step_removed" | "agent.two_step_reset" | "agent.sign_in_code_failed" | "agent.recovery_code_used" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "addon.token_ended" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "new_ticket_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
         /**
          * @description A unit the core formats in each agent's language: bytes in base 1024, as monitoring tools
          *     show them.
@@ -6586,6 +6728,13 @@ export interface components {
              * @description For anything else: the ticket.
              */
             ticket_number?: number | null;
+        };
+        /** @description Recovery codes just made, shown this once. */
+        NewRecoveryCodes: {
+            /** Format: uuid */
+            id: string;
+            /** @description As when two-step sign-in is set up. They work once the agent confirms that they have them. */
+            recovery_codes: string[];
         };
         NewReply: {
             body: string;
@@ -7068,7 +7217,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "two_step_already_on" | "installation_key_not_working" | "app_setup_ended" | "wrong_code" | "app_codes_not_checked" | "retention_not_confirmed" | "anonymising_not_confirmed" | "upgrade_step_due" | "upgrade_step_done" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "sender_not_whole" | "count_again" | "anonymising_changed" | "already_anonymised" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries" | "addon_token_ended";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "two_step_already_on" | "two_step_not_on" | "installation_key_not_working" | "app_setup_ended" | "recovery_codes_ended" | "wrong_code" | "app_codes_not_checked" | "retention_not_confirmed" | "anonymising_not_confirmed" | "upgrade_step_due" | "upgrade_step_done" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "sender_not_whole" | "count_again" | "anonymising_changed" | "already_anonymised" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries" | "addon_token_ended";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -9446,6 +9595,11 @@ export interface components {
         };
         TwoStepSignIn: {
             /**
+             * @description Whether the core has the installation's key, without which no app is set up, in place of another either.
+             *     With `key_works` it differs once another key has taken the place of the one the agent's app was set up with.
+             */
+            app_can_be_set_up: boolean;
+            /**
              * @description Whether the core has the key it needs: the installation's, without which nobody sets it up; once it is on,
              *     the one that the agent's app was set up with, without which its codes are refused: a recovery code is
              *     taken still.
@@ -9458,6 +9612,11 @@ export interface components {
              * @description How many recovery codes are left; none when it is off.
              */
             recovery_codes_left: number;
+            /**
+             * Format: date-time
+             * @description When the app that the agent has was set up; null when it is off.
+             */
+            set_up_at?: string | null;
         };
         /**
          * @description The change that took the assignee off a ticket, which nobody asked for itself.
@@ -11358,6 +11517,58 @@ export interface operations {
             };
         };
     };
+    reset_two_step_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     identity_provider_state: {
         parameters: {
             query?: never;
@@ -12192,7 +12403,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.two_step_set_up" | "agent.sign_in_code_failed" | "agent.recovery_code_used" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "addon.token_ended" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "new_ticket_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.two_step_set_up" | "agent.two_step_app_changed" | "agent.recovery_codes_made" | "agent.two_step_removed" | "agent.two_step_reset" | "agent.sign_in_code_failed" | "agent.recovery_code_used" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "addon.token_ended" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "new_ticket_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -12305,7 +12516,7 @@ export interface operations {
                  */
                 concerns?: string;
                 /** @description What an entry tells of. */
-                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.two_step_set_up" | "agent.sign_in_code_failed" | "agent.recovery_code_used" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "addon.token_ended" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "new_ticket_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
+                kind?: "agent.signed_in" | "agent.sign_in_failed" | "agent.sign_in_refused" | "agent.signed_out" | "agent.added" | "agent.edited" | "agent.role_changed" | "agent.customer_access_changed" | "agent.password_changed" | "agent.password_reset" | "agent.password_removed" | "agent.two_step_set_up" | "agent.two_step_app_changed" | "agent.recovery_codes_made" | "agent.two_step_removed" | "agent.two_step_reset" | "agent.sign_in_code_failed" | "agent.recovery_code_used" | "agent.identity_linked" | "agent.identity_unlinked" | "agent.deactivated" | "agent.reactivated" | "role.created" | "role.renamed" | "role.permissions_changed" | "role.made_default" | "role.removed" | "new_agents.customer_access_changed" | "addon.registered" | "addon.switched_on" | "addon.switched_off" | "addon.url_changed" | "addon.secrets_issued" | "addon.token_ended" | "local_sign_in.switched_on" | "local_sign_in.switched_off" | "local_sign_in.sessions_ended" | "portal_email_link.switched_on" | "portal_email_link.switched_off" | "portal_email_link.sessions_ended" | "figures_per_agent.turned_on" | "figures_per_agent.turned_off" | "ticket_work_recording.turned_on" | "ticket_work_recording.turned_off" | "security_record.retention_changed" | "security_record.exported" | "statistics.exported" | "syslog_server.set_up" | "syslog_server.changed" | "syslog_server.removed" | "sla.created" | "sla.renamed" | "sla.edited" | "sla.made_default" | "sla.retired" | "sla_settings.changed" | "inbox_time_limit.changed" | "new_ticket_limit.changed" | "topic.created" | "topic.renamed" | "topic.moved" | "topic.visibility_changed" | "topic.retired" | "topic.brought_back" | "asset_kind.created" | "asset_kind.edited" | "addon.display_name_changed" | "live_details_order.changed" | "core.started" | "core.stopped" | "core.stopped_unexpectedly" | "core.upgraded" | "database.fault_began" | "database.fault_ended" | "mail_reading.fault_began" | "mail_reading.fault_ended" | "mail_sending.fault_began" | "mail_sending.fault_ended" | "addon.fault_began" | "addon.fault_ended" | "addon.events_undelivered" | "syslog_server.fault_began" | "syslog_server.fault_ended" | "security_record.entries_removed" | "setting.missing" | "setting.given" | "installation_key.replaced" | "installation_key.mismatch_began" | "installation_key.mismatch_ended" | "ticket.passage_removed" | "customer.created" | "customer.edited" | "customer.domain_added" | "customer.domain_removed" | "customer.reference_added" | "customer.reference_removed" | "customer.offboarded" | "customer.brought_back" | "requester.created" | "requester.edited" | "requester.address_added" | "requester.address_removed" | "requester.made_key_requester" | "requester.no_longer_key_requester" | "requester.merged" | "requester.moved" | "requester.departed" | "requester.brought_back" | "requester.anonymised" | "requester.exported" | "customer.anonymising_began" | "customer.anonymised" | "personal_data.retention_changed" | "personal_data.upgrade_step_confirmed" | "personal_data.anonymised" | "site.created" | "site.edited" | "site.retired" | "asset.created" | "asset.edited" | "asset.retired" | "asset.linked_into" | "asset.addon_linked" | "asset.link_proposal_discarded" | "service.created" | "service.edited" | "service.retired" | "service.customer_added" | "service.customer_removed" | "service.asset_added" | "service.asset_removed" | "import.applied" | "addon.assets_changed" | "ticket.opened" | "ticket.state_changed" | "ticket.waiting_reason_changed" | "ticket.priority_changed" | "ticket.topic_changed" | "ticket.assignee_changed" | "ticket.customer_changed" | "ticket.reply_sent" | "ticket.note_added";
                 /** @description The category of an entry. */
                 category?: "security" | "configuration" | "tickets" | "operation";
                 /** @description How severe an entry is: this severity alone, not those above it. */
@@ -17126,6 +17337,257 @@ export interface operations {
             };
             401: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    begin_move: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeForChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoStepSetup"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    /** @description Seconds until codes are accepted again */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finish_move: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppCode"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    make_recovery_codes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeForChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewRecoveryCodes"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    /** @description Seconds until codes are accepted again */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keep_recovery_codes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeForChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    /** @description Seconds until codes are accepted again */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

@@ -44,11 +44,12 @@
 //!    tickets, whom the history names. One given to a ticket while its move waited for it is taken after
 //!    the ticket, but not waited for: the move is refused instead (`tickets::hold_assignees`).
 //!    An agent's known browsers have no place among the rows of theirs: they go before the sign-ins under
-//!    way when the password changes or the agent is deactivated, and are written after the sessions.
+//!    way when the password changes, two-step sign-in is reset or the agent is deactivated, and are written
+//!    after the sessions.
 //!    Whoever changes them holds the agent, but for the statement that deletes those whose time has
 //!    passed, which waits for nobody and takes nothing else. So it is for the agent's two-step sign-in: how
-//!    they sign in beside the password, their recovery codes and what is being set up, which goes with the
-//!    session it is of.
+//!    they sign in beside the password, their recovery codes and what is being set up or made, which goes with
+//!    the session it is of.
 //! 8. Tickets, by number (their numbers follow the order they were opened in), a parent and its
 //!    children included.
 //! 9. What is written on tickets or after them: their history, deadlines, services, topics (of two

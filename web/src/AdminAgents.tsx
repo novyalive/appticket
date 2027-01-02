@@ -12,6 +12,7 @@ import {
   reactivateAgent,
   removeAgentPassword,
   resetAgentPassword,
+  resetAgentTwoStepSignIn,
   setAgentCustomerAccess,
   setAgentRole,
   setDefaultCustomerAccess,
@@ -49,7 +50,7 @@ interface Secret {
 /** What the last change to an agent, or to what new agents get, did beyond what the page shows. */
 type Done =
   | { kind: 'deactivated' | 'customerAccessChanged'; name: string; unassigned: number }
-  | { kind: 'reactivated' | 'passwordRemoved' | 'unlinked'; name: string }
+  | { kind: 'reactivated' | 'twoStepReset' | 'passwordRemoved' | 'unlinked'; name: string }
   | { kind: 'defaultAccessChanged' }
 
 /** How the agent signs in: the key of its words. */
@@ -160,6 +161,15 @@ export function AdminAgents({ onSignedOut }: { onSignedOut: () => void }) {
   function reactivate(a: AgentAccount) {
     void actionOf(a.id).run(() => reactivateAgent(a.id)).then(async (ok) => {
       if (ok) setDone({ kind: 'reactivated', name: a.name })
+      await changed(false)
+    })
+  }
+
+  function resetTwoStep(a: AgentAccount) {
+    if (!window.confirm(t('agents.confirmResetTwoStep', { name: a.name }))) return
+    setDone(null)
+    void actionOf(a.id).run(() => resetAgentTwoStepSignIn(a.id)).then(async (ok) => {
+      if (ok) setDone({ kind: 'twoStepReset', name: a.name })
       await changed(false)
     })
   }
@@ -280,12 +290,18 @@ export function AdminAgents({ onSignedOut }: { onSignedOut: () => void }) {
                     </td>
                     <td>
                       {t(signsInWith(a))}
-                      {/* One's own password is changed from one's account. */}
+                      {a.has_two_step_sign_in && <> <Tag>{t('agents.twoStep')}</Tag></>}
+                      {/* One's own password and two-step sign-in are changed from one's account. */}
                       {may && !own && !a.deactivated_at && (
                         <span className="cell-actions">
                           <button type="button" className="link" disabled={action.busy} onClick={() => reset(a)}>
                             {t('agents.resetPassword')}
                           </button>
+                          {a.has_two_step_sign_in && (
+                            <button type="button" className="link" disabled={action.busy} onClick={() => resetTwoStep(a)}>
+                              {t('agents.resetTwoStep')}
+                            </button>
+                          )}
                           {/* Either way in is taken away only from an agent who keeps the other. */}
                           {a.has_local_password && a.has_linked_identity && (
                             <>

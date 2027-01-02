@@ -267,6 +267,8 @@ none does.
 | Role of the agent changed | `agent.role_changed` | security | warning |
 | Customer access changed | `agent.customer_access_changed` | security | warning |
 | Password reset | `agent.password_reset` | security | warning |
+| Two-step sign-in removed | `agent.two_step_removed` | security | warning |
+| Two-step sign-in reset | `agent.two_step_reset` | security | warning |
 | Permissions of the role changed | `role.permissions_changed` | security | warning |
 | Role made the default for new agents | `role.made_default` | security | warning |
 | Customer access of new agents changed | `new_agents.customer_access_changed` | security | warning |
@@ -292,6 +294,8 @@ none does.
 | Password changed | `agent.password_changed` | security | notice |
 | Local password removed | `agent.password_removed` | security | notice |
 | Two-step sign-in set up | `agent.two_step_set_up` | security | notice |
+| Authenticator app changed | `agent.two_step_app_changed` | security | notice |
+| New recovery codes made | `agent.recovery_codes_made` | security | notice |
 | Identity linked | `agent.identity_linked` | security | notice |
 | Identity unlinked | `agent.identity_unlinked` | security | notice |
 | Agent deactivated | `agent.deactivated` | security | notice |

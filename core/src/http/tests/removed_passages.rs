@@ -382,6 +382,7 @@ const WITHOUT_TICKET_TEXTS: &[(&str, &[&str])] = &[
             "agent_app_setups",
             "agent_identities",
             "agent_known_browsers",
+            "agent_new_recovery_codes",
             "agent_recovery_codes",
             "agent_sign_in_methods",
             "agent_sign_in_tries",

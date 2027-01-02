@@ -3,7 +3,8 @@
 With two-step sign-in, your password alone does not open the help desk: each time you sign in with it, you
 also give a code that an app shows, new every 30 seconds. Whoever learns your password still does not get in.
 
-It is off until you set it up, and nobody sets it up for you. You need it only if you sign in with a password of the
+It is off until you set it up, and nobody sets it up for you. If you have lost your phone, go to [without the
+phone](#without-the-phone). You need it only if you sign in with a password of the
 help desk's: a sign-in through the identity provider asks for no code here, as the provider has its own.
 
 ## What you need
@@ -32,11 +33,63 @@ find them without the phone: on paper, or in a password manager that is not on t
 
 After you sign in with one, the page says how many are left, and so does **Your account**.
 
-**The recovery codes are your way back.** Neither an agent who manages agents nor whoever runs the help desk can turn
-two-step sign-in off for you, or give you other codes: a password reset by them, or from the command line, still asks
-for the code. If you have lost the app and have no code left, you sign in through the identity provider, where the
-help desk has one that knows you, and not with the password. So when you change phone, move the app's accounts
-to the new one before you give up the old one.
+When few are left, or the list may be in somebody else's hands, press **Make new recovery codes** in **Your account**.
+Give a code of the app, or one of the recovery codes you have, and keep the ten the page shows. Once you tick that you
+have kept them and press **Use the new codes**, all those you had are void. Until then the old ones work and the new
+ones do not.
+
+## Changing phone or app
+
+While you still have the old app:
+
+1. In **Your account**, under **Two-step sign-in**, press **Change app or phone** and give the code the old app shows.
+2. Add the help desk to the new app, as when you set it up, and type the code that the new one shows.
+
+From then on the help desk takes the codes of the new app only; until then it takes those of the old one, so that
+stopping half-way changes nothing. Remove the help desk from the old app. Your recovery codes stay as they are.
+
+Without the old app, give a recovery code in its place. If you needed another one to sign in, that makes two: with
+only one left, ask for a [reset](#without-the-phone).
+
+## Removing it
+
+Press **Remove two-step sign-in** in **Your account** and give a code of the app, or a recovery code. From then on your
+password alone signs you in. To have it again, set it up anew: the app and the recovery codes of before are void.
+
+Changing app, making new recovery codes and removing two-step sign-in each end your other sessions; the one you do it in
+stays. A page left half-way has 30 minutes. A wrong code there counts as one given [when you sign in](#signing-in).
+
+## Without the phone
+
+**If you have recovery codes:** sign in with one, and then [change app](#changing-phone-or-app) with another. If somebody
+else may have your phone, do it at once.
+
+**If you have none left,** ask an agent who manages agents to reset your two-step sign-in. You then sign in with your
+password alone, which does not change, and set it up again from **Your account**. Your sessions end. If you have
+forgotten the password too, they reset that as well.
+
+**If you manage agents** and a colleague asks you: be sure first that it is really them, by a way other than an e-mail or
+a message that somebody else may have written. In **Administration**, **Agents**, press **Reset two-step sign-in** in
+their row ([whose you can reset](administration.md#two-step-sign-in-of-the-agents)).
+
+**If you are the only Administrator,** or nobody who may reset yours can sign in, whoever runs the help desk does it from
+the command line, with your e-mail address. On Kubernetes:
+
+```sh
+kubectl -n helpdesk exec deploy/hd-core -- hd agent reset-two-step agent@example.com
+```
+
+With Compose, in the folder of the installation:
+
+```sh
+docker compose exec core hd agent reset-two-step agent@example.com
+```
+
+It says that it was reset, or that there was nothing to reset. It needs neither a code nor [the installation's
+key](../deploy.md#the-installations-key).
+
+A password reset, from Administration or from the command line, is not enough: it leaves two-step sign-in on. An agent
+whom the help desk's identity provider knows can also sign in through it, which asks for no code here.
 
 ## Signing in
 
@@ -54,8 +107,10 @@ code**: capitals and dashes make no difference.
 
 If the page says that **the codes of the app cannot be checked now**, the help desk's installation lacks a key it needs.
 Sign in with a recovery code, if you have one left, and tell whoever runs the help desk: they [give it back the
-key](../deploy.md#the-installations-key). Until they do, nobody can set up two-step sign-in either.
+key](../deploy.md#the-installations-key). Until they do, nobody can set up two-step sign-in or change app either. If that
+key was lost and another has taken its place, **Your account** says that the codes of your app are no longer taken: press
+**Change app or phone** there and give a recovery code.
 
-Each wrong code given after your right password is in the [activity record](administration.md#of-security), with the
-address it came from. If you think that somebody else knows your password, change it, and ask an Administrator, or
-whoever else may read the record, to look there.
+Each wrong code given after your right password, or in your account, is in the [activity
+record](administration.md#of-security), with the address it came from. If you think that somebody else knows your
+password, change it, and ask an Administrator, or whoever else may read the record, to look there.

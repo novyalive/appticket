@@ -99,15 +99,15 @@ what the installation's key encrypts, it is the app's secret.
 _Avoid_: Two-factor authentication, 2FA, MFA, OTP
 
 **Recovery code**:
-One of the ten codes an agent is given as they set up two-step sign-in, each of which takes the place of the
-app's code once.
+One of the ten codes an agent is given as they set up two-step sign-in, or as they make new ones in place of those,
+each of which takes the place of the app's code once.
 _Avoid_: Backup code, emergency code, scratch code
 
 **Known browser**:
 A browser where an agent has signed in with a password within the last 90 days, until that password changes
-elsewhere or the agent is deactivated: their failed sign-ins there are counted apart from those of browsers
-they never used. It is asked for the password and for everything else as any other is.
-_Avoid_: Trusted browser, trusted device, remembered browser
+elsewhere, their two-step sign-in is reset or the agent is deactivated: their failed sign-ins there are counted apart
+from those of browsers they never used. It is asked for the password and for everything else as any other is. _Avoid_:
+Trusted browser, trusted device, remembered browser
 
 **Deactivated**:
 Said of an agent who no longer works at the help desk; their history stays, but they cannot sign in

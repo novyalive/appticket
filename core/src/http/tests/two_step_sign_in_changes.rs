@@ -1,0 +1,859 @@
+//! Two-step sign-in once it is on (docs/domain-rules.md, "Signing in"): an agent moves to another app, makes new
+//! recovery codes or removes it, each with a code, and whoever manages agents, or runs the server, resets a
+//! colleague's.
+
+use std::time::Duration;
+
+use axum::http::{StatusCode, header};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::known_browser::{Browser, another_address};
+use super::own_password::{ADA, ADAS_PASSWORD, add_ada};
+use super::security_record::{OFFICE, all_entries, refuse_entries, told};
+use super::security_record_commands::{printed, run};
+use super::sign_in_under_way::{CHOSEN, GIVEN};
+use super::two_step_sign_in::{
+    App, OWN, PASSWORD, a_window_later, assert_wrong, core_with_ada, how_many_sessions, key, later,
+    proved, with_an_app_proved,
+};
+use super::{Client, agent_with, role_with};
+use crate::authenticator_app::AppKey;
+use crate::customer_access::CustomerAccess;
+use crate::http::AppState;
+use crate::installation_key::InstallationKey;
+use crate::roles::Permission;
+use crate::secret;
+
+const MOVE: &str = "/api/session/two-step-sign-in/move";
+const RECOVERY_CODES: &str = "/api/session/two-step-sign-in/recovery-codes";
+const REMOVAL: &str = "/api/session/two-step-sign-in/removal";
+
+/// The three changes, each of which takes a code.
+const CHANGES: [&str; 3] = [MOVE, RECOVERY_CODES, REMOVAL];
+
+impl Browser {
+    async fn asks(&self, change: &str, code: &str) -> (StatusCode, Value) {
+        self.posts(change, json!({"code": code})).await
+    }
+
+    /// Begins to move to another app with `code`: that app, and the move.
+    async fn begins_to_move(&self, state: &AppState, code: &str) -> (App, String) {
+        let (status, setup) = self.asks(MOVE, code).await;
+        assert_eq!(status, StatusCode::OK, "{setup}");
+        let app = App {
+            key: AppKey::read(setup["key"].as_str().unwrap()),
+            state: state.clone(),
+        };
+        (app, setup["id"].as_str().unwrap().to_owned())
+    }
+
+    async fn moves(&self, id: &str, code: &str) -> (StatusCode, Value) {
+        self.asks(&format!("{MOVE}/{id}/code"), code).await
+    }
+
+    /// Makes new recovery codes with `code`: them, and what confirms them.
+    async fn makes_codes(&self, code: &str) -> (Vec<String>, String) {
+        let made = self.asks(RECOVERY_CODES, code).await;
+        let id = made.1["id"].as_str().map(str::to_owned);
+        (proved(made), id.unwrap())
+    }
+
+    async fn keeps(&self, id: &str) -> (StatusCode, Value) {
+        let uri = format!("{RECOVERY_CODES}/{id}/confirmation");
+        self.posts(&uri, Value::Null).await
+    }
+
+    /// Signs in as Ada with her password and `code`.
+    async fn signs_in_with(&self, code: &str) {
+        self.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+        let (status, answer) = self.gives(code).await;
+        assert_eq!(status, StatusCode::OK, "{code}: {answer}");
+        assert!(self.is_signed_in().await);
+    }
+
+    async fn is_on(&self) -> bool {
+        self.reads(OWN).await.1["on"] == true
+    }
+}
+
+/// An agent half-way through a change of their two-step sign-in, for the walk over the routes.
+pub(super) struct HalfWay {
+    pub(super) agent: Uuid,
+    pub(super) session: Client,
+    /// What goes on with it.
+    pub(super) uri: String,
+    /// What to go on with: the new app's code, or one of the recovery codes just made.
+    pub(super) code: String,
+}
+
+/// An agent who has begun to move to another app, which shows `code`.
+pub(super) async fn moving_to_another_app(api: &Client, email: &str) -> HalfWay {
+    let (agent, session, confirmation, recovery) = with_an_app_proved(api, email).await;
+    assert!(
+        session
+            .call("POST", &confirmation, None)
+            .await
+            .0
+            .is_success()
+    );
+    let body = json!({"code": recovery});
+    let setup = session.does("POST", MOVE, body, StatusCode::OK).await;
+    let app = AppKey::read(setup["key"].as_str().unwrap());
+    HalfWay {
+        agent,
+        session,
+        uri: format!("{MOVE}/{}/code", setup["id"].as_str().unwrap()),
+        code: app.code_at(api.state.session_limits.now()),
+    }
+}
+
+/// An agent who has made recovery codes and not kept them yet, of which `code` is one.
+pub(super) async fn with_recovery_codes_made(api: &Client, email: &str) -> HalfWay {
+    let (agent, session, confirmation, recovery) = with_an_app_proved(api, email).await;
+    assert!(
+        session
+            .call("POST", &confirmation, None)
+            .await
+            .0
+            .is_success()
+    );
+    let body = json!({"code": recovery});
+    let made = session
+        .does("POST", RECOVERY_CODES, body, StatusCode::OK)
+        .await;
+    let id = made["id"].as_str().unwrap();
+    HalfWay {
+        agent,
+        session,
+        uri: format!("{RECOVERY_CODES}/{id}/confirmation"),
+        code: proved((StatusCode::OK, made.clone())).swap_remove(0),
+    }
+}
+
+fn assert_conflict((status, body): (StatusCode, Value), code: &str, why: &str) {
+    assert_eq!(status, StatusCode::CONFLICT, "{why}: {body}");
+    assert_eq!(body["code"], code, "{why}");
+}
+
+/// A core that has `key` in place of the one of `state`.
+fn with_key(state: &AppState, key: InstallationKey) -> AppState {
+    AppState {
+        installation_key: key,
+        ..state.clone()
+    }
+}
+
+fn no_key() -> InstallationKey {
+    InstallationKey::read(secret::InstallationKey::default()).unwrap()
+}
+
+async fn reset(api: &Client, agent: Uuid) -> (StatusCode, Value) {
+    let uri = format!("/api/admin/agents/{agent}/two-step-sign-in");
+    api.call("DELETE", &uri, None).await
+}
+
+async fn id_of(db: &PgPool, email: &str) -> Uuid {
+    crate::agents::id_by_email(db, email).await.unwrap()
+}
+
+/// The codes of the app there is are taken until the other app has shown a right one, and those of the other
+/// alone from then on; the recovery codes stay.
+#[sqlx::test]
+async fn the_old_app_works_until_the_new_one_is_proved(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (old, recovery) = ada.sets_up(&state).await;
+    let set_up = ada.reads(OWN).await.1["set_up_at"].clone();
+    let elsewhere = Browser::new(&state);
+
+    let (new, id) = ada.begins_to_move(&state, &old.shows_next()).await;
+    assert_ne!(new.key.written(), old.key.written());
+    elsewhere.signs_in_with(&old.shows_next()).await;
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(elsewhere.gives(&new.shows()).await, "not proved yet");
+    assert_wrong(ada.moves(&id, &old.shows()).await, "of the old app");
+    elsewhere.signs_in_with(&old.shows_next()).await;
+    assert_eq!(ada.reads(OWN).await.1["set_up_at"], set_up);
+
+    let proof = new.shows();
+    assert_eq!(ada.moves(&id, &proof).await.0, StatusCode::NO_CONTENT);
+    assert!(ada.is_signed_in().await);
+    assert!(!elsewhere.is_signed_in().await, "another session");
+    let now = ada.reads(OWN).await.1;
+    assert_eq!(now["recovery_codes_left"], 10);
+    assert_ne!(now["set_up_at"], set_up);
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(elsewhere.gives(&old.shows_next()).await, "the old app");
+    assert_wrong(elsewhere.gives(&proof).await, "the code that proved it");
+    assert_eq!(elsewhere.gives(&new.shows()).await.0, StatusCode::OK);
+    elsewhere.signs_in_with(&recovery[0]).await;
+    assert_conflict(
+        ada.moves(&id, &new.shows_next()).await,
+        "app_setup_ended",
+        "moved already",
+    );
+}
+
+/// New recovery codes count from when the agent says that they have them, and then void all those before, also
+/// others that were being made.
+#[sqlx::test]
+async fn new_recovery_codes_void_the_old_ones(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, old) = ada.sets_up(&state).await;
+    let elsewhere = Browser::new(&state);
+    elsewhere.signs_in_with(&old[0]).await;
+    let (theirs, others) = elsewhere.makes_codes(&old[1]).await;
+
+    let (lost, first) = ada.makes_codes(&app.shows_next()).await;
+    let (new, id) = ada.makes_codes(&old[2]).await;
+    assert_eq!(new.len(), 10);
+    assert_conflict(
+        ada.keeps(&first).await,
+        "recovery_codes_ended",
+        "others made",
+    );
+    assert_conflict(
+        ada.keeps(&others).await,
+        "recovery_codes_ended",
+        "elsewhere",
+    );
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 7);
+    let another = Browser::new(&state);
+    another.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(another.gives(&new[0]).await, "not kept yet");
+    another.signs_in_with(&old[3]).await;
+
+    assert_eq!(ada.keeps(&id).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 10);
+    assert!(!elsewhere.is_signed_in().await, "another session");
+    assert_eq!(elsewhere.keeps(&others).await.0, StatusCode::UNAUTHORIZED);
+    another.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    for code in old.iter().chain([&lost[0], &theirs[0]]) {
+        a_window_later(&state);
+        another.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+        assert_wrong(another.gives(code).await, "void");
+    }
+    another.signs_in_with(&new[0]).await;
+    assert_conflict(ada.keeps(&id).await, "recovery_codes_ended", "kept already");
+    // The app is as it was.
+    another.signs_in_with(&app.shows_next()).await;
+}
+
+/// Removed, the password alone signs in, and nothing of it is left for when it is set up again.
+#[sqlx::test]
+async fn removed_the_password_is_enough(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    let elsewhere = Browser::new(&state);
+    elsewhere.signs_in_with(&recovery[0]).await;
+    let half_way = Browser::new(&state);
+    half_way.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+
+    let removed = ada.asks(REMOVAL, &app.shows_next()).await;
+    assert_eq!(removed.0, StatusCode::NO_CONTENT);
+    let off = json!({
+        "on": false, "set_up_at": null, "recovery_codes_left": 0, "key_works": true,
+        "app_can_be_set_up": true,
+    });
+    assert_eq!(ada.reads(OWN).await, (StatusCode::OK, off));
+    assert!(!elsewhere.is_signed_in().await, "another session");
+    let (status, _) = half_way.gives(&recovery[1]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "it starts again");
+    assert!(!half_way.is_signed_in().await);
+    half_way.signs_in(ADA, ADAS_PASSWORD).await;
+
+    ada.sets_up(&state).await;
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(elsewhere.gives(&recovery[1]).await, "of before");
+    assert_wrong(elsewhere.gives(&app.shows_next()).await, "of before");
+}
+
+/// Without a right code nothing changes, and a wrong one is a failed sign-in of the account, in the count of its
+/// browser, whichever the change: past the limit the right one is refused too, and so is the password there.
+#[sqlx::test]
+async fn a_change_without_a_right_code_is_a_failed_sign_in(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    let used = app.shows_next();
+    Browser::new(&state).signs_in_with(&used).await;
+    for change in CHANGES {
+        for wrong in ["000000", "", &used] {
+            assert_wrong(ada.asks(change, wrong).await, change);
+        }
+    }
+    for change in CHANGES {
+        let (status, _) = ada.asks(change, &recovery[0]).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{change}");
+    }
+    ada.is_refused(ADA).await;
+    assert!(ada.is_signed_in().await);
+    Browser::new(&state).signs_in_with(&recovery[1]).await;
+    let now = ada.reads(OWN).await.1;
+    assert_eq!(
+        (&now["on"], &now["recovery_codes_left"]),
+        (&json!(true), &json!(9))
+    );
+
+    // A right one, once the limits let it by, clears them: nine more are looked at.
+    a_window_later(&state);
+    for code in ["000000", &recovery[0]] {
+        ada.asks(RECOVERY_CODES, code).await;
+    }
+    for n in 1..=9 {
+        assert_wrong(ada.asks(REMOVAL, "000000").await, &n.to_string());
+    }
+    let (status, _) = ada.asks(REMOVAL, "000000").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// They count from the address as well, over several accounts.
+#[sqlx::test]
+async fn wrong_codes_for_a_change_count_from_the_address(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    for _ in 0..9 {
+        let wrong = json!({"code": "000000"});
+        let (status, ..) = ada.sends("198.51.100.77", "POST", MOVE, wrong).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let another = json!({"email": "ghost@northgate.test", "password": "a guess"});
+    let another = Browser::new(&state)
+        .sends("198.51.100.77", "POST", "/api/session", another)
+        .await;
+    assert_eq!(another.0, StatusCode::TOO_MANY_REQUESTS);
+    a_window_later(&state);
+    let right = json!({"code": recovery[0]});
+    let (status, ..) = ada.sends("198.51.100.77", "POST", MOVE, right).await;
+    assert_eq!(status, StatusCode::OK, "another window");
+}
+
+/// An agent without two-step sign-in has nothing to change, and what they send is no guess.
+#[sqlx::test]
+async fn without_two_step_sign_in_there_is_nothing_to_change(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, setup) = ada.begins(&state).await;
+    for change in CHANGES {
+        for _ in 0..4 {
+            assert_conflict(ada.asks(change, "000000").await, "two_step_not_on", change);
+        }
+    }
+    // What turns it on is no move, which would have given no recovery codes.
+    let moved = ada.moves(&setup, &app.shows()).await;
+    assert_conflict(moved, "app_setup_ended", "a setup is no move");
+    proved(ada.proves(&setup, &app.shows()).await);
+    assert!(ada.confirms(&setup).await.0.is_success());
+    // Nor is a move a setup: it gives no recovery codes.
+    let (new, id) = ada.begins_to_move(&state, &app.shows_next()).await;
+    let given = ada.proves(&id, &new.shows()).await;
+    assert_conflict(given, "app_setup_ended", "a move is no setup");
+}
+
+/// Without the key the codes of the app are not looked at, and count for nothing; a recovery code removes two-step
+/// sign-in and makes others, and once another key has taken the place of a lost one, it moves to an app that works.
+#[sqlx::test]
+async fn without_the_key_a_recovery_code_is_enough(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    let another = key(&"a1".repeat(32));
+    for missing in [no_key(), another.clone()] {
+        let without = ada.in_state(&with_key(&state, missing));
+        let how = without.reads(OWN).await.1;
+        assert_eq!(
+            (&how["key_works"], &how["app_can_be_set_up"]),
+            (&json!(false), &json!(false))
+        );
+        for _ in 0..12 {
+            for change in [RECOVERY_CODES, REMOVAL] {
+                let refused = without.asks(change, &app.shows_next()).await;
+                assert_conflict(refused, "app_codes_not_checked", change);
+            }
+            let refused = without.asks(MOVE, &recovery[0]).await;
+            assert_conflict(refused, "installation_key_not_working", "no key");
+        }
+    }
+    let without = ada.in_state(&with_key(&state, no_key()));
+    assert_eq!(without.reads(OWN).await.1["recovery_codes_left"], 10);
+    let (new, id) = without.makes_codes(&recovery[0]).await;
+    assert_eq!(without.keeps(&id).await.0, StatusCode::NO_CONTENT);
+
+    let by = crate::security_record::Recording::command_line();
+    assert!(another.replace(&db, by).await.unwrap());
+    let state = with_key(&state, another);
+    let after = without.in_state(&state);
+    let how = after.reads(OWN).await.1;
+    assert_eq!(
+        (&how["key_works"], &how["app_can_be_set_up"]),
+        (&json!(false), &json!(true))
+    );
+    let (app, id) = after.begins_to_move(&state, &new[0]).await;
+    assert_eq!(
+        after.moves(&id, &app.shows()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(after.reads(OWN).await.1["key_works"], true);
+    after.signs_in_with(&app.shows_next()).await;
+
+    let without = after.in_state(&with_key(&state, no_key()));
+    let removed = without.asks(REMOVAL, &new[1]).await;
+    assert_eq!(removed.0, StatusCode::NO_CONTENT);
+    without.signs_in(ADA, ADAS_PASSWORD).await;
+}
+
+/// A code is taken once, whatever it is given for, and of two requests at once one has it.
+#[sqlx::test]
+async fn a_code_serves_for_one_change(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    for code in [app.shows_next(), recovery[0].clone()] {
+        let (one, two) = tokio::join!(ada.asks(MOVE, &code), ada.asks(RECOVERY_CODES, &code));
+        let mut answers = [one.0, two.0];
+        answers.sort();
+        assert_eq!(answers, [StatusCode::OK, StatusCode::FORBIDDEN]);
+        for change in CHANGES {
+            assert_wrong(ada.asks(change, &code).await, change);
+        }
+        let elsewhere = Browser::new(&state);
+        elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+        assert_wrong(elsewhere.gives(&code).await, "taken for a change");
+        a_window_later(&state);
+    }
+}
+
+/// Confirmed twice at once a change is made once, and two changes at once leave either of them whole: never
+/// two-step sign-in without an app that signs in.
+#[sqlx::test]
+async fn two_changes_at_once_are_made_one_after_the_other(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (app, recovery) = ada.sets_up(&state).await;
+    let (new, id) = ada.makes_codes(&app.shows_next()).await;
+    let (one, two) = tokio::join!(ada.keeps(&id), ada.keeps(&id));
+    let mut answers = [one.0, two.0];
+    answers.sort();
+    assert_eq!(answers, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 10);
+
+    let (app, id) = ada.begins_to_move(&state, &app.shows_next()).await;
+    let proof = app.shows();
+    let (one, two) = tokio::join!(ada.moves(&id, &proof), ada.moves(&id, &proof));
+    let mut answers = [one.0, two.0];
+    answers.sort();
+    assert_eq!(answers, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
+
+    let (other, id) = ada.begins_to_move(&state, &new[0]).await;
+    let proof = other.shows();
+    let (moved, removed) = tokio::join!(ada.moves(&id, &proof), ada.asks(REMOVAL, &new[1]));
+    assert_eq!(removed.0, StatusCode::NO_CONTENT, "{}", removed.1);
+    assert!(
+        [StatusCode::NO_CONTENT, StatusCode::CONFLICT].contains(&moved.0),
+        "{}",
+        moved.1
+    );
+    assert!(!ada.is_on().await);
+    Browser::new(&state).signs_in(ADA, ADAS_PASSWORD).await;
+    assert_wrong_list(&ada, &state, &recovery).await;
+}
+
+/// Asserts that `codes` count for nothing once two-step sign-in is set up again.
+async fn assert_wrong_list(browser: &Browser, state: &AppState, codes: &[String]) {
+    browser.sets_up(state).await;
+    let elsewhere = Browser::new(state);
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    assert_wrong(elsewhere.gives(&codes[0]).await, "of before");
+}
+
+/// What is begun and not finished lasts 30 minutes, is of its session, and ends when another change is made.
+#[sqlx::test]
+async fn a_change_begun_ends_with_its_time_and_with_another_change(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (old, recovery) = ada.sets_up(&state).await;
+    let elsewhere = Browser::new(&state);
+    elsewhere.signs_in_with(&recovery[0]).await;
+
+    let (new, first) = ada.begins_to_move(&state, &old.shows_next()).await;
+    let (_, codes) = ada.makes_codes(&recovery[1]).await;
+    let refused = elsewhere.moves(&first, &new.shows()).await;
+    assert_conflict(refused, "app_setup_ended", "another session");
+    let (newer, second) = ada.begins_to_move(&state, &recovery[2]).await;
+    let refused = ada.moves(&first, &new.shows()).await;
+    assert_conflict(refused, "app_setup_ended", "another has begun");
+    later(&state, Duration::from_secs(30 * 60));
+    let refused = ada.moves(&second, &newer.shows()).await;
+    assert_conflict(refused, "app_setup_ended", "30 minutes passed");
+    assert_conflict(
+        ada.keeps(&codes).await,
+        "recovery_codes_ended",
+        "30 minutes passed",
+    );
+    let now = state.session_limits.now();
+    crate::two_step_sign_in::forget_ended_setups(&db, now).await;
+    assert_eq!(how_many_begun(&db).await, 0);
+
+    let (new, id) = ada.begins_to_move(&state, &old.shows_next()).await;
+    let (_, codes) = ada.makes_codes(&recovery[3]).await;
+    assert!(ada.moves(&id, &new.shows()).await.0.is_success());
+    assert_conflict(
+        ada.keeps(&codes).await,
+        "recovery_codes_ended",
+        "moved since",
+    );
+    assert_eq!(ada.reads(OWN).await.1["recovery_codes_left"], 6);
+
+    let (newer, id) = ada.begins_to_move(&state, &new.shows_next()).await;
+    assert!(ada.asks(REMOVAL, &new.shows_next()).await.0.is_success());
+    let refused = ada.moves(&id, &newer.shows()).await;
+    assert_conflict(refused, "app_setup_ended", "removed since");
+    assert!(!ada.is_on().await);
+}
+
+async fn how_many_begun(db: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM agent_app_setups)
+                + (SELECT count(*) FROM agent_new_recovery_codes)",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// A colleague's reset ends all they have open, sessions and sign-ins under way, half-way through a setup, a move
+/// or a code; then the password, which stays, is enough until they set it up again.
+#[sqlx::test]
+async fn a_reset_leaves_the_password_alone(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let id = id_of(&db, ADA).await;
+    let api = Client::new(&db).await.in_state(state.clone());
+    let (app, recovery) = ada.sets_up(&state).await;
+    let (new, moving) = ada.begins_to_move(&state, &app.shows_next()).await;
+    let (_, codes) = ada.makes_codes(&recovery[0]).await;
+    let asked = Browser::new(&state);
+    asked.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    for (n, listed) in api
+        .get("/api/admin/agents")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let on = listed["email"] == ADA;
+        assert_eq!(listed["has_two_step_sign_in"], on, "{n}");
+    }
+
+    assert_eq!(reset(&api, id).await.0, StatusCode::NO_CONTENT);
+    assert!(!ada.is_signed_in().await);
+    for (status, _) in [
+        ada.moves(&moving, &new.shows()).await,
+        ada.keeps(&codes).await,
+        asked.gives(&recovery[1]).await,
+        asked.gives(&app.shows_next()).await,
+    ] {
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert!(!asked.is_signed_in().await);
+    // Her browser is a known one no more: mistakes made elsewhere hold her back there.
+    let elsewhere = Browser::new(&state);
+    for _ in 0..9 {
+        assert_eq!(
+            elsewhere.tries(ADA, "a guess").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    ada.is_refused(ADA).await;
+    a_window_later(&state);
+    ada.signs_in(ADA, ADAS_PASSWORD).await;
+    assert!(!ada.is_on().await);
+    let listed = api.get("/api/admin/agents").await;
+    assert!(!listed.to_string().contains("\"has_two_step_sign_in\":true"));
+
+    let (status, body) = reset(&api, id).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let why = "This agent has no two-step sign-in: there was nothing to reset.";
+    assert_eq!(body["error"], why);
+    assert!(ada.is_signed_in().await, "nothing was changed");
+
+    let (app, _) = ada.sets_up(&state).await;
+    ada.signs_in_with(&app.shows_next()).await;
+    for of_nobody in [recovery[1].as_str(), "000000"] {
+        elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+        assert_wrong(elsewhere.gives(of_nobody).await, "of before");
+    }
+}
+
+/// One who has given the code and is choosing a password in place of one they were given starts again as well.
+#[sqlx::test]
+async fn a_reset_ends_a_sign_in_past_its_code(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let api = Client::new(&db).await.in_state(state.clone());
+    let (_, recovery) = ada.sets_up(&state).await;
+    let set = ["agent", "set-password", ADA, "--password", GIVEN];
+    run(&db, &set).await.unwrap();
+    ada.is_asked_for_a_code(ADA, GIVEN).await;
+    let (_, answer) = ada.gives(&recovery[0]).await;
+    assert_eq!(answer["next_step"], "choose_password");
+    let id = id_of(&db, ADA).await;
+    assert_eq!(reset(&api, id).await.0, StatusCode::NO_CONTENT);
+    let choose = async || {
+        let body = json!({"new_password": CHOSEN});
+        ada.sends(&another_address(), "PUT", PASSWORD, body).await.0
+    };
+    assert_eq!(choose().await, StatusCode::UNAUTHORIZED);
+    // Her password is as it was: still the one she was given.
+    assert_eq!(ada.tries(ADA, GIVEN).await, StatusCode::OK);
+    assert_eq!(choose().await, StatusCode::NO_CONTENT);
+    assert!(ada.is_signed_in().await);
+}
+
+/// Whichever comes first, a reset and a code, or a change, at the same moment leave no session that was open
+/// before, and no two-step sign-in.
+#[sqlx::test]
+async fn a_reset_and_what_the_agent_does_at_once(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let id = id_of(&db, ADA).await;
+    let api = Client::new(&db).await.in_state(state.clone());
+    for round in 0..4 {
+        let (app, recovery) = ada.sets_up(&state).await;
+        let asked = Browser::new(&state);
+        asked.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+        let (new, moving) = ada.begins_to_move(&state, &app.shows_next()).await;
+        let proof = new.shows();
+        let (done, given, moved) = tokio::join!(
+            reset(&api, id),
+            asked.gives(&recovery[0]),
+            ada.moves(&moving, &proof),
+        );
+        assert_eq!(done.0, StatusCode::NO_CONTENT, "{round}: {}", done.1);
+        for (status, body) in [given, moved] {
+            assert!(
+                status.is_success() || status == StatusCode::UNAUTHORIZED,
+                "{round}: {status} {body}"
+            );
+        }
+        // The Administrator's alone.
+        assert_eq!(how_many_sessions(&db).await, 1, "{round}");
+        ada.signs_in(ADA, ADAS_PASSWORD).await;
+        assert!(!ada.is_on().await);
+    }
+}
+
+/// The rules for acting on an agent: it takes the permission to manage agents, with access to all customers, and
+/// every permission of the other's role; an Administrator's takes an Administrator, and nobody resets their own.
+#[sqlx::test]
+async fn a_reset_follows_the_rules_for_acting_on_an_agent(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let api = Client::new(&db).await.in_state(state.clone());
+    let (all, none) = (CustomerAccess::All, CustomerAccess::Only(Vec::new()));
+    let manage = [Permission::ManageAgents];
+    let team = [Permission::ManageAgents, Permission::Reply];
+    let front_desk = role_with(&db, "Front desk", &[Permission::Reply]).await;
+    let id = id_of(&db, ADA).await;
+    let role = json!({"role_id": front_desk});
+    let uri = format!("/api/admin/agents/{id}/role");
+    api.does("PUT", &uri, role, StatusCode::NO_CONTENT).await;
+    ada.sets_up(&state).await;
+
+    let less = agent_with(&db, "less@northgate.test", &manage, &all).await;
+    let limited = agent_with(&db, "limited@northgate.test", &team, &none).await;
+    let replying = agent_with(&db, "replying@northgate.test", &[Permission::Reply], &all).await;
+    for (who, agent) in [
+        ("less", &less),
+        ("limited", &limited),
+        ("replying", &replying),
+    ] {
+        let (status, body) = reset(agent, id).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {body}");
+        let listed = agent.call("GET", "/api/admin/agents", None).await;
+        let may_read = who == "less";
+        assert_eq!(listed.0.is_success(), may_read, "{who}");
+        assert_eq!(listed.1.to_string().contains("two_step"), may_read, "{who}");
+        // The list that every agent reads does not say it.
+        let listed = agent.get("/api/agents").await.to_string();
+        assert!(
+            listed.contains("Ada") && !listed.contains("two_step"),
+            "{listed}"
+        );
+    }
+    assert!(ada.is_signed_in().await && ada.is_on().await);
+
+    // Theirs are on too, with the password they all have in these tests.
+    for (who, agent) in [("marco", &api), ("less", &less)] {
+        give_two_step_sign_in(&db, agent.agent).await;
+        let (status, body) = reset(agent, agent.agent).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{who}");
+        let why = body["error"].as_str().unwrap();
+        assert!(why.starts_with("You cannot reset your own"), "{why}");
+    }
+    let (status, _) = reset(&less, api.agent).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an Administrator's");
+    let (status, _) = reset(&api, Uuid::new_v4()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let enough = agent_with(&db, "enough@northgate.test", &team, &all).await;
+    assert_eq!(reset(&enough, id).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(reset(&api, less.agent).await.0, StatusCode::NO_CONTENT);
+}
+
+/// Gives `agent`, who has no password to set it up with in these tests, two-step sign-in with no app that works.
+async fn give_two_step_sign_in(db: &PgPool, agent: Uuid) {
+    sqlx::query(
+        "INSERT INTO agent_sign_in_methods (id, agent_id, method, set_up_at, app_key, last_step)
+         VALUES ($1, $2, 'authenticator_app', now(), '\\x00', 0)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(agent)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// The command line resets anyone's, the only Administrator's too, whatever the installation's key is, and says
+/// when there is nothing to reset.
+#[sqlx::test]
+async fn the_command_line_resets_anyone_s(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let id = id_of(&db, ADA).await;
+    let administrator = "UPDATE agents SET role_id = (SELECT id FROM roles WHERE is_administrator)
+                         WHERE id = $1";
+    sqlx::query(administrator)
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let command = ["agent", "reset-two-step", ADA];
+    let nothing =
+        "the agent has no two-step sign-in: there was nothing to reset, and nothing was changed\n";
+    assert_eq!(printed(&db, &command).await.unwrap(), nothing);
+    assert!(ada.is_signed_in().await);
+
+    let another = key(&"a1".repeat(32));
+    for key_now in [no_key(), another.clone()] {
+        ada.sets_up(&state).await;
+        let without = ada.in_state(&with_key(&state, key_now));
+        let said = printed(&db, &["agent", "reset-two-step", " Ada@Northgate.test "])
+            .await
+            .unwrap();
+        assert!(said.starts_with("two-step sign-in reset"), "{said}");
+        assert!(!without.is_signed_in().await);
+        without.signs_in(ADA, ADAS_PASSWORD).await;
+        assert_eq!(printed(&db, &command).await.unwrap(), nothing);
+        ada.signs_in(ADA, ADAS_PASSWORD).await;
+    }
+    // Once another key has taken the place of a lost one, the agent sets it up again with that.
+    ada.sets_up(&state).await;
+    let by = crate::security_record::Recording::command_line();
+    assert!(another.replace(&db, by).await.unwrap());
+    let state = with_key(&state, another);
+    run(&db, &command).await.unwrap();
+    let ada = Browser::known(&state, ADA, ADAS_PASSWORD).await;
+    let (app, _) = ada.sets_up(&state).await;
+    ada.signs_in_with(&app.shows_next()).await;
+
+    let unknown = printed(&db, &["agent", "reset-two-step", "ghost@northgate.test"]).await;
+    assert_eq!(unknown.unwrap_err().to_string(), "agent not found");
+}
+
+/// Each change is in the record with who did it, in the same transaction: without its entry it is not made.
+#[sqlx::test]
+async fn the_record_tells_who_changed_it(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let api = Client::new(&db).await;
+    let (old, recovery) = ada.sets_up(&state).await;
+    let before = all_entries(&api).await.len();
+
+    let (app, moving) = ada.begins_to_move(&state, &old.shows_next()).await;
+    let proof = app.shows();
+    let (_, codes) = ada.makes_codes(&recovery[0]).await;
+    assert_wrong(ada.asks(REMOVAL, "000000").await, "a guess");
+    let id = id_of(&db, ADA).await;
+    refuse_entries(&db, true).await;
+    for (status, body) in [
+        ada.asks(MOVE, &recovery[1]).await,
+        ada.asks(MOVE, "000000").await,
+        ada.keeps(&codes).await,
+        ada.moves(&moving, &proof).await,
+        ada.asks(REMOVAL, &old.shows()).await,
+        reset(&api, id).await,
+    ] {
+        assert!(status.is_server_error(), "{status} {body}");
+    }
+    assert!(run(&db, &["agent", "reset-two-step", ADA]).await.is_err());
+    refuse_entries(&db, false).await;
+    let now = ada.reads(OWN).await.1;
+    assert_eq!(
+        (&now["on"], &now["recovery_codes_left"]),
+        (&json!(true), &json!(9))
+    );
+
+    assert!(ada.keeps(&codes).await.0.is_success());
+    let (app, moving) = ada.begins_to_move(&state, &old.shows_next()).await;
+    assert!(ada.moves(&moving, &app.shows()).await.0.is_success());
+    assert!(ada.asks(REMOVAL, &app.shows_next()).await.0.is_success());
+    ada.sets_up(&state).await;
+    assert!(reset(&api, id).await.0.is_success());
+    ada.signs_in(ADA, ADAS_PASSWORD).await;
+    ada.sets_up(&state).await;
+    run(&db, &["agent", "reset-two-step", ADA]).await.unwrap();
+
+    let entries = all_entries(&api).await.split_off(before);
+    assert_eq!(
+        told(&entries),
+        [
+            ("agent.recovery_code_used", "Ada", "Ada"),
+            ("agent.sign_in_code_failed", "Ada", "Ada"),
+            ("agent.recovery_codes_made", "Ada", "Ada"),
+            ("agent.two_step_app_changed", "Ada", "Ada"),
+            ("agent.two_step_removed", "Ada", "Ada"),
+            ("agent.two_step_set_up", "Ada", "Ada"),
+            ("agent.two_step_reset", "marco", "Ada"),
+            ("agent.signed_in", "Ada", "Ada"),
+            ("agent.two_step_set_up", "Ada", "Ada"),
+            ("agent.two_step_reset", "command_line", "Ada"),
+        ]
+    );
+    for entry in &entries {
+        let by_command = entry["by_whom"] == "command_line";
+        assert_eq!(entry["address"].is_null(), by_command);
+        if entry["kind"] != "agent.recovery_code_used" {
+            assert_eq!(
+                (&entry["before"], &entry["after"]),
+                (&Value::Null, &Value::Null)
+            );
+        }
+    }
+}
+
+/// What a change shows once is kept by no cache.
+#[sqlx::test]
+async fn no_cache_keeps_what_a_change_shows(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    for (change, code) in [(MOVE, &recovery[0]), (RECOVERY_CODES, &recovery[1])] {
+        let body = json!({"code": code});
+        let (status, headers, _) = ada.sends(OFFICE, "POST", change, body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{change}");
+    }
+}
+
+/// An agent deactivated with two-step sign-in has it still when they are back, and it can be reset meanwhile.
+#[sqlx::test]
+async fn a_deactivated_agent_s_is_reset_too(db: PgPool) {
+    add_ada(&db).await;
+    let state = AppState::for_tests(&db);
+    let api = Client::new(&db).await.in_state(state.clone());
+    let ada = Browser::known(&state, ADA, ADAS_PASSWORD).await;
+    ada.sets_up(&state).await;
+    let id = id_of(&db, ADA).await;
+    let does = async |what: &str| {
+        let uri = format!("/api/admin/agents/{id}/{what}");
+        assert!(api.call("POST", &uri, None).await.0.is_success(), "{what}");
+    };
+    does("deactivate").await;
+    assert_eq!(reset(&api, id).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        ada.tries(ADA, ADAS_PASSWORD).await,
+        StatusCode::UNAUTHORIZED
+    );
+    does("reactivate").await;
+    ada.signs_in(ADA, ADAS_PASSWORD).await;
+}

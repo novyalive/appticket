@@ -2131,6 +2131,66 @@
         }
       }
     },
+    "/api/admin/agents/{id}/two-step-sign-in": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resets the two-step sign-in of an agent who has lost their app: their password, which stays, signs them in alone\nuntil they set it up again. Their sessions end, and so do their known browsers. Refused (409) for an agent who has\nnone, and for one's own, which an agent changes or removes in their account, with a code.",
+        "operationId": "reset_two_step_sign_in",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/identity-provider": {
       "get": {
         "tags": [
@@ -3162,6 +3222,10 @@
                 "agent.password_reset",
                 "agent.password_removed",
                 "agent.two_step_set_up",
+                "agent.two_step_app_changed",
+                "agent.recovery_codes_made",
+                "agent.two_step_removed",
+                "agent.two_step_reset",
                 "agent.sign_in_code_failed",
                 "agent.recovery_code_used",
                 "agent.identity_linked",
@@ -3489,6 +3553,10 @@
                 "agent.password_reset",
                 "agent.password_removed",
                 "agent.two_step_set_up",
+                "agent.two_step_app_changed",
+                "agent.recovery_codes_made",
+                "agent.two_step_removed",
+                "agent.two_step_reset",
                 "agent.sign_in_code_failed",
                 "agent.recovery_code_used",
                 "agent.identity_linked",
@@ -9673,6 +9741,332 @@
         }
       }
     },
+    "/api/session/two-step-sign-in/move": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Begins to move the signed-in agent to another authenticator app, as on a new phone, with a code of the one they\nhave or a recovery code: an app to add to, as when setting it up. The one they have works until a code of the\nother proves it, which has 30 minutes. One begun before in the same session ends.",
+        "description": "A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, and\nfailed sign-ins count here: past the limits it is refused for a while (429, `Retry-After` says how long)\nwithout being checked. Refused (409), which counts for nothing, for an agent without two-step sign-in\n(`two_step_not_on`), for a code of the app while the core has not the key its codes are checked with\n(`app_codes_not_checked`), and while it has not the installation's key (`installation_key_not_working`).",
+        "operationId": "begin_move",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeForChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoStepSetup"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until codes are accepted again"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/two-step-sign-in/move/{id}/code": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Proves the app that the signed-in agent moves to with a code it shows, and puts it in the place of the one they\nhad, whose codes are refused from then on. Their recovery codes stay as they are; their other sessions end, and\nthis one stays.",
+        "description": "Refused for a code the app does not show now, or given already (403, `wrong_code`), and when the move has ended\n(409, `app_setup_ended`). Neither counts as a failed sign-in: the agent has the app's key already.",
+        "operationId": "finish_move",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/two-step-sign-in/recovery-codes": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Makes ten new recovery codes for the signed-in agent, with a code of their app or a recovery code. Those they had\nhold until the agent confirms that they have the new ones, which has 30 minutes; others made before in the same\nsession, and not confirmed, are void.",
+        "description": "The code is taken, counted and refused as for `POST /api/session/two-step-sign-in/move`, but the installation's\nkey is needed only for a code of the app.",
+        "operationId": "make_recovery_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeForChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewRecoveryCodes"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until codes are accepted again"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/two-step-sign-in/recovery-codes/{id}/confirmation": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Puts the recovery codes just made in the place of those the signed-in agent had, all of which are void from then\non: the agent says with it that they have the new ones. Their other sessions end; this one stays.",
+        "description": "Refused (409, `recovery_codes_ended`) when they are no longer there, as after 30 minutes or when others were made.",
+        "operationId": "keep_recovery_codes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/two-step-sign-in/removal": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Removes the two-step sign-in of the signed-in agent, with a code of their app or a recovery code: from then on\ntheir password alone signs them in. Their other sessions end; this one stays.",
+        "description": "The code is taken, counted and refused as for `POST /api/session/two-step-sign-in/move`, but the installation's\nkey is needed only for a code of the app.",
+        "operationId": "remove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeForChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until codes are accepted again"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/session/two-step-sign-in/setup": {
       "post": {
         "tags": [
@@ -14945,6 +15339,7 @@
           "administrator",
           "has_local_password",
           "has_linked_identity",
+          "has_two_step_sign_in",
           "customer_access"
         ],
         "properties": {
@@ -14974,6 +15369,10 @@
           "has_local_password": {
             "type": "boolean",
             "description": "Whether the agent has a local password."
+          },
+          "has_two_step_sign_in": {
+            "type": "boolean",
+            "description": "Whether the agent has set up two-step sign-in."
           },
           "id": {
             "type": "string",
@@ -16242,6 +16641,18 @@
           }
         ],
         "description": "The SLA an agent chooses for a customer."
+      },
+      "CodeForChange": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The six digits the authenticator app shows, or a recovery code."
+          }
+        }
       },
       "CodeTaken": {
         "type": "object",
@@ -18496,6 +18907,10 @@
           "agent.password_reset",
           "agent.password_removed",
           "agent.two_step_set_up",
+          "agent.two_step_app_changed",
+          "agent.recovery_codes_made",
+          "agent.two_step_removed",
+          "agent.two_step_reset",
           "agent.sign_in_code_failed",
           "agent.recovery_code_used",
           "agent.identity_linked",
@@ -19511,6 +19926,27 @@
             ],
             "format": "int64",
             "description": "For anything else: the ticket."
+          }
+        }
+      },
+      "NewRecoveryCodes": {
+        "type": "object",
+        "description": "Recovery codes just made, shown this once.",
+        "required": [
+          "id",
+          "recovery_codes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "As when two-step sign-in is set up. They work once the agent confirms that they have them."
           }
         }
       },
@@ -20616,8 +21052,10 @@
           "password_easily_guessed",
           "password_same_as_given",
           "two_step_already_on",
+          "two_step_not_on",
           "installation_key_not_working",
           "app_setup_ended",
+          "recovery_codes_ended",
           "wrong_code",
           "app_codes_not_checked",
           "retention_not_confirmed",
@@ -26151,9 +26589,14 @@
         "required": [
           "on",
           "recovery_codes_left",
-          "key_works"
+          "key_works",
+          "app_can_be_set_up"
         ],
         "properties": {
+          "app_can_be_set_up": {
+            "type": "boolean",
+            "description": "Whether the core has the installation's key, without which no app is set up, in place of another either.\nWith `key_works` it differs once another key has taken the place of the one the agent's app was set up with."
+          },
           "key_works": {
             "type": "boolean",
             "description": "Whether the core has the key it needs: the installation's, without which nobody sets it up; once it is on,\nthe one that the agent's app was set up with, without which its codes are refused: a recovery code is\ntaken still."
@@ -26166,6 +26609,14 @@
             "type": "integer",
             "format": "int64",
             "description": "How many recovery codes are left; none when it is off."
+          },
+          "set_up_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the app that the agent has was set up; null when it is off."
           }
         }
       },

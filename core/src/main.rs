@@ -292,7 +292,7 @@ async fn main() -> anyhow::Result<()> {
             let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
             cli::personal_data(&db, command, input, out).await
         }
-        Command::Agent(command) => cli::agent(&db, command).await,
+        Command::Agent(command) => cli::agent(&db, command, &mut std::io::stdout()).await,
         Command::Role(command) => cli::role(&db, command).await,
         Command::Addon(command) => cli::addon(&db, command, &mut std::io::stdout()).await,
         Command::SignIn(command) => cli::sign_in(&db, command, &mut std::io::stdout()).await,

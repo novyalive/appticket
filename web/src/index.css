@@ -1640,6 +1640,7 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 .two-step p { margin: 0; }
 .stacked.two-step > .acknowledge { display: flex; align-items: baseline; gap: 0.5rem; color: var(--text); font-size: 1rem; }
 .stacked.two-step > .acknowledge > input { flex: none; width: auto; margin: 0; }
+.two-step-changes { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .two-step-app { display: flex; flex-wrap: wrap; gap: 1rem 1.25rem; align-items: center; }
 .two-step-app > div { flex: 1 1 14rem; display: grid; gap: 0.5rem; }
 .two-step-app code { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; font-size: 1.0667rem; user-select: all; }

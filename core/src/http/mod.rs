@@ -851,11 +851,15 @@ impl IntoResponse for ApiError {
                     TwoStepRefused::AlreadyOn => {
                         (StatusCode::CONFLICT, ProblemCode::TwoStepAlreadyOn)
                     }
+                    TwoStepRefused::NotOn => (StatusCode::CONFLICT, ProblemCode::TwoStepNotOn),
                     TwoStepRefused::NoWorkingKey => {
                         (StatusCode::CONFLICT, ProblemCode::InstallationKeyNotWorking)
                     }
                     TwoStepRefused::SetupEnded => {
                         (StatusCode::CONFLICT, ProblemCode::AppSetupEnded)
+                    }
+                    TwoStepRefused::NewCodesEnded => {
+                        (StatusCode::CONFLICT, ProblemCode::RecoveryCodesEnded)
                     }
                     TwoStepRefused::WrongCode => (StatusCode::FORBIDDEN, ProblemCode::WrongCode),
                     TwoStepRefused::AppCodesNotChecked => {
@@ -1299,10 +1303,14 @@ pub enum ProblemCode {
     PasswordSameAsGiven,
     /// Two-step sign-in set up by an agent who has it already.
     TwoStepAlreadyOn,
-    /// Two-step sign-in set up while the core has not the installation's key.
+    /// Two-step sign-in changed by an agent who has none, or has it no more.
+    TwoStepNotOn,
+    /// Two-step sign-in set up, or moved to another app, while the core has not the installation's key.
     InstallationKeyNotWorking,
     /// An app being set up that is no longer there: its time has passed, or another was begun after it.
     AppSetupEnded,
+    /// Recovery codes just made that are no longer there, for the same reasons: those before them hold.
+    RecoveryCodesEnded,
     /// A code that the app does not show now, or that was taken already, or no recovery code left.
     WrongCode,
     /// A code of the app while the core has not the key its codes are checked with: a recovery code is taken.
