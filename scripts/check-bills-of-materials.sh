@@ -11,9 +11,10 @@
 # Usage:
 #   bash scripts/check-bills-of-materials.sh VERSION DIRECTORY
 #
-# Environment: SPDX_TOOLS, the jar of spdx/tools-java (downloaded, at a fixed version and checksum,
-# without it). Needs bash, jq and java, and curl for the download, which GitHub's runners have. It
-# prints a line per file and exits with 1 when something is not as it should.
+# Environment: SPDX_TOOLS, where the jar of spdx/tools-java is, at the version and the checksum below. It is
+# downloaded there when it is not there yet, and into a folder of its own without SPDX_TOOLS. Needs bash,
+# jq and java, and curl for the download, which GitHub's runners have. It prints a line per file and exits
+# with 1 when something is not as it should.
 # scripts/test-bills-of-materials.sh tests it.
 set -euo pipefail
 
@@ -36,12 +37,10 @@ directory=$2
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-tools=${SPDX_TOOLS:-}
-if [ -z "$tools" ]; then
-  tools=$work/spdx-tools.jar
-  curl -sSfL --retry 3 -o "$tools" "$spdx_tools_url"
-  sha256sum --check --quiet <<< "$spdx_tools_sha256  $tools"
-fi
+tools=${SPDX_TOOLS:-$work/spdx-tools.jar}
+# The site refuses whoever asks too often, for a while: a minute of tries, each after twice as long.
+[ -f "$tools" ] || curl -sSfL --retry 6 -o "$tools" "$spdx_tools_url"
+sha256sum --check --quiet <<< "$spdx_tools_sha256  $tools"
 
 # The crates of Cargo.lock, a name and a version a line.
 tr -d '\r' < "$root/Cargo.lock" \

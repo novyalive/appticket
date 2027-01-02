@@ -16,6 +16,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=scripts/cases.sh
 source "$root/scripts/cases.sh"
+# The first check downloads it, for all of them.
+export SPDX_TOOLS=${SPDX_TOOLS:-$work/spdx-tools.jar}
 
 # check STATUS: runs the check on $work/bills, which ends with STATUS, and keeps its output.
 check() {
