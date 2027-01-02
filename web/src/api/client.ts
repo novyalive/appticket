@@ -509,11 +509,31 @@ export function statisticsAgents(): Promise<StatisticsAgent[]> {
   return json('GET', '/api/statistics/agents')
 }
 
-export function listInbox(ownRefresh: OwnRefresh = false): Promise<InboxMessage[]> {
-  return json('GET', '/api/inbox', undefined, { ownRefresh })
+/**
+ * A page of the messages waiting in the inbox, the oldest first: at most `limit` (1 to 200), after `cursor` when
+ * given, and the cursor of the page after it, null on the last page. Of `sender` alone, a whole address or a whole
+ * domain, unless it is ''.
+ */
+export async function listInboxPage(
+  sender: string, limit: number, cursor: string | null, ownRefresh: OwnRefresh = false,
+): Promise<{ messages: InboxMessage[]; next: string | null }> {
+  const path = withQuery('/api/inbox', { sender: sender || undefined, limit: String(limit), cursor: cursor ?? undefined })
+  const response = await call('GET', path, undefined, { ownRefresh })
+  return { messages: (await response.json()) as InboxMessage[], next: response.headers.get('hd-next-cursor') }
 }
 
-/** How many messages the inbox lists, and how many of them are near or past the inbox time limit. */
+/** How many messages from `address` the agent sees in the inbox, and what tells them from those that come after. */
+export function countInboxFrom(address: string): Promise<Schemas['WaitingFromAddress']> {
+  return json('GET', withQuery('/api/inbox/from-address', { address }))
+}
+
+/** Discards the messages from `address` counted `asOf` then, and returns how many it discarded. */
+export async function discardAllFrom(address: string, asOf: string): Promise<number> {
+  const request: Schemas['DiscardAll'] = { address, as_of: asOf }
+  return (await json<Schemas['Discarded']>('POST', '/api/inbox/from-address/discard', request)).discarded
+}
+
+/** How many messages wait in the inbox, and how many of them are near or past the inbox time limit. */
 export function countInbox(ownRefresh: OwnRefresh = false): Promise<InboxCount> {
   return json('GET', '/api/inbox/count', undefined, { ownRefresh })
 }

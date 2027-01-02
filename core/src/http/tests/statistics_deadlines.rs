@@ -688,7 +688,11 @@ async fn the_late_messages_that_wait_are_those_the_inbox_shows(db: PgPool) {
     desk.receives(ADA, "2026-03-03T09:00:00Z").await;
     desk.at("2026-03-03T09:30:00Z");
     let inbox = desk.admin().await.get("/api/inbox").await;
-    assert_eq!(inbox[0]["answers_closed"]["number"], closed, "{inbox}");
+    let mut waiting = inbox.as_array().unwrap().iter();
+    assert!(
+        waiting.any(|m| m["answers_closed"]["number"] == closed),
+        "{inbox}"
+    );
     let proposed = |message: &&Value| !message["proposal"].is_null();
     assert_eq!(inbox.as_array().unwrap().iter().filter(proposed).count(), 1);
 
@@ -729,7 +733,7 @@ async fn the_late_messages_that_wait_are_those_the_inbox_shows(db: PgPool) {
     assert_eq!(of(ADMIN, &of_brightfield).await, late(0));
 }
 
-/// The inbox lists 200 messages at a time, and the statistics count every late one.
+/// The inbox lists 200 messages at a time, and its count and the statistics have every late one.
 #[sqlx::test]
 async fn the_late_messages_beyond_those_the_inbox_lists_count_too(db: PgPool) {
     let desk = Desk::new(db).await;
@@ -740,7 +744,7 @@ async fn the_late_messages_beyond_those_the_inbox_lists_count_too(db: PgPool) {
         desk.receives(&from, "2026-03-03T09:00:00Z").await;
     }
     desk.at("2026-03-03T10:00:01Z");
-    assert_eq!(count(&desk.admin().await).await, [200, 0, 200]);
+    assert_eq!(count(&desk.admin().await).await, [201, 0, 201]);
     let sla = desk.sla("period=7d").await;
     assert_eq!(sorted_in_time(&sla), "0/201, 0/0");
     assert_eq!(still_waiting(&sla), Some(201));

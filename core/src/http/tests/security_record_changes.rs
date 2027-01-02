@@ -120,6 +120,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
          recording of the work on tickets is said to show",
         &[
             "POST /api/inbox/{id}/discard",
+            "POST /api/inbox/from-address/discard",
             "POST /api/proposals/{id}/discard",
             "POST /api/tickets/{number}/announcements",
             "DELETE /api/tickets/{number}/assets/{asset}",
@@ -200,6 +201,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/inbox",
             "GET /api/inbox-time-limit",
             "GET /api/inbox/count",
+            "GET /api/inbox/from-address",
             "GET /api/inbox/{id}",
             "GET /api/portal/assets",
             "GET /api/portal/session",

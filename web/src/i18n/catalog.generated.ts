@@ -19,6 +19,7 @@ export interface Messages {
   "error.unencryptedNotAcknowledged": { plural: false; placeholders: never; tags: never }
   "error.passageRemoved": { plural: false; placeholders: never; tags: never }
   "error.passageChanged": { plural: false; placeholders: never; tags: never }
+  "error.senderNotWhole": { plural: false; placeholders: never; tags: never }
   "error.alreadyAnonymised": { plural: false; placeholders: never; tags: never }
   "error.anonymisingChanged": { plural: false; placeholders: never; tags: never }
   "error.ticketNotWaiting": { plural: false; placeholders: never; tags: never }
@@ -1747,7 +1748,19 @@ export interface Messages {
   "service.noAssets": { plural: false; placeholders: never; tags: never }
   "service.linkAsset": { plural: false; placeholders: never; tags: never }
   "inbox.count": { plural: true; placeholders: "count"; tags: never }
-  "inbox.countOldest": { plural: false; placeholders: "limit"; tags: never }
+  "inbox.search": { plural: false; placeholders: never; tags: never }
+  "inbox.searchLabel": { plural: false; placeholders: never; tags: never }
+  "inbox.searchSubmit": { plural: false; placeholders: never; tags: never }
+  "inbox.showAll": { plural: false; placeholders: never; tags: never }
+  "inbox.onlyFrom": { plural: false; placeholders: "address"; tags: never }
+  "inbox.onlyOf": { plural: false; placeholders: "sender"; tags: never }
+  "inbox.noneFrom": { plural: false; placeholders: "sender"; tags: never }
+  "inbox.more": { plural: false; placeholders: never; tags: never }
+  "inbox.discardAll": { plural: false; placeholders: never; tags: never }
+  "inbox.discardingAll": { plural: false; placeholders: never; tags: never }
+  "inbox.confirmDiscardAll": { plural: true; placeholders: "count" | "sender"; tags: never }
+  "inbox.allDiscarded": { plural: true; placeholders: "count" | "sender"; tags: never }
+  "inbox.allDiscardedBut": { plural: true; placeholders: "count"; tags: never }
   "inbox.limit.left": { plural: false; placeholders: "time"; tags: never }
   "inbox.limit.leftUnderMinute": { plural: false; placeholders: never; tags: never }
   "inbox.limit.near": { plural: false; placeholders: "time"; tags: never }

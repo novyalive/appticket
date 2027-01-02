@@ -203,10 +203,10 @@ pub(super) fn states(filter: Option<&str>) -> Result<Option<Vec<TicketState>>, A
     }
 }
 
-/// The header in which a page of the ticket list gives the cursor of the next page.
+/// The header in which a page of the ticket list, or of the inbox, gives the cursor of the next page.
 pub const NEXT_CURSOR_HEADER: &str = "hd-next-cursor";
 
-/// The most tickets a page of the list holds, and how many it holds when no size is asked for.
+/// The most rows a page of these lists holds, and how many it holds when no size is asked for.
 const PAGE_LIMIT: u16 = 200;
 
 /// Whether the parameter `name` asks for some tickets alone.
@@ -221,7 +221,7 @@ fn only(filter: Option<&str>, name: &str) -> Result<bool, ApiError> {
 }
 
 /// The size of a page the `limit` parameter asks for.
-fn page_limit(limit: Option<&str>) -> Result<u16, ApiError> {
+pub(super) fn page_limit(limit: Option<&str>) -> Result<u16, ApiError> {
     match limit.map(str::trim) {
         None | Some("") => Ok(PAGE_LIMIT),
         Some(limit) => match limit.parse() {
@@ -231,6 +231,25 @@ fn page_limit(limit: Option<&str>) -> Result<u16, ApiError> {
             ))),
         },
     }
+}
+
+/// The refusal of a cursor that the list did not give.
+pub(super) fn unknown_cursor() -> ApiError {
+    ApiError::BadRequest(
+        "the cursor is not one the list gave: read the list again from its first page, without a \
+         cursor"
+            .into(),
+    )
+}
+
+/// The headers of a page after which the one of `cursor` comes, if any.
+pub(super) fn next_page(cursor: Option<&str>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    // Hexadecimal digits, or digits and signs, which any header takes.
+    if let Some(cursor) = cursor.and_then(|cursor| HeaderValue::from_str(cursor).ok()) {
+        headers.insert(HeaderName::from_static(NEXT_CURSOR_HEADER), cursor);
+    }
+    headers
 }
 
 /// The orders the ticket list is read in. Each ends with the ticket's number, so that tickets of
@@ -394,18 +413,11 @@ impl Place {
             None | Some("") => return Ok(None),
             Some(cursor) => cursor,
         };
-        let unknown = || {
-            ApiError::BadRequest(
-                "the cursor is not one the list gave: read the list again from its first page, \
-                 without a cursor"
-                    .into(),
-            )
-        };
         let text = hex::decode(cursor)
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or_else(unknown)?;
-        let place = Place::read(&text).ok_or_else(unknown)?;
+            .ok_or_else(unknown_cursor)?;
+        let place = Place::read(&text).ok_or_else(unknown_cursor)?;
         if place.order() != order {
             return Err(ApiError::BadRequest(
                 "the cursor is of the list in another order: read the list again from its first \
@@ -842,17 +854,14 @@ async fn list_tickets(
     }
     tx.commit().await?;
 
-    let mut headers = HeaderMap::new();
+    let mut next = None;
     if tickets.len() > usize::from(limit) {
         tickets.truncate(usize::from(limit));
-        if let Some(last) = tickets.last() {
-            let cursor = Place::of(last, order, day).cursor();
-            // Hexadecimal digits, which any header takes.
-            if let Ok(cursor) = HeaderValue::from_str(&cursor) {
-                headers.insert(HeaderName::from_static(NEXT_CURSOR_HEADER), cursor);
-            }
-        }
+        next = tickets
+            .last()
+            .map(|last| Place::of(last, order, day).cursor());
     }
+    let headers = next_page(next.as_deref());
     let ids: Vec<Uuid> = tickets.iter().map(|t| t.id).collect();
     let mut sites = tickets::sites(&state.db, &ids).await?;
     let mut slas = slas::of_tickets(&state.db, &ids).await?;

@@ -48,6 +48,7 @@ mod figures_per_agent;
 mod find_requesters;
 mod hardware_uuid;
 mod inbound_mail_limits;
+mod inbox_pages;
 mod inbox_time_limit;
 mod inbox_within_access;
 mod installation_key;

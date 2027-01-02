@@ -23,7 +23,7 @@
 //!    being used before it is taken, after whose it is too. The retention time of the security record is
 //!    changed as a session is opened: the agent who changes it is taken first, and nothing after the
 //!    settings.
-//! 3. The message of the inbox an agent sorts.
+//! 3. The message of the inbox an agent sorts, or several, by id.
 //! 4. Customers, the one the message is attributed to included: one, or several after
 //!    [`SEVERAL_CUSTOMERS`], by id, or in its files' order for an import, which takes that turn before
 //!    anything else and sorts no message; then their external references and mail domains, a domain

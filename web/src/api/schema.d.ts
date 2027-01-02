@@ -1998,9 +1998,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Messages waiting in the inbox, oldest first. An agent limited to some customers gets only the
-         *     messages whose sender leads to one of them for certain: a departed requester, or an address or
+         * Messages waiting in the inbox, a page at a time, oldest first. An agent limited to some customers gets
+         *     only the messages whose sender leads to one of them for certain: a departed requester, or an address or
          *     domain of an offboarded customer, with nothing about the sender leading to another customer.
+         * @description A page that is not the last answers with the header `hd-next-cursor`: asked again with it as `cursor`, and
+         *     the same `sender`, the inbox goes on from there. Every page is of the customer access of its own request. A
+         *     message that waits all the while comes once, whatever arrives or is sorted meanwhile. One that arrives
+         *     comes after those read, but for one saved late, or received by a core whose clock is behind, whose place can
+         *     be before the last ones read: it is there when the inbox is read again from its first page.
          */
         get: operations["list_inbox"];
         put?: never;
@@ -2044,12 +2049,54 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How many messages the inbox lists to the agent, and how many of them are near or past the inbox
+         * How many messages the inbox lists to the agent, in all its pages, and how many of them are near or past the inbox
          *     time limit, without the messages.
          */
         get: operations["count_inbox"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/from-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many messages from an address wait in the inbox, of those the agent sees there, before they are all
+         *     discarded with `POST /api/inbox/from-address/discard`. It needs the permission to sort the inbox.
+         */
+        get: operations["waiting_from"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/from-address/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discards the messages from an address that waited in the inbox when their number was read, of those the agent
+         *     sees there, each as if by hand. One that came after stays, and one sorted meanwhile is left as it is.
+         *     It goes on when whoever asked goes away. When it is refused or fails halfway, the same request does the
+         *     rest.
+         */
+        post: operations["discard_all"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5553,6 +5600,20 @@ export interface components {
          * @enum {string}
          */
         Direction: "inbound" | "outbound";
+        DiscardAll: {
+            /** @description The whole address, in any case. */
+            address: string;
+            /** @description The `as_of` that came with the number of messages, which the agent confirms. */
+            as_of: string;
+        };
+        Discarded: {
+            /**
+             * Format: int64
+             * @description How many messages were discarded. Fewer than the number shown when some were sorted, or changed,
+             *     meanwhile.
+             */
+            discarded: number;
+        };
         /** @description How many discarded messages a retention time concerns at once. */
         DiscardedMessagesConcerned: {
             /**
@@ -5850,7 +5911,7 @@ export interface components {
             near: number;
             /** @description How many of them are past the limit; none while no limit is set, or it cannot be counted. */
             past: number;
-            /** @description As many as the inbox lists to the agent. */
+            /** @description As many as the inbox lists to the agent in all its pages, without a search. */
             waiting: number;
         };
         InboxMessage: {
@@ -6792,7 +6853,7 @@ export interface components {
          * @description A refusal that whoever asked, the UI or a script, can tell apart, whatever the wording of `error`.
          * @enum {string}
          */
-        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "anonymising_not_confirmed" | "upgrade_step_due" | "upgrade_step_done" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "anonymising_changed" | "already_anonymised" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
+        ProblemCode: "address_outside_domains" | "waiting_reason_missing" | "agreed_date_missing" | "agreed_date_past" | "ticket_not_waiting" | "solution_missing" | "mail_not_configured" | "mail_configured" | "ticket_not_resolved" | "sla_name_missing" | "sla_name_too_long" | "sla_name_not_on_one_line" | "sla_name_taken" | "retired_sla_changed" | "day_hours_not_written" | "day_closes_before_it_opens" | "day_with_two_intervals" | "closed_day_not_a_day" | "too_many_closed_days" | "sla_time_under_one" | "sla_time_without_coverage" | "sla_time_too_far" | "installation_time_zone_unknown" | "retired_sla_as_default" | "sla_already_retired" | "retiring_default_sla" | "unknown_time_zone" | "share_to_respect_out_of_range" | "at_risk_out_of_range" | "password_too_short" | "password_too_long" | "password_has_name" | "password_has_email" | "password_has_help_desk_name" | "password_easily_guessed" | "password_same_as_given" | "retention_not_confirmed" | "anonymising_not_confirmed" | "upgrade_step_due" | "upgrade_step_done" | "unencrypted_not_acknowledged" | "passage_removed" | "passage_changed" | "sender_not_whole" | "anonymising_changed" | "already_anonymised" | "not_from_own_pages" | "local_sign_in_off" | "sign_in_links_unavailable" | "sign_in_links_off" | "too_many_exports" | "too_many_what_ifs" | "what_if_too_long" | "too_many_syslog_tries";
         /** @description The number of assets with a problem. */
         ProblemCount: {
             /** @description The active assets within the agent's customer access whose asset state is `problem`. */
@@ -9229,6 +9290,16 @@ export interface components {
              */
             agreed_date?: string | null;
             reason: components["schemas"]["WaitingReason"];
+        };
+        /** @description The messages from an address that wait in the inbox. */
+        WaitingFromAddress: {
+            /** @description What `POST /api/inbox/from-address/discard` takes as `as_of`, to discard these and none that comes after. */
+            as_of: string;
+            /**
+             * Format: int64
+             * @description How many of them the agent sees there.
+             */
+            messages: number;
         };
         /**
          * @description Why a ticket is waiting: for the `customer`, for a supplier or another `third_party`, or for an
@@ -14245,7 +14316,20 @@ export interface operations {
     };
     list_inbox: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Whose messages: a whole address such as `ada@example.com`, or a whole domain such as `example.com` or
+                 *     `@example.com`, which does not stand for its subdomains. In any case.
+                 */
+                sender?: string;
+                /** @description How many messages a page holds at most, from 1 to 200; 200 when omitted. */
+                limit?: number;
+                /**
+                 * @description Where the page starts: the `hd-next-cursor` the page before answered with, asked with the same
+                 *     sender. None for the first page.
+                 */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14254,10 +14338,21 @@ export interface operations {
         responses: {
             200: {
                 headers: {
+                    /** @description The cursor of the next page; absent on the last page */
+                    "hd-next-cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["InboxMessage"][];
+                };
+            };
+            /** @description A size or a cursor that cannot be, or a sender that is neither a whole address nor a whole domain (`sender_not_whole`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             401: {
@@ -14360,6 +14455,107 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    waiting_from: {
+        parameters: {
+            query: {
+                /** @description A whole address such as `ada@example.com`, in any case. */
+                address: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingFromAddress"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    discard_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscardAll"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Discarded"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

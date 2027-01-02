@@ -18,7 +18,7 @@ use crate::clock::Clock;
 use crate::customer_access::CustomerAccess;
 use crate::error::{Error, Result};
 use crate::live_details::MAX_URL;
-use crate::pages::{self, Before};
+use crate::pages::{self, PageEnd};
 use crate::roles::{Grant, Permission};
 
 /// How long the core waits for an add-on's link: making one asks the add-on's own system.
@@ -278,7 +278,7 @@ pub async fn of_asset(
     db: &PgPool,
     asset: Uuid,
     access: &CustomerAccess,
-    before: Option<Before>,
+    before: Option<PageEnd>,
     now: OffsetDateTime,
 ) -> Result<AssetRemoteSessions> {
     let customer: Uuid = sqlx::query_scalar("SELECT customer_id FROM assets WHERE id = $1")
@@ -310,7 +310,7 @@ pub async fn of_asset(
     .bind(now - UNANSWERED_AFTER)
     .fetch_all(db)
     .await?;
-    let (remote_sessions, next) = pages::page(remote_sessions, PAGE, |last| Before {
+    let (remote_sessions, next) = pages::page(remote_sessions, PAGE, |last| PageEnd {
         at: last.started_at,
         id: last.id,
     });

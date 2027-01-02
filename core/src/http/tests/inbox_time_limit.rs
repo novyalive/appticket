@@ -494,21 +494,19 @@ async fn without_a_limit_that_counts_the_count_is_of_the_waiting_alone(db: PgPoo
     assert_eq!(count(&desk.admin).await, [1, 0, 0]);
 }
 
-/// The inbox lists the 200 oldest messages, and the count is of those: the ones the limit is
-/// nearest for.
+/// The count is of every message that waits, also beyond the first page of the inbox.
 #[sqlx::test]
-async fn the_count_stops_where_the_list_does(db: PgPool) {
+async fn the_count_goes_on_past_the_first_page(db: PgPool) {
     let desk = Desk::new(&db).await;
     desk.limit(1, "hours").await;
-    // The one that arrived last is written first: a count of any other 200 would have it, in time.
-    desk.at("2026-03-02T09:30:00Z");
-    desk.receives("last@elsewhere.test").await;
-    let before = Clock::test();
-    for n in 0..200 {
-        waits_in_the_inbox(&before, &db, &format!("guest{n}@elsewhere.test")).await;
+    for n in 0..205 {
+        desk.receives(&format!("guest{n}@elsewhere.test")).await;
     }
-    desk.at("2026-03-02T10:00:01Z");
-    assert_eq!(count(&desk.admin).await, [200, 0, 200]);
+    desk.at("2026-03-02T09:30:00Z");
+    desk.receives("near@elsewhere.test").await;
+    desk.at("2026-03-02T10:20:00Z");
+    desk.receives("last@elsewhere.test").await;
+    assert_eq!(count(&desk.admin).await, [207, 1, 205]);
     assert_eq!(listed(&desk.admin).await, [200, 0, 200]);
 }
 

@@ -14,6 +14,7 @@
   "error.unencryptedNotAcknowledged": "Senza cifratura le voci si possono leggere lungo il percorso: conferma di saperlo.",
   "error.passageRemoved": "Da questo ticket è stato rimosso un passaggio dopo che hai iniziato a scrivere. Controlla che il tuo testo non lo contenga prima di inviarlo.",
   "error.passageChanged": "Nel frattempo il testo o la conversazione sono cambiati, perciò non è stato rimosso nulla. Chiudi questo pannello e seleziona di nuovo il passaggio.",
+  "error.senderNotWhole": "Cerca un indirizzo per intero, come ada@example.com, o un dominio per intero, come example.com.",
   "error.alreadyAnonymised": "Non è stato modificato nulla: l'anonimizzazione era già stata fatta, o è già iniziata.",
   "error.anonymisingChanged": "Non è stato anonimizzato nulla: nel frattempo i dati interessati sono cambiati. Rileggili e conferma di nuovo.",
   "error.ticketNotWaiting": "Il ticket non è più in attesa: il motivo dell'attesa non è stato cambiato.",
@@ -2091,7 +2092,31 @@
     "one": "{count} messaggio in attesa.",
     "other": "{count} messaggi in attesa, dal più vecchio."
   },
-  "inbox.countOldest": "I {limit} messaggi in attesa da più tempo.",
+  "inbox.search": "Cerca nella posta in arrivo",
+  "inbox.searchLabel": "Mittente: indirizzo o dominio per intero",
+  "inbox.searchSubmit": "Cerca",
+  "inbox.showAll": "Mostra tutti",
+  "inbox.onlyFrom": "Mostra solo i messaggi di {address}",
+  "inbox.onlyOf": "Solo i messaggi di {sender}.",
+  "inbox.noneFrom": "Nessun messaggio di {sender} in attesa.",
+  "inbox.more": "Mostra altri",
+  "inbox.discardAll": "Scarta tutti quelli di questo mittente",
+  "inbox.discardingAll": "I messaggi vengono scartati…",
+  "inbox.confirmDiscardAll": {
+    "one": "Scartare {count} messaggio di {sender} ora in attesa? Non entrerà a far parte di alcun ticket e non si potrà recuperare. I messaggi che arrivano da adesso restano nella posta in arrivo.",
+    "many": "Scartare {count} di messaggi di {sender} ora in attesa? Non entreranno a far parte di alcun ticket e non si potranno recuperare. I messaggi che arrivano da adesso restano nella posta in arrivo.",
+    "other": "Scartare {count} messaggi di {sender} ora in attesa? Non entreranno a far parte di alcun ticket e non si potranno recuperare. I messaggi che arrivano da adesso restano nella posta in arrivo."
+  },
+  "inbox.allDiscarded": {
+    "one": "{count} messaggio di {sender} scartato.",
+    "many": "{count} di messaggi di {sender} scartati.",
+    "other": "{count} messaggi di {sender} scartati."
+  },
+  "inbox.allDiscardedBut": {
+    "one": "{count} nel frattempo è stato smistato da altri o è cambiato.",
+    "many": "{count} di messaggi nel frattempo sono stati smistati da altri o sono cambiati.",
+    "other": "{count} nel frattempo sono stati smistati da altri o sono cambiati."
+  },
   "inbox.limit.left": "Ancora {time}",
   "inbox.limit.leftUnderMinute": "Ancora meno di 1 min",
   "inbox.limit.near": "Manca poco: {time}",
