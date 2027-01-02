@@ -40,6 +40,7 @@ zabbix=hd-zabbix-$version meshcentral=hd-meshcentral-$version
 
 cp -r "$made" "$work/bills"
 check 0
+[ -f "$SPDX_TOOLS" ] || { echo "$output" >&2; exit 1; }
 finish "the bills of materials of this build have what is in the images"
 
 # of_kind KIND: the condition, for jq, that a package is of KIND: deb, cargo or npm.
